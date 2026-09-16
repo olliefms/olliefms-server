@@ -1,20 +1,17 @@
 import type { Role } from "../../src/auth/roles.js";
+import { createUserAccount } from "../../src/auth/users.js";
 import type { TestApp } from "./app.js";
 
 export async function createUser(
   t: TestApp,
   u: { username: string; password: string; roles: Role[]; email?: string },
 ) {
-  const res = await t.auth.api.signUpEmail({
-    body: {
-      name: u.username,
-      email: u.email ?? `${u.username}@example.test`,
-      password: u.password,
-      username: u.username,
-      roles: u.roles,
-    },
+  return createUserAccount(t.auth, t.db, {
+    username: u.username,
+    password: u.password,
+    email: u.email,
+    roles: u.roles,
   });
-  return res.user;
 }
 
 export async function signInAs(t: TestApp, username: string, password: string, roles?: Role[]) {

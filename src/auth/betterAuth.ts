@@ -13,10 +13,14 @@ export function createAuth(db: Db, config: Config) {
     baseURL: config.publicBaseUrl,
     secret: config.authSecret,
     database: drizzleAdapter(db, { provider: "pg", schema }),
-    emailAndPassword: { enabled: config.authLocalSignIn, requireEmailVerification: false },
+    emailAndPassword: {
+      enabled: config.authLocalSignIn,
+      disableSignUp: true,
+      requireEmailVerification: false,
+    },
     user: {
       additionalFields: {
-        roles: { type: "string[]", required: true, defaultValue: [], input: true },
+        roles: { type: "string[]", required: false, defaultValue: [], input: false },
         extraScopes: { type: "string[]", required: false, defaultValue: [], input: false },
         status: { type: "string", required: true, defaultValue: "active", input: false },
         tokenVersion: { type: "number", required: true, defaultValue: 0, input: false },

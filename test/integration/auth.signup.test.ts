@@ -1,4 +1,6 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { user } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 
@@ -24,5 +26,22 @@ describe("users", () => {
     await expect(
       createUser(t, { username: "Jim Phillips", password: "correct horse battery", roles: ["driver"] }),
     ).rejects.toThrow();
+  });
+
+  it("rejects the public sign-up route and does not create a user", async () => {
+    const res = await t.app.request("/v1/auth/sign-up/email", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "sneaky",
+        email: "sneaky@example.test",
+        password: "correct horse battery",
+        username: "sneaky",
+        roles: ["owner"],
+      }),
+    });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    const rows = await t.db.select().from(user).where(eq(user.username, "sneaky"));
+    expect(rows).toHaveLength(0);
   });
 });

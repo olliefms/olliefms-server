@@ -1,9 +1,11 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { createRoute, z } from "@hono/zod-openapi";
+import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
-import { forbidden, notFound, unauthorized } from "../http/problems.js";
-import { type PrincipalEnv, requireUser } from "./principal.js";
-import { hasScope } from "./roles.js";
+import { apikey as apikeyTable, user as userTable } from "../db/schema/index.js";
+import { forbidden, notFound } from "../http/problems.js";
+import { assertSelfOrManager, type PrincipalEnv, requireUser } from "./principal.js";
+import { effectiveScopes, hasScope, type Role } from "./roles.js";
 
 const CreateBody = z.object({
   name: z.string().min(1).max(80),
@@ -24,14 +26,12 @@ export const createApiKeyRoute = createRoute({
   responses: { 201: { description: "Created", content: { "application/json": { schema: Created } } } },
 });
 
-function assertSelfOrManager(
-  c: { get: (k: "principal") => PrincipalEnv["Variables"]["principal"] },
-  userId: string,
-) {
-  const p = c.get("principal");
-  if (p.kind === "device" || p.kind === "anonymous") throw unauthorized();
-  if (p.userId !== userId && !p.scopes.includes("*")) throw forbidden();
-  return p;
+// When no scopes are requested, default to the owner's own scopes bounded by
+// what the caller currently holds, so a scoped-down caller can't mint a key
+// wider than their present session even for themselves.
+function defaultScopes(ownerScopes: string[], callerScopes: string[]): string[] {
+  if (!ownerScopes.includes("*")) return ownerScopes.filter((s) => hasScope(callerScopes, s));
+  return callerScopes.includes("*") ? ["*"] : [...callerScopes];
 }
 
 export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
@@ -40,16 +40,25 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(createApiKeyRoute, async (c) => {
     const { id: userId } = c.req.valid("param");
-    const p = assertSelfOrManager(c, userId);
+    const p = c.get("principal");
+    assertSelfOrManager(p, userId);
     const body = c.req.valid("json");
-    if (body.scopes?.some((s) => !hasScope(p.scopes, s)))
+    const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, userId) });
+    if (owner?.status !== "active") throw notFound("User not found");
+    const ownerScopes = effectiveScopes(owner.roles as Role[], owner.extraScopes ?? []);
+    const requested = body.scopes ?? defaultScopes(ownerScopes, p.scopes);
+    if (requested.some((s) => !hasScope(ownerScopes, s))) {
       throw forbidden("A key cannot exceed its owner's scopes");
+    }
+    if (requested.some((s) => !hasScope(p.scopes, s))) {
+      throw forbidden("A key cannot exceed the caller's scopes");
+    }
     const created = await deps.auth.api.createApiKey({
       body: {
         name: body.name,
         userId,
         expiresIn: body.expiresInDays ? body.expiresInDays * 86_400 : undefined,
-        metadata: body.scopes ? { scopes: body.scopes } : undefined,
+        metadata: { scopes: requested },
       },
     });
     return c.json(
@@ -59,21 +68,12 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   });
 
   app.get("/v1/users/:id/api-keys", async (c) => {
+    const p = c.get("principal");
     const userId = c.req.param("id");
-    assertSelfOrManager(c, userId);
-    const result = await deps.auth.api
-      .listApiKeys({ headers: c.req.raw.headers })
-      .catch(() => ({ apiKeys: [] as Array<Record<string, unknown>> }));
-    const keys = result.apiKeys as Array<{
-      id: string;
-      name: string | null;
-      start: string | null;
-      createdAt: Date;
-      expiresAt: Date | null;
-      lastRequest: Date | null;
-    }>;
+    assertSelfOrManager(p, userId);
+    const rows = await deps.db.query.apikey.findMany({ where: eq(apikeyTable.referenceId, userId) });
     return c.json({
-      items: keys.map((k) => ({
+      items: rows.map((k) => ({
         id: k.id,
         name: k.name,
         prefix: k.start,
@@ -85,13 +85,14 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   });
 
   app.delete("/v1/users/:id/api-keys/:keyId", async (c) => {
+    const p = c.get("principal");
     const { id: userId, keyId } = c.req.param();
-    assertSelfOrManager(c, userId);
-    const ok = await deps.auth.api
-      .deleteApiKey({ headers: c.req.raw.headers, body: { keyId } })
-      .then(() => true)
-      .catch(() => false);
-    if (!ok) throw notFound("API key not found");
+    assertSelfOrManager(p, userId);
+    const deleted = await deps.db
+      .delete(apikeyTable)
+      .where(and(eq(apikeyTable.id, keyId), eq(apikeyTable.referenceId, userId)))
+      .returning({ id: apikeyTable.id });
+    if (!deleted.length) throw notFound("API key not found");
     return c.body(null, 204);
   });
 }

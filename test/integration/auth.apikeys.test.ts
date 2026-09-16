@@ -76,3 +76,88 @@ describe("api keys", () => {
     expect((await t.app.request("/v1/me", { headers: { authorization: `Bearer ${key}` } })).status).toBe(401);
   });
 });
+
+describe("api keys — owner minting a key for another user", () => {
+  let ownerHeaders: Record<string, string>;
+  let driverId: string;
+
+  beforeAll(async () => {
+    await createUser(t, { username: "the.owner", password: "correct horse battery", roles: ["owner"] });
+    ownerHeaders = (await signInAs(t, "the.owner", "correct horse battery")).headers;
+    driverId = (
+      await createUser(t, { username: "the.driver", password: "correct horse battery", roles: ["driver"] })
+    ).id;
+  });
+
+  it("refuses to mint a key with scopes the target owner does not hold", async () => {
+    const res = await t.app.request(`/v1/users/${driverId}/api-keys`, {
+      method: "POST",
+      headers: { ...ownerHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ name: "claude", scopes: ["users:write"] }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("mints an unnarrowed key that carries the driver's own scopes, not the caller's", async () => {
+    const res = await t.app.request(`/v1/users/${driverId}/api-keys`, {
+      method: "POST",
+      headers: { ...ownerHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ name: "claude" }),
+    });
+    expect(res.status).toBe(201);
+    const { key: driverKey } = await res.json();
+    const me = await (
+      await t.app.request("/v1/me", { headers: { authorization: `Bearer ${driverKey}` } })
+    ).json();
+    expect(me).toMatchObject({ id: driverId, scopedDown: false });
+    expect((me as { scopes: string[] }).scopes).not.toContain("*");
+    expect((me as { scopes: string[] }).scopes).toContain("trips:read");
+  });
+
+  it("owner can list and delete a driver's key; the key then stops working", async () => {
+    const create = await t.app.request(`/v1/users/${driverId}/api-keys`, {
+      method: "POST",
+      headers: { ...ownerHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ name: "for-listing" }),
+    });
+    expect(create.status).toBe(201);
+    const { id: listedKeyId, key: listedKey } = await create.json();
+
+    const list = await t.app.request(`/v1/users/${driverId}/api-keys`, { headers: ownerHeaders });
+    expect(list.status).toBe(200);
+    const { items } = await list.json();
+    expect((items as Array<{ id: string }>).some((i) => i.id === listedKeyId)).toBe(true);
+
+    const del = await t.app.request(`/v1/users/${driverId}/api-keys/${listedKeyId}`, {
+      method: "DELETE",
+      headers: ownerHeaders,
+    });
+    expect(del.status).toBe(204);
+
+    const me = await t.app.request("/v1/me", { headers: { authorization: `Bearer ${listedKey}` } });
+    expect(me.status).toBe(401);
+  });
+});
+
+describe("api keys — scoped-down session mints a scoped-down key", () => {
+  it("a session scoped to a subset of the user's roles mints a key with only that subset's scopes", async () => {
+    const multiRole = await createUser(t, {
+      username: "multi.role",
+      password: "correct horse battery",
+      roles: ["owner", "driver"],
+    });
+    const scopedHeaders = (await signInAs(t, "multi.role", "correct horse battery", ["driver"])).headers;
+    const res = await t.app.request(`/v1/users/${multiRole.id}/api-keys`, {
+      method: "POST",
+      headers: { ...scopedHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ name: "claude" }),
+    });
+    expect(res.status).toBe(201);
+    const { key: scopedKey } = await res.json();
+    const me = await (
+      await t.app.request("/v1/me", { headers: { authorization: `Bearer ${scopedKey}` } })
+    ).json();
+    expect((me as { scopes: string[] }).scopes).not.toContain("*");
+    expect((me as { scopes: string[] }).scopes).toContain("trips:read");
+  });
+});

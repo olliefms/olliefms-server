@@ -4,9 +4,9 @@ import bcrypt from "bcryptjs";
 import { and, eq, isNull } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import { deviceSessions, passkey as passkeyTable } from "../db/schema/index.js";
-import { forbidden, notFound, Problem, unauthorized, validation } from "../http/problems.js";
-import type { Principal, PrincipalEnv } from "./principal.js";
-import { requireUser } from "./principal.js";
+import { notFound, Problem, unauthorized, validation } from "../http/problems.js";
+import type { PrincipalEnv } from "./principal.js";
+import { assertSelfOrManager, requireUser } from "./principal.js";
 import type { Role } from "./roles.js";
 
 const MAX_FAILURES_BEFORE_LOCK = 5;
@@ -24,13 +24,6 @@ function secretMatches(secretHash: string, deviceSecret: string): boolean {
   const stored = Buffer.from(secretHash, "hex");
   const given = Buffer.from(sha256(deviceSecret), "hex");
   return stored.length === given.length && timingSafeEqual(stored, given);
-}
-
-function assertSelfOrManager(p: Principal, userId: string) {
-  if (p.kind === "device" || p.kind === "anonymous") throw unauthorized();
-  if (p.userId !== userId && !p.scopes.includes("*")) {
-    throw forbidden("Only managers may access another user's credentials");
-  }
 }
 
 const EnrolBody = z.object({

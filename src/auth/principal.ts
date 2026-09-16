@@ -3,7 +3,7 @@ import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
 import { session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, unauthorized } from "../http/problems.js";
-import { effectiveScopes, hasScope, type Role, type Scope } from "./roles.js";
+import { effectiveScopes, hasScope, type Role, type Scope, scopesEqual } from "./roles.js";
 
 type Base = { userId: string; roles: Role[]; scopes: Scope[]; driverProfileId?: string };
 export type Principal =
@@ -48,14 +48,15 @@ export function principalFromApiKey(
   driverProfileId: string | null,
 ): Principal & { kind: "apikey" } {
   const roles = user.roles as Role[];
-  const scopes = narrowed ?? effectiveScopes(roles, user.extraScopes ?? []);
+  const ownerScopes = effectiveScopes(roles, user.extraScopes ?? []);
+  const scopes = narrowed ?? ownerScopes;
   return {
     kind: "apikey",
     userId: user.id,
     apiKeyId: keyId,
     roles,
     scopes,
-    scopedDown: narrowed !== null,
+    scopedDown: narrowed !== null && !scopesEqual(narrowed, ownerScopes),
     ...(driverProfileId ? { driverProfileId } : {}),
   };
 }
@@ -108,6 +109,16 @@ export function resolvePrincipal(deps: AppDeps) {
     if (username) c.set("username", username);
     return next();
   });
+}
+
+export function assertSelfOrManager(
+  p: Principal,
+  userId: string,
+): asserts p is Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> {
+  if (p.kind === "device" || p.kind === "anonymous") throw unauthorized();
+  if (p.userId !== userId && !p.scopes.includes("*")) {
+    throw forbidden("Only managers may access another user's resources");
+  }
 }
 
 export const requireUser = () =>

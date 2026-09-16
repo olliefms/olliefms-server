@@ -67,6 +67,12 @@ export function hasScope(scopes: Scope[], required: Scope): boolean {
   return scopes.includes(`${resource}:*`);
 }
 
+export function scopesEqual(a: Scope[], b: Scope[]): boolean {
+  if (a.length !== b.length) return false;
+  const setB = new Set(b);
+  return a.every((s) => setB.has(s));
+}
+
 export function narrowRoles(have: Role[], requested: Role[] | undefined): Role[] | Deny {
   if (requested === undefined) return have;
   if (requested.length === 0) return { deny: "empty_roles" };

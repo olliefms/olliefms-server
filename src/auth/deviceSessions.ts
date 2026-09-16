@@ -1,11 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import bcrypt from "bcryptjs";
 import { and, eq, isNull } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import { deviceSessions, passkey as passkeyTable } from "../db/schema/index.js";
 import { forbidden, notFound, Problem, unauthorized, validation } from "../http/problems.js";
-import type { PrincipalEnv } from "./principal.js";
+import type { Principal, PrincipalEnv } from "./principal.js";
 import { requireUser } from "./principal.js";
 import type { Role } from "./roles.js";
 
@@ -14,6 +14,24 @@ const LOCK_MINUTES = 15;
 const MAX_FAILURES_BEFORE_REVOKE = 20;
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+// Fixed cost paid on a not-found / wrong-secret unlock so that path takes as
+// long as the "right secret, wrong PIN" path (which runs bcrypt.compare).
+// Without this, response timing leaks whether the secret was correct.
+const DUMMY_PIN_HASH = bcrypt.hashSync("device-session-dummy-pin", 10);
+
+function secretMatches(secretHash: string, deviceSecret: string): boolean {
+  const stored = Buffer.from(secretHash, "hex");
+  const given = Buffer.from(sha256(deviceSecret), "hex");
+  return stored.length === given.length && timingSafeEqual(stored, given);
+}
+
+function assertSelfOrManager(p: Principal, userId: string) {
+  if (p.kind === "device" || p.kind === "anonymous") throw unauthorized();
+  if (p.userId !== userId && !p.scopes.includes("*")) {
+    throw forbidden("Only managers may access another user's credentials");
+  }
+}
 
 const EnrolBody = z.object({
   deviceName: z.string().min(1).max(80),
@@ -94,7 +112,10 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const ds = await deps.db.query.deviceSessions.findFirst({
       where: and(eq(deviceSessions.id, body.deviceSessionId), isNull(deviceSessions.revokedAt)),
     });
-    if (!ds || ds.secretHash !== sha256(body.deviceSecret)) throw unauthorized("Unknown device session");
+    if (!ds || !secretMatches(ds.secretHash, body.deviceSecret)) {
+      await bcrypt.compare(body.pin, DUMMY_PIN_HASH);
+      throw unauthorized("Unknown device session");
+    }
     if (ds.lockedUntil && ds.lockedUntil > new Date()) {
       throw new Problem(423, "locked", "Locked", `Locked until ${ds.lockedUntil.toISOString()}`);
     }
@@ -123,9 +144,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.get("/v1/users/:id/credentials", requireUser(), async (c) => {
     const p = c.get("principal");
     const userId = c.req.param("id");
-    if (p.kind === "device" || p.kind === "anonymous") throw unauthorized();
-    if (p.userId !== userId && !p.scopes.includes("*"))
-      throw forbidden("Only managers may list another user's credentials");
+    assertSelfOrManager(p, userId);
     const sessions = await deps.db.query.deviceSessions.findMany({
       where: and(eq(deviceSessions.userId, userId), isNull(deviceSessions.revokedAt)),
     });
@@ -153,8 +172,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.delete("/v1/users/:id/credentials/:credId", requireUser(), async (c) => {
     const p = c.get("principal");
     const { id: userId, credId } = c.req.param();
-    if (p.kind === "device" || p.kind === "anonymous") throw unauthorized();
-    if (p.userId !== userId && !p.scopes.includes("*")) throw forbidden();
+    assertSelfOrManager(p, userId);
     const ds = await deps.db
       .update(deviceSessions)
       .set({ revokedAt: new Date() })

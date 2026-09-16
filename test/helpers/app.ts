@@ -1,5 +1,5 @@
 import { buildApp } from "../../src/app.js";
-import { createAuth } from "../../src/auth/betterAuth.js";
+import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
 import { startTestDb, type TestDb } from "./db.js";
 
@@ -19,6 +19,13 @@ export async function testApp(): Promise<TestApp> {
     RP_ORIGIN: "http://localhost:3000",
   });
   const auth = createAuth(t.db, config);
-  const app = buildApp({ db: t.db, auth, config, version: "test", driverProfileIdFor: async () => null });
+  const app = buildApp({
+    db: t.db,
+    auth,
+    config,
+    version: "test",
+    driverProfileIdFor: async () => null,
+    issueSession: createSessionIssuer(auth, t.db),
+  });
   return { ...t, app, auth, config };
 }

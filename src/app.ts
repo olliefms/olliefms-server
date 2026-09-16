@@ -1,6 +1,8 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Auth } from "./auth/betterAuth.js";
+import { mountDeviceSessions } from "./auth/deviceSessions.js";
 import { type PrincipalEnv, requireUser, resolvePrincipal } from "./auth/principal.js";
+import type { Role } from "./auth/roles.js";
 import { signInHandler, signInRoute } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
@@ -12,6 +14,7 @@ export type AppDeps = {
   config: Config;
   version: string;
   driverProfileIdFor: (userId: string) => Promise<string | null>;
+  issueSession: (userId: string, roles: Role[] | null) => Promise<string>;
 };
 
 export function buildApp(deps: AppDeps) {
@@ -24,8 +27,9 @@ export function buildApp(deps: AppDeps) {
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
   app.get("/v1/system/health", (c) => c.json({ status: "ok" }));
   app.openapi(signInRoute, signInHandler(deps));
-  app.on(["GET", "POST"], "/v1/auth/*", (c) => deps.auth.handler(c.req.raw));
   app.use("/v1/*", resolvePrincipal(deps));
+  mountDeviceSessions(app, deps);
+  app.on(["GET", "POST"], "/v1/auth/*", (c) => deps.auth.handler(c.req.raw));
   app.get("/v1/me", requireUser(), (c) => {
     const p = c.get("principal");
     if (p.kind !== "user" && p.kind !== "apikey" && p.kind !== "agent") throw unauthorized();

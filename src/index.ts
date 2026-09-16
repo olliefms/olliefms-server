@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { serve } from "@hono/node-server";
 import { buildApp } from "./app.js";
-import { createAuth } from "./auth/betterAuth.js";
+import { createAuth, createSessionIssuer } from "./auth/betterAuth.js";
 import { loadConfig } from "./config.js";
 import { createDb } from "./db/client.js";
 
@@ -14,7 +14,14 @@ const auth = createAuth(db, config);
 
 serve(
   {
-    fetch: buildApp({ db, auth, config, version, driverProfileIdFor: async () => null }).fetch,
+    fetch: buildApp({
+      db,
+      auth,
+      config,
+      version,
+      driverProfileIdFor: async () => null,
+      issueSession: createSessionIssuer(auth, db),
+    }).fetch,
     port: config.port,
   },
   () => console.log(`olliefms-server listening on ${config.port}`),

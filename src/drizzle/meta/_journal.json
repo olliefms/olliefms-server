@@ -15,6 +15,13 @@
       "when": 1789598426931,
       "tag": "0001_dear_boomer",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1789599392746,
+      "tag": "0002_familiar_sandman",
+      "breakpoints": true
     }
   ]
 }

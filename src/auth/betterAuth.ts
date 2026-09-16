@@ -3,9 +3,12 @@ import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { bearer, username } from "better-auth/plugins";
+import { eq } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import * as schema from "../db/schema/index.js";
+import { session as sessionTable } from "../db/schema/index.js";
+import type { Role } from "./roles.js";
 
 export function createAuth(db: Db, config: Config) {
   return betterAuth({
@@ -45,3 +48,17 @@ export function createAuth(db: Db, config: Config) {
   });
 }
 export type Auth = ReturnType<typeof createAuth>;
+
+// better-auth's internal createSession signature is
+// (userId, dontRememberMe?, override?, overrideAll?, storageOptions?) — not
+// the (userId, ctx?, dontRememberMe?, override?) shape sketched in the brief.
+export function createSessionIssuer(auth: Auth, db: Db) {
+  return async (userId: string, roles: Role[] | null) => {
+    const ctx = await auth.$context;
+    const s = await ctx.internalAdapter.createSession(userId);
+    if (roles !== null) {
+      await db.update(sessionTable).set({ roles }).where(eq(sessionTable.token, s.token));
+    }
+    return s.token;
+  };
+}

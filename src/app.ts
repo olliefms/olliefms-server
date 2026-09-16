@@ -1,4 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
 import { type PrincipalEnv, requireUser, resolvePrincipal } from "./auth/principal.js";
@@ -29,6 +30,7 @@ export function buildApp(deps: AppDeps) {
   app.openapi(signInRoute, signInHandler(deps));
   app.use("/v1/*", resolvePrincipal(deps));
   mountDeviceSessions(app, deps);
+  mountApiKeys(app, deps);
   app.on(["GET", "POST"], "/v1/auth/*", (c) => deps.auth.handler(c.req.raw));
   app.get("/v1/me", requireUser(), (c) => {
     const p = c.get("principal");
@@ -38,7 +40,7 @@ export function buildApp(deps: AppDeps) {
       username: c.get("username"),
       roles: p.roles,
       scopes: p.scopes,
-      scopedDown: p.kind === "user" ? p.scopedDown : false,
+      scopedDown: p.kind === "agent" ? false : p.scopedDown,
       driverProfileId: p.driverProfileId ?? null,
     });
   });

@@ -8,7 +8,7 @@ import { effectiveScopes, hasScope, type Role, type Scope } from "./roles.js";
 type Base = { userId: string; roles: Role[]; scopes: Scope[]; driverProfileId?: string };
 export type Principal =
   | (Base & { kind: "user"; sessionId: string; scopedDown: boolean })
-  | (Base & { kind: "apikey"; apiKeyId: string })
+  | (Base & { kind: "apikey"; apiKeyId: string; scopedDown: boolean })
   | (Base & { kind: "agent"; clientId: string; tokenId: string })
   | { kind: "device"; deviceId: string; assetId?: string }
   | { kind: "anonymous" };
@@ -55,6 +55,7 @@ export function principalFromApiKey(
     apiKeyId: keyId,
     roles,
     scopes,
+    scopedDown: narrowed !== null,
     ...(driverProfileId ? { driverProfileId } : {}),
   };
 }
@@ -62,42 +63,49 @@ export function principalFromApiKey(
 export function resolvePrincipal(deps: AppDeps) {
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     const header = c.req.header("authorization") ?? "";
-    if (header.startsWith("Bearer olld_")) {
-      const verified = await deps.auth.api.verifyApiKey({ body: { key: header.slice(7) } });
-      if (!verified.valid || !verified.key) {
-        c.set("principal", { kind: "anonymous" });
-        return next();
+    let principal: Principal = { kind: "anonymous" };
+    let username: string | undefined;
+    try {
+      if (header.startsWith("Bearer olld_")) {
+        const verified = await deps.auth.api.verifyApiKey({ body: { key: header.slice(7) } });
+        if (verified.valid && verified.key) {
+          const row = await deps.db.query.user.findFirst({
+            where: eq(userTable.id, verified.key.referenceId),
+          });
+          if (row?.status === "active") {
+            const userRow = row as unknown as UserRow;
+            const narrowed = (verified.key.metadata as { scopes?: Scope[] } | null)?.scopes ?? null;
+            username = (row as unknown as { username?: string }).username;
+            principal = principalFromApiKey(
+              userRow,
+              verified.key.id,
+              narrowed,
+              await deps.driverProfileIdFor(userRow.id),
+            );
+          }
+        }
+      } else {
+        const s = await deps.auth.api.getSession({ headers: c.req.raw.headers });
+        if (s && (s.user as UserRow).status === "active") {
+          const sessionRow = await deps.db.query.session.findFirst({
+            where: eq(sessionTable.id, s.session.id),
+          });
+          const userRow = s.user as unknown as UserRow;
+          username = (s.user as unknown as { username?: string }).username;
+          principal = principalFromUser(
+            userRow,
+            { id: s.session.id, roles: (sessionRow?.roles as string[] | null) ?? null },
+            await deps.driverProfileIdFor(userRow.id),
+          );
+        }
       }
-      const row = await deps.db.query.user.findFirst({ where: eq(userTable.id, verified.key.referenceId) });
-      if (row?.status !== "active") {
-        c.set("principal", { kind: "anonymous" });
-        return next();
-      }
-      const userRow = row as unknown as UserRow;
-      const narrowed = (verified.key.metadata as { scopes?: Scope[] } | null)?.scopes ?? null;
-      c.set("username", (row as unknown as { username?: string }).username);
-      c.set(
-        "principal",
-        principalFromApiKey(userRow, verified.key.id, narrowed, await deps.driverProfileIdFor(userRow.id)),
-      );
-      return next();
+    } catch (err) {
+      console.error(err);
+      principal = { kind: "anonymous" };
+      username = undefined;
     }
-    const s = await deps.auth.api.getSession({ headers: c.req.raw.headers });
-    if (!s || (s.user as UserRow).status !== "active") {
-      c.set("principal", { kind: "anonymous" });
-      return next();
-    }
-    const sessionRow = await deps.db.query.session.findFirst({ where: eq(sessionTable.id, s.session.id) });
-    const userRow = s.user as unknown as UserRow;
-    c.set("username", (s.user as unknown as { username?: string }).username);
-    c.set(
-      "principal",
-      principalFromUser(
-        userRow,
-        { id: s.session.id, roles: (sessionRow?.roles as string[] | null) ?? null },
-        await deps.driverProfileIdFor(userRow.id),
-      ),
-    );
+    c.set("principal", principal);
+    if (username) c.set("username", username);
     return next();
   });
 }

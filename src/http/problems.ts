@@ -38,6 +38,20 @@ export const forbidden = (detail?: string) => new Problem(403, "forbidden", "For
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);
 export const unsupported = (detail: string) => new Problem(501, "unsupported", "Not Implemented", detail);
+export const idempotencyMismatch = (detail?: string) =>
+  new Problem(
+    422,
+    "idempotency-mismatch",
+    "Idempotency Key Reused",
+    detail ?? "This key was used for a different request",
+  );
+export const idempotencyInProgress = (detail?: string) =>
+  new Problem(
+    409,
+    "idempotency-in-progress",
+    "Idempotency Key In Progress",
+    detail ?? "A request with this key is still running",
+  );
 export const validation = (issues: ZodIssue[]) =>
   new Problem(400, "validation", "Validation Failed", "One or more fields are invalid", {
     errors: issues.map((i) => ({ path: i.path.join("."), message: i.message })),

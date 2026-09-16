@@ -35,6 +35,13 @@ function matches(f: z.infer<typeof Filter>, e: EventRow) {
   return (!f.entityKind || e.entityKind === f.entityKind) && (!f.entityId || e.entityId === f.entityId);
 }
 
+function entityConds(f: { entityKind?: string | undefined; entityId?: string | undefined }): SQL[] {
+  const conds: SQL[] = [];
+  if (f.entityKind) conds.push(eq(events.entityKind, f.entityKind));
+  if (f.entityId) conds.push(eq(events.entityId, f.entityId));
+  return conds;
+}
+
 function writeFrame(stream: SSEStreamingApi, e: EventRow) {
   return stream.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(envelope(e))}\n\n`);
 }
@@ -44,9 +51,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const params = listParamsSchema.merge(Filter).safeParse(c.req.query());
     if (!params.success) throw validation(params.error.issues);
     const { limit, cursor, since: _since, ...f } = params.data;
-    const conds: SQL[] = [];
-    if (f.entityKind) conds.push(eq(events.entityKind, f.entityKind));
-    if (f.entityId) conds.push(eq(events.entityId, f.entityId));
+    const conds = entityConds(f);
     if (cursor) conds.push(gt(events.id, decodeCursor<{ id: number }>(cursor).id));
     const rows = await deps.db
       .select()
@@ -66,14 +71,15 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
     return streamSSE(c, async (stream) => {
       if (lastId > 0) {
+        const conds = [gt(events.id, lastId), ...entityConds(f.data)];
         const missed = await deps.db
           .select()
           .from(events)
-          .where(gt(events.id, lastId))
+          .where(and(...conds))
           .orderBy(events.id)
           .limit(500);
         for (const e of missed) {
-          if (matches(f.data, e) && eventVisibleTo(principal, e)) await writeFrame(stream, e);
+          if (eventVisibleTo(principal, e)) await writeFrame(stream, e);
         }
       }
 

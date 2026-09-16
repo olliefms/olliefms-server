@@ -121,4 +121,48 @@ describe("events", () => {
     );
     expect(await pending).toBeInstanceOf(Error);
   });
+
+  it("rejects UPDATE and DELETE on events (append-only)", async () => {
+    const e = await t.db.transaction((tx) =>
+      writeEvent(tx, {
+        type: "widget.poked",
+        entityKind: "widget",
+        entityId: "w-append-only",
+        actor: {
+          kind: "user",
+          userId: ownerId,
+          sessionId: "s",
+          roles: ["owner"],
+          scopes: ["*"],
+          scopedDown: false,
+        },
+      }),
+    );
+    await expect(t.pool.query("update events set type = $1 where id = $2", ["x", e.id])).rejects.toThrow();
+    await expect(t.pool.query("delete from events where id = $1", [e.id])).rejects.toThrow();
+  });
+
+  it("replays only matching events after Last-Event-ID", async () => {
+    const actor = {
+      kind: "user" as const,
+      userId: ownerId,
+      sessionId: "s",
+      roles: ["owner"],
+      scopes: ["*"],
+      scopedDown: false,
+    };
+    const e1 = await t.db.transaction((tx) =>
+      writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-replay-1", actor }),
+    );
+    const e2 = await t.db.transaction((tx) =>
+      writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-replay-2", actor }),
+    );
+    const res = await t.app.request("/v1/events/stream?entityKind=widget", {
+      headers: { ...ownerH, "last-event-id": String(e1.id) },
+    });
+    expect(res.status).toBe(200);
+    const frame = await readOneSse(res);
+    expect(frame.id).toBe(String(e2.id));
+    expect(frame.data).toMatchObject({ entityId: "w-replay-2" });
+  });
 });

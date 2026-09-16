@@ -1,0 +1,42 @@
+import { apiKey } from "@better-auth/api-key";
+import { passkey } from "@better-auth/passkey";
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { username } from "better-auth/plugins";
+import type { Config } from "../config.js";
+import type { Db } from "../db/client.js";
+import * as schema from "../db/schema/index.js";
+
+export function createAuth(db: Db, config: Config) {
+  return betterAuth({
+    basePath: "/v1/auth",
+    baseURL: config.publicBaseUrl,
+    secret: config.authSecret,
+    database: drizzleAdapter(db, { provider: "pg", schema }),
+    emailAndPassword: { enabled: config.authLocalSignIn, requireEmailVerification: false },
+    user: {
+      additionalFields: {
+        roles: { type: "string[]", required: true, defaultValue: [], input: true },
+        extraScopes: { type: "string[]", required: false, defaultValue: [], input: false },
+        status: { type: "string", required: true, defaultValue: "active", input: false },
+        tokenVersion: { type: "number", required: true, defaultValue: 0, input: false },
+      },
+    },
+    session: {
+      expiresIn: 60 * 60 * 24 * 30,
+      updateAge: 60 * 60 * 24,
+      additionalFields: { roles: { type: "string[]", required: false, input: false } },
+    },
+    plugins: [
+      username({
+        minUsernameLength: 3,
+        maxUsernameLength: 64,
+        usernameValidator: (u) => /^[a-z0-9._-]+$/.test(u),
+      }),
+      passkey({ rpID: config.rpId, rpName: "olliefms", origin: config.rpOrigin }),
+      apiKey({ apiKeyHeaders: "authorization", defaultPrefix: "olld_", enableMetadata: true }),
+    ],
+    advanced: { database: { generateId: false } },
+  });
+}
+export type Auth = ReturnType<typeof createAuth>;

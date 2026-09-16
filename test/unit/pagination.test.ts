@@ -13,9 +13,8 @@ describe("pagination", () => {
     const rows = [{ id: "1" }, { id: "2" }, { id: "3" }];
     const r = page(rows, 2, (row) => ({ id: row.id }));
     expect(r.items).toEqual([{ id: "1" }, { id: "2" }]);
-    if (r.nextCursor) {
-      expect(decodeCursor(r.nextCursor)).toEqual({ id: "2" });
-    }
+    expect(r.nextCursor).not.toBeNull();
+    expect(decodeCursor(r.nextCursor as string)).toEqual({ id: "2" });
     expect(page(rows.slice(0, 2), 2, (row) => ({ id: row.id })).nextCursor).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { mountActions } from "./actions/registry.js";
 import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
@@ -44,5 +45,7 @@ export function buildApp(deps: AppDeps) {
       driverProfileId: p.driverProfileId ?? null,
     });
   });
+  mountActions(app, deps);
+  app.doc31("/openapi.json", { openapi: "3.1.0", info: { title: "olliefms", version: deps.version } });
   return app;
 }

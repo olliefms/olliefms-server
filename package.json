@@ -29,7 +29,8 @@
     "drizzle-orm": "^0.45",
     "hono": "^4.8",
     "pg": "^8.16",
-    "zod": "^3.25"
+    "zod": "^3.25",
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.0",

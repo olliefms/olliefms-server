@@ -19,6 +19,6 @@ export async function testApp(): Promise<TestApp> {
     RP_ORIGIN: "http://localhost:3000",
   });
   const auth = createAuth(t.db, config);
-  const app = buildApp({ db: t.db, auth, config });
+  const app = buildApp({ db: t.db, auth, config, version: "test", driverProfileIdFor: async () => null });
   return { ...t, app, auth, config };
 }

@@ -2,7 +2,7 @@ import { apiKey } from "@better-auth/api-key";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { username } from "better-auth/plugins";
+import { bearer, username } from "better-auth/plugins";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import * as schema from "../db/schema/index.js";
@@ -39,6 +39,7 @@ export function createAuth(db: Db, config: Config) {
       }),
       passkey({ rpID: config.rpId, rpName: "olliefms", origin: config.rpOrigin }),
       apiKey({ apiKeyHeaders: "authorization", defaultPrefix: "olld_", enableMetadata: true }),
+      bearer(),
     ],
     advanced: { database: { generateId: false } },
   });

@@ -57,7 +57,8 @@ export function roleScopes(role: Role): Scope[] {
 }
 
 export function effectiveScopes(roles: Role[], extra: Scope[]): Scope[] {
-  return [...new Set([...roles.flatMap(roleScopes), ...extra])];
+  const all = [...new Set([...roles.flatMap(roleScopes), ...extra])];
+  return all.includes("*") ? ["*"] : all;
 }
 
 export function hasScope(scopes: Scope[], required: Scope): boolean {

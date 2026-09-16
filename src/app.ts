@@ -1,13 +1,21 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { Auth } from "./auth/betterAuth.js";
+import { type PrincipalEnv, requireUser, resolvePrincipal } from "./auth/principal.js";
+import { signInHandler, signInRoute } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
-import { notFound, problemHandler, validation } from "./http/problems.js";
+import { notFound, problemHandler, unauthorized, validation } from "./http/problems.js";
 
-export type AppDeps = { db: Db; auth: Auth; config: Config };
+export type AppDeps = {
+  db: Db;
+  auth: Auth;
+  config: Config;
+  version: string;
+  driverProfileIdFor: (userId: string) => Promise<string | null>;
+};
 
 export function buildApp(deps: AppDeps) {
-  const app = new OpenAPIHono({
+  const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
       if (!result.success) return validation(result.error.issues).respond(c);
     },
@@ -15,6 +23,20 @@ export function buildApp(deps: AppDeps) {
   app.onError(problemHandler);
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
   app.get("/v1/system/health", (c) => c.json({ status: "ok" }));
+  app.openapi(signInRoute, signInHandler(deps));
   app.on(["GET", "POST"], "/v1/auth/*", (c) => deps.auth.handler(c.req.raw));
+  app.use("/v1/*", resolvePrincipal(deps));
+  app.get("/v1/me", requireUser(), (c) => {
+    const p = c.get("principal");
+    if (p.kind !== "user" && p.kind !== "apikey" && p.kind !== "agent") throw unauthorized();
+    return c.json({
+      id: p.userId,
+      username: c.get("username"),
+      roles: p.roles,
+      scopes: p.scopes,
+      scopedDown: p.kind === "user" ? p.scopedDown : false,
+      driverProfileId: p.driverProfileId ?? null,
+    });
+  });
   return app;
 }

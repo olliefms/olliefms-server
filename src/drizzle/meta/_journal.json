@@ -36,6 +36,13 @@
       "when": 1789601001516,
       "tag": "0004_events_notify",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1789601793458,
+      "tag": "0005_glossy_dreaming_celestial",
+      "breakpoints": true
     }
   ]
 }

@@ -17,7 +17,9 @@ export const widgetPolicy: Policy<Widget, null> = {
   listFilter: () => null,
   canRead: (p, row) =>
     p.kind !== "anonymous" &&
-    (p.kind === "device" ? false : p.scopes.includes("*") || row.owner === p.userId),
+    (p.kind === "device"
+      ? false
+      : p.scopes.includes("*") || p.scopes.includes("widgets:write") || row.owner === p.userId),
   fieldMask: (p) =>
     p.kind === "user" || p.kind === "apikey" || p.kind === "agent"
       ? new Set(p.roles.flatMap((r) => [...mask[r]]))
@@ -47,8 +49,7 @@ export function registerWidgetActions() {
     policy: widgetPolicy,
     load: async (_ctx, id) => {
       const w = widgets.get(id);
-      if (!w) throw new Error("missing");
-      return internal(w);
+      return w ? internal(w) : null;
     },
     handler: async (_ctx, row, input) => {
       row.pokes += input.times;

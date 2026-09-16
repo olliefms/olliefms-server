@@ -7,6 +7,7 @@ import { registerWidgetActions, seedWidget } from "../helpers/widgets.js";
 let t: TestApp;
 let ownerH: Record<string, string>;
 let driverH: Record<string, string>;
+let scopedDriverH: Record<string, string>;
 beforeAll(async () => {
   resetRegistry();
   registerWidgetActions();
@@ -21,8 +22,15 @@ beforeAll(async () => {
     password: "correct horse battery",
     roles: ["driver"],
   });
+  await createUser(t, {
+    username: "diego.driver",
+    password: "correct horse battery",
+    roles: ["driver"],
+    extraScopes: ["widgets:write"],
+  });
   ownerH = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
   driverH = (await signInAs(t, "dan.driver", "correct horse battery")).headers;
+  scopedDriverH = (await signInAs(t, "diego.driver", "correct horse battery")).headers;
   seedWidget("w1", o.id);
   seedWidget("w2", d.id);
 });
@@ -54,5 +62,20 @@ describe("actions", () => {
   it("appears in openapi.json", async () => {
     const doc = await (await t.app.request("/openapi.json")).json();
     expect(doc.paths["/v1/widgets/{id}/poke"].post.operationId).toBe("widgets.poke");
+  });
+  it("returns 404 problem+json when the owner pokes a missing widget", async () => {
+    const res = await post("/v1/widgets/missing/poke", ownerH, { times: 1 });
+    expect(res.status).toBe(404);
+    expect(res.headers.get("content-type")).toBe("application/problem+json");
+    expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/not-found" });
+  });
+  it("returns 403 with the deny reason when a driver pokes someone else's widget", async () => {
+    const res = await post("/v1/widgets/w1/poke", scopedDriverH, { times: 1 });
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      type: "https://olliefms.org/problems/forbidden",
+      detail: "not your widget",
+    });
   });
 });

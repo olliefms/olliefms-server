@@ -4,13 +4,14 @@ import type { TestApp } from "./app.js";
 
 export async function createUser(
   t: TestApp,
-  u: { username: string; password: string; roles: Role[]; email?: string },
+  u: { username: string; password: string; roles: Role[]; email?: string; extraScopes?: string[] },
 ) {
   return createUserAccount(t.auth, t.db, {
     username: u.username,
     password: u.password,
     email: u.email,
     roles: u.roles,
+    extraScopes: u.extraScopes,
   });
 }
 

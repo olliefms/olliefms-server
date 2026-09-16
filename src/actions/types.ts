@@ -16,6 +16,6 @@ export type ActionDefinition<Row extends object, In, Out> = {
   output: z.ZodType<Out>;
   mcp: { name: string; description: string; aliases?: string[] };
   policy: Policy<Row, unknown>;
-  load(ctx: ActionContext, id: string): Promise<Internal<Row>>;
+  load(ctx: ActionContext, id: string): Promise<Internal<Row> | null>;
   handler(ctx: ActionContext, row: Internal<Row>, input: In): Promise<Internal<Row>>;
 };

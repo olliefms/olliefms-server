@@ -2,6 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireScope } from "../auth/principal.js";
+import { replayOrRun } from "../http/idempotency.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { present } from "../policy/present.js";
 import { isDeny } from "../policy/types.js";
@@ -57,16 +58,26 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       const principal = c.get("principal");
       const { id } = c.req.valid("param");
       const input = c.req.valid("json");
-      const result = await deps.db.transaction(async (tx) => {
-        const ctx = { db: deps.db, tx, principal, deps, now: new Date() };
-        const row = await a.load(ctx, id).catch(() => null);
-        if (!row || !a.policy.canRead(principal, row)) throw notFound(`${a.resource} ${id} not found`);
-        const verdict = a.policy.canAct(principal, a.name, row);
-        if (isDeny(verdict)) throw forbidden(verdict.deny);
-        const updated = await a.handler(ctx, row, input);
-        return present(updated, a.policy.fieldMask(principal));
-      });
-      return c.json(result as Record<string, unknown>, 200);
+      const { status, body } = await replayOrRun(
+        deps.db,
+        c.req.header("idempotency-key"),
+        principal,
+        "POST",
+        c.req.path,
+        async () => ({
+          status: 200,
+          body: await deps.db.transaction(async (tx) => {
+            const ctx = { db: deps.db, tx, principal, deps, now: new Date() };
+            const row = await a.load(ctx, id);
+            if (!row || !a.policy.canRead(principal, row)) throw notFound(`${a.resource} ${id} not found`);
+            const verdict = a.policy.canAct(principal, a.name, row);
+            if (isDeny(verdict)) throw forbidden(verdict.deny);
+            const updated = await a.handler(ctx, row, input);
+            return present(updated, a.policy.fieldMask(principal));
+          }),
+        }),
+      );
+      return c.json(body as Record<string, unknown>, status as 200);
     });
   }
 }

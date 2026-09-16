@@ -10,6 +10,7 @@ export type CreateUserInput = {
   email?: string;
   displayName?: string;
   roles: Role[];
+  extraScopes?: string[];
 };
 
 export async function createUserAccount(auth: Auth, _db: Db, input: CreateUserInput) {
@@ -25,6 +26,7 @@ export async function createUserAccount(auth: Auth, _db: Db, input: CreateUserIn
       username: input.username,
       displayUsername: input.username,
       roles: input.roles,
+      extraScopes: input.extraScopes ?? [],
       status: "active",
       tokenVersion: 0,
     },

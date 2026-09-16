@@ -8,6 +8,8 @@ import type { Role } from "./auth/roles.js";
 import { signInHandler, signInRoute } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
+import type { EventBus } from "./events/stream.js";
+import { mountEventRoutes } from "./events/stream.js";
 import { notFound, problemHandler, unauthorized, validation } from "./http/problems.js";
 
 export type AppDeps = {
@@ -17,6 +19,7 @@ export type AppDeps = {
   version: string;
   driverProfileIdFor: (userId: string) => Promise<string | null>;
   issueSession: (userId: string, roles: Role[] | null) => Promise<string>;
+  eventBus: EventBus;
 };
 
 export function buildApp(deps: AppDeps) {
@@ -46,6 +49,7 @@ export function buildApp(deps: AppDeps) {
     });
   });
   mountActions(app, deps);
+  mountEventRoutes(app, deps);
   app.doc31("/openapi.json", { openapi: "3.1.0", info: { title: "olliefms", version: deps.version } });
   return app;
 }

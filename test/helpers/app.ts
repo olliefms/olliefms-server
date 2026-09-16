@@ -1,6 +1,7 @@
 import { buildApp } from "../../src/app.js";
 import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
+import { createEventBus } from "../../src/events/bus.js";
 import { startTestDb, type TestDb } from "./db.js";
 
 export type TestApp = TestDb & {
@@ -19,6 +20,7 @@ export async function testApp(): Promise<TestApp> {
     RP_ORIGIN: "http://localhost:3000",
   });
   const auth = createAuth(t.db, config);
+  const eventBus = await createEventBus(t.db, t.pool);
   const app = buildApp({
     db: t.db,
     auth,
@@ -26,6 +28,16 @@ export async function testApp(): Promise<TestApp> {
     version: "test",
     driverProfileIdFor: async () => null,
     issueSession: createSessionIssuer(auth, t.db),
+    eventBus,
   });
-  return { ...t, app, auth, config };
+  return {
+    ...t,
+    app,
+    auth,
+    config,
+    stop: async () => {
+      await eventBus.stop();
+      await t.stop();
+    },
+  };
 }

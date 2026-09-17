@@ -11,6 +11,7 @@ import type { Db } from "./db/client.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { notFound, problemHandler, unauthorized, validation } from "./http/problems.js";
+import { mountSystemRoutes } from "./system/routes.js";
 
 export type AppDeps = {
   db: Db;
@@ -30,9 +31,9 @@ export function buildApp(deps: AppDeps) {
   });
   app.onError(problemHandler);
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
-  app.get("/v1/system/health", (c) => c.json({ status: "ok" }));
   app.openapi(signInRoute, signInHandler(deps));
   app.use("/v1/*", resolvePrincipal(deps));
+  mountSystemRoutes(app, deps);
   mountDeviceSessions(app, deps);
   mountApiKeys(app, deps);
   app.on(["GET", "POST"], "/v1/auth/*", (c) => deps.auth.handler(c.req.raw));

@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+import { DeliveredSet } from "../../src/events/dedup.js";
+
+describe("DeliveredSet", () => {
+  it("delivers events exactly once even out of id order", () => {
+    const delivered = new DeliveredSet();
+    expect(delivered.add(3)).toBe(true);
+    expect(delivered.add(1)).toBe(true);
+    expect(delivered.add(2)).toBe(true);
+    expect(delivered.add(1)).toBe(false);
+    expect(delivered.add(3)).toBe(false);
+    expect(delivered.add(2)).toBe(false);
+  });
+
+  it("evicts the oldest id once the cap is reached", () => {
+    const delivered = new DeliveredSet(3);
+    expect(delivered.add(1)).toBe(true);
+    expect(delivered.add(2)).toBe(true);
+    expect(delivered.add(3)).toBe(true);
+    // Cap reached: adding a 4th entry evicts id 1, so it can be re-added.
+    expect(delivered.add(4)).toBe(true);
+    expect(delivered.add(1)).toBe(true);
+    // 2, 3 and 4 are still tracked (only 1 was ever evicted so far).
+    expect(delivered.add(3)).toBe(false);
+    expect(delivered.add(4)).toBe(false);
+  });
+});

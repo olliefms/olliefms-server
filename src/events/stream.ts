@@ -5,6 +5,7 @@ import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireUser } from "../auth/principal.js";
 import { events } from "../db/schema/index.js";
 import { decodeCursor, listParamsSchema, page } from "../http/pagination.js";
+import { DeliveredSet } from "./dedup.js";
 import type { EventRow } from "./journal.js";
 import { eventVisibleTo } from "./policy.js";
 
@@ -111,12 +112,12 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // are buffered until the replay finishes, then drained de-duplicated
       // against what the replay already delivered.
       let buffering = true;
-      // Tracks the highest event id already delivered (by replay or by an
-      // earlier live write), so a live event that also turns up in the
-      // replay — because it committed before the replay query ran but its
-      // bus notification arrived after buffering ended — is never sent
-      // twice, regardless of which path sees it first.
-      let deliveredThrough = lastId;
+      // Tracks every event id already delivered (by replay or by an earlier
+      // live write), bounded so long-lived connections don't grow it
+      // unboundedly. The bus can deliver events out of id order (each NOTIFY
+      // does its own DB round trip), so membership — not a high-water mark —
+      // is what decides whether an event still needs to go out.
+      const delivered = new DeliveredSet();
       const buffered: EventRow[] = [];
       const unsubscribe = deps.eventBus.subscribe((e) => {
         if (!matches(f, e) || !eventVisibleTo(principal, e)) return;
@@ -124,35 +125,35 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
           buffered.push(e);
           return;
         }
-        if (e.id <= deliveredThrough) return;
-        deliveredThrough = e.id;
+        if (!delivered.add(e.id)) return;
         void writeFrame(stream, e);
       });
 
-      if (lastId > 0) {
-        const conds = [gt(events.id, lastId), ...entityConds(f)];
-        const missed = await deps.db
-          .select()
-          .from(events)
-          .where(and(...conds))
-          .orderBy(events.id)
-          .limit(500);
-        for (const e of missed) {
-          if (eventVisibleTo(principal, e)) await writeFrame(stream, e);
-          if (e.id > deliveredThrough) deliveredThrough = e.id;
+      let replayed = false;
+      try {
+        if (lastId > 0) {
+          const conds = [gt(events.id, lastId), ...entityConds(f)];
+          const missed = await deps.db
+            .select()
+            .from(events)
+            .where(and(...conds))
+            .orderBy(events.id)
+            .limit(500);
+          for (const e of missed) {
+            if (eventVisibleTo(principal, e) && delivered.add(e.id)) await writeFrame(stream, e);
+          }
+          if (missed.length === 500) await stream.write(": replay-truncated\n\n");
         }
-        if (missed.length === 500) await stream.write(": replay-truncated\n\n");
-      }
 
-      buffering = false;
-      const seen = new Set<number>();
-      for (const e of buffered) {
-        if (e.id <= deliveredThrough || seen.has(e.id)) continue;
-        seen.add(e.id);
-        deliveredThrough = e.id;
-        await writeFrame(stream, e);
+        buffering = false;
+        for (const e of buffered) {
+          if (delivered.add(e.id)) await writeFrame(stream, e);
+        }
+        buffered.length = 0;
+        replayed = true;
+      } finally {
+        if (!replayed) unsubscribe();
       }
-      buffered.length = 0;
 
       const heartbeat = setInterval(() => {
         void stream.write(": keepalive\n\n");

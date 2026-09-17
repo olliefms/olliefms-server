@@ -4,7 +4,7 @@ COPY package*.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build && npm prune --omit=dev --legacy-peer-deps
+RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production
@@ -12,7 +12,6 @@ WORKDIR /app
 RUN useradd -r -u 10001 olliefms && mkdir -p /data && chown olliefms /data
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY --from=build /app/src/drizzle ./src/drizzle
 COPY package.json ./
 USER olliefms
 ENV DATA_DIR=/data PORT=3000

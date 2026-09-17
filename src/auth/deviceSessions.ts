@@ -3,10 +3,11 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import bcrypt from "bcryptjs";
 import { and, eq, isNull } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
-import { deviceSessions, passkey as passkeyTable } from "../db/schema/index.js";
+import { deviceSessions, passkey as passkeyTable, user as userTable } from "../db/schema/index.js";
 import { notFound, Problem, unauthorized, validation } from "../http/problems.js";
+import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import type { PrincipalEnv } from "./principal.js";
-import { assertSelfOrManager, requireUser } from "./principal.js";
+import { requireUser } from "./principal.js";
 import type { Role } from "./roles.js";
 
 const MAX_FAILURES_BEFORE_LOCK = 5;
@@ -72,6 +73,39 @@ export const unlockRoute = createRoute({
   },
 });
 
+const CredentialItem = z.object({
+  id: z.string(),
+  kind: z.enum(["device_session", "passkey"]),
+  name: z.string(),
+  createdAt: z.date().nullable(),
+  lastUsedAt: z.date().nullable(),
+});
+
+const listCredentialsRoute = createRoute({
+  method: "get",
+  path: "/v1/users/{id}/credentials",
+  tags: ["auth"],
+  operationId: "users.listCredentials",
+  middleware: [requireUser()],
+  request: { params: z.object({ id: z.string() }) },
+  responses: {
+    200: {
+      description: "Credentials",
+      content: { "application/json": { schema: z.object({ items: z.array(CredentialItem) }) } },
+    },
+  },
+});
+
+const deleteCredentialRoute = createRoute({
+  method: "delete",
+  path: "/v1/users/{id}/credentials/{credId}",
+  tags: ["auth"],
+  operationId: "users.deleteCredential",
+  middleware: [requireUser()],
+  request: { params: z.object({ id: z.string(), credId: z.string() }) },
+  responses: { 204: { description: "Revoked" } },
+});
+
 export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.use("/v1/auth/device-sessions", requireUser());
   app.openapi(enrolRoute, async (c) => {
@@ -112,6 +146,8 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     if (ds.lockedUntil && ds.lockedUntil > new Date()) {
       throw new Problem(423, "locked", "Locked", `Locked until ${ds.lockedUntil.toISOString()}`);
     }
+    const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, ds.userId) });
+    if (owner?.status !== "active") throw unauthorized("Unknown device session");
     if (!ds.pinHash || !(await bcrypt.compare(body.pin, ds.pinHash))) {
       const failures = ds.pinFailures + 1;
       const revoke = failures >= MAX_FAILURES_BEFORE_REVOKE;
@@ -121,7 +157,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         .set({
           pinFailures: failures,
           lockedUntil: lock ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null,
-          revokedAt: revoke ? new Date() : null,
+          ...(revoke ? { revokedAt: new Date() } : {}),
         })
         .where(eq(deviceSessions.id, ds.id));
       throw unauthorized("Incorrect PIN");
@@ -134,10 +170,10 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     return c.json({ token, scopedDown: ds.roles !== null });
   });
 
-  app.get("/v1/users/:id/credentials", requireUser(), async (c) => {
+  app.openapi(listCredentialsRoute, async (c) => {
     const p = c.get("principal");
-    const userId = c.req.param("id");
-    assertSelfOrManager(p, userId);
+    const { id: userId } = c.req.valid("param");
+    assertCanReadUser(p, userId);
     const sessions = await deps.db.query.deviceSessions.findMany({
       where: and(eq(deviceSessions.userId, userId), isNull(deviceSessions.revokedAt)),
     });
@@ -162,10 +198,10 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     });
   });
 
-  app.delete("/v1/users/:id/credentials/:credId", requireUser(), async (c) => {
+  app.openapi(deleteCredentialRoute, async (c) => {
     const p = c.get("principal");
-    const { id: userId, credId } = c.req.param();
-    assertSelfOrManager(p, userId);
+    const { id: userId, credId } = c.req.valid("param");
+    assertCanWriteUser(p, userId);
     const ds = await deps.db
       .update(deviceSessions)
       .set({ revokedAt: new Date() })

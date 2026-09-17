@@ -9,9 +9,9 @@ export async function createUser(
   return createUserAccount(t.auth, t.db, {
     username: u.username,
     password: u.password,
-    email: u.email,
     roles: u.roles,
-    extraScopes: u.extraScopes,
+    ...(u.email !== undefined ? { email: u.email } : {}),
+    ...(u.extraScopes !== undefined ? { extraScopes: u.extraScopes } : {}),
   });
 }
 

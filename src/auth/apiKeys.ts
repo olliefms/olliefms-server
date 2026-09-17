@@ -4,7 +4,8 @@ import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import { apikey as apikeyTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, notFound } from "../http/problems.js";
-import { assertSelfOrManager, type PrincipalEnv, requireUser } from "./principal.js";
+import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
+import { type PrincipalEnv, requireUser } from "./principal.js";
 import { effectiveScopes, hasScope, type Role } from "./roles.js";
 
 const CreateBody = z.object({
@@ -13,6 +14,37 @@ const CreateBody = z.object({
   expiresInDays: z.number().int().min(1).max(3650).optional(),
 });
 const Created = z.object({ id: z.string(), key: z.string(), prefix: z.string(), name: z.string() });
+const ApiKeyItem = z.object({
+  id: z.string(),
+  name: z.string().nullable(),
+  prefix: z.string().nullable(),
+  createdAt: z.date(),
+  expiresAt: z.date().nullable(),
+  lastUsedAt: z.date().nullable(),
+});
+
+const listApiKeysRoute = createRoute({
+  method: "get",
+  path: "/v1/users/{id}/api-keys",
+  tags: ["auth"],
+  operationId: "apiKeys.list",
+  request: { params: z.object({ id: z.string() }) },
+  responses: {
+    200: {
+      description: "API keys",
+      content: { "application/json": { schema: z.object({ items: z.array(ApiKeyItem) }) } },
+    },
+  },
+});
+
+const deleteApiKeyRoute = createRoute({
+  method: "delete",
+  path: "/v1/users/{id}/api-keys/{keyId}",
+  tags: ["auth"],
+  operationId: "apiKeys.delete",
+  request: { params: z.object({ id: z.string(), keyId: z.string() }) },
+  responses: { 204: { description: "Revoked" } },
+});
 
 export const createApiKeyRoute = createRoute({
   method: "post",
@@ -41,7 +73,7 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(createApiKeyRoute, async (c) => {
     const { id: userId } = c.req.valid("param");
     const p = c.get("principal");
-    assertSelfOrManager(p, userId);
+    assertCanWriteUser(p, userId);
     const body = c.req.valid("json");
     const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, userId) });
     if (owner?.status !== "active") throw notFound("User not found");
@@ -67,10 +99,10 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     );
   });
 
-  app.get("/v1/users/:id/api-keys", async (c) => {
+  app.openapi(listApiKeysRoute, async (c) => {
     const p = c.get("principal");
-    const userId = c.req.param("id");
-    assertSelfOrManager(p, userId);
+    const { id: userId } = c.req.valid("param");
+    assertCanReadUser(p, userId);
     const rows = await deps.db.query.apikey.findMany({ where: eq(apikeyTable.referenceId, userId) });
     return c.json({
       items: rows.map((k) => ({
@@ -84,10 +116,10 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     });
   });
 
-  app.delete("/v1/users/:id/api-keys/:keyId", async (c) => {
+  app.openapi(deleteApiKeyRoute, async (c) => {
     const p = c.get("principal");
-    const { id: userId, keyId } = c.req.param();
-    assertSelfOrManager(p, userId);
+    const { id: userId, keyId } = c.req.valid("param");
+    assertCanWriteUser(p, userId);
     const deleted = await deps.db
       .delete(apikeyTable)
       .where(and(eq(apikeyTable.id, keyId), eq(apikeyTable.referenceId, userId)))

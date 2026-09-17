@@ -20,7 +20,7 @@ describe("users", () => {
       roles: ["owner", "driver"],
     });
     expect(u.username).toBe("jim.phillips");
-    expect((u as { roles: string[] }).roles).toEqual(["owner", "driver"]);
+    expect((u as unknown as { roles: string[] }).roles).toEqual(["owner", "driver"]);
   });
   it("rejects an invalid username", async () => {
     await expect(

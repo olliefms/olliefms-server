@@ -1,4 +1,6 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { deviceSessions, user as userTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
@@ -82,5 +84,82 @@ describe("device sessions", () => {
       json({ deviceName: "x", platform: "ios" }, headers),
     );
     expect(res.status).toBe(400);
+  });
+});
+
+describe("unlock refuses inactive users", () => {
+  it("401s an otherwise-correct PIN once the user is deactivated", async () => {
+    const u = await createUser(t, {
+      username: "izzy.inactive",
+      password: "correct horse battery",
+      roles: ["driver"],
+    });
+    const ih = (await signInAs(t, "izzy.inactive", "correct horse battery")).headers;
+    const enrol = await t.app.request(
+      "/v1/auth/device-sessions",
+      json({ deviceName: "Izzy's phone", platform: "android", pin: "1357" }, ih),
+    );
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol.json();
+    await t.db.update(userTable).set({ status: "inactive" }).where(eq(userTable.id, u.id));
+    const res = await t.app.request(
+      "/v1/auth/unlock",
+      json({ deviceSessionId: dsId, deviceSecret: secret, pin: "1357" }),
+    );
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("users:read scope on another user's credentials", () => {
+  it("a dispatcher without users:read is forbidden", async () => {
+    await createUser(t, {
+      username: "diane.dispatch",
+      password: "correct horse battery",
+      roles: ["dispatcher"],
+    });
+    const dh = (await signInAs(t, "diane.dispatch", "correct horse battery")).headers;
+    const res = await t.app.request(`/v1/users/${userId}/credentials`, { headers: dh });
+    expect(res.status).toBe(403);
+  });
+  it("a dispatcher with users:read can list another user's credentials", async () => {
+    await createUser(t, {
+      username: "rita.dispatch",
+      password: "correct horse battery",
+      roles: ["dispatcher"],
+      extraScopes: ["users:read"],
+    });
+    const rh = (await signInAs(t, "rita.dispatch", "correct horse battery")).headers;
+    const res = await t.app.request(`/v1/users/${userId}/credentials`, { headers: rh });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("device session lockout escalates to revocation", () => {
+  it("20 wrong PINs revoke the session; the correct PIN then stays 401", async () => {
+    const enrol = await t.app.request(
+      "/v1/auth/device-sessions",
+      json({ deviceName: "Sam's other phone", platform: "android", pin: "9999" }, headers),
+    );
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol.json();
+    for (let i = 0; i < 20; i++) {
+      let res = await t.app.request(
+        "/v1/auth/unlock",
+        json({ deviceSessionId: dsId, deviceSecret: secret, pin: "0000" }),
+      );
+      if (res.status === 423) {
+        await t.db.update(deviceSessions).set({ lockedUntil: null }).where(eq(deviceSessions.id, dsId));
+        res = await t.app.request(
+          "/v1/auth/unlock",
+          json({ deviceSessionId: dsId, deviceSecret: secret, pin: "0000" }),
+        );
+      }
+      expect(res.status).toBe(401);
+    }
+    const correct = await t.app.request(
+      "/v1/auth/unlock",
+      json({ deviceSessionId: dsId, deviceSecret: secret, pin: "9999" }),
+    );
+    expect(correct.status).toBe(401);
+    const list = await (await t.app.request(`/v1/users/${userId}/credentials`, { headers })).json();
+    expect((list.items as Array<{ id: string }>).some((i) => i.id === dsId)).toBe(false);
   });
 });

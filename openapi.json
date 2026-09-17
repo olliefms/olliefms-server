@@ -11,9 +11,7 @@
   "paths": {
     "/v1/auth/sign-in": {
       "post": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "auth.signIn",
         "requestBody": {
           "content": {
@@ -34,19 +32,11 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": [
-                        "owner",
-                        "fleet_manager",
-                        "dispatcher",
-                        "driver"
-                      ]
+                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
                     }
                   }
                 },
-                "required": [
-                  "username",
-                  "password"
-                ]
+                "required": ["username", "password"]
               }
             }
           }
@@ -75,30 +65,17 @@
                           "type": "array",
                           "items": {
                             "type": "string",
-                            "enum": [
-                              "owner",
-                              "fleet_manager",
-                              "dispatcher",
-                              "driver"
-                            ]
+                            "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
                           }
                         }
                       },
-                      "required": [
-                        "id",
-                        "username",
-                        "roles"
-                      ]
+                      "required": ["id", "username", "roles"]
                     },
                     "scopedDown": {
                       "type": "boolean"
                     }
                   },
-                  "required": [
-                    "token",
-                    "user",
-                    "scopedDown"
-                  ]
+                  "required": ["token", "user", "scopedDown"]
                 }
               }
             }
@@ -108,9 +85,7 @@
     },
     "/v1/system/version": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "operationId": "system.version",
         "responses": {
           "200": {
@@ -142,13 +117,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "version",
-                    "apiMajor",
-                    "capabilities",
-                    "deprecations",
-                    "minSdkVersion"
-                  ]
+                  "required": ["version", "apiMajor", "capabilities", "deprecations", "minSdkVersion"]
                 }
               }
             }
@@ -158,9 +127,7 @@
     },
     "/v1/system/health": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "operationId": "system.health",
         "responses": {
           "200": {
@@ -172,14 +139,10 @@
                   "properties": {
                     "status": {
                       "type": "string",
-                      "enum": [
-                        "ok"
-                      ]
+                      "enum": ["ok"]
                     }
                   },
-                  "required": [
-                    "status"
-                  ]
+                  "required": ["status"]
                 }
               }
             }
@@ -193,14 +156,10 @@
                   "properties": {
                     "status": {
                       "type": "string",
-                      "enum": [
-                        "degraded"
-                      ]
+                      "enum": ["degraded"]
                     }
                   },
-                  "required": [
-                    "status"
-                  ]
+                  "required": ["status"]
                 }
               }
             }
@@ -210,9 +169,7 @@
     },
     "/v1/system/actions": {
       "get": {
-        "tags": [
-          "system"
-        ],
+        "tags": ["system"],
         "operationId": "system.actions",
         "responses": {
           "200": {
@@ -227,9 +184,7 @@
                       "items": {}
                     }
                   },
-                  "required": [
-                    "actions"
-                  ]
+                  "required": ["actions"]
                 }
               }
             }
@@ -239,9 +194,7 @@
     },
     "/v1/auth/device-sessions": {
       "post": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "auth.enrolDeviceSession",
         "requestBody": {
           "content": {
@@ -256,11 +209,7 @@
                   },
                   "platform": {
                     "type": "string",
-                    "enum": [
-                      "android",
-                      "ios",
-                      "web"
-                    ]
+                    "enum": ["android", "ios", "web"]
                   },
                   "pin": {
                     "type": "string",
@@ -270,10 +219,7 @@
                     "type": "string"
                   }
                 },
-                "required": [
-                  "deviceName",
-                  "platform"
-                ]
+                "required": ["deviceName", "platform"]
               }
             }
           }
@@ -293,10 +239,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "deviceSessionId",
-                    "deviceSecret"
-                  ]
+                  "required": ["deviceSessionId", "deviceSecret"]
                 }
               }
             }
@@ -306,9 +249,7 @@
     },
     "/v1/auth/unlock": {
       "post": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "auth.unlock",
         "requestBody": {
           "content": {
@@ -330,11 +271,7 @@
                     "pattern": "^\\d{4,8}$"
                   }
                 },
-                "required": [
-                  "deviceSessionId",
-                  "deviceSecret",
-                  "pin"
-                ]
+                "required": ["deviceSessionId", "deviceSecret", "pin"]
               }
             }
           }
@@ -354,10 +291,7 @@
                       "type": "boolean"
                     }
                   },
-                  "required": [
-                    "token",
-                    "scopedDown"
-                  ]
+                  "required": ["token", "scopedDown"]
                 }
               }
             }
@@ -367,9 +301,7 @@
     },
     "/v1/users/{id}/credentials": {
       "get": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "users.listCredentials",
         "parameters": [
           {
@@ -399,40 +331,23 @@
                           },
                           "kind": {
                             "type": "string",
-                            "enum": [
-                              "device_session",
-                              "passkey"
-                            ]
+                            "enum": ["device_session", "passkey"]
                           },
                           "name": {
                             "type": "string"
                           },
                           "createdAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
+                            "type": ["string", "null"]
                           },
                           "lastUsedAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
+                            "type": ["string", "null"]
                           }
                         },
-                        "required": [
-                          "id",
-                          "kind",
-                          "name",
-                          "createdAt",
-                          "lastUsedAt"
-                        ]
+                        "required": ["id", "kind", "name", "createdAt", "lastUsedAt"]
                       }
                     }
                   },
-                  "required": [
-                    "items"
-                  ]
+                  "required": ["items"]
                 }
               }
             }
@@ -442,9 +357,7 @@
     },
     "/v1/users/{id}/credentials/{credId}": {
       "delete": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "users.deleteCredential",
         "parameters": [
           {
@@ -473,9 +386,7 @@
     },
     "/v1/users/{id}/api-keys": {
       "post": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "apiKeys.create",
         "parameters": [
           {
@@ -511,9 +422,7 @@
                     "maximum": 3650
                   }
                 },
-                "required": [
-                  "name"
-                ]
+                "required": ["name"]
               }
             }
           }
@@ -539,12 +448,7 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "id",
-                    "key",
-                    "prefix",
-                    "name"
-                  ]
+                  "required": ["id", "key", "prefix", "name"]
                 }
               }
             }
@@ -552,9 +456,7 @@
         }
       },
       "get": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "apiKeys.list",
         "parameters": [
           {
@@ -583,47 +485,26 @@
                             "type": "string"
                           },
                           "name": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
+                            "type": ["string", "null"]
                           },
                           "prefix": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
+                            "type": ["string", "null"]
                           },
                           "createdAt": {
                             "type": "string"
                           },
                           "expiresAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
+                            "type": ["string", "null"]
                           },
                           "lastUsedAt": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
+                            "type": ["string", "null"]
                           }
                         },
-                        "required": [
-                          "id",
-                          "name",
-                          "prefix",
-                          "createdAt",
-                          "expiresAt",
-                          "lastUsedAt"
-                        ]
+                        "required": ["id", "name", "prefix", "createdAt", "expiresAt", "lastUsedAt"]
                       }
                     }
                   },
-                  "required": [
-                    "items"
-                  ]
+                  "required": ["items"]
                 }
               }
             }
@@ -633,9 +514,7 @@
     },
     "/v1/users/{id}/api-keys/{keyId}": {
       "delete": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "apiKeys.delete",
         "parameters": [
           {
@@ -664,9 +543,7 @@
     },
     "/v1/me": {
       "get": {
-        "tags": [
-          "auth"
-        ],
+        "tags": ["auth"],
         "operationId": "me",
         "responses": {
           "200": {
@@ -698,19 +575,10 @@
                       "type": "boolean"
                     },
                     "driverProfileId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
+                      "type": ["string", "null"]
                     }
                   },
-                  "required": [
-                    "id",
-                    "roles",
-                    "scopes",
-                    "scopedDown",
-                    "driverProfileId"
-                  ]
+                  "required": ["id", "roles", "scopes", "scopedDown", "driverProfileId"]
                 }
               }
             }
@@ -720,9 +588,7 @@
     },
     "/v1/events": {
       "get": {
-        "tags": [
-          "events"
-        ],
+        "tags": ["events"],
         "operationId": "events.list",
         "parameters": [
           {
@@ -762,10 +628,7 @@
           },
           {
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": ["integer", "null"]
             },
             "required": false,
             "name": "since",
@@ -785,16 +648,10 @@
                       "items": {}
                     },
                     "nextCursor": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
+                      "type": ["string", "null"]
                     }
                   },
-                  "required": [
-                    "items",
-                    "nextCursor"
-                  ]
+                  "required": ["items", "nextCursor"]
                 }
               }
             }
@@ -804,9 +661,7 @@
     },
     "/v1/events/stream": {
       "get": {
-        "tags": [
-          "events"
-        ],
+        "tags": ["events"],
         "operationId": "events.stream",
         "parameters": [
           {
@@ -827,10 +682,7 @@
           },
           {
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": ["integer", "null"]
             },
             "required": false,
             "name": "since",

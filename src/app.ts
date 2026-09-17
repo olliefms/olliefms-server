@@ -1,4 +1,4 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { mountActions } from "./actions/registry.js";
 import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth } from "./auth/betterAuth.js";
@@ -14,6 +14,27 @@ import type { HotState } from "./hotstate/types.js";
 import { notFound, problemHandler, unauthorized, validation } from "./http/problems.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
+// better-auth exposes many sub-routes under its own handler (including
+// api-key create/list/delete and sign-up), some of which would let a
+// signed-in caller mint credentials the API layer never intended to grant.
+// Only the sub-paths we actually rely on are forwarded to it; everything
+// else falls through to a standard 404.
+const BETTER_AUTH_ALLOWLIST = new Set([
+  "sign-in/username",
+  "sign-in/email",
+  "sign-out",
+  "get-session",
+  "passkey/generate-register-options",
+  "passkey/verify-registration",
+  "passkey/generate-authenticate-options",
+  "passkey/verify-authentication",
+  "passkey/list-user-passkeys",
+  "passkey/delete-passkey",
+  "passkey/update-passkey",
+  "ok",
+  "error",
+]);
+
 export type AppDeps = {
   db: Db;
   auth: Auth;
@@ -24,6 +45,31 @@ export type AppDeps = {
   eventBus: EventBus;
   hotState: HotState;
 };
+
+const meRoute = createRoute({
+  method: "get",
+  path: "/v1/me",
+  tags: ["auth"],
+  operationId: "me",
+  middleware: [requireUser()],
+  responses: {
+    200: {
+      description: "The current principal",
+      content: {
+        "application/json": {
+          schema: z.object({
+            id: z.string(),
+            username: z.string().optional(),
+            roles: z.array(z.string()),
+            scopes: z.array(z.string()),
+            scopedDown: z.boolean(),
+            driverProfileId: z.string().nullable(),
+          }),
+        },
+      },
+    },
+  },
+});
 
 export function buildApp(deps: AppDeps) {
   const app = new OpenAPIHono<PrincipalEnv>({
@@ -38,8 +84,14 @@ export function buildApp(deps: AppDeps) {
   mountSystemRoutes(app, deps);
   mountDeviceSessions(app, deps);
   mountApiKeys(app, deps);
-  app.on(["GET", "POST"], "/v1/auth/*", (c) => deps.auth.handler(c.req.raw));
-  app.get("/v1/me", requireUser(), (c) => {
+  app.on(["GET", "POST"], "/v1/auth/*", (c) => {
+    const sub = c.req.path.slice("/v1/auth/".length);
+    if (!BETTER_AUTH_ALLOWLIST.has(sub)) {
+      return notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c);
+    }
+    return deps.auth.handler(c.req.raw);
+  });
+  app.openapi(meRoute, (c) => {
     const p = c.get("principal");
     if (p.kind !== "user" && p.kind !== "apikey" && p.kind !== "agent") throw unauthorized();
     return c.json({

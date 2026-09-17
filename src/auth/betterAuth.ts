@@ -41,7 +41,12 @@ export function createAuth(db: Db, config: Config) {
         usernameValidator: (u) => /^[a-z0-9._-]+$/.test(u),
       }),
       passkey({ rpID: config.rpId, rpName: "olliefms", origin: config.rpOrigin }),
-      apiKey({ apiKeyHeaders: "authorization", defaultPrefix: "olld_", enableMetadata: true }),
+      apiKey({
+        apiKeyHeaders: "authorization",
+        defaultPrefix: "olld_",
+        enableMetadata: true,
+        rateLimit: { enabled: false },
+      }),
       bearer(),
     ],
     advanced: { database: { generateId: false } },

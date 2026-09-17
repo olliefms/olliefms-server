@@ -1,31 +1,19 @@
-import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { serve } from "@hono/node-server";
-import { buildApp } from "./app.js";
-import { createAuth, createSessionIssuer } from "./auth/betterAuth.js";
+import { boot } from "./boot.js";
 import { loadConfig } from "./config.js";
-import { createDb } from "./db/client.js";
-import { createEventBus } from "./events/bus.js";
 
-const require = createRequire(import.meta.url);
-const { version } = require("../package.json") as { version: string };
-
+const version = (
+  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
+).version;
 const config = loadConfig(process.env);
-const { db, pool } = createDb(config.databaseUrl);
-const auth = createAuth(db, config);
-const eventBus = await createEventBus(db, pool);
-
-serve(
-  {
-    fetch: buildApp({
-      db,
-      auth,
-      config,
-      version,
-      driverProfileIdFor: async () => null,
-      issueSession: createSessionIssuer(auth, db),
-      eventBus,
-    }).fetch,
-    port: config.port,
-  },
-  () => console.log(`olliefms-server listening on ${config.port}`),
+const { app, stop } = await boot(config, version);
+const server = serve({ fetch: app.fetch, port: config.port }, () =>
+  console.log(`olliefms-server ${version} listening on ${config.port}`),
 );
+for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  process.on(sig, () => {
+    server.close();
+    void stop().then(() => process.exit(0));
+  });
+}

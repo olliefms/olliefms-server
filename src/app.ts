@@ -10,6 +10,7 @@ import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
+import type { HotState } from "./hotstate/types.js";
 import { notFound, problemHandler, unauthorized, validation } from "./http/problems.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
@@ -21,6 +22,7 @@ export type AppDeps = {
   driverProfileIdFor: (userId: string) => Promise<string | null>;
   issueSession: (userId: string, roles: Role[] | null) => Promise<string>;
   eventBus: EventBus;
+  hotState: HotState;
 };
 
 export function buildApp(deps: AppDeps) {

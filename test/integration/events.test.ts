@@ -1,5 +1,6 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Role } from "../../src/auth/roles.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { startListener } from "../../src/events/listener.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
@@ -31,6 +32,7 @@ beforeAll(async () => {
     "widget",
     (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes("*"),
   );
+  registerEventVisibility("mixed", (_p, e) => e.entityId !== "hidden");
 });
 afterAll(async () => {
   await t.stop();
@@ -58,6 +60,35 @@ async function readOneSse(
   throw new Error("no SSE frame");
 }
 
+async function readAllSse(
+  res: Response,
+  windowMs: number,
+): Promise<Array<{ id: string; event: string; data: unknown }>> {
+  if (!res.body) throw new Error("no response body");
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  const frames: Array<{ id: string; event: string; data: unknown }> = [];
+  const deadline = Date.now() + windowMs;
+  while (Date.now() < deadline) {
+    const remaining = deadline - Date.now();
+    const timeout = new Promise<{ value: undefined; done: true }>((resolve) =>
+      setTimeout(() => resolve({ value: undefined, done: true }), Math.max(remaining, 0)),
+    );
+    const { value, done } = await Promise.race([reader.read(), timeout]);
+    if (done || !value) break;
+    buf += dec.decode(value);
+    let m: RegExpMatchArray | null;
+    // biome-ignore lint/suspicious/noAssignInExpressions: readable loop
+    while ((m = buf.match(/id: (\S+)\nevent: (\S+)\ndata: (.+)\n\n/))) {
+      if (m[1] && m[2] && m[3]) frames.push({ id: m[1], event: m[2], data: JSON.parse(m[3]) });
+      buf = buf.slice((m.index ?? 0) + m[0].length);
+    }
+  }
+  await reader.cancel();
+  return frames;
+}
+
 describe("events", () => {
   it("writes a journal row and lists it", async () => {
     const e = await t.db.transaction((tx) =>
@@ -69,7 +100,7 @@ describe("events", () => {
           kind: "user",
           userId: ownerId,
           sessionId: "s",
-          roles: ["owner"],
+          roles: ["owner"] as Role[],
           scopes: ["*"],
           scopedDown: false,
         },
@@ -100,7 +131,7 @@ describe("events", () => {
           kind: "user",
           userId: ownerId,
           sessionId: "s",
-          roles: ["owner"],
+          roles: ["owner"] as Role[],
           scopes: ["*"],
           scopedDown: false,
         },
@@ -124,7 +155,7 @@ describe("events", () => {
           kind: "user",
           userId: ownerId,
           sessionId: "s",
-          roles: ["owner"],
+          roles: ["owner"] as Role[],
           scopes: ["*"],
           scopedDown: false,
         },
@@ -143,7 +174,7 @@ describe("events", () => {
           kind: "user",
           userId: ownerId,
           sessionId: "s",
-          roles: ["owner"],
+          roles: ["owner"] as Role[],
           scopes: ["*"],
           scopedDown: false,
         },
@@ -158,7 +189,7 @@ describe("events", () => {
       kind: "user" as const,
       userId: ownerId,
       sessionId: "s",
-      roles: ["owner"],
+      roles: ["owner"] as Role[],
       scopes: ["*"],
       scopedDown: false,
     };
@@ -175,6 +206,51 @@ describe("events", () => {
     const frame = await readOneSse(res);
     expect(frame.id).toBe(String(e2.id));
     expect(frame.data).toMatchObject({ entityId: "w-replay-2" });
+  });
+
+  it("filtering never truncates paging: nextCursor reflects the raw page, not the visible one", async () => {
+    const actor = {
+      kind: "user" as const,
+      userId: ownerId,
+      sessionId: "s",
+      roles: ["owner"] as Role[],
+      scopes: ["*"],
+      scopedDown: false,
+    };
+    await t.db.transaction((tx) => writeEvent(tx, { type: "m1", entityKind: "mixed", entityId: "a", actor }));
+    await t.db.transaction((tx) =>
+      writeEvent(tx, { type: "m2", entityKind: "mixed", entityId: "hidden", actor }),
+    );
+    await t.db.transaction((tx) => writeEvent(tx, { type: "m3", entityKind: "mixed", entityId: "b", actor }));
+    const list = await (
+      await t.app.request("/v1/events?entityKind=mixed&limit=2", { headers: ownerH })
+    ).json();
+    expect(list.nextCursor).not.toBeNull();
+    expect((list.items as Array<{ entityId: string }>).every((i) => i.entityId !== "hidden")).toBe(true);
+  });
+
+  it("delivers an event written during replay exactly once, not twice", async () => {
+    const actor = {
+      kind: "user" as const,
+      userId: ownerId,
+      sessionId: "s",
+      roles: ["owner"] as Role[],
+      scopes: ["*"],
+      scopedDown: false,
+    };
+    const e1 = await t.db.transaction((tx) =>
+      writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-race-1", actor }),
+    );
+    const streamPromise = t.app.request("/v1/events/stream?entityKind=widget", {
+      headers: { ...ownerH, "last-event-id": String(e1.id) },
+    });
+    const e2 = await t.db.transaction((tx) =>
+      writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-race-2", actor }),
+    );
+    const res = await streamPromise;
+    const frames = await readAllSse(res, 2000);
+    const idsForE2 = frames.filter((f) => f.id === String(e2.id));
+    expect(idsForE2).toHaveLength(1);
   });
 
   it("reconnects after its backend connection is killed, and releases the client cleanly on stop", async () => {

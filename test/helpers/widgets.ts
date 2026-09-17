@@ -33,7 +33,7 @@ export const widgetPolicy: Policy<Widget, null> = {
 };
 
 export function registerWidgetActions() {
-  registerAction<Widget, { times: number }, Widget>({
+  registerAction({
     resource: "widgets",
     name: "poke",
     scope: "widgets:write",
@@ -52,7 +52,7 @@ export function registerWidgetActions() {
       return w ? internal(w) : null;
     },
     handler: async (_ctx, row, input) => {
-      row.pokes += input.times;
+      row.pokes += input.times ?? 1;
       return row as Internal<Widget>;
     },
   });

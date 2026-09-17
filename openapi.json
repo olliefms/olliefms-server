@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "olliefms",
-    "version": "3.0.0-alpha.0"
+    "version": "3.0.0-alpha.1"
   },
   "components": {
     "schemas": {},
@@ -11,7 +11,9 @@
   "paths": {
     "/v1/auth/sign-in": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth.signIn",
         "requestBody": {
           "content": {
@@ -32,11 +34,19 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                      "enum": [
+                        "owner",
+                        "fleet_manager",
+                        "dispatcher",
+                        "driver"
+                      ]
                     }
                   }
                 },
-                "required": ["username", "password"]
+                "required": [
+                  "username",
+                  "password"
+                ]
               }
             }
           }
@@ -65,17 +75,161 @@
                           "type": "array",
                           "items": {
                             "type": "string",
-                            "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                            "enum": [
+                              "owner",
+                              "fleet_manager",
+                              "dispatcher",
+                              "driver"
+                            ]
                           }
                         }
                       },
-                      "required": ["id", "username", "roles"]
+                      "required": [
+                        "id",
+                        "username",
+                        "roles"
+                      ]
                     },
                     "scopedDown": {
                       "type": "boolean"
                     }
                   },
-                  "required": ["token", "user", "scopedDown"]
+                  "required": [
+                    "token",
+                    "user",
+                    "scopedDown"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/system/version": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "system.version",
+        "responses": {
+          "200": {
+            "description": "Server version and capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "apiMajor": {
+                      "type": "number"
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "deprecations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "minSdkVersion": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "apiMajor",
+                    "capabilities",
+                    "deprecations",
+                    "minSdkVersion"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/system/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "system.health",
+        "responses": {
+          "200": {
+            "description": "Healthy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Degraded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "degraded"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/system/actions": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "operationId": "system.actions",
+        "responses": {
+          "200": {
+            "description": "Registered actions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "actions": {
+                      "type": "array",
+                      "items": {}
+                    }
+                  },
+                  "required": [
+                    "actions"
+                  ]
                 }
               }
             }
@@ -85,7 +239,9 @@
     },
     "/v1/auth/device-sessions": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth.enrolDeviceSession",
         "requestBody": {
           "content": {
@@ -100,7 +256,11 @@
                   },
                   "platform": {
                     "type": "string",
-                    "enum": ["android", "ios", "web"]
+                    "enum": [
+                      "android",
+                      "ios",
+                      "web"
+                    ]
                   },
                   "pin": {
                     "type": "string",
@@ -110,7 +270,10 @@
                     "type": "string"
                   }
                 },
-                "required": ["deviceName", "platform"]
+                "required": [
+                  "deviceName",
+                  "platform"
+                ]
               }
             }
           }
@@ -130,7 +293,10 @@
                       "type": "string"
                     }
                   },
-                  "required": ["deviceSessionId", "deviceSecret"]
+                  "required": [
+                    "deviceSessionId",
+                    "deviceSecret"
+                  ]
                 }
               }
             }
@@ -140,7 +306,9 @@
     },
     "/v1/auth/unlock": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "auth.unlock",
         "requestBody": {
           "content": {
@@ -162,7 +330,11 @@
                     "pattern": "^\\d{4,8}$"
                   }
                 },
-                "required": ["deviceSessionId", "deviceSecret", "pin"]
+                "required": [
+                  "deviceSessionId",
+                  "deviceSecret",
+                  "pin"
+                ]
               }
             }
           }
@@ -182,7 +354,10 @@
                       "type": "boolean"
                     }
                   },
-                  "required": ["token", "scopedDown"]
+                  "required": [
+                    "token",
+                    "scopedDown"
+                  ]
                 }
               }
             }
@@ -190,9 +365,117 @@
         }
       }
     },
+    "/v1/users/{id}/credentials": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "users.listCredentials",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "device_session",
+                              "passkey"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "createdAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "name",
+                          "createdAt",
+                          "lastUsedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users/{id}/credentials/{credId}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "users.deleteCredential",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "credId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          }
+        }
+      }
+    },
     "/v1/users/{id}/api-keys": {
       "post": {
-        "tags": ["auth"],
+        "tags": [
+          "auth"
+        ],
         "operationId": "apiKeys.create",
         "parameters": [
           {
@@ -228,7 +511,9 @@
                     "maximum": 3650
                   }
                 },
-                "required": ["name"]
+                "required": [
+                  "name"
+                ]
               }
             }
           }
@@ -254,7 +539,311 @@
                       "type": "string"
                     }
                   },
-                  "required": ["id", "key", "prefix", "name"]
+                  "required": [
+                    "id",
+                    "key",
+                    "prefix",
+                    "name"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "apiKeys.list",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "API keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "prefix": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "expiresAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "lastUsedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "prefix",
+                          "createdAt",
+                          "expiresAt",
+                          "lastUsedAt"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users/{id}/api-keys/{keyId}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "apiKeys.delete",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "keyId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          }
+        }
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "description": "The current principal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    },
+                    "roles": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "scopedDown": {
+                      "type": "boolean"
+                    },
+                    "driverProfileId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "roles",
+                    "scopes",
+                    "scopedDown",
+                    "driverProfileId"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "events.list",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "entityKind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "entityId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {}
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/events/stream": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "operationId": "events.stream",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "entityKind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "entityId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "required": false,
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent event stream of events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }

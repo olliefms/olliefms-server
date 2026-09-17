@@ -11,3 +11,12 @@ Rules that are structural, not advisory:
 
 Commands: npm test · npm run typecheck · npm run lint · npm run db:generate · npm run openapi
 Tests need Docker (testcontainers Postgres with pgvector).
+
+Action input schemas are made `.strict()` automatically by the registry
+(`mountActions` in src/actions/registry.ts), so a `ZodObject` action input
+rejects unknown fields with a 400 without needing `.strict()` written at
+each call site.
+
+The better-auth CLI config lives at scripts/better-auth-cli-config.ts (not
+under src/, so it isn't compiled into dist): `npx @better-auth/cli generate
+--config scripts/better-auth-cli-config.ts`.

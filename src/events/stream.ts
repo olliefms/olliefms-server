@@ -1,12 +1,10 @@
-import type { OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, eq, gt, type SQL } from "drizzle-orm";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
-import { z } from "zod";
 import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireUser } from "../auth/principal.js";
 import { events } from "../db/schema/index.js";
 import { decodeCursor, listParamsSchema, page } from "../http/pagination.js";
-import { validation } from "../http/problems.js";
 import type { EventRow } from "./journal.js";
 import { eventVisibleTo } from "./policy.js";
 
@@ -46,11 +44,45 @@ function writeFrame(stream: SSEStreamingApi, e: EventRow) {
   return stream.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(envelope(e))}\n\n`);
 }
 
+const ListQuery = listParamsSchema.merge(Filter);
+
+const listEventsRoute = createRoute({
+  method: "get",
+  path: "/v1/events",
+  tags: ["events"],
+  operationId: "events.list",
+  middleware: [requireUser()],
+  request: { query: ListQuery },
+  responses: {
+    200: {
+      description: "Events",
+      content: {
+        "application/json": {
+          schema: z.object({ items: z.array(z.unknown()), nextCursor: z.string().nullable() }),
+        },
+      },
+    },
+  },
+});
+
+const streamEventsRoute = createRoute({
+  method: "get",
+  path: "/v1/events/stream",
+  tags: ["events"],
+  operationId: "events.stream",
+  middleware: [requireUser()],
+  request: { query: Filter },
+  responses: {
+    200: {
+      description: "Server-sent event stream of events",
+      content: { "text/event-stream": { schema: z.string() } },
+    },
+  },
+});
+
 export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
-  app.get("/v1/events", requireUser(), async (c) => {
-    const params = listParamsSchema.merge(Filter).safeParse(c.req.query());
-    if (!params.success) throw validation(params.error.issues);
-    const { limit, cursor, since: _since, ...f } = params.data;
+  app.openapi(listEventsRoute, async (c) => {
+    const { limit, cursor, since: _since, ...f } = c.req.valid("query");
     const conds = entityConds(f);
     if (cursor) conds.push(gt(events.id, decodeCursor<{ id: number }>(cursor).id));
     const rows = await deps.db
@@ -59,19 +91,46 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       .where(and(...conds))
       .orderBy(events.id)
       .limit(limit + 1);
-    const visible = rows.filter((e) => eventVisibleTo(c.get("principal"), e));
-    return c.json(page(visible, limit, (e) => ({ id: e.id })));
+    // nextCursor must reflect the raw (limit+1) page boundary, not what
+    // survives visibility filtering — otherwise a page whose invisible rows
+    // land inside the window would falsely report end-of-list.
+    const { nextCursor } = page(rows, limit, (e) => ({ id: e.id }));
+    const principal = c.get("principal");
+    const items = rows.slice(0, limit).filter((e) => eventVisibleTo(principal, e));
+    return c.json({ items, nextCursor });
   });
 
-  app.get("/v1/events/stream", requireUser(), async (c) => {
-    const f = Filter.safeParse(c.req.query());
-    if (!f.success) throw validation(f.error.issues);
+  app.openapi(streamEventsRoute, async (c) => {
+    const f = c.req.valid("query");
     const principal = c.get("principal");
-    const lastId = Number(c.req.header("last-event-id") ?? f.data.since ?? 0);
+    const lastId = Number(c.req.header("last-event-id") ?? f.since ?? 0);
 
     return streamSSE(c, async (stream) => {
+      // Subscribe before running the replay so events written while the
+      // replay query is in flight aren't lost between the two steps. They
+      // are buffered until the replay finishes, then drained de-duplicated
+      // against what the replay already delivered.
+      let buffering = true;
+      // Tracks the highest event id already delivered (by replay or by an
+      // earlier live write), so a live event that also turns up in the
+      // replay — because it committed before the replay query ran but its
+      // bus notification arrived after buffering ended — is never sent
+      // twice, regardless of which path sees it first.
+      let deliveredThrough = lastId;
+      const buffered: EventRow[] = [];
+      const unsubscribe = deps.eventBus.subscribe((e) => {
+        if (!matches(f, e) || !eventVisibleTo(principal, e)) return;
+        if (buffering) {
+          buffered.push(e);
+          return;
+        }
+        if (e.id <= deliveredThrough) return;
+        deliveredThrough = e.id;
+        void writeFrame(stream, e);
+      });
+
       if (lastId > 0) {
-        const conds = [gt(events.id, lastId), ...entityConds(f.data)];
+        const conds = [gt(events.id, lastId), ...entityConds(f)];
         const missed = await deps.db
           .select()
           .from(events)
@@ -80,12 +139,20 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
           .limit(500);
         for (const e of missed) {
           if (eventVisibleTo(principal, e)) await writeFrame(stream, e);
+          if (e.id > deliveredThrough) deliveredThrough = e.id;
         }
+        if (missed.length === 500) await stream.write(": replay-truncated\n\n");
       }
 
-      const unsubscribe = deps.eventBus.subscribe((e) => {
-        if (matches(f.data, e) && eventVisibleTo(principal, e)) void writeFrame(stream, e);
-      });
+      buffering = false;
+      const seen = new Set<number>();
+      for (const e of buffered) {
+        if (e.id <= deliveredThrough || seen.has(e.id)) continue;
+        seen.add(e.id);
+        deliveredThrough = e.id;
+        await writeFrame(stream, e);
+      }
+      buffered.length = 0;
 
       const heartbeat = setInterval(() => {
         void stream.write(": keepalive\n\n");

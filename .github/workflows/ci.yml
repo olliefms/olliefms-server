@@ -14,3 +14,5 @@ jobs:
       - run: npm run openapi
       - uses: actions/upload-artifact@v4
         with: { name: openapi, path: openapi.json }
+      - run: npm run build
+      - run: docker build -t olliefms-server:ci .

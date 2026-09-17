@@ -59,6 +59,10 @@ describe("actions", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/validation" });
   });
+  it("rejects an unknown field with 400", async () => {
+    const res = await post("/v1/widgets/w1/poke", ownerH, { times: 1, extra: "nope" });
+    expect(res.status).toBe(400);
+  });
   it("appears in openapi.json", async () => {
     const doc = await (await t.app.request("/openapi.json")).json();
     expect(doc.paths["/v1/widgets/{id}/poke"].post.operationId).toBe("widgets.poke");

@@ -45,7 +45,13 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       middleware: [requireScope(a.scope)],
       request: {
         params: z.object({ id: z.string() }),
-        body: { content: { "application/json": { schema: a.input as z.ZodTypeAny } } },
+        body: {
+          content: {
+            "application/json": {
+              schema: a.input instanceof z.ZodObject ? a.input.strict() : (a.input as z.ZodTypeAny),
+            },
+          },
+        },
       },
       responses: {
         200: {

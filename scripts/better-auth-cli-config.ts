@@ -1,6 +1,6 @@
-import { loadConfig } from "../config.js";
-import { createDb } from "../db/client.js";
-import { createAuth } from "./betterAuth.js";
+import { createAuth } from "../src/auth/betterAuth.js";
+import { loadConfig } from "../src/config.js";
+import { createDb } from "../src/db/client.js";
 
 const config = loadConfig({
   DATABASE_URL: "postgres://olliefms:olliefms@localhost:5432/olliefms",

@@ -10,10 +10,6 @@ export async function startListener(pool: pg.Pool, onEventId: (id: number) => vo
   let reconnectTimer: NodeJS.Timeout | undefined;
   let backoffMs = INITIAL_BACKOFF_MS;
 
-  const notificationHandler = (msg: pg.Notification) => {
-    if (msg.channel === CHANNEL && msg.payload) onEventId(Number(msg.payload));
-  };
-
   const scheduleReconnect = () => {
     if (stopped || reconnectTimer) return;
     reconnectTimer = setTimeout(() => {
@@ -24,27 +20,59 @@ export async function startListener(pool: pg.Pool, onEventId: (id: number) => vo
     backoffMs = Math.min(backoffMs * 2, MAX_BACKOFF_MS);
   };
 
-  const errorHandler = (err: Error) => {
-    console.error("events listener connection error", err);
-    const broken = client;
-    client = undefined;
-    broken?.release(true);
-    scheduleReconnect();
-  };
+  function detach(
+    c: pg.PoolClient,
+    notificationHandler: (msg: pg.Notification) => void,
+    errorHandler: (err: Error) => void,
+  ) {
+    c.off("notification", notificationHandler);
+    c.off("error", errorHandler);
+  }
 
   async function connect() {
     if (stopped) return;
+    let c: pg.PoolClient;
     try {
-      const c = await pool.connect();
-      await c.query(`LISTEN ${CHANNEL}`);
-      c.on("notification", notificationHandler);
-      c.on("error", errorHandler);
-      client = c;
-      backoffMs = INITIAL_BACKOFF_MS;
+      c = await pool.connect();
     } catch (err) {
       console.error("events listener failed to connect", err);
       scheduleReconnect();
+      return;
     }
+    if (stopped) {
+      c.release();
+      return;
+    }
+    try {
+      await c.query(`LISTEN ${CHANNEL}`);
+    } catch (err) {
+      console.error("events listener failed to LISTEN", err);
+      c.release(true);
+      scheduleReconnect();
+      return;
+    }
+    if (stopped) {
+      await c.query(`UNLISTEN ${CHANNEL}`).catch(() => {});
+      c.release();
+      return;
+    }
+
+    const notificationHandler = (msg: pg.Notification) => {
+      if (msg.channel === CHANNEL && msg.payload) onEventId(Number(msg.payload));
+    };
+    const errorHandler = (err: Error) => {
+      if (client !== c) return; // stale handler from an already-replaced connection
+      console.error("events listener connection error", err);
+      client = undefined;
+      detach(c, notificationHandler, errorHandler);
+      c.release(true);
+      scheduleReconnect();
+    };
+    c.on("notification", notificationHandler);
+    c.on("error", errorHandler);
+
+    client = c;
+    backoffMs = INITIAL_BACKOFF_MS;
   }
 
   await connect();
@@ -56,13 +84,21 @@ export async function startListener(pool: pg.Pool, onEventId: (id: number) => vo
         clearTimeout(reconnectTimer);
         reconnectTimer = undefined;
       }
-      if (client) {
-        client.off("notification", notificationHandler);
-        client.off("error", errorHandler);
-        await client.query(`UNLISTEN ${CHANNEL}`).catch(() => {});
-        client.release();
-        client = undefined;
+      const c = client;
+      client = undefined;
+      if (c) {
+        c.removeAllListeners("notification");
+        c.removeAllListeners("error");
+        await c.query(`UNLISTEN ${CHANNEL}`).catch(() => {});
+        c.release();
       }
+    },
+    backendPid: async (): Promise<number> => {
+      if (!client) throw new Error("events listener is not connected");
+      const res = await client.query<{ pid: number }>("select pg_backend_pid() as pid");
+      const pid = res.rows[0]?.pid;
+      if (pid === undefined) throw new Error("could not determine backend pid");
+      return pid;
     },
   };
 }

@@ -1,8 +1,19 @@
+import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { writeEvent } from "../../src/events/journal.js";
+import { startListener } from "../../src/events/listener.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
+
+async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs: number, intervalMs = 100) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return true;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return await check();
+}
 
 let t: TestApp;
 let ownerH: Record<string, string>;
@@ -164,5 +175,47 @@ describe("events", () => {
     const frame = await readOneSse(res);
     expect(frame.id).toBe(String(e2.id));
     expect(frame.data).toMatchObject({ entityId: "w-replay-2" });
+  });
+
+  it("reconnects after its backend connection is killed, and releases the client cleanly on stop", async () => {
+    // Use a dedicated pool for this listener instead of the shared t.pool: t.pool already has
+    // one client checked out forever for the app's own event bus (created in
+    // test/helpers/app.ts), which would make a whole-pool idle/total comparison meaningless.
+    const pool = new pg.Pool({ connectionString: t.url, max: 5 });
+    try {
+      const received: number[] = [];
+      const listener = await startListener(pool, (id) => received.push(id));
+      const originalPid = await listener.backendPid();
+
+      await t.pool.query("select pg_terminate_backend($1)", [originalPid]);
+
+      const reconnected = await waitFor(async () => {
+        try {
+          return (await listener.backendPid()) !== originalPid;
+        } catch {
+          return false;
+        }
+      }, 5000);
+      expect(reconnected).toBe(true);
+
+      const e = await t.db.transaction((tx) =>
+        writeEvent(tx, {
+          type: "widget.poked",
+          entityKind: "widget",
+          entityId: "w-reconnect",
+          actor: { kind: "system" },
+        }),
+      );
+
+      const delivered = await waitFor(() => received.includes(e.id), 5000);
+      expect(delivered).toBe(true);
+
+      await listener.stop();
+      await waitFor(() => pool.waitingCount === 0 && pool.idleCount === pool.totalCount, 2000, 50);
+      expect(pool.waitingCount).toBe(0);
+      expect(pool.idleCount).toBe(pool.totalCount);
+    } finally {
+      await pool.end();
+    }
   });
 });

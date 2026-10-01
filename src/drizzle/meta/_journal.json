@@ -50,6 +50,13 @@
       "when": 1789602043184,
       "tag": "0006_events_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1790892496488,
+      "tag": "0007_events_no_truncate",
+      "breakpoints": true
     }
   ]
 }

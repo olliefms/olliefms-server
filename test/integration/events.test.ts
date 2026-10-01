@@ -184,6 +184,10 @@ describe("events", () => {
     await expect(t.pool.query("delete from events where id = $1", [e.id])).rejects.toThrow();
   });
 
+  it("rejects TRUNCATE on events (append-only)", async () => {
+    await expect(t.pool.query("truncate events")).rejects.toThrow(/append-only/);
+  });
+
   it("replays only matching events after Last-Event-ID", async () => {
     const actor = {
       kind: "user" as const,

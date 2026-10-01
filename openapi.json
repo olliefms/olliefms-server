@@ -79,6 +79,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many sign-in attempts from this address or for this username"
           }
         }
       }
@@ -219,7 +222,7 @@
                     "type": "string"
                   }
                 },
-                "required": ["deviceName", "platform"]
+                "required": ["deviceName", "platform", "pin"]
               }
             }
           }

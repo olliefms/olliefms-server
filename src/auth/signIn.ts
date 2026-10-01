@@ -36,17 +36,14 @@ export const signInRoute = createRoute({
   },
 });
 
-// Behind the reverse proxy the socket peer is the proxy, so use the address
-// the nearest proxy appended. Clients reaching the server directly choose
-// that header themselves, leaving only the per-identifier limit.
-function clientIp(c: Context) {
-  const forwarded = c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim();
-  if (forwarded) return forwarded;
-  try {
-    return getConnInfo(c).remote.address ?? "unknown";
-  } catch {
-    return "unknown"; // app.request() has no socket
-  }
+// Each trusted proxy appends the address it saw to X-Forwarded-For, so the
+// Nth entry from the right is the client as the outermost of N proxies saw it.
+// Entries further left are whatever the client sent, and a shorter header
+// didn't come through all N, so neither is trusted.
+function clientIp(c: Context, trustedProxyHops: number) {
+  const peer = getConnInfo(c).remote.address ?? "unknown";
+  if (trustedProxyHops === 0) return peer;
+  return c.req.header("x-forwarded-for")?.split(",").at(-trustedProxyHops)?.trim() || peer;
 }
 
 // Keys are client-chosen and kept for a whole window, so cap their length;
@@ -56,7 +53,8 @@ const bucket = (kind: string, value: string) => `sign-in:${kind}:${value.slice(0
 // Runs before better-auth sees the password, so even a correct one is refused.
 // The address goes first so a blocked one can't keep opening identifier buckets.
 async function throttleSignIn(c: Context, deps: AppDeps, identifier: string | undefined) {
-  const byIp = await deps.hotState.rateLimit(bucket("ip", clientIp(c)), IP_LIMIT, WINDOW_SECONDS);
+  const ip = clientIp(c, deps.config.trustedProxyHops);
+  const byIp = await deps.hotState.rateLimit(bucket("ip", ip), IP_LIMIT, WINDOW_SECONDS);
   if (!byIp.allowed) throw tooManyRequests("Too many sign-in attempts; try again later");
   if (identifier === undefined) return;
   const byId = await deps.hotState.rateLimit(bucket("id", identifier), IDENTIFIER_LIMIT, WINDOW_SECONDS);

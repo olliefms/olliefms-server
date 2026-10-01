@@ -11,7 +11,11 @@ export type TestApp = TestDb & {
   config: ReturnType<typeof loadConfig>;
 };
 
-export async function testApp(): Promise<TestApp> {
+// @hono/node-server hands the app each request's socket as env.incoming, which
+// is where getConnInfo reads the peer address. Pass this as app.request's env.
+export const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } });
+
+export async function testApp(env: Record<string, string> = {}): Promise<TestApp> {
   const t = await startTestDb();
   const config = loadConfig({
     DATABASE_URL: t.url,
@@ -19,6 +23,7 @@ export async function testApp(): Promise<TestApp> {
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
     RP_ORIGIN: "http://localhost:3000",
+    ...env,
   });
   const auth = createAuth(t.db, config);
   const eventBus = await createEventBus(t.db, t.pool);

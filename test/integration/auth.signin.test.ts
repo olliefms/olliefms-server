@@ -1,6 +1,22 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type TestApp, testApp } from "../helpers/app.js";
+import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
+
+type Via = { path?: string | undefined; type?: string | undefined; forwardedFor?: string };
+
+const signIn = (app: TestApp["app"], ip: string, body: Record<string, unknown> | string, via: Via = {}) =>
+  app.request(
+    via.path ?? "/v1/auth/sign-in",
+    {
+      method: "POST",
+      headers: {
+        "content-type": via.type ?? "application/json",
+        ...(via.forwardedFor ? { "x-forwarded-for": via.forwardedFor } : {}),
+      },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    },
+    from(ip),
+  );
 
 let t: TestApp;
 beforeAll(async () => {
@@ -34,23 +50,15 @@ describe("sign-in", () => {
     expect((me as { scopes: string[] }).scopes).not.toContain("*");
   });
   it("refuses roles the user does not hold", async () => {
-    const res = await t.app.request("/v1/auth/sign-in", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        username: "jim.phillips",
-        password: "correct horse battery",
-        roles: ["dispatcher"],
-      }),
+    const res = await signIn(t.app, "127.0.0.1", {
+      username: "jim.phillips",
+      password: "correct horse battery",
+      roles: ["dispatcher"],
     });
     expect(res.status).toBe(403);
   });
   it("rejects a wrong password", async () => {
-    const res = await t.app.request("/v1/auth/sign-in", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "jim.phillips", password: "nope" }),
-    });
+    const res = await signIn(t.app, "127.0.0.1", { username: "jim.phillips", password: "nope" });
     expect(res.status).toBe(401);
   });
   it("requires auth on /v1/me", async () => {
@@ -58,21 +66,13 @@ describe("sign-in", () => {
   });
 });
 
-// Each test uses its own usernames and X-Forwarded-For addresses so the
-// buckets one test exhausts can't leak into another.
+const PASSWORD = "correct horse battery";
+
+// Each test uses its own usernames and addresses so the buckets one test
+// exhausts can't leak into another.
 describe("sign-in throttling", () => {
-  const PASSWORD = "correct horse battery";
-  const attempt = (
-    ip: string,
-    body: Record<string, string> | string,
-    path = "/v1/auth/sign-in",
-    type = "application/json",
-  ) =>
-    t.app.request(path, {
-      method: "POST",
-      headers: { "content-type": type, "x-forwarded-for": ip },
-      body: typeof body === "string" ? body : JSON.stringify(body),
-    });
+  const attempt = (ip: string, body: Record<string, string> | string, path?: string, type?: string) =>
+    signIn(t.app, ip, body, { path, type });
 
   it("refuses the right password after 60 wrong ones for a username, from any address", async () => {
     await createUser(t, { username: "bruce.force", password: PASSWORD, roles: ["driver"] });
@@ -90,16 +90,14 @@ describe("sign-in throttling", () => {
     });
   });
 
-  it("refuses an address after attempts across many usernames, without locking those users out", async () => {
+  it("refuses an address after 30 failures across usernames, whatever X-Forwarded-For says", async () => {
     await createUser(t, { username: "ivy.spray", password: PASSWORD, roles: ["driver"] });
-    // The proxy appends the address it saw, so a client-chosen prefix changes nothing.
-    for (let i = 0; i < 60; i++) {
-      await attempt(`10.0.0.${i}, 203.0.113.1`, { username: `spray.${i}`, password: "Summer2026!" });
+    const spoofed = (body: Record<string, string>, i: number) =>
+      signIn(t.app, "203.0.113.1", body, { forwardedFor: `10.0.0.${i}` });
+    for (let i = 0; i < 30; i++) {
+      expect((await spoofed({ username: `spray.${i}`, password: "Summer2026!" }, i)).status).toBe(401);
     }
-    for (let i = 0; i < 20; i++) {
-      const res = await attempt("10.9.9.9, 203.0.113.1", { username: "ivy.spray", password: PASSWORD });
-      expect(res.status).toBe(429);
-    }
+    expect((await spoofed({ username: "ivy.spray", password: PASSWORD }, 250)).status).toBe(429);
     expect((await attempt("203.0.113.2", { username: "ivy.spray", password: PASSWORD })).status).toBe(200);
   });
 
@@ -166,6 +164,43 @@ describe("sign-in throttling", () => {
       { username: "fwd.ip", password: PASSWORD },
       "/v1/auth/sign-in/username",
     );
+    expect(res.status).toBe(429);
+  });
+});
+
+// An outer proxy at 10.0.0.1 forwards to an inner one at 10.0.0.2, which
+// connects to the server. Each appends the address it saw.
+describe("sign-in throttling behind two trusted proxies", () => {
+  let proxied: TestApp;
+  beforeAll(async () => {
+    proxied = await testApp({ TRUSTED_PROXY_HOPS: "2" });
+    await createUser(proxied, { username: "pat.proxied", password: PASSWORD, roles: ["driver"] });
+  });
+  afterAll(async () => {
+    await proxied.stop();
+  });
+
+  it("takes the client address from the second X-Forwarded-For entry from the right", async () => {
+    const via = (forwardedFor: string, body: Record<string, string>) =>
+      signIn(proxied.app, "10.0.0.2", body, { forwardedFor });
+    // What the two proxies append for a client at 198.51.100.7.
+    const appended = "198.51.100.7, 10.0.0.1";
+    for (let i = 0; i < 30; i++) {
+      const res = await via(`192.0.2.${i}, ${appended}`, { username: `spray.${i}`, password: "x" });
+      expect(res.status).toBe(401);
+    }
+    const ours = { username: "pat.proxied", password: PASSWORD };
+    expect((await via(`192.0.2.250, ${appended}`, ours)).status).toBe(429);
+    expect((await via("198.51.100.8, 10.0.0.1", ours)).status).toBe(200);
+  });
+
+  it("falls back to the socket address when X-Forwarded-For lists fewer addresses than proxies", async () => {
+    const short = (forwardedFor: string, body: Record<string, string>) =>
+      signIn(proxied.app, "10.0.0.3", body, { forwardedFor });
+    for (let i = 0; i < 30; i++) {
+      expect((await short(`198.51.101.${i}`, { username: `short.${i}`, password: "x" })).status).toBe(401);
+    }
+    const res = await short("198.51.101.250", { username: "pat.proxied", password: PASSWORD });
     expect(res.status).toBe(429);
   });
 });

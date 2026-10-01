@@ -1,6 +1,6 @@
 import type { Role } from "../../src/auth/roles.js";
 import { createUserAccount } from "../../src/auth/users.js";
-import type { TestApp } from "./app.js";
+import { from, type TestApp } from "./app.js";
 
 export async function createUser(
   t: TestApp,
@@ -16,11 +16,15 @@ export async function createUser(
 }
 
 export async function signInAs(t: TestApp, username: string, password: string, roles?: Role[]) {
-  const res = await t.app.request("/v1/auth/sign-in", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ username, password, roles }),
-  });
+  const res = await t.app.request(
+    "/v1/auth/sign-in",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username, password, roles }),
+    },
+    from("127.0.0.1"),
+  );
   if (res.status !== 200) throw new Error(`sign-in failed: ${res.status} ${await res.text()}`);
   const body = (await res.json()) as { token: string };
   return { token: body.token, headers: { authorization: `Bearer ${body.token}` } };

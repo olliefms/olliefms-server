@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
+import type { ActionContext } from "../../src/actions/types.js";
 import { events, settings } from "../../src/db/schema/index.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { fields, internal } from "../../src/policy/present.js";
@@ -11,6 +12,7 @@ import { createUser, signInAs } from "../helpers/fixtures.js";
 
 let t: TestApp;
 let h: Record<string, string>;
+let seen: ActionContext | undefined;
 
 beforeAll(async () => {
   resetRegistry();
@@ -30,6 +32,7 @@ beforeAll(async () => {
     },
     load: async () => internal({ id: "boom" }),
     handler: async (ctx) => {
+      seen = ctx;
       await ctx.tx.insert(settings).values({ key: "explode-marker", value: { hit: true } });
       await writeEvent(ctx.tx, {
         type: "widgets.explode",
@@ -48,17 +51,26 @@ afterAll(async () => {
   await t.stop();
 });
 
+const explode = () =>
+  t.app.request("/v1/widgets/boom/explode", {
+    method: "POST",
+    headers: { ...h, "content-type": "application/json" },
+    body: "{}",
+  });
+
 describe("action transaction rollback", () => {
   it("rolls back both the row write and the event write when the handler throws", async () => {
-    const res = await t.app.request("/v1/widgets/boom/explode", {
-      method: "POST",
-      headers: { ...h, "content-type": "application/json" },
-      body: "{}",
-    });
+    const res = await explode();
     expect(res.status).toBe(500);
     const marker = await t.db.query.settings.findFirst({ where: eq(settings.key, "explode-marker") });
     expect(marker).toBeUndefined();
     const evs = await t.db.select().from(events).where(eq(events.type, "widgets.explode"));
     expect(evs).toHaveLength(0);
+  });
+  it("gives the handler tx but no db, not even via deps", async () => {
+    await explode();
+    expect(seen).toHaveProperty("tx");
+    expect(seen).not.toHaveProperty("db");
+    expect(seen?.deps).not.toHaveProperty("db");
   });
 });

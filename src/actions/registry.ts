@@ -35,6 +35,7 @@ export function mcpDescriptors() {
 }
 
 export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  const { db, ...handlerDeps } = deps;
   for (const a of listActions()) {
     const route = createRoute({
       method: "post",
@@ -65,15 +66,15 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       const { id } = c.req.valid("param");
       const input = c.req.valid("json");
       const { status, body } = await replayOrRun(
-        deps.db,
+        db,
         c.req.header("idempotency-key"),
         principal,
         "POST",
         c.req.path,
         async () => ({
           status: 200,
-          body: await deps.db.transaction(async (tx) => {
-            const ctx = { db: deps.db, tx, principal, deps, now: new Date() };
+          body: await db.transaction(async (tx) => {
+            const ctx = { tx, principal, deps: handlerDeps, now: new Date() };
             const row = await a.load(ctx, id);
             if (!row || !a.policy.canRead(principal, row)) throw notFound(`${a.resource} ${id} not found`);
             const verdict = a.policy.canAct(principal, a.name, row);

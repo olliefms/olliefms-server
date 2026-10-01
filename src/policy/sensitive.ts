@@ -1,13 +1,10 @@
+import type { apikey, user } from "../db/schema/index.js";
+
+type RowKeys<T extends { $inferSelect: object }> = (keyof T["$inferSelect"] & string)[];
+
 export const SENSITIVE_FIELDS: Record<string, readonly string[]> = {
-  loads: ["internal_notes", "rate_items", "quoted_rate_items", "invoice_number", "invoice_date"],
-  load_stops: ["internal_notes"],
-  trips: ["internal_notes"],
-  trip_stops: ["internal_notes"],
-  users: ["email", "roles", "extra_scopes", "token_version"],
-  driver_profiles: ["pay_overrides", "internal_notes", "license_number"],
-  assets: ["internal_notes"],
-  devices: ["secret_hash", "enrolment_code_hash", "public_key_jwk"],
-  api_keys: ["hash"],
+  users: ["email", "roles", "extraScopes", "tokenVersion"] satisfies RowKeys<typeof user>,
+  api_keys: ["key"] satisfies RowKeys<typeof apikey>,
 };
 
 export function assertMaskExcludesSensitive(resource: string, mask: ReadonlySet<string>) {

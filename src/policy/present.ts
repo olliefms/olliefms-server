@@ -16,7 +16,3 @@ export function present<T extends object>(row: Internal<T>, mask: FieldSet<T>): 
   for (const key of mask) if (key in row) out[key] = row[key];
   return out as Public<T>;
 }
-
-export function presentList<T extends object>(rows: Internal<T>[], mask: FieldSet<T>): Public<T>[] {
-  return rows.map((r) => present(r, mask));
-}

@@ -16,10 +16,6 @@ export function canWriteUser(p: Principal, userId: string): boolean {
   return canManageUserWith(p, userId, "users:write");
 }
 
-export function canManageUser(p: Principal, userId: string): boolean {
-  return canReadUser(p, userId) || canWriteUser(p, userId);
-}
-
 export function assertCanReadUser(
   p: Principal,
   userId: string,

@@ -22,10 +22,10 @@ describe("presenter", () => {
     expect([...m].sort()).toEqual(["id", "internal_notes", "notes"]);
   });
   it("catches a mask that leaks a sensitive field", () => {
-    expect(SENSITIVE_FIELDS.trips).toContain("internal_notes");
-    expect(() => assertMaskExcludesSensitive("trips", new Set(["id", "internal_notes"]))).toThrow(
-      /internal_notes/,
+    expect(SENSITIVE_FIELDS.users).toContain("tokenVersion");
+    expect(() => assertMaskExcludesSensitive("users", new Set(["id", "tokenVersion"]))).toThrow(
+      /tokenVersion/,
     );
-    expect(() => assertMaskExcludesSensitive("trips", new Set(["id"]))).not.toThrow();
+    expect(() => assertMaskExcludesSensitive("users", new Set(["id"]))).not.toThrow();
   });
 });

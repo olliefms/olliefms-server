@@ -25,7 +25,7 @@ describe("api keys", () => {
     const res = await t.app.request(`/v1/users/${userId}/api-keys`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ name: "claude", scopes: ["trips:read"] }),
+      body: JSON.stringify({ name: "ci-agent", scopes: ["trips:read"] }),
     });
     expect(res.status).toBe(201);
     ({ key, id: keyId } = await res.json());
@@ -61,7 +61,7 @@ describe("api keys", () => {
     const res = await t.app.request(`/v1/users/${other.id}/api-keys`, {
       method: "POST",
       headers: { ...otherHeaders, "content-type": "application/json" },
-      body: JSON.stringify({ name: "claude" }),
+      body: JSON.stringify({ name: "ci-agent" }),
     });
     expect(res.status).toBe(201);
     const { key: otherKey } = await res.json();
@@ -93,7 +93,7 @@ describe("api keys — owner minting a key for another user", () => {
     const res = await t.app.request(`/v1/users/${driverId}/api-keys`, {
       method: "POST",
       headers: { ...ownerHeaders, "content-type": "application/json" },
-      body: JSON.stringify({ name: "claude", scopes: ["users:write"] }),
+      body: JSON.stringify({ name: "ci-agent", scopes: ["users:write"] }),
     });
     expect(res.status).toBe(403);
   });
@@ -102,7 +102,7 @@ describe("api keys — owner minting a key for another user", () => {
     const res = await t.app.request(`/v1/users/${driverId}/api-keys`, {
       method: "POST",
       headers: { ...ownerHeaders, "content-type": "application/json" },
-      body: JSON.stringify({ name: "claude" }),
+      body: JSON.stringify({ name: "ci-agent" }),
     });
     expect(res.status).toBe(201);
     const { key: driverKey } = await res.json();
@@ -150,7 +150,7 @@ describe("api keys — scoped-down session mints a scoped-down key", () => {
     const res = await t.app.request(`/v1/users/${multiRole.id}/api-keys`, {
       method: "POST",
       headers: { ...scopedHeaders, "content-type": "application/json" },
-      body: JSON.stringify({ name: "claude" }),
+      body: JSON.stringify({ name: "ci-agent" }),
     });
     expect(res.status).toBe(201);
     const { key: scopedKey } = await res.json();

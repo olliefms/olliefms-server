@@ -29,6 +29,7 @@ npm run openapi    # writes openapi.json to the repo root
 npm run db:generate
 ```
 
-## Spec
+## Reference
 
-See `~/src/olliefms/olliefms-v3-spec.md` in the workspace root.
+`openapi.json` in the repo root is the API contract, and `src/llms.txt` is the short overview served to
+agents at `/llms.txt`.

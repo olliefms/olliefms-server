@@ -4,9 +4,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
-      OLLAMA_BASE_URL: http://ollama:11434
     ports: ["3000:3000"]
-    volumes: ["./data:/data"]
     depends_on:
       postgres: { condition: service_healthy }
   postgres:
@@ -14,7 +12,4 @@ services:
     environment: { POSTGRES_USER: olliefms, POSTGRES_PASSWORD: olliefms, POSTGRES_DB: olliefms }
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U olliefms"], interval: 5s, timeout: 3s, retries: 20 }
-  ollama:
-    image: ollama/ollama
-    volumes: ["ollama:/root/.ollama"]
-volumes: { pgdata: {}, ollama: {} }
+volumes: { pgdata: {} }

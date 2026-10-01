@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { principalFromApiKey, principalFromUser } from "../../src/auth/principal.js";
 
-const user = { id: "u1", roles: ["owner", "driver"], extraScopes: [], status: "active", tokenVersion: 0 };
+const user = { id: "u1", roles: ["owner", "driver"], extraScopes: [], status: "active" };
 
 describe("principalFromUser", () => {
   it("uses all roles when the session is not narrowed", () => {

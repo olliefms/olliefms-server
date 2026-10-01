@@ -19,7 +19,6 @@ type UserRow = {
   roles: string[];
   extraScopes: string[] | null;
   status: string;
-  tokenVersion: number;
 };
 type SessionRow = { id: string; roles: string[] | null };
 

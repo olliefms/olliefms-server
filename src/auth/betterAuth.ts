@@ -26,7 +26,6 @@ export function createAuth(db: Db, config: Config) {
         roles: { type: "string[]", required: false, defaultValue: [], input: false },
         extraScopes: { type: "string[]", required: false, defaultValue: [], input: false },
         status: { type: "string", required: true, defaultValue: "active", input: false },
-        tokenVersion: { type: "number", required: true, defaultValue: 0, input: false },
       },
     },
     session: {

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { deviceSessions, user as userTable } from "../../src/db/schema/index.js";
+import { deviceSessions, session as sessionTable, user as userTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
@@ -38,6 +38,17 @@ async function enrol(deviceName: string, pin: string) {
 
 const unlock = (deviceSessionId: string, deviceSecret: string, pin: string) =>
   t.app.request("/v1/auth/unlock", json({ deviceSessionId, deviceSecret, pin }));
+
+async function unlockToken(deviceSessionId: string, deviceSecret: string, pin: string) {
+  const res = await unlock(deviceSessionId, deviceSecret, pin);
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { token: string }).token;
+}
+
+const me = (token: string) => t.app.request("/v1/me", { headers: { authorization: `Bearer ${token}` } });
+
+const betterAuthSession = async (token: string) =>
+  (await t.app.request("/v1/auth/get-session", { headers: { authorization: `Bearer ${token}` } })).json();
 
 const deviceRow = async (id: string) =>
   (await t.db.select().from(deviceSessions).where(eq(deviceSessions.id, id)))[0];
@@ -151,6 +162,8 @@ describe("users:read scope on another user's credentials", () => {
 describe("device session lockout escalates to revocation", () => {
   it("20 wrong PINs revoke the session; the correct PIN then stays 401", async () => {
     const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's other phone", "9999");
+    const token = await unlockToken(dsId, secret, "9999");
+    expect((await me(token)).status).toBe(200);
     for (let batch = 1; batch <= 4; batch++) {
       for (let i = 0; i < 5; i++) expect((await unlock(dsId, secret, "0000")).status).toBe(401);
       expect((await deviceRow(dsId))?.pinFailures).toBe(batch * 5);
@@ -163,9 +176,46 @@ describe("device session lockout escalates to revocation", () => {
         .where(eq(deviceSessions.id, dsId));
     }
     expect((await deviceRow(dsId))?.revokedAt).not.toBeNull();
+    expect((await me(token)).status).toBe(401);
     expect((await unlock(dsId, secret, "9999")).status).toBe(401);
     const list = await (await t.app.request(`/v1/users/${userId}/credentials`, { headers })).json();
     expect((list.items as Array<{ id: string }>).some((i) => i.id === dsId)).toBe(false);
+  });
+});
+
+describe("revoking a device credential", () => {
+  it("ends the sessions that device unlocked and no others", async () => {
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's spare phone", "1234");
+    const token = await unlockToken(dsId, secret, "1234");
+    expect((await me(token)).status).toBe(200);
+    expect(await betterAuthSession(token)).not.toBeNull();
+    const del = await t.app.request(`/v1/users/${userId}/credentials/${dsId}`, { method: "DELETE", headers });
+    expect(del.status).toBe(204);
+    expect((await me(token)).status).toBe(401);
+    // better-auth's own routes (get-session, passkey/*) look the session up
+    // themselves, so it must be gone, not just refused by resolvePrincipal.
+    expect(await betterAuthSession(token)).toBeNull();
+    expect((await t.app.request("/v1/me", { headers })).status).toBe(200);
+  });
+
+  it("drops the session of an unlock that races the revoke", async () => {
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's old phone", "1357");
+    const sessionCount = async () =>
+      (await t.db.select().from(sessionTable).where(eq(sessionTable.userId, userId))).length;
+    const before = await sessionCount();
+    // Revokes the device as the unlock inserts its session, the moment where a
+    // concurrent revoke's sweep can run before the session is tagged.
+    await t.pool.query(`
+      CREATE FUNCTION test_revoke_device() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN UPDATE device_sessions SET revoked_at = now() WHERE id = '${dsId}'; RETURN NEW; END $$;
+      CREATE TRIGGER test_revoke_device AFTER INSERT ON session
+        FOR EACH ROW EXECUTE FUNCTION test_revoke_device();`);
+    try {
+      expect((await unlock(dsId, secret, "1357")).status).toBe(401);
+    } finally {
+      await t.pool.query("DROP TRIGGER test_revoke_device ON session; DROP FUNCTION test_revoke_device();");
+    }
+    expect(await sessionCount()).toBe(before);
   });
 });
 

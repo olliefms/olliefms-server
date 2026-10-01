@@ -28,7 +28,6 @@ export async function createUserAccount(auth: Auth, _db: Db, input: CreateUserIn
       roles: input.roles,
       extraScopes: input.extraScopes ?? [],
       status: "active",
-      tokenVersion: 0,
     },
     { method: "admin" },
   );

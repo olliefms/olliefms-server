@@ -20,6 +20,7 @@ export const user = pgTable("user", {
   roles: text("roles").array().default([]).notNull(),
   extraScopes: text("extra_scopes").array().default([]),
   status: text("status").default("active").notNull(),
+  // Unused; kept only until a later migration drops the column.
   tokenVersion: integer("token_version").default(0).notNull(),
 });
 
@@ -41,8 +42,14 @@ export const session = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     roles: text("roles").array(),
+    // The device session that unlocked this session. No foreign key: device
+    // sessions are revoked, never deleted, and identity.ts imports this file.
+    deviceSessionId: uuid("device_session_id"),
   },
-  (table) => [index("session_userId_idx").on(table.userId)],
+  (table) => [
+    index("session_userId_idx").on(table.userId),
+    index("session_deviceSessionId_idx").on(table.deviceSessionId),
+  ],
 );
 
 export const account = pgTable(

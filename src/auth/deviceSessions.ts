@@ -3,7 +3,13 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import bcrypt from "bcryptjs";
 import { and, eq, isNull } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
-import { deviceSessions, passkey as passkeyTable, user as userTable } from "../db/schema/index.js";
+import type { Db } from "../db/client.js";
+import {
+  deviceSessions,
+  passkey as passkeyTable,
+  session as sessionTable,
+  user as userTable,
+} from "../db/schema/index.js";
 import { notFound, Problem, unauthorized, validation } from "../http/problems.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import type { PrincipalEnv } from "./principal.js";
@@ -25,6 +31,13 @@ function secretMatches(secretHash: string, deviceSecret: string): boolean {
   const stored = Buffer.from(secretHash, "hex");
   const given = Buffer.from(sha256(deviceSecret), "hex");
   return stored.length === given.length && timingSafeEqual(stored, given);
+}
+
+// A revoke commits revoked_at before calling this, and unlock tags its new
+// session before re-reading revoked_at, so whichever runs second sees the
+// other's write and no session outlives its device's revocation.
+function endSessionsOf(db: Db, deviceSessionId: string) {
+  return db.delete(sessionTable).where(eq(sessionTable.deviceSessionId, deviceSessionId));
 }
 
 const EnrolBody = z.object({
@@ -165,7 +178,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
             ...(revoke ? { revokedAt: new Date() } : {}),
           })
           .where(eq(deviceSessions.id, ds.id));
-        return { kind: "wrong-pin" } as const;
+        return { kind: "wrong-pin", revoked: revoke } as const;
       }
       await tx
         .update(deviceSessions)
@@ -181,8 +194,23 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       throw new Problem(423, "locked", "Locked", `Locked until ${outcome.until.toISOString()}`);
     }
     if (outcome.kind === "inactive") throw unauthorized("Unknown device session");
-    if (outcome.kind === "wrong-pin") throw unauthorized("Incorrect PIN");
+    if (outcome.kind === "wrong-pin") {
+      if (outcome.revoked) await endSessionsOf(deps.db, body.deviceSessionId);
+      throw unauthorized("Incorrect PIN");
+    }
     const token = await deps.issueSession(outcome.userId, outcome.roles);
+    await deps.db
+      .update(sessionTable)
+      .set({ deviceSessionId: body.deviceSessionId })
+      .where(eq(sessionTable.token, token));
+    const [ds] = await deps.db
+      .select({ revokedAt: deviceSessions.revokedAt })
+      .from(deviceSessions)
+      .where(eq(deviceSessions.id, body.deviceSessionId));
+    if (ds?.revokedAt) {
+      await endSessionsOf(deps.db, body.deviceSessionId);
+      throw unauthorized("Unknown device session");
+    }
     return c.json({ token, scopedDown: outcome.roles !== null });
   });
 
@@ -229,7 +257,10 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         ),
       )
       .returning({ id: deviceSessions.id });
-    if (ds.length) return c.body(null, 204);
+    if (ds.length) {
+      await endSessionsOf(deps.db, credId);
+      return c.body(null, 204);
+    }
     const pk = await deps.db
       .delete(passkeyTable)
       .where(and(eq(passkeyTable.id, credId), eq(passkeyTable.userId, userId)))

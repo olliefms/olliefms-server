@@ -10,7 +10,7 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../db/schema/index.js";
-import { notFound, Problem, unauthorized, validation } from "../http/problems.js";
+import { notFound, Problem, unauthorized } from "../http/problems.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser } from "./principal.js";
@@ -43,10 +43,8 @@ function endSessionsOf(db: Db, deviceSessionId: string) {
 const EnrolBody = z.object({
   deviceName: z.string().min(1).max(80),
   platform: z.enum(["android", "ios", "web"]),
-  pin: z
-    .string()
-    .regex(/^\d{4,8}$/)
-    .optional(),
+  // Required even alongside a passkey: unlock only takes a PIN for now.
+  pin: z.string().regex(/^\d{4,8}$/),
   passkeyCredentialId: z.string().optional(),
 });
 
@@ -125,11 +123,6 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const p = c.get("principal");
     if (p.kind !== "user") throw unauthorized("A user session is required to enrol a device");
     const body = c.req.valid("json");
-    if (!body.pin && !body.passkeyCredentialId) {
-      throw validation([
-        { code: "custom", message: "Provide a pin or a passkeyCredentialId", path: ["pin"] },
-      ]);
-    }
     const secret = randomBytes(32).toString("hex");
     const [row] = await deps.db
       .insert(deviceSessions)
@@ -138,7 +131,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         deviceName: body.deviceName,
         platform: body.platform,
         secretHash: sha256(secret),
-        pinHash: body.pin ? await bcrypt.hash(body.pin, 10) : null,
+        pinHash: await bcrypt.hash(body.pin, 10),
         passkeyId: body.passkeyCredentialId ?? null,
         roles: p.scopedDown ? p.roles : null,
       })

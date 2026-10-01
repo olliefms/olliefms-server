@@ -104,10 +104,18 @@ describe("device sessions", () => {
     expect(res.status).toBe(401);
   });
 
-  it("refuses enrolment without a PIN or passkey", async () => {
+  it("refuses enrolment without a PIN", async () => {
     const res = await t.app.request(
       "/v1/auth/device-sessions",
       json({ deviceName: "x", platform: "ios" }, headers),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("refuses a passkey-only enrolment, which could never unlock", async () => {
+    const res = await t.app.request(
+      "/v1/auth/device-sessions",
+      json({ deviceName: "x", platform: "ios", passkeyCredentialId: "cred-1" }, headers),
     );
     expect(res.status).toBe(400);
   });

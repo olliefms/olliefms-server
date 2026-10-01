@@ -6,7 +6,8 @@ transportation management API under `/v1`, with OpenAPI at `/openapi.json`.
 ## Quick start
 
 ```bash
-cp .env.example .env   # or set DATABASE_URL, AUTH_SECRET, etc.
+cp .env.example .env
+# Set AUTH_SECRET in .env, e.g. to the output of: openssl rand -base64 32
 docker compose up
 ```
 

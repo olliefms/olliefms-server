@@ -3,9 +3,18 @@ import { z } from "zod";
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const int = (def: number) => z.coerce.number().int().positive().default(def);
 
+// .env files copied from an older .env.example still carry this value.
+const OLD_EXAMPLE_SECRET = "change-me-to-at-least-32-random-bytes-please";
+
 const schema = z.object({
   DATABASE_URL: z.string().url(),
-  AUTH_SECRET: z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
+  AUTH_SECRET: z
+    .string()
+    .min(32, "AUTH_SECRET must be at least 32 characters")
+    .refine(
+      (s) => s !== OLD_EXAMPLE_SECRET,
+      "AUTH_SECRET is the old .env.example placeholder; generate one with `openssl rand -base64 32`",
+    ),
   PUBLIC_BASE_URL: z
     .string()
     .url()

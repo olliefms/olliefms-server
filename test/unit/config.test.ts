@@ -26,6 +26,11 @@ describe("loadConfig", () => {
   it("rejects a short AUTH_SECRET", () => {
     expect(() => loadConfig({ ...base, AUTH_SECRET: "short" })).toThrow(/AUTH_SECRET/);
   });
+  it("rejects the old .env.example AUTH_SECRET placeholder", () => {
+    expect(() =>
+      loadConfig({ ...base, AUTH_SECRET: "change-me-to-at-least-32-random-bytes-please" }),
+    ).toThrow(/AUTH_SECRET.*placeholder/);
+  });
   it("rejects an unknown ROLE", () => {
     expect(() => loadConfig({ ...base, ROLE: "batch" })).toThrow(/ROLE/);
   });

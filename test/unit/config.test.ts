@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
 
@@ -22,6 +24,11 @@ describe("loadConfig", () => {
     expect(() =>
       loadConfig({ ...base, AUTH_SECRET: "change-me-to-at-least-32-random-bytes-please" }),
     ).toThrow(/AUTH_SECRET.*placeholder/);
+  });
+  it("boots from the shipped .env.example only once AUTH_SECRET is set", () => {
+    const example = parseEnv(readFileSync(new URL("../../.env.example", import.meta.url), "utf8"));
+    expect(() => loadConfig(example)).toThrow(/AUTH_SECRET/);
+    expect(() => loadConfig({ ...example, AUTH_SECRET: "x".repeat(32) })).not.toThrow();
   });
   it("strips a trailing slash from PUBLIC_BASE_URL", () => {
     expect(loadConfig({ ...base, PUBLIC_BASE_URL: "https://x.example/" }).publicBaseUrl).toBe(

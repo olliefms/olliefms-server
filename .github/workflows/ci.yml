@@ -4,15 +4,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      # Production deps only: the image prunes dev deps, so this gates what ships.
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run openapi
-      - uses: actions/upload-artifact@v4
+      - run: git diff --exit-code openapi.json
+      - uses: actions/upload-artifact@v7
         with: { name: openapi, path: openapi.json }
       - run: npm run build
       - run: docker build -t olliefms-server:ci .

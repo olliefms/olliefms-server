@@ -27,6 +27,21 @@ const json = (body: unknown, h: Record<string, string> = {}) => ({
   body: JSON.stringify(body),
 });
 
+async function enrol(deviceName: string, pin: string) {
+  const res = await t.app.request(
+    "/v1/auth/device-sessions",
+    json({ deviceName, platform: "android", pin }, headers),
+  );
+  expect(res.status).toBe(201);
+  return (await res.json()) as { deviceSessionId: string; deviceSecret: string };
+}
+
+const unlock = (deviceSessionId: string, deviceSecret: string, pin: string) =>
+  t.app.request("/v1/auth/unlock", json({ deviceSessionId, deviceSecret, pin }));
+
+const deviceRow = async (id: string) =>
+  (await t.db.select().from(deviceSessions).where(eq(deviceSessions.id, id)))[0];
+
 describe("device sessions", () => {
   let deviceSessionId: string;
   let deviceSecret: string;
@@ -135,31 +150,38 @@ describe("users:read scope on another user's credentials", () => {
 
 describe("device session lockout escalates to revocation", () => {
   it("20 wrong PINs revoke the session; the correct PIN then stays 401", async () => {
-    const enrol = await t.app.request(
-      "/v1/auth/device-sessions",
-      json({ deviceName: "Sam's other phone", platform: "android", pin: "9999" }, headers),
-    );
-    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol.json();
-    for (let i = 0; i < 20; i++) {
-      let res = await t.app.request(
-        "/v1/auth/unlock",
-        json({ deviceSessionId: dsId, deviceSecret: secret, pin: "0000" }),
-      );
-      if (res.status === 423) {
-        await t.db.update(deviceSessions).set({ lockedUntil: null }).where(eq(deviceSessions.id, dsId));
-        res = await t.app.request(
-          "/v1/auth/unlock",
-          json({ deviceSessionId: dsId, deviceSecret: secret, pin: "0000" }),
-        );
-      }
-      expect(res.status).toBe(401);
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's other phone", "9999");
+    for (let batch = 1; batch <= 4; batch++) {
+      for (let i = 0; i < 5; i++) expect((await unlock(dsId, secret, "0000")).status).toBe(401);
+      expect((await deviceRow(dsId))?.pinFailures).toBe(batch * 5);
+      if (batch === 4) break;
+      expect((await unlock(dsId, secret, "9999")).status).toBe(423);
+      // Stands in for the 15-minute lock running out.
+      await t.db
+        .update(deviceSessions)
+        .set({ lockedUntil: new Date(Date.now() - 1000) })
+        .where(eq(deviceSessions.id, dsId));
     }
-    const correct = await t.app.request(
-      "/v1/auth/unlock",
-      json({ deviceSessionId: dsId, deviceSecret: secret, pin: "9999" }),
-    );
-    expect(correct.status).toBe(401);
+    expect((await deviceRow(dsId))?.revokedAt).not.toBeNull();
+    expect((await unlock(dsId, secret, "9999")).status).toBe(401);
     const list = await (await t.app.request(`/v1/users/${userId}/credentials`, { headers })).json();
     expect((list.items as Array<{ id: string }>).some((i) => i.id === dsId)).toBe(false);
+  });
+});
+
+describe("parallel unlock attempts", () => {
+  it("40 wrong PINs at once lock after exactly five failures", async () => {
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's tablet", "2468");
+    const statuses = await Promise.all(
+      Array.from({ length: 40 }, async () => (await unlock(dsId, secret, "0000")).status),
+    );
+    const tally: Record<number, number> = {};
+    for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;
+    expect(tally).toEqual({ 401: 5, 423: 35 });
+    const row = await deviceRow(dsId);
+    expect(row?.pinFailures).toBe(5);
+    expect(row?.lockedUntil?.getTime()).toBeGreaterThan(Date.now());
+    expect(row?.revokedAt).toBeNull();
+    expect((await unlock(dsId, secret, "2468")).status).toBe(423);
   });
 });

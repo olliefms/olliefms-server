@@ -136,38 +136,54 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
 
   app.openapi(unlockRoute, async (c) => {
     const body = c.req.valid("json");
-    const ds = await deps.db.query.deviceSessions.findFirst({
-      where: and(eq(deviceSessions.id, body.deviceSessionId), isNull(deviceSessions.revokedAt)),
+    // The row lock serializes attempts on a device session, so a burst can't
+    // all read "not locked" before the first failure is counted. Outcomes are
+    // returned rather than thrown so a failure's update commits. Use only tx
+    // while the lock is held: queued attempts each hold a pool connection, so
+    // asking the pool for another could deadlock it.
+    const outcome = await deps.db.transaction(async (tx) => {
+      const [ds] = await tx
+        .select()
+        .from(deviceSessions)
+        .where(and(eq(deviceSessions.id, body.deviceSessionId), isNull(deviceSessions.revokedAt)))
+        .for("update");
+      if (!ds || !secretMatches(ds.secretHash, body.deviceSecret)) return { kind: "unknown" } as const;
+      if (ds.lockedUntil && ds.lockedUntil > new Date()) {
+        return { kind: "locked", until: ds.lockedUntil } as const;
+      }
+      const owner = await tx.query.user.findFirst({ where: eq(userTable.id, ds.userId) });
+      if (owner?.status !== "active") return { kind: "inactive" } as const;
+      if (!ds.pinHash || !(await bcrypt.compare(body.pin, ds.pinHash))) {
+        const failures = ds.pinFailures + 1;
+        const revoke = failures >= MAX_FAILURES_BEFORE_REVOKE;
+        const lock = !revoke && failures % MAX_FAILURES_BEFORE_LOCK === 0;
+        await tx
+          .update(deviceSessions)
+          .set({
+            pinFailures: failures,
+            ...(lock ? { lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) } : {}),
+            ...(revoke ? { revokedAt: new Date() } : {}),
+          })
+          .where(eq(deviceSessions.id, ds.id));
+        return { kind: "wrong-pin" } as const;
+      }
+      await tx
+        .update(deviceSessions)
+        .set({ pinFailures: 0, lockedUntil: null, lastUnlockAt: new Date() })
+        .where(eq(deviceSessions.id, ds.id));
+      return { kind: "unlocked", userId: ds.userId, roles: ds.roles as Role[] | null } as const;
     });
-    if (!ds || !secretMatches(ds.secretHash, body.deviceSecret)) {
+    if (outcome.kind === "unknown") {
       await bcrypt.compare(body.pin, DUMMY_PIN_HASH);
       throw unauthorized("Unknown device session");
     }
-    if (ds.lockedUntil && ds.lockedUntil > new Date()) {
-      throw new Problem(423, "locked", "Locked", `Locked until ${ds.lockedUntil.toISOString()}`);
+    if (outcome.kind === "locked") {
+      throw new Problem(423, "locked", "Locked", `Locked until ${outcome.until.toISOString()}`);
     }
-    const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, ds.userId) });
-    if (owner?.status !== "active") throw unauthorized("Unknown device session");
-    if (!ds.pinHash || !(await bcrypt.compare(body.pin, ds.pinHash))) {
-      const failures = ds.pinFailures + 1;
-      const revoke = failures >= MAX_FAILURES_BEFORE_REVOKE;
-      const lock = !revoke && failures % MAX_FAILURES_BEFORE_LOCK === 0;
-      await deps.db
-        .update(deviceSessions)
-        .set({
-          pinFailures: failures,
-          lockedUntil: lock ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null,
-          ...(revoke ? { revokedAt: new Date() } : {}),
-        })
-        .where(eq(deviceSessions.id, ds.id));
-      throw unauthorized("Incorrect PIN");
-    }
-    const token = await deps.issueSession(ds.userId, ds.roles as Role[] | null);
-    await deps.db
-      .update(deviceSessions)
-      .set({ pinFailures: 0, lockedUntil: null, lastUnlockAt: new Date() })
-      .where(eq(deviceSessions.id, ds.id));
-    return c.json({ token, scopedDown: ds.roles !== null });
+    if (outcome.kind === "inactive") throw unauthorized("Unknown device session");
+    if (outcome.kind === "wrong-pin") throw unauthorized("Incorrect PIN");
+    const token = await deps.issueSession(outcome.userId, outcome.roles);
+    return c.json({ token, scopedDown: outcome.roles !== null });
   });
 
   app.openapi(listCredentialsRoute, async (c) => {

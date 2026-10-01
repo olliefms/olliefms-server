@@ -16,7 +16,7 @@
     "lint": "biome check .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "db:generate": "drizzle-kit generate",
-    "openapi": "tsx scripts/emit-openapi.ts"
+    "openapi": "tsx scripts/emit-openapi.ts && biome format --write openapi.json"
   },
   "overrides": {
     "better-call": {

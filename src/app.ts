@@ -5,7 +5,7 @@ import type { Auth } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
 import { type PrincipalEnv, requireUser, resolvePrincipal } from "./auth/principal.js";
 import type { Role } from "./auth/roles.js";
-import { signInHandler, signInRoute } from "./auth/signIn.js";
+import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import type { EventBus } from "./events/stream.js";
@@ -84,11 +84,14 @@ export function buildApp(deps: AppDeps) {
   mountSystemRoutes(app, deps);
   mountDeviceSessions(app, deps);
   mountApiKeys(app, deps);
-  app.on(["GET", "POST"], "/v1/auth/*", (c) => {
+  app.on(["GET", "POST"], "/v1/auth/*", async (c) => {
     const sub = c.req.path.slice("/v1/auth/".length);
     if (!BETTER_AUTH_ALLOWLIST.has(sub)) {
       return notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c);
     }
+    // better-auth's own limiter only runs in production and keeps separate
+    // buckets, so its sign-in routes share ours with /v1/auth/sign-in.
+    await throttleForwardedSignIn(c, deps, sub);
     return deps.auth.handler(c.req.raw);
   });
   app.openapi(meRoute, (c) => {

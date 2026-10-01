@@ -37,7 +37,6 @@ export const unauthorized = (detail?: string) => new Problem(401, "unauthorized"
 export const forbidden = (detail?: string) => new Problem(403, "forbidden", "Forbidden", detail);
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);
-export const unsupported = (detail: string) => new Problem(501, "unsupported", "Not Implemented", detail);
 export const idempotencyMismatch = (detail?: string) =>
   new Problem(
     422,

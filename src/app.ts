@@ -93,13 +93,13 @@ export function buildApp(deps: AppDeps) {
   });
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");
-    if (p.kind !== "user" && p.kind !== "apikey" && p.kind !== "agent") throw unauthorized();
+    if (p.kind !== "user" && p.kind !== "apikey") throw unauthorized();
     return c.json({
       id: p.userId,
       username: c.get("username"),
       roles: p.roles,
       scopes: p.scopes,
-      scopedDown: p.kind === "agent" ? false : p.scopedDown,
+      scopedDown: p.scopedDown,
       driverProfileId: p.driverProfileId ?? null,
     });
   });

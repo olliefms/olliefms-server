@@ -22,9 +22,7 @@ function actorColumns(actor: NewEvent["actor"]) {
   if (actor.kind === "device")
     return { actorKind: "device", actorId: actor.deviceId, onBehalfOfUserId: null };
   if (actor.kind === "user") return { actorKind: "user", actorId: actor.userId, onBehalfOfUserId: null };
-  if (actor.kind === "apikey")
-    return { actorKind: "apikey", actorId: actor.apiKeyId, onBehalfOfUserId: actor.userId };
-  return { actorKind: "agent", actorId: actor.clientId, onBehalfOfUserId: actor.userId };
+  return { actorKind: "apikey", actorId: actor.apiKeyId, onBehalfOfUserId: actor.userId };
 }
 
 export async function writeEvent(tx: Db, e: NewEvent): Promise<EventRow> {

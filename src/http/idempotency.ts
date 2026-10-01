@@ -7,7 +7,7 @@ import { idempotencyInProgress, idempotencyMismatch } from "./problems.js";
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export const principalKey = (p: Principal) =>
-  p.kind === "user" || p.kind === "apikey" || p.kind === "agent"
+  p.kind === "user" || p.kind === "apikey"
     ? `${p.kind}:${p.userId}`
     : p.kind === "device"
       ? `device:${p.deviceId}`

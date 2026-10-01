@@ -21,9 +21,7 @@ export const widgetPolicy: Policy<Widget, null> = {
       ? false
       : p.scopes.includes("*") || p.scopes.includes("widgets:write") || row.owner === p.userId),
   fieldMask: (p) =>
-    p.kind === "user" || p.kind === "apikey" || p.kind === "agent"
-      ? new Set(p.roles.flatMap((r) => [...mask[r]]))
-      : new Set(),
+    p.kind === "user" || p.kind === "apikey" ? new Set(p.roles.flatMap((r) => [...mask[r]])) : new Set(),
   canAct: (p, action, row) => {
     if (p.kind === "anonymous" || p.kind === "device") return deny("no user");
     if (action === "poke" && row && row.owner !== p.userId && !p.scopes.includes("*"))

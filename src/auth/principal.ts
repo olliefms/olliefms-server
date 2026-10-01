@@ -9,7 +9,6 @@ type Base = { userId: string; roles: Role[]; scopes: Scope[]; driverProfileId?: 
 export type Principal =
   | (Base & { kind: "user"; sessionId: string; scopedDown: boolean })
   | (Base & { kind: "apikey"; apiKeyId: string; scopedDown: boolean })
-  | (Base & { kind: "agent"; clientId: string; tokenId: string })
   | { kind: "device"; deviceId: string; assetId?: string }
   | { kind: "anonymous" };
 

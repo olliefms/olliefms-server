@@ -19,8 +19,10 @@ so it accepts the client connection itself. The site address matches any
 Host header and does not choose the interface. A published container port is
 served by docker-proxy, and every client then looks like the bridge gateway.
 The API is bound to `127.0.0.1:13000` for that proxy. That port is not the
-public one. The API does not read `X-Forwarded-For`. There is no hop count.
-A leftover `TRUSTED_PROXY_HOPS` value is ignored.
+public one, and it must stay on loopback. The API does not read
+`X-Forwarded-For`. There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
+value is ignored. Host networking is Linux-only. Docker Desktop on macOS or
+Windows will not show the proxy the real client address.
 
 `npm run dev` and `docker run --env-file .env` have no proxy in front of the
 API. The old example hop count of 1 was wrong for those runs, because it
@@ -52,19 +54,22 @@ rate_limit {
 }
 ```
 
-The compose network has IPv6 enabled. The proxy is on the host network, so it
-can accept IPv4 and IPv6 clients directly. Confirm that before you treat a
-per-IP limit as live. From the host, against the proxy port.
+The proxy is on the host network, so on Linux it can accept IPv4 and IPv6
+clients directly. Per-IP limiting is not verified until you run this check
+from a machine other than the server. Loopback is not that check. Run both
+commands from that machine, over IPv4 and over IPv6. Replace SERVER with
+the server's address.
 
 ```bash
-curl -4 -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/v1/system/health
-curl -6 -s -o /dev/null -w '%{http_code}\n' 'http://[::1]:3000/v1/system/health'
+curl -4 -s -o /dev/null -w '%{http_code}\n' http://SERVER:3000/v1/system/health
+curl -6 -s -o /dev/null -w '%{http_code}\n' 'http://SERVER:3000/v1/system/health'
 docker compose logs proxy
 ```
 
 The proxy log is JSON. `request.remote_ip` for those two requests must be
-`127.0.0.1` and `::1`. A bridge gateway address, or the same address for both,
-means the proxy is not seeing the client and per-IP limiting is not in effect.
+that machine's IPv4 address and its IPv6 address. A bridge gateway address,
+or the same address for both, means the proxy is not seeing the client.
+Until this check has been run, per-IP limiting is not verified.
 
 ## Development
 

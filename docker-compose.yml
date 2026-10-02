@@ -4,7 +4,10 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
-    # Loopback only, so the host-network proxy can reach the API. Not the public port.
+    # Loopback only. Never bind 0.0.0.0 or any other non-loopback address.
+    # TRUSTED_PROXY_HOPS is gone. The API does not read X-Forwarded-For and
+    # it has no per-IP limit of its own. A client that reaches this port
+    # directly skips the proxy's per-IP limits.
     ports:
       - "127.0.0.1:13000:3000"
     depends_on:
@@ -21,11 +24,4 @@ services:
     environment: { POSTGRES_USER: olliefms, POSTGRES_PASSWORD: olliefms, POSTGRES_DB: olliefms }
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U olliefms"], interval: 5s, timeout: 3s, retries: 20 }
-networks:
-  default:
-    enable_ipv6: true
-    ipam:
-      config:
-        - subnet: 172.31.200.0/24
-        - subnet: fd00:0:0:1::/64
 volumes: { pgdata: {} }

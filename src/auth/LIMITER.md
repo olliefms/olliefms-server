@@ -16,7 +16,7 @@ A username counts only when it matches `^[a-z0-9._-]{3,64}$`. 64 is the longest 
 
 Each charge also deletes rows whose `next_allowed_at` is more than 24 hours in the past. The horizon is that long so a row still inside its wait, or only recently expired, is kept. An attacker who retries when the wait ends holds `next_allowed_at` within 15 minutes and is not pruned. One charge deletes at most 32 of those rows, oldest first, and skips a row another request already holds. It does not loop, and there is no job runner. The delete uses the index on `next_allowed_at`. Rows newer than the horizon stay until a later charge. The proxy is still what limits how fast new keys arrive.
 
-Unlock uses `dev:` plus the device session id. A password failure does not move that row, and a PIN failure does not move a sign-in row. The device PIN lockout is unchanged. Five counted wrong PINs still lock the device for 15 minutes, and twenty still revoke it.
+Unlock uses `dev:` plus the device session id stored on the device row. The spelling sent by the client is not part of the key, so two spellings of one id share a row. A password failure does not move that row, and a PIN failure does not move a sign-in row. The device PIN lockout is unchanged. Five counted wrong PINs still lock the device for 15 minutes, and twenty still revoke it.
 
 A username the plugin rejects before lookup, a body better-auth rejects before it checks a password, and a body that cannot be parsed do not touch a row.
 
@@ -60,7 +60,7 @@ The first admitted failure waits 1 second, because `2^0` is 1. Each later admitt
 
 An admitted sign-in charges that identifier's row before the password hash. A wrong password leaves the charge. An unknown username or email still runs one hash, so the 401 does not say whether the account exists. Forwarded `sign-in/username` also runs one hash when the account has no password. The username plugin would otherwise return 401 without that work, and a wrong password runs one verify, so the three paths do the same amount of password work. A correct password deletes that same row after the session is stored. It does not delete the account's other identifier. A 403 for roles the user does not hold puts the row back to the state from before that charge, and it writes no session. A forwarded sign-in that is neither a success nor a 401 does that same undo. A direct username that fails the plugin pattern is a 401 with no hash and no row. The email is not trimmed before that decision, so a leading space is not this address.
 
-An admitted unlock charges the `dev:` row in the same transaction that increments the device PIN counter. That transaction commits before the PIN hash. A wrong PIN leaves both. A correct PIN deletes the `dev:` row and clears the device counter inside the session transaction.
+An admitted unlock charges the `dev:` row in the same transaction that increments the device PIN counter. That transaction commits before the PIN hash. A wrong PIN leaves both. A correct PIN deletes the `dev:` row for the stored device session id and clears the device counter inside the session transaction.
 
 A 429 does not hash. Unlock answers 423 for a device that is already PIN-locked before it consults the `dev:` row, and that answer does not count. A wrong device secret is a 401 with one dummy PIN hash and does not count. An inactive user does not count.
 

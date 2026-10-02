@@ -152,7 +152,6 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     }
     const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, row.userId) });
     if (owner?.status !== "active") throw unauthorized("Unknown device session");
-    const key = deviceFailureKey(body.deviceSessionId);
     // Charge before the compare. A crash keeps the failure, and the rest of a
     // burst loses the admit check before anyone hashes. The session insert
     // takes this same device lock again. Revoke takes it before deleting sessions.
@@ -177,6 +176,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, ds.id));
         return { kind: "revoked" } as const;
       }
+      const key = deviceFailureKey(ds.id);
       const charge = await chargeFailure(tx, key);
       if (!charge.ok) return { kind: "backoff" } as const;
       const failures = ds.pinFailures + 1;
@@ -239,7 +239,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         .update(deviceSessions)
         .set({ pinFailures: 0, lockedUntil: null, lastUnlockAt: new Date() })
         .where(eq(deviceSessions.id, ds.id));
-      await resetFailures(tx, key);
+      await resetFailures(tx, deviceFailureKey(ds.id));
       const token = await deps.issueSession(ds.userId, ds.roles as Role[] | null, tx, ds.id);
       const [fresh] = await tx
         .select({ revokedAt: deviceSessions.revokedAt })

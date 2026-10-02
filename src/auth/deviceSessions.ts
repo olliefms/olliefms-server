@@ -11,7 +11,7 @@ import {
 } from "../db/schema/index.js";
 import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
-import { accountKeyForUser, chargeFailure, resetFailures, undoCharge } from "./accountLimit.js";
+import { chargeFailure, deviceFailureKey, resetFailures, undoCharge } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser } from "./principal.js";
@@ -75,7 +75,7 @@ export const unlockRoute = createRoute({
       description: "Unlocked",
       content: { "application/json": { schema: z.object({ token: z.string(), scopedDown: z.boolean() }) } },
     },
-    429: { description: "Too many failed unlocks for this account" },
+    429: { description: "Too many failed unlocks for this device" },
   },
 });
 
@@ -152,7 +152,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     }
     const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, row.userId) });
     if (owner?.status !== "active") throw unauthorized("Unknown device session");
-    const key = accountKeyForUser(row.userId);
+    const key = deviceFailureKey(body.deviceSessionId);
     // Charge before the compare. A crash keeps the failure, and the rest of a
     // burst loses the admit check before anyone hashes. The session insert
     // takes this same device lock again. Revoke takes it before deleting sessions.

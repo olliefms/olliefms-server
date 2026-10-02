@@ -21,6 +21,10 @@ export function accountKeyForUser(userId: string): string {
   return `acct:${userId}`;
 }
 
+export function deviceFailureKey(deviceSessionId: string): string {
+  return `dev:${deviceSessionId}`;
+}
+
 export async function resolveSignInKey(
   db: Db,
   kind: "username" | "email",

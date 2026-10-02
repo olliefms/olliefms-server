@@ -54,7 +54,7 @@ const betterAuthSession = async (token: string) =>
 const deviceRow = async (id: string) =>
   (await t.db.select().from(deviceSessions).where(eq(deviceSessions.id, id)))[0];
 
-// The per-account backoff would otherwise pace these PIN strikes. The PIN
+// The device backoff would otherwise pace these PIN strikes. The PIN
 // counter is what this file is measuring.
 async function releaseBackoff() {
   await t.db.execute(sql`update auth_failure set next_allowed_at = '-infinity'`);

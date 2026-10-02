@@ -1,6 +1,6 @@
 # Sign-in and unlock limit
 
-Sign-in and unlock share one Postgres row per account. A failed password or PIN moves that row forward. A successful sign-in or unlock deletes it. The wait is capped at 15 minutes and it always ends. Per-IP and volume limits belong on the reverse proxy. The API does not read `X-Forwarded-For`.
+Password sign-in and device unlock do not share a row. A failed password moves the sign-in row. A failed PIN moves that device's row. A successful sign-in deletes the sign-in row. A successful unlock deletes the device row. The wait is capped at 15 minutes and it always ends. Per-IP and volume limits belong on the reverse proxy. The API does not read `X-Forwarded-For`.
 
 ## Row
 
@@ -10,7 +10,9 @@ Table `auth_failure`.
 - `failures` integer
 - `next_allowed_at` timestamptz
 
-A known account uses `acct:` plus the user id. Username and email for that account are the same key, on `POST /v1/auth/sign-in`, `POST /v1/auth/sign-in/username`, and `POST /v1/auth/sign-in/email`.
+A known account uses `acct:` plus the user id for password sign-in. Username and email for that account are the same key, on `POST /v1/auth/sign-in`, `POST /v1/auth/sign-in/username`, and `POST /v1/auth/sign-in/email`.
+
+Unlock uses `dev:` plus the device session id. A password failure does not move that row, and a PIN failure does not move the sign-in row. The device PIN lockout is unchanged. Five counted wrong PINs still lock the device for 15 minutes, and twenty still revoke it.
 
 An unknown username that matches `^[a-z0-9._-]{3,64}$` uses `name:` plus that string. An unknown email that passes the same email check better-auth uses, with no trim, uses `mail:` plus the lowercased address. The prefix keeps those rows off a real user id. There is no cap on how many unknown rows exist. The proxy is what limits how fast new keys arrive.
 
@@ -56,15 +58,15 @@ The first admitted failure waits 1 second, because `2^0` is 1. Each later admitt
 
 An admitted sign-in charges this row before the password hash. A wrong password leaves the charge. An unknown username or email still runs one hash, so the 401 does not say whether the account exists. A correct password deletes the row after the session is stored. A 403 for roles the user does not hold puts the row back to the state from before that charge, and it writes no session. A forwarded sign-in that is neither a success nor a 401 does that same undo. A direct username that fails the plugin pattern is a 401 with no hash and no row. The email is not trimmed before that decision, so a leading space is not this account.
 
-An admitted unlock charges this row in the same transaction that increments the device PIN counter. That transaction commits before the PIN hash. A wrong PIN leaves both. A correct PIN deletes this row and clears the device counter inside the session transaction.
+An admitted unlock charges the `dev:` row in the same transaction that increments the device PIN counter. That transaction commits before the PIN hash. A wrong PIN leaves both. A correct PIN deletes the `dev:` row and clears the device counter inside the session transaction.
 
-A 429 does not hash. Unlock answers 423 for a device that is already PIN-locked before it consults this row, and that answer does not count. A wrong device secret is a 401 with one dummy PIN hash and does not count. An inactive user does not count.
+A 429 does not hash. Unlock answers 423 for a device that is already PIN-locked before it consults the `dev:` row, and that answer does not count. A wrong device secret is a 401 with one dummy PIN hash and does not count. An inactive user does not count.
 
 ## Device PIN
 
 Five counted wrong PINs lock the device for 15 minutes. The lock is written in the charge transaction, so a crash after that count still leaves the device locked. A correct PIN on that attempt clears the lock when it clears the counter. Twenty counted wrong PINs revoke the device. The revoke is written after the compare says the PIN is wrong. If a crash lands between that count and the revoke, the next unlock revokes the device and does not compare another PIN. That next unlock does not add another failure.
 
-The PIN counter is separate from this row. The account row only decides whether the next PIN is admitted.
+The PIN counter is separate from the `dev:` row. That row only decides whether the next PIN is admitted.
 
 ## Unlock and revoke
 

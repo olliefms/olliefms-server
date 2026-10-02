@@ -154,8 +154,9 @@ export const apikey = pgTable(
   ],
 );
 
-// One row per sign-in account, or per unknown username or email spelling.
-// failures and next_allowed_at move only in the upsert in accountLimit.ts.
+// One row per submitted username, per submitted email, or per device session.
+// chargeFailure inserts or updates a row. undoCharge updates or deletes it.
+// resetFailures deletes it. pruneExpiredFailures deletes rows past the horizon.
 export const authFailure = pgTable(
   "auth_failure",
   {

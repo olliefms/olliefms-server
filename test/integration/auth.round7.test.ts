@@ -111,3 +111,101 @@ describe("device failure key", () => {
     }
   });
 });
+
+type PasswordApi = {
+  hash: (password: string) => Promise<string>;
+  verify: (input: { hash: string; password: string }) => Promise<boolean>;
+};
+
+function watchPassword(api: PasswordApi) {
+  const origHash = api.hash.bind(api);
+  const origVerify = api.verify.bind(api);
+  let ops = 0;
+  api.hash = async (password: string) => {
+    ops += 1;
+    return origHash(password);
+  };
+  api.verify = async (input: { hash: string; password: string }) => {
+    ops += 1;
+    return origVerify(input);
+  };
+  return {
+    ops: () => ops,
+    reset: () => {
+      ops = 0;
+    },
+    restore: () => {
+      api.hash = origHash;
+      api.verify = origVerify;
+    },
+  };
+}
+
+describe("empty forwarded password", () => {
+  it("rejects an empty password with 400 before a charge or a hash", async () => {
+    await createUser(t, { username: "r7.empty.none", password: "", roles: ["driver"] });
+    await createUser(t, { username: "r7.empty.has", password: PASSWORD, roles: ["driver"] });
+    await createUser(t, {
+      username: "r7.empty.mailnone",
+      email: "r7.empty.none@example.test",
+      password: "",
+      roles: ["driver"],
+    });
+    await createUser(t, {
+      username: "r7.empty.mailhas",
+      email: "r7.empty.has@example.test",
+      password: PASSWORD,
+      roles: ["driver"],
+    });
+    const ctx = await t.auth.$context;
+    const watched = watchPassword(ctx.password as unknown as PasswordApi);
+    const once = async (path: string, body: Record<string, unknown>) => {
+      watched.reset();
+      const res = await post(path, body);
+      return { status: res.status, ops: watched.ops(), body: await res.json() };
+    };
+    try {
+      const direct = await once("/v1/auth/sign-in", { username: "r7.empty.has", password: "" });
+      const none = await once("/v1/auth/sign-in/username", { username: "r7.empty.none", password: "" });
+      const unknown = await once("/v1/auth/sign-in/username", { username: "r7.empty.nobody", password: "" });
+      const has = await once("/v1/auth/sign-in/username", { username: "r7.empty.has", password: "" });
+      const mailNone = await once("/v1/auth/sign-in/email", {
+        email: "r7.empty.none@example.test",
+        password: "",
+      });
+      const mailUnknown = await once("/v1/auth/sign-in/email", {
+        email: "r7.empty.nobody@example.test",
+        password: "",
+      });
+      const mailHas = await once("/v1/auth/sign-in/email", {
+        email: "r7.empty.has@example.test",
+        password: "",
+      });
+      expect(direct.status).toBe(400);
+      expect(none).toEqual({ status: 400, ops: 0, body: direct.body });
+      expect(unknown).toEqual(none);
+      expect(has).toEqual(none);
+      expect(mailNone).toEqual(none);
+      expect(mailUnknown).toEqual(none);
+      expect(mailHas).toEqual(none);
+      const counted = await rows(
+        sql`select key from auth_failure where key like 'name:r7.empty.%' or key like 'mail:r7.empty.%'`,
+      );
+      expect(counted).toEqual([]);
+      const usernameOk = await post("/v1/auth/sign-in/username", {
+        username: "r7.empty.has",
+        password: PASSWORD,
+      });
+      const emailOk = await post("/v1/auth/sign-in/email", {
+        email: "r7.empty.has@example.test",
+        password: PASSWORD,
+      });
+      expect(usernameOk.status).not.toBe(429);
+      expect(emailOk.status).not.toBe(429);
+      expect(usernameOk.status).toBe(200);
+      expect(emailOk.status).toBe(200);
+    } finally {
+      watched.restore();
+    }
+  });
+});

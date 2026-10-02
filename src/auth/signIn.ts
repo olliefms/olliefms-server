@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
-import { forbidden, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
+import { forbidden, Problem, tooManyRequests, unauthorized, validation } from "../http/problems.js";
 import {
   chargeFailure,
   EMAIL_KEY_MAX,
@@ -89,6 +89,12 @@ function countedEmail(body: Record<string, unknown> | undefined): string | undef
   return normalized;
 }
 
+function emptyPasswordProblem(): Problem {
+  const parsed = z.string().min(1).safeParse("");
+  if (parsed.success) return validation([]);
+  return validation(parsed.error.issues.map((issue) => ({ ...issue, path: ["password"] })));
+}
+
 // The username plugin returns 401 without hashing when the account has no
 // password. Unknown names hash once and a wrong password verifies once.
 async function hashWhenUsernameHasNoPassword(
@@ -122,6 +128,7 @@ export async function throttleForwardedSignIn(
   if (!field) return forward();
   if (!deps.config.authLocalSignIn) throw localSignInDisabled();
   const body = await forwardedBody(c.req.raw);
+  if (body?.password === "") throw emptyPasswordProblem();
   const normalized = field === "username" ? countedUsername(body) : countedEmail(body);
   if (normalized === undefined) return forward();
   const key = signInFailureKey(field, normalized);

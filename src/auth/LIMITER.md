@@ -66,7 +66,7 @@ A 429 does not hash. Unlock answers 423 for a device that is already PIN-locked 
 
 ## Device PIN
 
-Five counted wrong PINs lock the device for 15 minutes. The lock is written in the charge transaction, so a crash after that count still leaves the device locked. A correct PIN on that attempt clears the lock when it clears the counter. Twenty counted wrong PINs revoke the device. The revoke is written after the compare says the PIN is wrong. If a crash lands between that count and the revoke, the next unlock revokes the device and does not compare another PIN. That next unlock does not add another failure.
+Five counted wrong PINs lock the device for 15 minutes. The lock is written in the charge transaction, so a crash after that count still leaves the device locked. A correct PIN on that attempt clears the lock when it clears the counter. Twenty counted wrong PINs revoke the device. The revoke is written after the compare says the PIN is wrong. If a crash lands between that count and the revoke, the next unlock revokes the device and does not compare another PIN. That request sets `revoked_at` and deletes the device's sessions before it charges the `dev:` row, so a row still inside its wait cannot answer 429 and leave the old session working. It does not add another failure.
 
 The PIN counter is separate from the `dev:` row. That row only decides whether the next PIN is admitted.
 

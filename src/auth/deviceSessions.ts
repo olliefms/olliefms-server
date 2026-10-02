@@ -11,7 +11,7 @@ import {
 } from "../db/schema/index.js";
 import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
-import { chargeFailure, deviceFailureKey, resetFailures, undoCharge } from "./accountLimit.js";
+import { chargeFailure, deviceFailureKey, resetFailures } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser } from "./principal.js";
@@ -171,9 +171,8 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       const current = await tx.query.user.findFirst({ where: eq(userTable.id, ds.userId) });
       if (current?.status !== "active") return { kind: "inactive" } as const;
       if (ds.pinFailures >= MAX_FAILURES_BEFORE_REVOKE) {
-        const charge = await chargeFailure(tx, key);
-        if (!charge.ok) return { kind: "backoff" } as const;
-        await undoCharge(tx, key, charge);
+        // The 20th failure already counted. Finish the revoke before any charge,
+        // or a row still inside its wait answers 429 and leaves the device signed in.
         await tx.update(deviceSessions).set({ revokedAt: new Date() }).where(eq(deviceSessions.id, ds.id));
         await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, ds.id));
         return { kind: "revoked" } as const;

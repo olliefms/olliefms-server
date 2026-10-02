@@ -634,7 +634,9 @@
           },
           {
             "schema": {
-              "type": ["integer", "null"]
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "required": false,
             "name": "since",
@@ -688,7 +690,9 @@
           },
           {
             "schema": {
-              "type": ["integer", "null"]
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "required": false,
             "name": "since",

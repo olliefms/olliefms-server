@@ -324,4 +324,19 @@ describe("events", () => {
     expect((list.items as Array<{ entityId: string }>).map((i) => i.entityId)).toEqual(["after"]);
     expect((list.items as Array<{ id: number }>)[0]?.id).toBe(after.id);
   });
+
+  it("rejects an out-of-range since on the list and the stream", async () => {
+    for (const path of [
+      "/v1/events?since=1e300",
+      "/v1/events?since=99999999999999999999",
+      "/v1/events/stream?since=1e300",
+      "/v1/events/stream?since=99999999999999999999",
+    ]) {
+      expect((await t.app.request(path, { headers: ownerH })).status).toBe(400);
+    }
+    const header = await t.app.request("/v1/events/stream", {
+      headers: { ...ownerH, "last-event-id": "1e300" },
+    });
+    expect(header.status).toBe(400);
+  });
 });

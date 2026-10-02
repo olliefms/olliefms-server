@@ -5,6 +5,7 @@ import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireUser } from "../auth/principal.js";
 import { events } from "../db/schema/index.js";
 import { decodeCursor, listParamsSchema, page } from "../http/pagination.js";
+import { Problem } from "../http/problems.js";
 import { DeliveredSet } from "./dedup.js";
 import type { EventRow } from "./journal.js";
 import { eventVisibleTo } from "./policy.js";
@@ -14,7 +15,7 @@ const HEARTBEAT_MS = 25_000;
 const Filter = z.object({
   entityKind: z.string().optional(),
   entityId: z.string().optional(),
-  since: z.coerce.number().int().optional(),
+  since: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 
 export type EventBus = { subscribe(fn: (e: EventRow) => void): () => void };
@@ -105,7 +106,17 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   app.openapi(streamEventsRoute, async (c) => {
     const f = c.req.valid("query");
     const principal = c.get("principal");
-    const lastId = Number(c.req.header("last-event-id") ?? f.since ?? 0);
+    const lastHeader = c.req.header("last-event-id");
+    let lastId = f.since ?? 0;
+    if (lastHeader !== undefined) {
+      if (!/^\d{1,16}$/.test(lastHeader)) {
+        throw new Problem(400, "validation", "Validation Failed", "last-event-id is out of range");
+      }
+      lastId = Number(lastHeader);
+      if (!Number.isSafeInteger(lastId)) {
+        throw new Problem(400, "validation", "Validation Failed", "last-event-id is out of range");
+      }
+    }
 
     return streamSSE(c, async (stream) => {
       // Subscribe before running the replay so events written while the

@@ -95,6 +95,15 @@ function emptyPasswordProblem(): Problem {
   return validation(parsed.error.issues.map((issue) => ({ ...issue, path: ["password"] })));
 }
 
+function overlongEmailProblem(email: string): Problem | undefined {
+  if (!z.string().email().safeParse(email).success) return undefined;
+  const normalized = email.toLowerCase();
+  if (normalized.length <= EMAIL_KEY_MAX) return undefined;
+  const parsed = z.string().max(EMAIL_KEY_MAX).safeParse(normalized);
+  if (parsed.success) return undefined;
+  return validation(parsed.error.issues.map((issue) => ({ ...issue, path: ["email"] })));
+}
+
 // The username plugin returns 401 without hashing when the account has no
 // password. Unknown names hash once and a wrong password verifies once.
 async function hashWhenUsernameHasNoPassword(
@@ -129,6 +138,10 @@ export async function throttleForwardedSignIn(
   if (!deps.config.authLocalSignIn) throw localSignInDisabled();
   const body = await forwardedBody(c.req.raw);
   if (body?.password === "") throw emptyPasswordProblem();
+  if (field === "email" && typeof body?.email === "string" && typeof body.password === "string") {
+    const overlong = overlongEmailProblem(body.email);
+    if (overlong) throw overlong;
+  }
   const normalized = field === "username" ? countedUsername(body) : countedEmail(body);
   if (normalized === undefined) return forward();
   const key = signInFailureKey(field, normalized);

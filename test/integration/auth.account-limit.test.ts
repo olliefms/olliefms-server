@@ -271,7 +271,7 @@ describe("per-account sign-in limit", () => {
     const email = `${"a".repeat(300)}@example.com`;
     const first = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "198.51.100.22");
     const second = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "198.51.100.23");
-    expect(first.status).toBe(401);
+    expect(first.status).toBe(400);
     expect(second.status).toBe(first.status);
     expect(await waitSeconds(`mail:${email}`)).toBe(0);
   });

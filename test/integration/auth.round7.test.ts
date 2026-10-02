@@ -209,3 +209,46 @@ describe("empty forwarded password", () => {
     }
   });
 });
+
+describe("over-long email", () => {
+  it("rejects an address over 254 characters with 400 before a verify and writes no row", async () => {
+    const email = `${"a".repeat(250)}@example.test`;
+    expect(email.length).toBeGreaterThan(254);
+    await createUser(t, { username: "r7.long", email, password: PASSWORD, roles: ["owner"] });
+    const ctx = await t.auth.$context;
+    const watched = watchPassword(ctx.password as unknown as PasswordApi);
+    const statuses: number[] = [];
+    try {
+      for (let i = 0; i < 15; i++) {
+        watched.reset();
+        const res = await post("/v1/auth/sign-in/email", { email, password: `wrong${i}` });
+        statuses.push(res.status);
+        expect(watched.ops()).toBe(0);
+      }
+      watched.reset();
+      const ok = await post("/v1/auth/sign-in/email", { email, password: PASSWORD });
+      expect(ok.status).toBe(400);
+      expect(watched.ops()).toBe(0);
+      watched.reset();
+      const form = await t.app.request(
+        "/v1/auth/sign-in/email",
+        {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ email, password: "wrong-form" }).toString(),
+        },
+        from("203.0.113.77"),
+      );
+      expect(form.status).toBe(400);
+      expect(watched.ops()).toBe(0);
+    } finally {
+      watched.restore();
+    }
+    expect(statuses).toEqual(Array(15).fill(400));
+    const counted = await rows(sql`select count(*)::int as n from auth_failure where key like 'mail:aaaa%'`);
+    expect(Number(counted[0]?.n)).toBe(0);
+    expect((await post("/v1/auth/sign-in", { username: "r7.long", password: "x" })).status).toBe(401);
+    expect((await post("/v1/auth/sign-in", { username: "r7.long", password: "y" })).status).toBe(429);
+    expect((await post("/v1/auth/sign-in/username", { username: "r7.long", password: "z" })).status).toBe(429);
+  });
+});

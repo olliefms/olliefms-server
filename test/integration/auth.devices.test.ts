@@ -203,6 +203,18 @@ describe("revoking a device credential", () => {
     expect((await t.app.request("/v1/me", { headers })).status).toBe(200);
   });
 
+  it("a retry on an already-revoked device still ends its sessions", async () => {
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's half-revoked phone", "8642");
+    const token = await unlockToken(dsId, secret, "8642");
+    expect((await me(token)).status).toBe(200);
+    await t.db.update(deviceSessions).set({ revokedAt: new Date() }).where(eq(deviceSessions.id, dsId));
+    expect((await me(token)).status).toBe(200);
+    const del = await t.app.request(`/v1/users/${userId}/credentials/${dsId}`, { method: "DELETE", headers });
+    expect(del.status).toBe(204);
+    expect((await me(token)).status).toBe(401);
+    expect(await betterAuthSession(token)).toBeNull();
+  });
+
   it("drops the session of an unlock that races the revoke", async () => {
     const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's old phone", "1357");
     const sessionCount = async () =>
@@ -268,13 +280,71 @@ describe("unlock throttling", () => {
     expect((await unlock(dsId, secret, "2580", "203.0.113.91")).status).toBe(200);
   });
 
-  it("counts only failed unlocks, per address and device session", async () => {
+  it("counts only failed PIN attempts, and a success does not keep its slot", async () => {
     const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's work phone", "1470");
-    const junk = () => unlock(dsId, "0".repeat(64), "1470", "203.0.113.31");
-    for (let i = 0; i < 9; i++) expect((await junk()).status).toBe(401);
+    for (let i = 0; i < 4; i++) expect((await unlock(dsId, secret, "0000", "203.0.113.31")).status).toBe(401);
     expect((await unlock(dsId, secret, "1470", "203.0.113.31")).status).toBe(200);
-    expect((await junk()).status).toBe(401);
-    expect((await unlock(dsId, secret, "1470", "203.0.113.31")).status).toBe(429);
+    expect((await unlock(dsId, secret, "1470", "203.0.113.31")).status).toBe(200);
     expect((await unlock(dsId, secret, "1470", "203.0.113.32")).status).toBe(200);
+  });
+
+  it("groups IPv6 unlock limits by /64 and treats an IPv4-mapped address as IPv4", async () => {
+    const junk = (ip: string) => unlock(randomUUID(), "0".repeat(64), "1234", ip);
+    let accepted = 0;
+    for (let host = 1; host <= 4; host++) {
+      const ip = `2001:db8:abcd:12::${host.toString(16)}`;
+      for (let i = 0; i < 31; i++) {
+        const status = (await junk(ip)).status;
+        if (status === 401) accepted++;
+        else expect(status).toBe(429);
+      }
+    }
+    expect(accepted).toBe(30);
+    expect((await junk("2001:db8:abcd:99::1")).status).toBe(401);
+    for (let i = 0; i < 30; i++) expect((await junk("::ffff:203.0.113.60")).status).toBe(401);
+    expect((await junk("203.0.113.60")).status).toBe(429);
+    expect((await junk("203.0.113.61")).status).toBe(401);
+  }, 120_000);
+
+  it("a wrong device secret does not lock out the owner's PIN", async () => {
+    const { deviceSessionId, deviceSecret } = await enrol("Sam's attacked phone", "4321");
+    for (let i = 0; i < 100; i++) {
+      const res = await unlock(
+        deviceSessionId,
+        "f".repeat(64),
+        "0000",
+        `10.7.${Math.floor(i / 10)}.${100 + (i % 10)}`,
+      );
+      expect(res.status).toBe(401);
+    }
+    expect((await unlock(deviceSessionId, deviceSecret, "4321", "192.0.2.77")).status).toBe(200);
+  }, 120_000);
+
+  it("locked unlocks past the in-flight cap do not exhaust the pool", async () => {
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's pooled phone", "9753");
+    for (let i = 0; i < 5; i++)
+      expect((await unlock(dsId, secret, "0000", `10.11.0.${i + 1}`)).status).toBe(401);
+    const client = await t.pool.connect();
+    let pending: Promise<number[]> | undefined;
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM device_sessions WHERE id = $1 FOR UPDATE", [dsId]);
+      pending = Promise.all(
+        Array.from({ length: 12 }, (_, i) =>
+          Promise.resolve(unlock(dsId, secret, "9753", `10.12.0.${i + 1}`)).then((res) => res.status),
+        ),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      const probe = await Promise.race([
+        t.pool.query("select 1").then(() => "ok" as const),
+        new Promise<"timeout">((r) => setTimeout(() => r("timeout"), 500)),
+      ]);
+      expect(probe).toBe("ok");
+      expect(t.pool.waitingCount).toBe(0);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+      if (pending) await pending;
+    }
   });
 });

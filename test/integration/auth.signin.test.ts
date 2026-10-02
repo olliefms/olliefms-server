@@ -1,4 +1,6 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { session as sessionTable } from "../../src/db/schema/index.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
@@ -56,6 +58,21 @@ describe("sign-in", () => {
       roles: ["dispatcher"],
     });
     expect(res.status).toBe(403);
+  });
+  it("a refused role set leaves no new session row", async () => {
+    const user = await createUser(t, {
+      username: "role.deny",
+      password: "correct horse battery",
+      roles: ["driver"],
+    });
+    const res = await signIn(t.app, "198.51.100.77", {
+      username: "role.deny",
+      password: "correct horse battery",
+      roles: ["owner"],
+    });
+    expect(res.status).toBe(403);
+    const rows = await t.db.select().from(sessionTable).where(eq(sessionTable.userId, user.id));
+    expect(rows).toEqual([]);
   });
   it("rejects a wrong password", async () => {
     const res = await signIn(t.app, "127.0.0.1", { username: "jim.phillips", password: "nope" });
@@ -200,6 +217,54 @@ describe("sign-in throttling", () => {
     expect((await attempt("203.0.113.79", right)).status).toBe(429);
     expect((await attempt("203.0.113.80", right)).status).toBe(200);
   });
+
+  it("uses one account budget for the username and the account email", async () => {
+    await createUser(t, { username: "alias.victim", password: PASSWORD, roles: ["owner"] });
+    const ip = "10.4.0.40";
+    for (let i = 0; i < 10; i++) {
+      expect((await attempt(ip, { username: "alias.victim", password: `g${i}` })).status).toBe(401);
+    }
+    expect((await attempt(ip, { username: "alias.victim", password: "g10" })).status).toBe(429);
+    const viaEmail: number[] = [];
+    for (let i = 0; i < 10; i++) {
+      viaEmail.push(
+        (
+          await attempt(
+            ip,
+            { email: "alias.victim@local.invalid", password: `e${i}` },
+            "/v1/auth/sign-in/email",
+          )
+        ).status,
+      );
+    }
+    expect(viaEmail).toEqual(Array(10).fill(429));
+  });
+
+  it("keeps the per-account backstop at 100 across username and email", async () => {
+    await createUser(t, { username: "alias.backstop", password: PASSWORD, roles: ["owner"] });
+    for (let i = 0; i < 100; i++) {
+      await attempt(`10.5.${Math.floor(i / 250)}.${i % 250}`, {
+        username: "alias.backstop",
+        password: `g${i}`,
+      });
+    }
+    expect((await attempt("10.5.1.200", { username: "alias.backstop", password: PASSWORD })).status).toBe(
+      429,
+    );
+    const viaEmail: number[] = [];
+    for (let i = 0; i < 100; i++) {
+      viaEmail.push(
+        (
+          await attempt(
+            `10.6.${Math.floor(i / 250)}.${i % 250}`,
+            { email: "alias.backstop@local.invalid", password: `e${i}` },
+            "/v1/auth/sign-in/email",
+          )
+        ).status,
+      );
+    }
+    expect(viaEmail).toEqual(Array(100).fill(429));
+  }, 120_000);
 });
 
 // An outer proxy at 10.0.0.1 forwards to an inner one at 10.0.0.2, which

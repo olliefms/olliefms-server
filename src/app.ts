@@ -3,6 +3,7 @@ import { mountActions } from "./actions/registry.js";
 import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
+import { InFlight } from "./auth/inFlight.js";
 import { type PrincipalEnv, requireUser, resolvePrincipal } from "./auth/principal.js";
 import type { Role } from "./auth/roles.js";
 import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
@@ -44,6 +45,7 @@ export type AppDeps = {
   issueSession: (userId: string, roles: Role[] | null) => Promise<string>;
   eventBus: EventBus;
   hotState: HotState;
+  inFlight?: InFlight;
 };
 
 const meRoute = createRoute({
@@ -72,6 +74,7 @@ const meRoute = createRoute({
 });
 
 export function buildApp(deps: AppDeps) {
+  const bound: AppDeps = { ...deps, inFlight: deps.inFlight ?? new InFlight() };
   const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
       if (!result.success) return validation(result.error.issues).respond(c);
@@ -79,19 +82,17 @@ export function buildApp(deps: AppDeps) {
   });
   app.onError(problemHandler);
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
-  app.openapi(signInRoute, signInHandler(deps));
-  app.use("/v1/*", resolvePrincipal(deps));
-  mountSystemRoutes(app, deps);
-  mountDeviceSessions(app, deps);
-  mountApiKeys(app, deps);
+  app.openapi(signInRoute, signInHandler(bound));
+  app.use("/v1/*", resolvePrincipal(bound));
+  mountSystemRoutes(app, bound);
+  mountDeviceSessions(app, bound);
+  mountApiKeys(app, bound);
   app.on(["GET", "POST"], "/v1/auth/*", async (c) => {
     const sub = c.req.path.slice("/v1/auth/".length);
     if (!BETTER_AUTH_ALLOWLIST.has(sub)) {
       return notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c);
     }
-    // better-auth's own limiter only runs in production and keeps separate
-    // buckets, so its sign-in routes share ours with /v1/auth/sign-in.
-    return throttleForwardedSignIn(c, deps, sub, () => deps.auth.handler(c.req.raw));
+    return throttleForwardedSignIn(c, bound, sub, () => bound.auth.handler(c.req.raw));
   });
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");
@@ -105,8 +106,8 @@ export function buildApp(deps: AppDeps) {
       driverProfileId: p.driverProfileId ?? null,
     });
   });
-  mountActions(app, deps);
-  mountEventRoutes(app, deps);
+  mountActions(app, bound);
+  mountEventRoutes(app, bound);
   app.doc31("/openapi.json", { openapi: "3.1.0", info: { title: "olliefms", version: deps.version } });
   return app;
 }

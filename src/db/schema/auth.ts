@@ -40,8 +40,8 @@ export const session = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     roles: text("roles").array(),
-    // The device session that unlocked this session. No foreign key: device
-    // sessions are revoked, never deleted, and identity.ts imports this file.
+    // The device session that unlocked this session. There is no foreign key.
+    // Device sessions are revoked and never deleted, and identity.ts imports this file.
     deviceSessionId: uuid("device_session_id"),
   },
   (table) => [

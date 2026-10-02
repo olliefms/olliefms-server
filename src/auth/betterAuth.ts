@@ -15,6 +15,10 @@ export function createAuth(db: Db, config: Config) {
     basePath: "/v1/auth",
     baseURL: config.publicBaseUrl,
     secret: config.authSecret,
+    // Off in every environment. The router limiter keys on one shared address
+    // when it cannot see the socket, and its 429s would spend our failure budget.
+    // The api-key plugin's own rateLimit flag does not change this one.
+    rateLimit: { enabled: false },
     database: drizzleAdapter(db, { provider: "pg", schema }),
     emailAndPassword: {
       enabled: config.authLocalSignIn,

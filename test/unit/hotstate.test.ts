@@ -39,6 +39,17 @@ describe("MemoryHotState", () => {
     expect((await h.rateLimit("k", 1, 60)).allowed).toBe(true);
     expect((await h.rateLimit("k", 1, 60)).allowed).toBe(false);
   });
+  it("refuses a new key at the cap and still counts an existing one", async () => {
+    const h = new MemoryHotState(2);
+    expect((await h.rateLimit("a", 2, 60)).allowed).toBe(true);
+    expect((await h.rateLimit("b", 2, 60)).allowed).toBe(true);
+    expect((await h.rateLimit("c", 2, 60)).allowed).toBe(false);
+    const windows = (h as unknown as { windows: Map<string, unknown> }).windows;
+    expect(windows.size).toBe(2);
+    expect((await h.rateLimit("a", 2, 60)).allowed).toBe(true);
+    expect((await h.rateLimit("a", 2, 60)).allowed).toBe(false);
+    expect(windows.size).toBe(2);
+  });
   it("resets an expired window that sits behind a longer live one", async () => {
     vi.useFakeTimers();
     const h = new MemoryHotState();

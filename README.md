@@ -42,19 +42,27 @@ the client, or configure that proxy with the CDN ranges (`trusted_proxies` in
 Caddy, `real_ip` in nginx).
 
 `nginx.conf.example` is an `limit_req` config keyed on `$binary_remote_addr`.
-To use Caddy instead, build an image with the module and add a zone. This
-shape is the module's, and the numbers are a starting point.
+To use Caddy instead, build an image with the module and add a zone. The
+global `order` option and the `/v1/auth/*` matcher are required for the
+snippet to load. The shipped image does not load it. The numbers are a
+starting point.
 
 ```
 xcaddy build --with github.com/mholt/caddy-ratelimit
 ```
 
 ```
-rate_limit {
-	zone auth_ip {
-		key {remote_host}
-		events 30
-		window 1m
+{
+	order rate_limit before reverse_proxy
+}
+
+:3000 {
+	rate_limit /v1/auth/* {
+		zone auth_ip {
+			key {remote_host}
+			events 30
+			window 1m
+		}
 	}
 }
 ```

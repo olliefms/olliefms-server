@@ -57,7 +57,7 @@ const deviceRow = async (id: string) =>
 // The device backoff would otherwise pace these PIN strikes. The PIN
 // counter is what this file is measuring.
 async function releaseBackoff() {
-  await t.db.execute(sql`update auth_failure set next_allowed_at = '-infinity'`);
+  await t.db.execute(sql`update auth_failure set next_allowed_at = now() - interval '1 second'`);
 }
 
 beforeEach(async () => {

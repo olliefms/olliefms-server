@@ -67,7 +67,9 @@ describe("per-account sign-in limit", () => {
     expect(first).toBeGreaterThan(0);
     expect(first).toBeLessThanOrEqual(1.5);
     try {
-      await t.db.execute(sql`update auth_failure set next_allowed_at = '-infinity' where key = ${key}`);
+      await t.db.execute(
+        sql`update auth_failure set next_allowed_at = now() - interval '1 second' where key = ${key}`,
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (!/auth_failure/.test(message)) throw err;
@@ -91,7 +93,9 @@ describe("per-account sign-in limit", () => {
       if (!/auth_failure/.test(message)) throw err;
     }
     expect((await direct("cap.user", PASSWORD, "198.51.100.4")).status).toBe(429);
-    await t.db.execute(sql`update auth_failure set next_allowed_at = '-infinity' where key = ${key}`);
+    await t.db.execute(
+      sql`update auth_failure set next_allowed_at = now() - interval '1 second' where key = ${key}`,
+    );
     expect((await direct("cap.user", PASSWORD, "198.51.100.4")).status).toBe(200);
     expect((await direct("cap.user", "nope", "198.51.100.4")).status).toBe(401);
     const delay = await waitSeconds(key);
@@ -253,14 +257,23 @@ describe("per-account sign-in limit", () => {
     }
   });
 
-  it("limits an email longer than 254 characters", async () => {
+  it("still limits an email of 254 characters and does not key a longer one", async () => {
+    const local = "a".repeat(64);
+    const domain = `${"b".repeat(185)}.com`;
+    const capped = `${local}@${domain}`;
+    expect(capped.length).toBe(254);
+    expect(
+      (await post("/v1/auth/sign-in/email", { email: capped, password: "guess" }, "198.51.100.20")).status,
+    ).toBe(401);
+    expect(
+      (await post("/v1/auth/sign-in/email", { email: capped, password: "guess" }, "198.51.100.21")).status,
+    ).toBe(429);
     const email = `${"a".repeat(300)}@example.com`;
-    expect((await post("/v1/auth/sign-in/email", { email, password: "guess" }, "198.51.100.20")).status).toBe(
-      401,
-    );
-    expect((await post("/v1/auth/sign-in/email", { email, password: "guess" }, "198.51.100.21")).status).toBe(
-      429,
-    );
+    const first = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "198.51.100.22");
+    const second = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "198.51.100.23");
+    expect(first.status).toBe(401);
+    expect(second.status).toBe(first.status);
+    expect(await waitSeconds(`mail:${email}`)).toBe(0);
   });
 
   it("does not let unreadable forwarded bodies refuse a later sign-in", async () => {

@@ -122,3 +122,45 @@ describe("sign-in limiter key", () => {
     expect(await failureCount("name:m2.nobody")).toBe(1);
   });
 });
+
+describe("auth_failure retention", () => {
+  it("does not key an email longer than 254 characters", async () => {
+    const email = `${"c".repeat(300)}@example.test`;
+    const first = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "203.0.113.40");
+    const second = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "203.0.113.41");
+    expect(second.status).toBe(first.status);
+    expect(second.status).not.toBe(429);
+    expect(await failureCount(`mail:${email}`)).toBeNull();
+  });
+
+  it("prunes rows whose wait ended more than a day ago, and only a bounded batch", async () => {
+    for (let i = 0; i < 40; i++) {
+      await t.db.execute(sql`
+        insert into auth_failure (key, failures, next_allowed_at)
+        values (${`name:m3.old.${i}`}, 1, now() - interval '2 days')
+      `);
+    }
+    await t.db.execute(sql`
+      insert into auth_failure (key, failures, next_allowed_at)
+      values ('name:m3.recent', 1, now() - interval '23 hours')
+    `);
+    await createUser(t, { username: "m3.trigger", password: PASSWORD, roles: ["owner"] });
+    expect((await direct("m3.trigger", "x", "203.0.113.42")).status).toBe(401);
+    const oldLeft = await t.db.execute(
+      sql`select count(*)::int as n from auth_failure where key like 'name:m3.old.%'`,
+    );
+    const left = Number((oldLeft as { rows?: Array<{ n?: unknown }> }).rows?.[0]?.n);
+    expect(left).toBe(8);
+    expect(await failureCount("name:m3.recent")).toBe(1);
+    expect(await failureCount("name:m3.trigger")).toBe(1);
+  });
+
+  it("indexes next_allowed_at", async () => {
+    const result = await t.db.execute(sql`
+      select indexname from pg_indexes
+      where tablename = 'auth_failure' and indexdef ilike '%next_allowed_at%'
+    `);
+    const rows = (result as { rows?: unknown[] }).rows ?? [];
+    expect(rows.length).toBe(1);
+  });
+});

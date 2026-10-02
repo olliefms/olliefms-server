@@ -4,14 +4,21 @@ import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
-import { chargeFailure, resetFailures, signInFailureKey, undoCharge } from "./accountLimit.js";
+import {
+  chargeFailure,
+  EMAIL_KEY_MAX,
+  resetFailures,
+  signInFailureKey,
+  USERNAME_KEY_MAX,
+  undoCharge,
+} from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { narrowRoles, ROLES, type Role } from "./roles.js";
 
 // The username plugin tests this on the raw value and rejects before lookup.
 // A value that fails it is a 401 or 422, and it must not name an account key.
-const LOOKED_UP_USERNAME = /^[a-z0-9._-]{3,64}$/;
+const LOOKED_UP_USERNAME = new RegExp(`^[a-z0-9._-]{3,${USERNAME_KEY_MAX}}$`);
 
 const Body = z.object({
   username: z.string().min(3).max(64),
@@ -73,7 +80,9 @@ function countedEmail(body: Record<string, unknown> | undefined): string | undef
   const password = body?.password;
   if (typeof email !== "string" || typeof password !== "string") return undefined;
   if (!z.string().email().safeParse(email).success) return undefined;
-  return email.toLowerCase();
+  const normalized = email.toLowerCase();
+  if (normalized.length > EMAIL_KEY_MAX) return undefined;
+  return normalized;
 }
 
 export async function throttleForwardedSignIn(

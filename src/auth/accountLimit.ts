@@ -3,6 +3,14 @@ import { type SQLWrapper, sql } from "drizzle-orm";
 // After n failed attempts the next one waits min(15 minutes, 2^(n-1) seconds).
 // n = 1 waits 1 second. n >= 11 waits 900 seconds.
 export const BACKOFF_CAP_SECONDS = 15 * 60;
+export const USERNAME_KEY_MAX = 64;
+// RFC 5321 maximum mailbox length. A longer address is not a limiter key.
+export const EMAIL_KEY_MAX = 254;
+// Eligible once next_allowed_at is at least this far in the past. A caller who
+// retries at the deadline keeps the row inside 15 minutes, so it stays.
+export const FAILURE_PRUNE_AFTER_SECONDS = 24 * 60 * 60;
+// One charge deletes at most this many eligible rows.
+export const FAILURE_PRUNE_BATCH = 32;
 
 type SqlDb = {
   execute: (query: SQLWrapper) => Promise<{ rows?: Record<string, unknown>[] } | unknown>;
@@ -36,10 +44,25 @@ function asNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+export async function pruneExpiredFailures(db: SqlDb): Promise<void> {
+  await db.execute(sql`
+    with doomed as (
+      select key from auth_failure
+      where next_allowed_at < now() - make_interval(secs => ${FAILURE_PRUNE_AFTER_SECONDS})
+      order by next_allowed_at, key
+      limit ${FAILURE_PRUNE_BATCH}
+      for update skip locked
+    )
+    delete from auth_failure
+    where key in (select key from doomed)
+  `);
+}
+
 // One statement. A row already inside its wait is left unchanged and comes
 // back as ok: false, so the caller does not hash. A crash after ok: true
 // keeps the failure. The prior values let a non-failure put the row back.
 export async function chargeFailure(db: SqlDb, key: string): Promise<FailureCharge> {
+  await pruneExpiredFailures(db);
   const result = await db.execute(sql`
     with previous as (
       select failures, next_allowed_at

@@ -9,6 +9,7 @@ import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import * as schema from "../db/schema/index.js";
 import { session as sessionTable } from "../db/schema/index.js";
+import { USERNAME_KEY_MAX } from "./accountLimit.js";
 import type { Role } from "./roles.js";
 
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -48,7 +49,7 @@ export function createAuth(db: Db, config: Config) {
     plugins: [
       username({
         minUsernameLength: 3,
-        maxUsernameLength: 64,
+        maxUsernameLength: USERNAME_KEY_MAX,
         usernameValidator: (u) => /^[a-z0-9._-]+$/.test(u),
       }),
       passkey({ rpID: config.rpId, rpName: "olliefms", origin: config.rpOrigin }),

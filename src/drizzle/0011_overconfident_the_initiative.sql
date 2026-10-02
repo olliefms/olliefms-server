@@ -1,0 +1,1 @@
+CREATE INDEX "auth_failure_next_allowed_at_idx" ON "auth_failure" USING btree ("next_allowed_at");

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { setBeforeChargeLock, setChargePrune } from "../../src/auth/accountLimit.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { stallPasswordWork } from "../helpers/stallPasswordWork.js";
@@ -13,6 +14,25 @@ beforeAll(async () => {
 afterAll(async () => {
   await t.stop();
 });
+afterEach(() => {
+  setChargePrune(undefined);
+  setBeforeChargeLock(undefined);
+});
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function arrivedGate(parties: number): () => Promise<void> {
+  let arrived = 0;
+  let open: () => void = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return async () => {
+    arrived += 1;
+    if (arrived >= parties) open();
+    await Promise.race([opened, sleep(8000)]);
+  };
+}
 
 const post = (path: string, body: unknown, ip = "203.0.113.10") =>
   t.app.request(
@@ -250,5 +270,47 @@ describe("over-long email", () => {
     expect((await post("/v1/auth/sign-in", { username: "r7.long", password: "x" })).status).toBe(401);
     expect((await post("/v1/auth/sign-in", { username: "r7.long", password: "y" })).status).toBe(429);
     expect((await post("/v1/auth/sign-in/username", { username: "r7.long", password: "z" })).status).toBe(429);
+  });
+});
+
+describe("unlock lock order", () => {
+  it("does not deadlock when two unlocks would each lock the other's dev row", async () => {
+    const a = await enrol("r7.lock.a");
+    const b = await enrol("r7.lock.b");
+    const keyA = `dev:${a.deviceSessionId}`;
+    const keyB = `dev:${b.deviceSessionId}`;
+    await t.db.execute(sql`
+      insert into auth_failure (key, failures, next_allowed_at) values
+        (${keyA}, 4, now() - interval '3 days'),
+        (${keyB}, 4, now() - interval '3 days')
+    `);
+    let turn = 0;
+    const crossed = arrivedGate(2);
+    const atCharge = arrivedGate(2);
+    setChargePrune(async (db) => {
+      const mine = turn++;
+      const other = mine % 2 === 0 ? keyB : keyA;
+      await db.execute(sql`select key from auth_failure where key = ${other} for update`);
+      await crossed();
+    });
+    setBeforeChargeLock(() => atCharge());
+    const res = await Promise.all([
+      post("/v1/auth/unlock", {
+        deviceSessionId: a.deviceSessionId,
+        deviceSecret: a.deviceSecret,
+        pin: "0000",
+      }),
+      post("/v1/auth/unlock", {
+        deviceSessionId: b.deviceSessionId,
+        deviceSecret: b.deviceSecret,
+        pin: "0000",
+      }),
+    ]);
+    expect(res.map((r) => r.status).sort((x, y) => x - y)).toEqual([401, 401]);
+    const pins = await rows(sql`
+      select id, pin_failures from device_sessions
+      where id = ${a.deviceSessionId} or id = ${b.deviceSessionId}
+    `);
+    expect(pins.map((row) => Number(row.pin_failures)).sort()).toEqual([1, 1]);
   });
 });

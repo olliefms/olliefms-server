@@ -11,7 +11,7 @@ import {
 } from "../db/schema/index.js";
 import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
-import { chargeFailure, deviceFailureKey, resetFailures } from "./accountLimit.js";
+import { chargeFailure, deviceFailureKey, pruneExpiredFailures, resetFailures } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser } from "./principal.js";
@@ -152,6 +152,9 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     }
     const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, row.userId) });
     if (owner?.status !== "active") throw unauthorized("Unknown device session");
+    // Prune locks auth_failure rows. Holding the device row across that lock
+    // can deadlock with another unlock, so the delete finishes first.
+    await pruneExpiredFailures(deps.db);
     // Charge before the compare. A crash keeps the failure, and the rest of a
     // burst loses the admit check before anyone hashes. The session insert
     // takes this same device lock again. Revoke takes it before deleting sessions.
@@ -177,7 +180,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         return { kind: "revoked" } as const;
       }
       const key = deviceFailureKey(ds.id);
-      const charge = await chargeFailure(tx, key);
+      const charge = await chargeFailure(tx, key, { prune: false });
       if (!charge.ok) return { kind: "backoff" } as const;
       const failures = ds.pinFailures + 1;
       const lock = failures % MAX_FAILURES_BEFORE_LOCK === 0 && failures < MAX_FAILURES_BEFORE_REVOKE;

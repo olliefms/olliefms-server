@@ -44,6 +44,19 @@ function asNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+let chargePrune: ((db: SqlDb) => Promise<void>) | undefined;
+let beforeChargeLock: (() => Promise<void>) | undefined;
+
+// Tests cross two charges on this lock, or pause before it.
+// Production leaves these unset.
+export function setChargePrune(next: ((db: SqlDb) => Promise<void>) | undefined): void {
+  chargePrune = next;
+}
+
+export function setBeforeChargeLock(next: (() => Promise<void>) | undefined): void {
+  beforeChargeLock = next;
+}
+
 export async function pruneExpiredFailures(db: SqlDb): Promise<void> {
   await db.execute(sql`
     with doomed as (
@@ -61,8 +74,13 @@ export async function pruneExpiredFailures(db: SqlDb): Promise<void> {
 // One statement. A row already inside its wait is left unchanged and comes
 // back as ok: false, so the caller does not hash. A crash after ok: true
 // keeps the failure. The prior values let a non-failure put the row back.
-export async function chargeFailure(db: SqlDb, key: string): Promise<FailureCharge> {
-  await pruneExpiredFailures(db);
+export async function chargeFailure(
+  db: SqlDb,
+  key: string,
+  opts?: { prune?: boolean },
+): Promise<FailureCharge> {
+  if (opts?.prune !== false) await (chargePrune ?? pruneExpiredFailures)(db);
+  if (beforeChargeLock) await beforeChargeLock();
   const result = await db.execute(sql`
     with previous as (
       select failures, next_allowed_at

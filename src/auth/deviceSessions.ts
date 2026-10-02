@@ -188,6 +188,8 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       throw unauthorized("Unknown device session");
     }
     if (outcome.kind === "locked") {
+      // The PIN was not read, so holding the slot would lock the owner out after lockedUntil passes.
+      await refund();
       throw new Problem(423, "locked", "Locked", `Locked until ${outcome.until.toISOString()}`);
     }
     if (outcome.kind === "inactive") throw unauthorized("Unknown device session");

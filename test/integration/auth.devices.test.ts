@@ -256,6 +256,18 @@ describe("unlock throttling", () => {
     }
   });
 
+  it("does not spend unlock attempts on a response that never read the PIN", async () => {
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's locked phone", "2580");
+    for (let i = 0; i < 5; i++) expect((await unlock(dsId, secret, "0000", "203.0.113.90")).status).toBe(401);
+    for (let i = 0; i < 5; i++) expect((await unlock(dsId, secret, "2580", "203.0.113.90")).status).toBe(423);
+    await t.db
+      .update(deviceSessions)
+      .set({ lockedUntil: new Date(Date.now() - 1000) })
+      .where(eq(deviceSessions.id, dsId));
+    expect((await unlock(dsId, secret, "2580", "203.0.113.90")).status).toBe(200);
+    expect((await unlock(dsId, secret, "2580", "203.0.113.91")).status).toBe(200);
+  });
+
   it("counts only failed unlocks, per address and device session", async () => {
     const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's work phone", "1470");
     const junk = () => unlock(dsId, "0".repeat(64), "1470", "203.0.113.31");

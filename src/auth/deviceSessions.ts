@@ -12,6 +12,7 @@ import {
 import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { accountKeyForUser, failureIsBlocked, recordFailure, resetFailures } from "./accountLimit.js";
+import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser } from "./principal.js";
 import type { Role } from "./roles.js";
@@ -155,6 +156,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     if (await failureIsBlocked(deps.db, key)) {
       throw tooManyRequests("Too many failed unlock attempts; try again later");
     }
+    await waitForPasswordWork();
     const pinOk = !!row.pinHash && (await bcrypt.compare(body.pin, row.pinHash));
     // The device row lock covers the session insert. Revoke takes that same
     // lock before it deletes sessions, so it cannot miss this insert.

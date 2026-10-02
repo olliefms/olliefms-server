@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
+import { stallPasswordWork } from "../helpers/stallPasswordWork.js";
 
 const PASSWORD = "correct horse battery";
 
@@ -273,6 +274,28 @@ describe("per-account sign-in limit", () => {
     const user = await createUser(t, { username: "role.user", password: PASSWORD, roles: ["driver"] });
     expect((await direct("role.user", PASSWORD, "198.51.100.26", ["owner"])).status).toBe(403);
     expect(await waitSeconds(`acct:${user.id}`)).toBe(0);
+  });
+
+  it("40 wrong passwords at once record one failure and refuse the rest", async () => {
+    const user = await createUser(t, { username: "burst.user", password: PASSWORD, roles: ["owner"] });
+    const release = stallPasswordWork();
+    try {
+      const statuses = await Promise.all(
+        Array.from({ length: 40 }, (_, i) =>
+          direct("burst.user", "nope", `198.18.1.${i}`).then((res) => res.status),
+        ),
+      );
+      const tally: Record<number, number> = {};
+      for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;
+      expect(tally).toEqual({ 401: 1, 429: 39 });
+      const result = await t.db.execute(
+        sql`select failures from auth_failure where key = ${`acct:${user.id}`}`,
+      );
+      const rows = (result as { rows?: Array<{ failures?: unknown }> }).rows;
+      expect(Number(rows?.[0]?.failures)).toBe(1);
+    } finally {
+      release();
+    }
   });
 
   it("uses the same backoff for unlock", async () => {

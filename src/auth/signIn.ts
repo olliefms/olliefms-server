@@ -5,6 +5,7 @@ import type { AppDeps } from "../app.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { failureIsBlocked, recordFailure, resetFailures, resolveSignInKey } from "./accountLimit.js";
+import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { narrowRoles, ROLES, type Role } from "./roles.js";
 
@@ -88,6 +89,7 @@ export async function throttleForwardedSignIn(
   if (normalized === undefined) return forward();
   const key = await resolveSignInKey(deps.db, field, normalized);
   if (await failureIsBlocked(deps.db, key)) throw busy();
+  await waitForPasswordWork();
   const res = await forward();
   if (res.ok) await resetFailures(deps.db, key);
   else if (res.status === 401) await recordFailure(deps.db, key);
@@ -111,6 +113,7 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
       passwordHash = cred?.password ?? null;
     }
     const ctx = await deps.auth.$context;
+    await waitForPasswordWork();
     if (!user || !passwordHash) {
       await ctx.password.hash(password);
       await recordFailure(deps.db, key);

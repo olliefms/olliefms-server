@@ -4,12 +4,16 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
-    expose: ["3000"]
+    # Loopback only, so the host-network proxy can reach the API. Not the public port.
+    ports:
+      - "127.0.0.1:13000:3000"
     depends_on:
       postgres: { condition: service_healthy }
   proxy:
     image: caddy:2
-    ports: ["3000:80"]
+    # A published port is served by docker-proxy, and the client becomes the
+    # bridge gateway. Host network lets Caddy accept the connection itself.
+    network_mode: host
     volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
     depends_on: [server]
   postgres:

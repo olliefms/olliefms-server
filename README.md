@@ -13,9 +13,14 @@ docker compose up
 
 ## Self-hosting
 
-`docker compose up` starts Postgres, the API, and a Caddy proxy. The proxy is
-the only published port. The API does not read `X-Forwarded-For`. There is no
-hop count. A leftover `TRUSTED_PROXY_HOPS` value is ignored.
+`docker compose up` starts Postgres, the API, and a Caddy proxy. The proxy
+uses the host network. Its Caddyfile binds `0.0.0.0` and `::` on port 3000,
+so it accepts the client connection itself. The site address matches any
+Host header and does not choose the interface. A published container port is
+served by docker-proxy, and every client then looks like the bridge gateway.
+The API is bound to `127.0.0.1:13000` for that proxy. That port is not the
+public one. The API does not read `X-Forwarded-For`. There is no hop count.
+A leftover `TRUSTED_PROXY_HOPS` value is ignored.
 
 `npm run dev` and `docker run --env-file .env` have no proxy in front of the
 API. The old example hop count of 1 was wrong for those runs, because it
@@ -47,9 +52,9 @@ rate_limit {
 }
 ```
 
-The compose network has IPv6 enabled so the proxy can see IPv6 clients. Confirm
-that before you treat a per-IP limit as live. From the host, against the
-published proxy port.
+The compose network has IPv6 enabled. The proxy is on the host network, so it
+can accept IPv4 and IPv6 clients directly. Confirm that before you treat a
+per-IP limit as live. From the host, against the proxy port.
 
 ```bash
 curl -4 -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/v1/system/health

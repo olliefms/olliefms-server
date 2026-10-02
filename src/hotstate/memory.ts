@@ -23,4 +23,11 @@ export class MemoryHotState implements HotState {
     w.count += 1;
     return { allowed: true, remaining: limit - w.count };
   }
+
+  // A refund that arrives after its window rolled over lands in the next one,
+  // so stop at zero rather than bank attempts there.
+  async refund(key: string) {
+    const w = this.windows.get(key);
+    if (w && w.count > 0) w.count -= 1;
+  }
 }

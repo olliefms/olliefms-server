@@ -74,12 +74,11 @@ describe("sign-in throttling", () => {
   const attempt = (ip: string, body: Record<string, string> | string, path?: string, type?: string) =>
     signIn(t.app, ip, body, { path, type });
 
-  it("refuses the right password after 60 wrong ones for a username, from any address", async () => {
+  it("refuses the right password after 100 failures for a username across addresses", async () => {
     await createUser(t, { username: "bruce.force", password: PASSWORD, roles: ["driver"] });
-    const first = await attempt("198.51.100.0", { username: "bruce.force", password: "guess-0" });
-    expect(first.status).toBe(401);
-    for (let i = 1; i < 60; i++) {
-      await attempt(`198.51.100.${i}`, { username: "bruce.force", password: `guess-${i}` });
+    for (let i = 0; i < 100; i++) {
+      const res = await attempt(`198.51.100.${i}`, { username: "bruce.force", password: `guess-${i}` });
+      expect(res.status).toBe(401);
     }
     const res = await attempt("198.51.100.250", { username: "bruce.force", password: PASSWORD });
     expect(res.status).toBe(429);
@@ -103,34 +102,48 @@ describe("sign-in throttling", () => {
 
   it("throttles unknown usernames exactly like real ones", async () => {
     await createUser(t, { username: "real.user", password: PASSWORD, roles: ["driver"] });
-    const statuses = async (username: string) => {
+    const statuses = async (username: string, ip: string) => {
       const out: number[] = [];
-      for (let i = 0; i < 15; i++) {
-        out.push((await attempt(`192.0.2.${i}`, { username, password: "wrong" })).status);
-      }
+      for (let i = 0; i < 15; i++) out.push((await attempt(ip, { username, password: "wrong" })).status);
       return out;
     };
-    const real = await statuses("real.user");
+    const real = await statuses("real.user", "192.0.2.1");
     expect(real).toContain(429);
-    expect(await statuses("ghost.user")).toEqual(real);
+    expect(await statuses("ghost.user", "192.0.2.2")).toEqual(real);
   });
 
-  it("shares a username's limit with sign-ins forwarded to better-auth", async () => {
-    await createUser(t, { username: "fwd.user", password: PASSWORD, roles: ["driver"] });
-    for (let i = 0; i < 60; i++) {
-      await attempt(
-        `198.51.101.${i}`,
-        { username: "fwd.user", password: `guess-${i}` },
-        "/v1/auth/sign-in/username",
-      );
+  it("locks a burst of failures out of only its own address and username", async () => {
+    await createUser(t, { username: "olive.owner", password: PASSWORD, roles: ["owner"] });
+    await createUser(t, { username: "nat.neighbour", password: PASSWORD, roles: ["driver"] });
+    const guess = async (i: number) =>
+      (await attempt("203.0.113.10", { username: "olive.owner", password: `guess-${i}` })).status;
+    const statuses = await Promise.all(Array.from({ length: 40 }, (_, i) => guess(i)));
+    const tally: Record<number, number> = {};
+    for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;
+    expect(tally).toEqual({ 401: 10, 429: 30 });
+    const right = (username: string) => ({ username, password: PASSWORD });
+    expect((await attempt("203.0.113.10", right("nat.neighbour"))).status).toBe(200);
+    expect((await attempt("203.0.113.11", right("olive.owner"))).status).toBe(200);
+  });
+
+  it("doesn't count successful sign-ins, direct or forwarded", async () => {
+    await createUser(t, { username: "sue.success", password: PASSWORD, roles: ["driver"] });
+    const right = { username: "sue.success", password: PASSWORD };
+    for (let i = 0; i < 16; i++) {
+      expect((await attempt("203.0.113.20", right)).status).toBe(200);
+      expect((await attempt("203.0.113.20", right, "/v1/auth/sign-in/username")).status).toBe(200);
     }
-    const forwarded = await attempt(
-      "198.51.101.250",
-      { username: "fwd.user", password: PASSWORD },
-      "/v1/auth/sign-in/username",
-    );
-    expect(forwarded.status).toBe(429);
-    expect((await attempt("198.51.101.251", { username: "fwd.user", password: PASSWORD })).status).toBe(429);
+  });
+
+  it("shares limits with sign-ins forwarded to better-auth", async () => {
+    await createUser(t, { username: "fwd.user", password: PASSWORD, roles: ["driver"] });
+    for (let i = 0; i < 10; i++) {
+      const wrong = { username: "fwd.user", password: `guess-${i}` };
+      expect((await attempt("198.51.101.1", wrong, "/v1/auth/sign-in/username")).status).toBe(401);
+    }
+    const right = { username: "fwd.user", password: PASSWORD };
+    expect((await attempt("198.51.101.1", right, "/v1/auth/sign-in/username")).status).toBe(429);
+    expect((await attempt("198.51.101.1", right)).status).toBe(429);
   });
 
   it("limits forwarded email sign-ins per email, whatever the case or body encoding", async () => {
@@ -140,16 +153,16 @@ describe("sign-in throttling", () => {
       password: PASSWORD,
       roles: ["driver"],
     });
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 10; i++) {
       await attempt(
-        `198.51.102.${i}`,
+        "198.51.102.1",
         `email=FWD.Email%40example.test&password=guess-${i}`,
         "/v1/auth/sign-in/email",
         "application/x-www-form-urlencoded",
       );
     }
     const res = await attempt(
-      "198.51.102.250",
+      "198.51.102.1",
       { email: "fwd.email@example.test", password: PASSWORD },
       "/v1/auth/sign-in/email",
     );
@@ -158,7 +171,7 @@ describe("sign-in throttling", () => {
 
   it("limits forwarded sign-ins per address even when the body can't be read", async () => {
     await createUser(t, { username: "fwd.ip", password: PASSWORD, roles: ["driver"] });
-    for (let i = 0; i < 60; i++) await attempt("203.0.113.3", "{not json", "/v1/auth/sign-in/username");
+    for (let i = 0; i < 30; i++) await attempt("203.0.113.3", "{not json", "/v1/auth/sign-in/username");
     const res = await attempt(
       "203.0.113.3",
       { username: "fwd.ip", password: PASSWORD },

@@ -8,10 +8,14 @@ import { forbidden, tooManyRequests, unauthorized } from "../http/problems.js";
 import type { PrincipalEnv } from "./principal.js";
 import { narrowRoles, ROLES, type Role } from "./roles.js";
 
-// One window length for both buckets keeps MemoryHotState's sweep cheap.
+// Failures per window, counted per address, per address and identifier, and
+// per identifier from every address. The last is a backstop that one address
+// can't reach, so junk from elsewhere can't easily lock the owner out. One
+// window length for every bucket keeps MemoryHotState's sweep cheap.
 const WINDOW_SECONDS = 15 * 60;
 const IP_LIMIT = 30;
-const IDENTIFIER_LIMIT = 10;
+const IP_IDENTIFIER_LIMIT = 10;
+const IDENTIFIER_LIMIT = 100;
 
 const Body = z.object({
   username: z.string().min(3).max(64),
@@ -32,7 +36,7 @@ export const signInRoute = createRoute({
   request: { body: { content: { "application/json": { schema: Body } } } },
   responses: {
     200: { description: "Signed in", content: { "application/json": { schema: Reply } } },
-    429: { description: "Too many sign-in attempts from this address or for this username" },
+    429: { description: "Too many failed sign-ins from this address or for this username" },
   },
 });
 
@@ -48,17 +52,33 @@ function clientIp(c: Context, trustedProxyHops: number) {
 
 // Keys are client-chosen and kept for a whole window, so cap their length;
 // no IP address, username or email address is longer.
-const bucket = (kind: string, value: string) => `sign-in:${kind}:${value.slice(0, 254).toLowerCase()}`;
+const cap = (value: string) => value.slice(0, 254).toLowerCase();
 
-// Runs before better-auth sees the password, so even a correct one is refused.
-// The address goes first so a blocked one can't keep opening identifier buckets.
+// Counts the attempt in every bucket before better-auth sees the password, so
+// a full bucket refuses even a correct one and a burst can't all get in under
+// a limit. The caller runs the returned refund once the password proves right,
+// so only failures count; a refused attempt counts nowhere. The address goes
+// first so a blocked one can't keep opening identifier buckets.
 async function throttleSignIn(c: Context, deps: AppDeps, identifier: string | undefined) {
-  const ip = clientIp(c, deps.config.trustedProxyHops);
-  const byIp = await deps.hotState.rateLimit(bucket("ip", ip), IP_LIMIT, WINDOW_SECONDS);
-  if (!byIp.allowed) throw tooManyRequests("Too many sign-in attempts; try again later");
-  if (identifier === undefined) return;
-  const byId = await deps.hotState.rateLimit(bucket("id", identifier), IDENTIFIER_LIMIT, WINDOW_SECONDS);
-  if (!byId.allowed) throw tooManyRequests("Too many sign-in attempts; try again later");
+  const ip = cap(clientIp(c, deps.config.trustedProxyHops));
+  const buckets: [string, number][] = [[`sign-in:ip:${ip}`, IP_LIMIT]];
+  if (identifier !== undefined) {
+    const id = cap(identifier);
+    // An address has no spaces, so this key can't be split two ways.
+    buckets.push([`sign-in:ip-id:${ip} ${id}`, IP_IDENTIFIER_LIMIT], [`sign-in:id:${id}`, IDENTIFIER_LIMIT]);
+  }
+  const counted: string[] = [];
+  const refund = async () => {
+    for (const key of counted) await deps.hotState.refund(key);
+  };
+  for (const [key, limit] of buckets) {
+    if (!(await deps.hotState.rateLimit(key, limit, WINDOW_SECONDS)).allowed) {
+      await refund();
+      throw tooManyRequests("Too many failed sign-ins; try again later");
+    }
+    counted.push(key);
+  }
+  return refund;
 }
 
 // better-auth sign-in routes that app.ts forwards, and the body field naming the account.
@@ -86,19 +106,29 @@ async function forwardedIdentifier(req: Request, field: string) {
   }
 }
 
-export async function throttleForwardedSignIn(c: Context, deps: AppDeps, sub: string) {
+export async function throttleForwardedSignIn(
+  c: Context,
+  deps: AppDeps,
+  sub: string,
+  forward: () => Promise<Response>,
+) {
   const field = FORWARDED_SIGN_IN.get(sub);
-  if (field) await throttleSignIn(c, deps, await forwardedIdentifier(c.req.raw, field));
+  if (!field) return forward();
+  const refund = await throttleSignIn(c, deps, await forwardedIdentifier(c.req.raw, field));
+  const res = await forward();
+  if (res.ok) await refund();
+  return res;
 }
 
 export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, PrincipalEnv> {
   return async (c) => {
     const { username, password, roles } = c.req.valid("json");
-    await throttleSignIn(c, deps, username);
+    const refund = await throttleSignIn(c, deps, username);
     const result = await deps.auth.api
       .signInUsername({ body: { username, password }, asResponse: false })
       .catch(() => null);
     if (!result?.token || !result.user) throw unauthorized("Invalid username or password");
+    await refund();
     const have = (result.user as unknown as { roles: Role[] }).roles;
     const narrowed = narrowRoles(have, roles);
     if ("deny" in narrowed) throw forbidden("Requested roles are not held by this user");

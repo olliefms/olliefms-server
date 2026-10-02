@@ -81,7 +81,7 @@
             }
           },
           "429": {
-            "description": "Too many sign-in attempts from this address or for this username"
+            "description": "Too many failed sign-ins from this address or for this username"
           }
         }
       }

@@ -23,6 +23,22 @@ describe("MemoryHotState", () => {
     expect([...windows.keys()]).toEqual(["user:new"]);
     vi.useRealTimers();
   });
+  it("gives back exactly one counted attempt on refund", async () => {
+    const h = new MemoryHotState();
+    await h.rateLimit("k", 2, 60);
+    await h.rateLimit("k", 2, 60);
+    await h.refund("k");
+    expect(await h.rateLimit("k", 2, 60)).toEqual({ allowed: true, remaining: 0 });
+    expect((await h.rateLimit("k", 2, 60)).allowed).toBe(false);
+  });
+  it("never refunds more attempts than were counted", async () => {
+    const h = new MemoryHotState();
+    await h.rateLimit("k", 1, 60);
+    await h.refund("k");
+    await h.refund("k");
+    expect((await h.rateLimit("k", 1, 60)).allowed).toBe(true);
+    expect((await h.rateLimit("k", 1, 60)).allowed).toBe(false);
+  });
   it("resets an expired window that sits behind a longer live one", async () => {
     vi.useFakeTimers();
     const h = new MemoryHotState();

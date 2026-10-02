@@ -91,8 +91,7 @@ export function buildApp(deps: AppDeps) {
     }
     // better-auth's own limiter only runs in production and keeps separate
     // buckets, so its sign-in routes share ours with /v1/auth/sign-in.
-    await throttleForwardedSignIn(c, deps, sub);
-    return deps.auth.handler(c.req.raw);
+    return throttleForwardedSignIn(c, deps, sub, () => deps.auth.handler(c.req.raw));
   });
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");

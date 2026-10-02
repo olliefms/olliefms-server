@@ -83,8 +83,9 @@ const streamEventsRoute = createRoute({
 
 export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listEventsRoute, async (c) => {
-    const { limit, cursor, since: _since, ...f } = c.req.valid("query");
+    const { limit, cursor, since, ...f } = c.req.valid("query");
     const conds = entityConds(f);
+    if (since !== undefined) conds.push(gt(events.id, since));
     if (cursor) conds.push(gt(events.id, decodeCursor<{ id: number }>(cursor).id));
     const rows = await deps.db
       .select()

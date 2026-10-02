@@ -33,6 +33,10 @@ beforeAll(async () => {
     (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes("*"),
   );
   registerEventVisibility("mixed", (_p, e) => e.entityId !== "hidden");
+  registerEventVisibility(
+    "sincelist",
+    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes("*"),
+  );
 });
 afterAll(async () => {
   await t.stop();
@@ -297,5 +301,27 @@ describe("events", () => {
     } finally {
       await pool.end();
     }
+  });
+
+  it("lists only events with id greater than since", async () => {
+    const actor = {
+      kind: "user" as const,
+      userId: ownerId,
+      sessionId: "s",
+      roles: ["owner"] as Role[],
+      scopes: ["*"],
+      scopedDown: false,
+    };
+    const before = await t.db.transaction((tx) =>
+      writeEvent(tx, { type: "mark.set", entityKind: "sincelist", entityId: "before", actor }),
+    );
+    const after = await t.db.transaction((tx) =>
+      writeEvent(tx, { type: "mark.set", entityKind: "sincelist", entityId: "after", actor }),
+    );
+    const list = await (
+      await t.app.request(`/v1/events?entityKind=sincelist&since=${before.id}`, { headers: ownerH })
+    ).json();
+    expect((list.items as Array<{ entityId: string }>).map((i) => i.entityId)).toEqual(["after"]);
+    expect((list.items as Array<{ id: number }>)[0]?.id).toBe(after.id);
   });
 });

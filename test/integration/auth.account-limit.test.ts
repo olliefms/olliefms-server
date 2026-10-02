@@ -281,8 +281,9 @@ describe("per-account sign-in limit", () => {
     const release = stallPasswordWork();
     try {
       const statuses = await Promise.all(
-        Array.from({ length: 40 }, (_, i) =>
-          direct("burst.user", "nope", `198.18.1.${i}`).then((res) => res.status),
+        Array.from(
+          { length: 40 },
+          async (_, i) => (await direct("burst.user", "nope", `198.18.1.${i}`)).status,
         ),
       );
       const tally: Record<number, number> = {};

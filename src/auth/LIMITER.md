@@ -80,6 +80,10 @@ The admit transaction takes `SELECT FOR UPDATE` on the device row, charges this 
 
 Enrol does not use this row. A signed-in user can create device sessions with no per-account wait. That limit is a PM backlog item.
 
+## Local password sign-in
+
+`AUTH_LOCAL_SIGNIN=false` refuses `POST /v1/auth/sign-in`, `POST /v1/auth/sign-in/username`, and `POST /v1/auth/sign-in/email` before any limiter write. The status is 403. The problem type is `https://olliefms.org/problems/local-sign-in-disabled`. The same body is returned for a correct password and a wrong one. A direct sign-in body that fails schema validation still returns that validation error, and it is not charged. Passkey routes are not affected. The default is true.
+
 ## better-auth
 
 `createAuth` sets `rateLimit.enabled` to false. better-auth's router limiter is not a second budget.

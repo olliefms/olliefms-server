@@ -45,6 +45,10 @@ export const signInRoute = createRoute({
 
 const busy = () => tooManyRequests("Too many failed sign-in attempts; try again later");
 
+export function localSignInDisabled(): Problem {
+  return new Problem(403, "local-sign-in-disabled", "Local Sign-In Disabled", "Password sign-in is disabled");
+}
+
 const FORWARDED_SIGN_IN = new Map<string, "username" | "email">([
   ["sign-in/username", "username"],
   ["sign-in/email", "email"],
@@ -116,6 +120,7 @@ export async function throttleForwardedSignIn(
 ) {
   const field = FORWARDED_SIGN_IN.get(sub);
   if (!field) return forward();
+  if (!deps.config.authLocalSignIn) throw localSignInDisabled();
   const body = await forwardedBody(c.req.raw);
   const normalized = field === "username" ? countedUsername(body) : countedEmail(body);
   if (normalized === undefined) return forward();
@@ -134,6 +139,7 @@ export async function throttleForwardedSignIn(
 
 export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, PrincipalEnv> {
   return async (c) => {
+    if (!deps.config.authLocalSignIn) throw localSignInDisabled();
     const { username, password, roles } = c.req.valid("json");
     if (!LOOKED_UP_USERNAME.test(username)) throw unauthorized("Invalid username or password");
     const [user] = await deps.db.select().from(userTable).where(eq(userTable.username, username)).limit(1);

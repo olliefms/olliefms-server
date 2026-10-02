@@ -167,6 +167,60 @@ describe("forwarded username password work", () => {
   });
 });
 
+describe("AUTH_LOCAL_SIGNIN false", () => {
+  let off: TestApp;
+  beforeAll(async () => {
+    off = await testApp({ AUTH_LOCAL_SIGNIN: "false" });
+  });
+  afterAll(async () => {
+    await off.stop();
+  });
+
+  const send = (path: string, body: unknown) =>
+    off.app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("refuses every password route with the same problem and writes no limiter row", async () => {
+    await createUser(off, {
+      username: "m5.local",
+      email: "m5.local@example.test",
+      password: PASSWORD,
+      roles: ["owner"],
+    });
+    const direct = await send("/v1/auth/sign-in", { username: "m5.local", password: PASSWORD });
+    const wrong = await send("/v1/auth/sign-in", { username: "m5.local", password: "nope" });
+    const username = await send("/v1/auth/sign-in/username", { username: "m5.local", password: PASSWORD });
+    const email = await send("/v1/auth/sign-in/email", {
+      email: "m5.local@example.test",
+      password: PASSWORD,
+    });
+    const problem = {
+      type: "https://olliefms.org/problems/local-sign-in-disabled",
+      title: "Local Sign-In Disabled",
+      status: 403,
+      detail: "Password sign-in is disabled",
+    };
+    expect(direct.status).toBe(403);
+    expect(await direct.json()).toEqual(problem);
+    expect(wrong.status).toBe(403);
+    expect(await wrong.json()).toEqual(problem);
+    expect(username.status).toBe(403);
+    expect(await username.json()).toEqual(problem);
+    expect(email.status).toBe(403);
+    expect(await email.json()).toEqual(problem);
+    const count = await off.db.execute(sql`select count(*)::int as n from auth_failure`);
+    expect(Number((count as { rows?: Array<{ n?: unknown }> }).rows?.[0]?.n)).toBe(0);
+    const passkey = await send("/v1/auth/passkey/generate-authenticate-options", {});
+    if (passkey.status === 403) {
+      const body = (await passkey.json()) as { type?: string };
+      expect(body.type).not.toBe(problem.type);
+    }
+  });
+});
+
 describe("auth_failure retention", () => {
   it("does not key an email longer than 254 characters", async () => {
     const email = `${"c".repeat(300)}@example.test`;

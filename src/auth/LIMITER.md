@@ -18,7 +18,7 @@ Each charge also deletes rows whose `next_allowed_at` is more than 24 hours in t
 
 Unlock uses `dev:` plus the device session id stored on the device row. The spelling sent by the client is not part of the key, so two spellings of one id share a row. A password failure does not move that row, and a PIN failure does not move a sign-in row. The device PIN lockout is unchanged. Five counted wrong PINs still lock the device for 15 minutes, and twenty still revoke it.
 
-A username the plugin rejects before lookup, a body better-auth rejects before it checks a password, an empty password, and a body that cannot be parsed do not touch a row.
+A username the plugin rejects before lookup, a body better-auth rejects before it checks a password, an empty password, and a body that cannot be parsed do not touch a row. An unparseable body is a 400 problem.
 
 ## The write
 

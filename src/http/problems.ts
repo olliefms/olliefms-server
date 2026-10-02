@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { HTTPException } from "hono/http-exception";
 import type { ZodIssue } from "zod";
 
 const BASE = "https://olliefms.org/problems/";
@@ -60,6 +61,13 @@ export const validation = (issues: ZodIssue[]) =>
 
 export function problemHandler(err: unknown, c: Context) {
   if (err instanceof Problem) return err.respond(c);
+  if (err instanceof HTTPException) {
+    if (err.status === 400) {
+      const detail = err.message.trim() === "" ? undefined : err.message;
+      return new Problem(400, "bad-request", "Bad Request", detail).respond(c);
+    }
+    return new Problem(err.status, "request-error", "Request Error").respond(c);
+  }
   console.error(err);
   return new Problem(500, "internal", "Internal Server Error").respond(c);
 }

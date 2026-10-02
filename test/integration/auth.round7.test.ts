@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setBeforeChargeLock, setChargePrune } from "../../src/auth/accountLimit.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
-import { createUser } from "../helpers/fixtures.js";
+import { createUser, signInAs } from "../helpers/fixtures.js";
 import { stallPasswordWork } from "../helpers/stallPasswordWork.js";
 
 const PASSWORD = "correct horse battery";
@@ -312,5 +312,43 @@ describe("unlock lock order", () => {
       where id = ${a.deviceSessionId} or id = ${b.deviceSessionId}
     `);
     expect(pins.map((row) => Number(row.pin_failures)).sort()).toEqual([1, 1]);
+  });
+});
+
+describe("malformed JSON", () => {
+  it("returns a 400 problem on JSON routes and writes no limiter row", async () => {
+    const user = await createUser(t, { username: "r7.json", password: PASSWORD, roles: ["owner"] });
+    const { headers } = await signInAs(t, "r7.json", PASSWORD);
+    const before = Number(
+      (await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n,
+    );
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const send = (path: string, extra: Record<string, string> = {}) =>
+      t.app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...extra },
+        body: "{not json",
+      });
+    const problem = {
+      type: "https://olliefms.org/problems/bad-request",
+      title: "Bad Request",
+      status: 400,
+      detail: "Malformed JSON in request body",
+    };
+    try {
+      const signIn = await send("/v1/auth/sign-in");
+      const unlock = await send("/v1/auth/unlock");
+      const apiKey = await send(`/v1/users/${user.id}/api-keys`, headers);
+      for (const res of [signIn, unlock, apiKey]) {
+        expect(res.status).toBe(400);
+        expect(res.headers.get("content-type")).toContain("application/problem+json");
+        expect(await res.json()).toEqual(problem);
+      }
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+    const after = Number((await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n);
+    expect(after).toBe(before);
   });
 });

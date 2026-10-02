@@ -20,8 +20,6 @@ export const user = pgTable("user", {
   roles: text("roles").array().default([]).notNull(),
   extraScopes: text("extra_scopes").array().default([]),
   status: text("status").default("active").notNull(),
-  // Unused; kept only until a later migration drops the column.
-  tokenVersion: integer("token_version").default(0).notNull(),
 });
 
 export const session = pgTable(

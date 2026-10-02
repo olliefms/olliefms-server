@@ -22,10 +22,8 @@ describe("presenter", () => {
     expect([...m].sort()).toEqual(["id", "internal_notes", "notes"]);
   });
   it("catches a mask that leaks a sensitive field", () => {
-    expect(SENSITIVE_FIELDS.users).toContain("tokenVersion");
-    expect(() => assertMaskExcludesSensitive("users", new Set(["id", "tokenVersion"]))).toThrow(
-      /tokenVersion/,
-    );
+    expect(SENSITIVE_FIELDS.users).toContain("email");
+    expect(() => assertMaskExcludesSensitive("users", new Set(["id", "email"]))).toThrow(/email/);
     expect(() => assertMaskExcludesSensitive("users", new Set(["id"]))).not.toThrow();
   });
 });

@@ -3,7 +3,7 @@ import type { apikey, user } from "../db/schema/index.js";
 type RowKeys<T extends { $inferSelect: object }> = (keyof T["$inferSelect"] & string)[];
 
 export const SENSITIVE_FIELDS: Record<string, readonly string[]> = {
-  users: ["email", "roles", "extraScopes", "tokenVersion"] satisfies RowKeys<typeof user>,
+  users: ["email", "roles", "extraScopes"] satisfies RowKeys<typeof user>,
   api_keys: ["key"] satisfies RowKeys<typeof apikey>,
 };
 

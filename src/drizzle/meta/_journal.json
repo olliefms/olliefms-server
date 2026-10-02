@@ -64,6 +64,13 @@
       "when": 1790893524657,
       "tag": "0008_session_device_session_id",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1790906874482,
+      "tag": "0009_drop_token_version",
+      "breakpoints": true
     }
   ]
 }

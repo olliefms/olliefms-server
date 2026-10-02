@@ -18,41 +18,57 @@ A username the plugin rejects before lookup, a body better-auth rejects before i
 
 ## The write
 
-One statement inserts or updates the row.
+One statement admits the attempt. It locks the existing row, and it inserts one when the key is new. A row already inside its wait is left unchanged, and the statement returns no row. A returned `failures` value is the attempt that was charged. The caller hashes only in that case. A crash after that return keeps the failure.
 
 ```sql
-insert into auth_failure (key, failures, next_allowed_at)
-values ($key, 1, now() + make_interval(secs => 1))
-on conflict (key) do update set
-  failures = case
-    when auth_failure.next_allowed_at > now() then auth_failure.failures
-    else auth_failure.failures + 1
-  end,
-  next_allowed_at = case
-    when auth_failure.next_allowed_at > now() then auth_failure.next_allowed_at
-    else now() + make_interval(secs => least(900, power(2, least(auth_failure.failures, 10))::int))
-  end
+with previous as (
+  select failures, next_allowed_at
+  from auth_failure
+  where key = $key
+  for update
+),
+charged as (
+  insert into auth_failure (key, failures, next_allowed_at)
+  select
+    $key,
+    coalesce(previous.failures, 0) + 1,
+    now() + make_interval(secs => least(900, power(2, least(coalesce(previous.failures, 0), 10))::int))
+  from (select 1) as one
+  left join previous on true
+  where previous.failures is null or previous.next_allowed_at <= now()
+  on conflict (key) do update set
+    failures = auth_failure.failures + 1,
+    next_allowed_at = now() + make_interval(secs => least(
+      900,
+      power(2, least(auth_failure.failures, 10))::int
+    ))
+  where auth_failure.next_allowed_at <= now()
+  returning failures
+)
+select charged.failures, previous.failures, previous.next_allowed_at
+from charged
+left join previous on true
 ```
 
-The `on conflict` expressions see the old row. A row already inside its wait is left unchanged, so a refused request does not push the deadline out. The admit check is a separate `select next_allowed_at > now()`. Two requests that both pass that read can both check a password. Their writes then serialize, and only the first one moves the row.
-
-The first admitted failure waits 1 second. Each later admitted failure waits `min(900, 2^(old failures))` seconds. The exponent stops at 10, so the 11th admitted failure and every one after it waits 900 seconds. The wait is never permanent.
+The first admitted failure waits 1 second, because `2^0` is 1. Each later admitted failure waits `min(900, 2^(old failures))` seconds. The exponent stops at 10, so the 11th admitted failure and every one after it waits 900 seconds. The wait is never permanent. A refused request does not push the deadline out. Two requests serialize on the row. Only the one that gets `failures` back checks a password or a PIN.
 
 ## What counts
 
-A wrong password on an admitted sign-in counts. A wrong PIN counts only after the device secret matches and the attempt was admitted. Both run one password or PIN hash, including an unknown username or email, so the 401 does not say whether the account exists. A locked key returns 429 and does not hash.
+An admitted sign-in charges this row before the password hash. A wrong password leaves the charge. An unknown username or email still runs one hash, so the 401 does not say whether the account exists. A correct password deletes the row after the session is stored. A 403 for roles the user does not hold puts the row back to the state from before that charge, and it writes no session. A forwarded sign-in that is neither a success nor a 401 does that same undo. A direct username that fails the plugin pattern is a 401 with no hash and no row. The email is not trimmed before that decision, so a leading space is not this account.
 
-A successful sign-in deletes the row. A successful unlock deletes it too. A 403 for roles the user does not hold does neither, and it writes no session. A 400 or 422 does not count. The email is not trimmed before that decision, so a leading space is not this account. A direct username that fails the plugin pattern is a 401 with no hash and no row.
+An admitted unlock charges this row in the same transaction that increments the device PIN counter. That transaction commits before the PIN hash. A wrong PIN leaves both. A correct PIN deletes this row and clears the device counter inside the session transaction.
 
-Unlock answers 423 for a device that is already PIN-locked before it consults this row, and that answer does not count. A wrong device secret is a 401 with one dummy PIN hash and does not count. An inactive user does not count.
+A 429 does not hash. Unlock answers 423 for a device that is already PIN-locked before it consults this row, and that answer does not count. A wrong device secret is a 401 with one dummy PIN hash and does not count. An inactive user does not count.
 
 ## Device PIN
 
-Five counted wrong PINs lock the device for 15 minutes. Twenty revoke it. That counter is separate from this row. The account row only decides whether the next PIN is admitted.
+Five counted wrong PINs lock the device for 15 minutes. The lock is written in the charge transaction, so a crash after that count still leaves the device locked. A correct PIN on that attempt clears the lock when it clears the counter. Twenty counted wrong PINs revoke the device. The revoke is written after the compare says the PIN is wrong. If a crash lands between that count and the revoke, the next unlock revokes the device and does not compare another PIN. That next unlock does not add another failure.
+
+The PIN counter is separate from this row. The account row only decides whether the next PIN is admitted.
 
 ## Unlock and revoke
 
-Unlock and revoke both take `SELECT FOR UPDATE` on the device row first. Unlock checks the PIN outside that transaction. Inside it, a right PIN clears the device counters, deletes the account row, and inserts the session on the same transaction with `device_session_id` already set. It then locks the device row again and, if `revoked_at` is set, rolls the insert back. Revoke sets `revoked_at` and deletes that device's sessions in the same transaction, after the same lock. A retry on a device that is already revoked still deletes the sessions.
+The admit transaction takes `SELECT FOR UPDATE` on the device row, charges this row, increments `pin_failures`, and commits before the PIN compare. A correct PIN clears the device counters, deletes the account row, and inserts the session on one later transaction with `device_session_id` already set. It then locks the device row again and, if `revoked_at` is set, rolls the insert back. Revoke takes that same device lock first, then sets `revoked_at` and deletes that device's sessions in the same transaction. A retry on a device that is already revoked still deletes the sessions.
 
 `resolvePrincipal` reads `revoked_at` from the database on every request. It does not keep a copy on the session. `GET /v1/auth/get-session` returns the signed-out body when that read says the device is revoked.
 

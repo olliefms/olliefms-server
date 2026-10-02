@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
-import { failureIsBlocked, recordFailure, resetFailures, resolveSignInKey } from "./accountLimit.js";
+import { chargeFailure, resetFailures, resolveSignInKey, undoCharge } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { narrowRoles, ROLES, type Role } from "./roles.js";
@@ -88,11 +88,12 @@ export async function throttleForwardedSignIn(
   const normalized = field === "username" ? countedUsername(body) : countedEmail(body);
   if (normalized === undefined) return forward();
   const key = await resolveSignInKey(deps.db, field, normalized);
-  if (await failureIsBlocked(deps.db, key)) throw busy();
+  const charge = await chargeFailure(deps.db, key);
+  if (!charge.ok) throw busy();
   await waitForPasswordWork();
   const res = await forward();
   if (res.ok) await resetFailures(deps.db, key);
-  else if (res.status === 401) await recordFailure(deps.db, key);
+  else if (res.status !== 401) await undoCharge(deps.db, key, charge);
   return res;
 }
 
@@ -102,7 +103,8 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
     if (!LOOKED_UP_USERNAME.test(username)) throw unauthorized("Invalid username or password");
     const [user] = await deps.db.select().from(userTable).where(eq(userTable.username, username)).limit(1);
     const key = user ? `acct:${user.id}` : `name:${username}`;
-    if (await failureIsBlocked(deps.db, key)) throw busy();
+    const charge = await chargeFailure(deps.db, key);
+    if (!charge.ok) throw busy();
     let passwordHash: string | null = null;
     if (user) {
       const [cred] = await deps.db
@@ -116,17 +118,19 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
     await waitForPasswordWork();
     if (!user || !passwordHash) {
       await ctx.password.hash(password);
-      await recordFailure(deps.db, key);
       throw unauthorized("Invalid username or password");
     }
     if (!(await ctx.password.verify({ hash: passwordHash, password }))) {
-      await recordFailure(deps.db, key);
       throw unauthorized("Invalid username or password");
     }
     const narrowed = narrowRoles(user.roles as Role[], roles);
-    if ("deny" in narrowed) throw forbidden("Requested roles are not held by this user");
+    if ("deny" in narrowed) {
+      await undoCharge(deps.db, key, charge);
+      throw forbidden("Requested roles are not held by this user");
+    }
     const session = await ctx.internalAdapter.createSession(user.id);
     if (!session?.token) {
+      await undoCharge(deps.db, key, charge);
       throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");
     }
     if (roles !== undefined) {

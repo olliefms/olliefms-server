@@ -276,7 +276,10 @@ describe("parallel unlock attempts", () => {
     setPasswordWorkDelay(() => new Promise((resolve) => setTimeout(resolve, 1500)));
     try {
       const statuses = await Promise.all(
-        Array.from({ length: 40 }, async (_, i) => (await unlock(dsId, secret, "0000", `198.18.3.${i}`)).status),
+        Array.from(
+          { length: 40 },
+          async (_, i) => (await unlock(dsId, secret, "0000", `198.18.3.${i}`)).status,
+        ),
       );
       const tally: Record<number, number> = {};
       for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;

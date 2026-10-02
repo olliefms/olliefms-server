@@ -103,9 +103,7 @@ describe("device failure key", () => {
       pin: "4821",
     });
     expect(ok.status).toBe(200);
-    const keys = await rows(
-      sql`select key from auth_failure where lower(key) = ${`dev:${deviceSessionId}`}`,
-    );
+    const keys = await rows(sql`select key from auth_failure where lower(key) = ${`dev:${deviceSessionId}`}`);
     expect(keys).toEqual([]);
   });
 
@@ -272,7 +270,9 @@ describe("over-long email", () => {
     expect(Number(counted[0]?.n)).toBe(0);
     expect((await post("/v1/auth/sign-in", { username: "r7.long", password: "x" })).status).toBe(401);
     expect((await post("/v1/auth/sign-in", { username: "r7.long", password: "y" })).status).toBe(429);
-    expect((await post("/v1/auth/sign-in/username", { username: "r7.long", password: "z" })).status).toBe(429);
+    expect((await post("/v1/auth/sign-in/username", { username: "r7.long", password: "z" })).status).toBe(
+      429,
+    );
   });
 });
 
@@ -322,9 +322,7 @@ describe("malformed JSON", () => {
   it("returns a 400 problem on JSON routes and writes no limiter row", async () => {
     const user = await createUser(t, { username: "r7.json", password: PASSWORD, roles: ["owner"] });
     const { headers } = await signInAs(t, "r7.json", PASSWORD);
-    const before = Number(
-      (await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n,
-    );
+    const before = Number((await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n);
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     const send = (path: string, extra: Record<string, string> = {}) =>
       t.app.request(path, {

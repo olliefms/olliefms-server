@@ -71,6 +71,13 @@
       "when": 1790906874482,
       "tag": "0009_drop_token_version",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1790945332999,
+      "tag": "0010_freezing_maverick",
+      "breakpoints": true
     }
   ]
 }

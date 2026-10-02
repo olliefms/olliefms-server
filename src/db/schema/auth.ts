@@ -154,6 +154,14 @@ export const apikey = pgTable(
   ],
 );
 
+// One row per sign-in account, or per unknown username or email spelling.
+// failures and next_allowed_at move only in the upsert in accountLimit.ts.
+export const authFailure = pgTable("auth_failure", {
+  key: text("key").primaryKey(),
+  failures: integer("failures").notNull(),
+  nextAllowedAt: timestamp("next_allowed_at", { withTimezone: true }).notNull(),
+});
+
 export const userRelations = relations(user, ({ many }) => ({
   sessions: many(session),
   accounts: many(account),

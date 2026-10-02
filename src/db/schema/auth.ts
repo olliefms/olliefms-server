@@ -164,7 +164,7 @@ export const authFailure = pgTable(
     failures: integer("failures").notNull(),
     nextAllowedAt: timestamp("next_allowed_at", { withTimezone: true }).notNull(),
   },
-  (table) => [index("auth_failure_next_allowed_at_idx").on(table.nextAllowedAt)],
+  (table) => [index("auth_failure_next_allowed_at_key_idx").on(table.nextAllowedAt, table.key)],
 );
 
 export const userRelations = relations(user, ({ many }) => ({

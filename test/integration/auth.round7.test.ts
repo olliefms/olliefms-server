@@ -355,3 +355,32 @@ describe("malformed JSON", () => {
     expect(after).toBe(before);
   });
 });
+
+describe("prune index", () => {
+  it("uses the composite index and does not sort a tied timestamp", async () => {
+    await t.db.execute(sql`
+      insert into auth_failure (key, failures, next_allowed_at)
+      select 'name:tie' || g, 1, timestamptz '2020-01-01+00'
+      from generate_series(1, 4000) g
+    `);
+    try {
+      await t.db.execute(sql`analyze auth_failure`);
+      const plan = await rows(sql`
+        explain (costs off)
+        with doomed as (
+          select key from auth_failure
+          where next_allowed_at < now() - make_interval(secs => 86400)
+          order by next_allowed_at, key
+          limit 32
+          for update skip locked
+        )
+        delete from auth_failure where key in (select key from doomed)
+      `);
+      const text = plan.map((row) => String(Object.values(row)[0])).join("\n");
+      expect(text).toContain("auth_failure_next_allowed_at_key_idx");
+      expect(text).not.toMatch(/\bSort\b/);
+    } finally {
+      await t.db.execute(sql`delete from auth_failure where key like 'name:tie%'`);
+    }
+  });
+});

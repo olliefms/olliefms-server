@@ -36,7 +36,7 @@ async function failureCount(key: string): Promise<number | null> {
 
 describe("unlock limiter key", () => {
   it("keeps a password failure from blocking unlock", async () => {
-    const user = await createUser(t, { username: "m1.driver", password: PASSWORD, roles: ["driver"] });
+    await createUser(t, { username: "m1.driver", password: PASSWORD, roles: ["driver"] });
     const signedIn = await direct("m1.driver", PASSWORD, "203.0.113.1");
     expect(signedIn.status).toBe(200);
     const { token } = (await signedIn.json()) as { token: string };
@@ -57,7 +57,7 @@ describe("unlock limiter key", () => {
       "203.0.113.3",
     );
     expect(unlocked.status).toBe(200);
-    expect(await failureCount(`acct:${user.id}`)).toBe(1);
+    expect(await failureCount("name:m1.driver")).toBe(1);
     expect(await failureCount(`dev:${deviceSessionId}`)).toBeNull();
   });
 
@@ -81,5 +81,44 @@ describe("unlock limiter key", () => {
     ).toBe(401);
     expect((await direct("m1.pin", PASSWORD, "203.0.113.6")).status).toBe(200);
     expect(await failureCount(`dev:${deviceSessionId}`)).toBe(1);
+  });
+});
+
+describe("sign-in limiter key", () => {
+  async function attempt(path: string, body: unknown, ip: string) {
+    const res = await post(path, body, ip);
+    return { status: res.status, body: await res.json() };
+  }
+
+  it("answers an email failure then a username attempt the same for a real account and an unknown one", async () => {
+    await createUser(t, {
+      username: "m2.real",
+      email: "m2.real@example.test",
+      password: PASSWORD,
+      roles: ["owner"],
+    });
+    const pair = async (email: string, username: string, ip: string) => [
+      await attempt("/v1/auth/sign-in/email", { email, password: "x" }, ip),
+      await attempt("/v1/auth/sign-in", { username, password: "x" }, `${ip}.2`),
+    ];
+    const real = await pair("m2.real@example.test", "m2.real", "203.0.113.20");
+    const unknown = await pair("m2.ghost@example.test", "m2.ghost", "203.0.113.21");
+    expect(real).toEqual(unknown);
+    expect(real.map((step) => step.status)).toEqual([401, 401]);
+  });
+
+  it("gives a real username and an unknown username the same status sequence", async () => {
+    await createUser(t, { username: "m2.run", password: PASSWORD, roles: ["owner"] });
+    const run = async (username: string, ip: string) => {
+      const statuses: number[] = [];
+      for (let i = 0; i < 3; i++) statuses.push((await direct(username, "x", `${ip}.${i}`)).status);
+      return statuses;
+    };
+    const real = await run("m2.run", "203.0.113.30");
+    const unknown = await run("m2.nobody", "203.0.113.31");
+    expect(real).toEqual(unknown);
+    expect(real).toEqual([401, 429, 429]);
+    expect(await failureCount("name:m2.run")).toBe(1);
+    expect(await failureCount("name:m2.nobody")).toBe(1);
   });
 });

@@ -1,6 +1,4 @@
-import { eq, type SQLWrapper, sql } from "drizzle-orm";
-import type { Db } from "../db/client.js";
-import { user as userTable } from "../db/schema/index.js";
+import { type SQLWrapper, sql } from "drizzle-orm";
 
 // After n failed attempts the next one waits min(15 minutes, 2^(n-1) seconds).
 // n = 1 waits 1 second. n >= 11 waits 900 seconds.
@@ -17,33 +15,14 @@ function firstRow(result: unknown): Record<string, unknown> | undefined {
   return rows[0] as Record<string, unknown> | undefined;
 }
 
-export function accountKeyForUser(userId: string): string {
-  return `acct:${userId}`;
-}
-
 export function deviceFailureKey(deviceSessionId: string): string {
   return `dev:${deviceSessionId}`;
 }
 
-export async function resolveSignInKey(
-  db: Db,
-  kind: "username" | "email",
-  normalized: string,
-): Promise<string> {
-  if (kind === "username") {
-    const [row] = await db
-      .select({ id: userTable.id })
-      .from(userTable)
-      .where(eq(userTable.username, normalized))
-      .limit(1);
-    return row ? accountKeyForUser(row.id) : `name:${normalized}`;
-  }
-  const [row] = await db
-    .select({ id: userTable.id })
-    .from(userTable)
-    .where(sql`lower(${userTable.email}) = ${normalized}`)
-    .limit(1);
-  return row ? accountKeyForUser(row.id) : `mail:${normalized}`;
+// Real and unknown identifiers share this shape. The key does not say whether
+// an account exists. Authentication still resolves email and username to one user.
+export function signInFailureKey(kind: "username" | "email", normalized: string): string {
+  return kind === "username" ? `name:${normalized}` : `mail:${normalized}`;
 }
 
 export type FailureCharge =

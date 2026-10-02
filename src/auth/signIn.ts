@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
-import { chargeFailure, resetFailures, resolveSignInKey, undoCharge } from "./accountLimit.js";
+import { chargeFailure, resetFailures, signInFailureKey, undoCharge } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { narrowRoles, ROLES, type Role } from "./roles.js";
@@ -32,7 +32,7 @@ export const signInRoute = createRoute({
   request: { body: { content: { "application/json": { schema: Body } } } },
   responses: {
     200: { description: "Signed in", content: { "application/json": { schema: Reply } } },
-    429: { description: "Too many failed sign-ins for this account" },
+    429: { description: "Too many failed sign-ins for this username" },
   },
 });
 
@@ -87,7 +87,7 @@ export async function throttleForwardedSignIn(
   const body = await forwardedBody(c.req.raw);
   const normalized = field === "username" ? countedUsername(body) : countedEmail(body);
   if (normalized === undefined) return forward();
-  const key = await resolveSignInKey(deps.db, field, normalized);
+  const key = signInFailureKey(field, normalized);
   const charge = await chargeFailure(deps.db, key);
   if (!charge.ok) throw busy();
   await waitForPasswordWork();
@@ -102,7 +102,7 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
     const { username, password, roles } = c.req.valid("json");
     if (!LOOKED_UP_USERNAME.test(username)) throw unauthorized("Invalid username or password");
     const [user] = await deps.db.select().from(userTable).where(eq(userTable.username, username)).limit(1);
-    const key = user ? `acct:${user.id}` : `name:${username}`;
+    const key = signInFailureKey("username", username);
     const charge = await chargeFailure(deps.db, key);
     if (!charge.ok) throw busy();
     let passwordHash: string | null = null;

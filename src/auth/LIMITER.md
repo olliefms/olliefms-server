@@ -10,11 +10,11 @@ Table `auth_failure`.
 - `failures` integer
 - `next_allowed_at` timestamptz
 
-A known account uses `acct:` plus the user id for password sign-in. Username and email for that account are the same key, on `POST /v1/auth/sign-in`, `POST /v1/auth/sign-in/username`, and `POST /v1/auth/sign-in/email`.
+Password sign-in keys the row on the normalized identifier that was submitted, for a real account and an unknown one alike. `POST /v1/auth/sign-in` and `POST /v1/auth/sign-in/username` use `name:` plus the username. `POST /v1/auth/sign-in/email` uses `mail:` plus the lowercased address. An email and a username still sign in to the same account. Only the limiter key changed. That split is deliberate. Reset on success is still visible to a client, because a successful sign-in deletes that identifier's row and an unknown identifier never succeeds, and that visibility was accepted. An account's email and username are separate buckets, so a guesser gets about twice the budget. That trade was accepted so the limiter does not reveal which accounts exist.
 
-Unlock uses `dev:` plus the device session id. A password failure does not move that row, and a PIN failure does not move the sign-in row. The device PIN lockout is unchanged. Five counted wrong PINs still lock the device for 15 minutes, and twenty still revoke it.
+A username counts only when it matches `^[a-z0-9._-]{3,64}$`. An email counts only when it passes the same email check better-auth uses, with no trim. The lowercased address is the rest of the `mail:` key. The prefix keeps a submitted identifier off a device id. There is no cap on how many of these rows exist. The proxy is what limits how fast new keys arrive.
 
-An unknown username that matches `^[a-z0-9._-]{3,64}$` uses `name:` plus that string. An unknown email that passes the same email check better-auth uses, with no trim, uses `mail:` plus the lowercased address. The prefix keeps those rows off a real user id. There is no cap on how many unknown rows exist. The proxy is what limits how fast new keys arrive.
+Unlock uses `dev:` plus the device session id. A password failure does not move that row, and a PIN failure does not move a sign-in row. The device PIN lockout is unchanged. Five counted wrong PINs still lock the device for 15 minutes, and twenty still revoke it.
 
 A username the plugin rejects before lookup, a body better-auth rejects before it checks a password, and a body that cannot be parsed do not touch a row.
 
@@ -56,7 +56,7 @@ The first admitted failure waits 1 second, because `2^0` is 1. Each later admitt
 
 ## What counts
 
-An admitted sign-in charges this row before the password hash. A wrong password leaves the charge. An unknown username or email still runs one hash, so the 401 does not say whether the account exists. A correct password deletes the row after the session is stored. A 403 for roles the user does not hold puts the row back to the state from before that charge, and it writes no session. A forwarded sign-in that is neither a success nor a 401 does that same undo. A direct username that fails the plugin pattern is a 401 with no hash and no row. The email is not trimmed before that decision, so a leading space is not this account.
+An admitted sign-in charges that identifier's row before the password hash. A wrong password leaves the charge. An unknown username or email still runs one hash, so the 401 does not say whether the account exists. A correct password deletes that same row after the session is stored. It does not delete the account's other identifier. A 403 for roles the user does not hold puts the row back to the state from before that charge, and it writes no session. A forwarded sign-in that is neither a success nor a 401 does that same undo. A direct username that fails the plugin pattern is a 401 with no hash and no row. The email is not trimmed before that decision, so a leading space is not this address.
 
 An admitted unlock charges the `dev:` row in the same transaction that increments the device PIN counter. That transaction commits before the PIN hash. A wrong PIN leaves both. A correct PIN deletes the `dev:` row and clears the device counter inside the session transaction.
 

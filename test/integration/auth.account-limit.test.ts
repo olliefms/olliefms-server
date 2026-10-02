@@ -51,17 +51,17 @@ describe("per-account sign-in limit", () => {
   });
 
   it("keeps that wait when the refused attempt arrives immediately", async () => {
-    const user = await createUser(t, { username: "hold.user", password: PASSWORD, roles: ["owner"] });
+    await createUser(t, { username: "hold.user", password: PASSWORD, roles: ["owner"] });
     expect((await direct("hold.user", "nope", "198.51.100.2")).status).toBe(401);
     expect((await direct("hold.user", PASSWORD, "198.51.100.2")).status).toBe(429);
-    const delay = await waitSeconds(`acct:${user.id}`);
+    const delay = await waitSeconds("name:hold.user");
     expect(delay).toBeGreaterThan(0);
     expect(delay).toBeLessThanOrEqual(1.5);
   });
 
   it("doubles the wait for the next admitted failure", async () => {
-    const user = await createUser(t, { username: "double.user", password: PASSWORD, roles: ["owner"] });
-    const key = `acct:${user.id}`;
+    await createUser(t, { username: "double.user", password: PASSWORD, roles: ["owner"] });
+    const key = "name:double.user";
     expect((await direct("double.user", "nope", "198.51.100.3")).status).toBe(401);
     const first = await waitSeconds(key);
     expect(first).toBeGreaterThan(0);
@@ -79,8 +79,8 @@ describe("per-account sign-in limit", () => {
   });
 
   it("refuses for the capped wait and allows a sign-in once that wait has passed", async () => {
-    const user = await createUser(t, { username: "cap.user", password: PASSWORD, roles: ["owner"] });
-    const key = `acct:${user.id}`;
+    await createUser(t, { username: "cap.user", password: PASSWORD, roles: ["owner"] });
+    const key = "name:cap.user";
     try {
       await t.db.execute(sql`
         insert into auth_failure (key, failures, next_allowed_at)
@@ -99,8 +99,8 @@ describe("per-account sign-in limit", () => {
     expect(delay).toBeLessThanOrEqual(1.5);
   });
 
-  it("shares one backoff across email, username, and the direct route", async () => {
-    await createUser(t, {
+  it("keeps email and username on separate rows and still signs in one account", async () => {
+    const user = await createUser(t, {
       username: "shared.user",
       email: "shared.user@example.test",
       password: PASSWORD,
@@ -112,7 +112,18 @@ describe("per-account sign-in limit", () => {
       "198.51.100.5",
     );
     expect(email.status).toBe(401);
-    expect((await direct("shared.user", PASSWORD, "198.51.100.6")).status).toBe(429);
+    const byName = await direct("shared.user", PASSWORD, "198.51.100.6");
+    expect(byName.status).toBe(200);
+    expect(((await byName.json()) as { user: { id: string } }).user.id).toBe(user.id);
+    expect(
+      (
+        await post(
+          "/v1/auth/sign-in/email",
+          { email: "shared.user@example.test", password: "nope" },
+          "198.51.100.5",
+        )
+      ).status,
+    ).toBe(429);
 
     await createUser(t, {
       username: "shared.form",
@@ -127,9 +138,17 @@ describe("per-account sign-in limit", () => {
       "application/x-www-form-urlencoded",
     );
     expect(form.status).toBe(401);
-    expect((await direct("shared.form", PASSWORD, "198.51.100.8")).status).toBe(429);
+    expect(
+      (
+        await post(
+          "/v1/auth/sign-in/email",
+          { email: "shared.form@example.test", password: PASSWORD },
+          "198.51.100.8",
+        )
+      ).status,
+    ).toBe(429);
 
-    await createUser(t, {
+    const named = await createUser(t, {
       username: "shared.name",
       email: "shared.name@example.test",
       password: PASSWORD,
@@ -141,12 +160,14 @@ describe("per-account sign-in limit", () => {
       "198.51.100.9",
     );
     expect(username.status).toBe(401);
-    const otherRoute = await post(
+    expect((await direct("shared.name", PASSWORD, "198.51.100.10")).status).toBe(429);
+    const byEmail = await post(
       "/v1/auth/sign-in/email",
       { email: "shared.name@example.test", password: PASSWORD },
       "198.51.100.10",
     );
-    expect(otherRoute.status).toBe(429);
+    expect(byEmail.status).toBe(200);
+    expect(((await byEmail.json()) as { user: { id: string } }).user.id).toBe(named.id);
   });
 
   it("does not count an email better-auth rejects with 400", async () => {
@@ -271,13 +292,13 @@ describe("per-account sign-in limit", () => {
   });
 
   it("does not start a backoff when the role set is refused", async () => {
-    const user = await createUser(t, { username: "role.user", password: PASSWORD, roles: ["driver"] });
+    await createUser(t, { username: "role.user", password: PASSWORD, roles: ["driver"] });
     expect((await direct("role.user", PASSWORD, "198.51.100.26", ["owner"])).status).toBe(403);
-    expect(await waitSeconds(`acct:${user.id}`)).toBe(0);
+    expect(await waitSeconds("name:role.user")).toBe(0);
   });
 
   it("40 wrong passwords at once record one failure and refuse the rest", async () => {
-    const user = await createUser(t, { username: "burst.user", password: PASSWORD, roles: ["owner"] });
+    await createUser(t, { username: "burst.user", password: PASSWORD, roles: ["owner"] });
     const release = stallPasswordWork();
     try {
       const statuses = await Promise.all(
@@ -290,7 +311,7 @@ describe("per-account sign-in limit", () => {
       for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;
       expect(tally).toEqual({ 401: 1, 429: 39 });
       const result = await t.db.execute(
-        sql`select failures from auth_failure where key = ${`acct:${user.id}`}`,
+        sql`select failures from auth_failure where key = ${"name:burst.user"}`,
       );
       const rows = (result as { rows?: Array<{ failures?: unknown }> }).rows;
       expect(Number(rows?.[0]?.failures)).toBe(1);

@@ -11,6 +11,18 @@ cp .env.example .env
 docker compose up
 ```
 
+## Self-hosting
+
+`docker compose up` starts Postgres, the API, and a Caddy proxy. The proxy is
+the only published port. It sets `X-Forwarded-For`, and the API runs with
+`TRUSTED_PROXY_HOPS=1`, so the API reads the client address the proxy appended.
+
+Any other deployment needs a reverse proxy in front of the API and
+`TRUSTED_PROXY_HOPS` set to how many proxies append to `X-Forwarded-For`.
+With no proxy, set the hop count to 0. The API then uses the socket address
+and ignores the header, because a client that connects directly can write any
+value there.
+
 ## Development
 
 ```bash

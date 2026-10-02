@@ -4,9 +4,16 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
-    ports: ["3000:3000"]
+      # Caddy below is the one proxy that appends the client address.
+      TRUSTED_PROXY_HOPS: "1"
+    expose: ["3000"]
     depends_on:
       postgres: { condition: service_healthy }
+  proxy:
+    image: caddy:2
+    ports: ["3000:80"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    depends_on: [server]
   postgres:
     image: pgvector/pgvector:pg17
     environment: { POSTGRES_USER: olliefms, POSTGRES_PASSWORD: olliefms, POSTGRES_DB: olliefms }

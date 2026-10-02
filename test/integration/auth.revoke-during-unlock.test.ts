@@ -27,18 +27,6 @@ function deferred() {
   return { promise, resolve };
 }
 
-// The old tree still requires a hot state. The new tree deleted that module.
-async function hotStateDep(): Promise<Record<string, unknown>> {
-  try {
-    const name = "../../src/hotstate/memory.js";
-    const mod = (await import(name)) as { MemoryHotState?: new () => unknown };
-    if (!mod.MemoryHotState) return {};
-    return { hotState: new mod.MemoryHotState() };
-  } catch {
-    return {};
-  }
-}
-
 function gateRevokeCommit(pool: pg.Pool, atCommit: { resolve: () => void }, held: Promise<void>) {
   const connect = pool.connect.bind(pool) as () => Promise<pg.PoolClient>;
   const gated = new WeakSet<object>();
@@ -154,7 +142,6 @@ describe("revoked device sessions", () => {
     let bus: Awaited<ReturnType<typeof createEventBus>> | undefined;
     try {
       bus = await createEventBus(t.db, t.pool);
-      const hot = await hotStateDep();
       const appA = buildApp({
         db: t.db,
         auth: t.auth,
@@ -163,8 +150,7 @@ describe("revoked device sessions", () => {
         driverProfileIdFor: async () => null,
         issueSession,
         eventBus: bus,
-        ...hot,
-      } as Parameters<typeof buildApp>[0]);
+      });
       const appB = buildApp({
         db: drizzle(gatedPool, { schema }),
         auth: t.auth,
@@ -173,8 +159,7 @@ describe("revoked device sessions", () => {
         driverProfileIdFor: async () => null,
         issueSession: realIssue,
         eventBus: bus,
-        ...hot,
-      } as Parameters<typeof buildApp>[0]);
+      });
 
       const unlockP = appA.request(
         "/v1/auth/unlock",

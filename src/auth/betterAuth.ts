@@ -54,7 +54,7 @@ export function createAuth(db: Db, config: Config) {
 export type Auth = ReturnType<typeof createAuth>;
 
 // better-auth's internal createSession signature is
-// (userId, dontRememberMe?, override?, overrideAll?, storageOptions?) — not
+// (userId, dontRememberMe?, override?, overrideAll?, storageOptions?), not
 // the (userId, ctx?, dontRememberMe?, override?) shape sketched in the brief.
 export function createSessionIssuer(auth: Auth, db: Db) {
   return async (userId: string, roles: Role[] | null) => {

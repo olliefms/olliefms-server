@@ -94,7 +94,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       .orderBy(events.id)
       .limit(limit + 1);
     // nextCursor must reflect the raw (limit+1) page boundary, not what
-    // survives visibility filtering — otherwise a page whose invisible rows
+    // survives visibility filtering. Otherwise a page whose invisible rows
     // land inside the window would falsely report end-of-list.
     const { nextCursor } = page(rows, limit, (e) => ({ id: e.id }));
     const principal = c.get("principal");
@@ -116,7 +116,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // Tracks every event id already delivered (by replay or by an earlier
       // live write), bounded so long-lived connections don't grow it
       // unboundedly. The bus can deliver events out of id order (each NOTIFY
-      // does its own DB round trip), so membership — not a high-water mark —
+      // does its own DB round trip), so membership, not a high-water mark,
       // is what decides whether an event still needs to go out.
       const delivered = new DeliveredSet();
       const buffered: EventRow[] = [];

@@ -77,7 +77,7 @@ describe("api keys", () => {
   });
 });
 
-describe("api keys — owner minting a key for another user", () => {
+describe("api keys: owner minting a key for another user", () => {
   let ownerHeaders: Record<string, string>;
   let driverId: string;
 
@@ -139,7 +139,7 @@ describe("api keys — owner minting a key for another user", () => {
   });
 });
 
-describe("api keys — scoped-down session mints a scoped-down key", () => {
+describe("api keys: scoped-down session mints a scoped-down key", () => {
   it("a session scoped to a subset of the user's roles mints a key with only that subset's scopes", async () => {
     const multiRole = await createUser(t, {
       username: "multi.role",

@@ -75,6 +75,22 @@ describe("api keys", () => {
     ).toBe(204);
     expect((await t.app.request("/v1/me", { headers: { authorization: `Bearer ${key}` } })).status).toBe(401);
   });
+
+  it("returns the same prefix on create and on list", async () => {
+    const res = await t.app.request(`/v1/users/${userId}/api-keys`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ name: "prefix-match", scopes: ["trips:read"] }),
+    });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as { id: string; key: string; prefix: string };
+    const list = await t.app.request(`/v1/users/${userId}/api-keys`, { headers });
+    expect(list.status).toBe(200);
+    const { items } = (await list.json()) as { items: Array<{ id: string; prefix: string | null }> };
+    const listed = items.find((item) => item.id === created.id);
+    expect(created.prefix).toBe(listed?.prefix);
+    expect(created.prefix).toBe(created.key.slice(0, 6));
+  });
 });
 
 describe("api keys: owner minting a key for another user", () => {

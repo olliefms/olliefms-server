@@ -93,10 +93,9 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         metadata: { scopes: requested },
       },
     });
-    return c.json(
-      { id: created.id, key: created.key, prefix: created.key.slice(0, 12), name: body.name },
-      201,
-    );
+    // List returns the stored start. A missing start cannot match a list row.
+    if (created.start === null) throw new Error("createApiKey returned no start");
+    return c.json({ id: created.id, key: created.key, prefix: created.start, name: body.name }, 201);
   });
 
   app.openapi(listApiKeysRoute, async (c) => {

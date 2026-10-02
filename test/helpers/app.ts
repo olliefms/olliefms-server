@@ -2,7 +2,6 @@ import { buildApp } from "../../src/app.js";
 import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
 import { createEventBus } from "../../src/events/bus.js";
-import { MemoryHotState } from "../../src/hotstate/memory.js";
 import { startTestDb, type TestDb } from "./db.js";
 
 export type TestApp = TestDb & {
@@ -35,7 +34,6 @@ export async function testApp(env: Record<string, string> = {}): Promise<TestApp
     driverProfileIdFor: async () => null,
     issueSession: createSessionIssuer(auth, t.db),
     eventBus,
-    hotState: new MemoryHotState(),
   });
   return {
     ...t,

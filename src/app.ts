@@ -1,17 +1,15 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { mountActions } from "./actions/registry.js";
 import { mountApiKeys } from "./auth/apiKeys.js";
-import type { Auth } from "./auth/betterAuth.js";
+import type { Auth, SessionWriter } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
-import { InFlight } from "./auth/inFlight.js";
-import { type PrincipalEnv, requireUser, resolvePrincipal } from "./auth/principal.js";
+import { type PrincipalEnv, requireUser, resolvePrincipal, sessionDeviceRevoked } from "./auth/principal.js";
 import type { Role } from "./auth/roles.js";
 import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
-import type { HotState } from "./hotstate/types.js";
 import { notFound, problemHandler, unauthorized, validation } from "./http/problems.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
@@ -42,10 +40,13 @@ export type AppDeps = {
   config: Config;
   version: string;
   driverProfileIdFor: (userId: string) => Promise<string | null>;
-  issueSession: (userId: string, roles: Role[] | null) => Promise<string>;
+  issueSession: (
+    userId: string,
+    roles: Role[] | null,
+    store?: SessionWriter,
+    deviceSessionId?: string,
+  ) => Promise<string>;
   eventBus: EventBus;
-  hotState: HotState;
-  inFlight?: InFlight;
 };
 
 const meRoute = createRoute({
@@ -74,7 +75,7 @@ const meRoute = createRoute({
 });
 
 export function buildApp(deps: AppDeps) {
-  const bound: AppDeps = { ...deps, inFlight: deps.inFlight ?? new InFlight() };
+  const bound = deps;
   const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
       if (!result.success) return validation(result.error.issues).respond(c);
@@ -91,6 +92,16 @@ export function buildApp(deps: AppDeps) {
     const sub = c.req.path.slice("/v1/auth/".length);
     if (!BETTER_AUTH_ALLOWLIST.has(sub)) {
       return notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c);
+    }
+    if (sub === "get-session") {
+      const res = await bound.auth.handler(c.req.raw);
+      const body = (await res
+        .clone()
+        .json()
+        .catch(() => null)) as { session?: { id?: string } } | null;
+      const sessionId = body?.session?.id;
+      if (sessionId && (await sessionDeviceRevoked(bound.db, sessionId))) return c.json(null);
+      return res;
     }
     return throttleForwardedSignIn(c, bound, sub, () => bound.auth.handler(c.req.raw));
   });

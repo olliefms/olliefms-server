@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
-import { session as sessionTable, user as userTable } from "../db/schema/index.js";
+import type { Db } from "../db/client.js";
+import { deviceSessions, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, unauthorized } from "../http/problems.js";
 import { effectiveScopes, hasScope, type Role, type Scope, scopesEqual } from "./roles.js";
 
@@ -61,6 +62,22 @@ export function principalFromApiKey(
   };
 }
 
+// The device row, not a cached session. A revoke that has committed is visible
+// on the next request even when the session row is still there.
+export async function sessionDeviceRevoked(db: Db, sessionId: string): Promise<boolean> {
+  const [row] = await db
+    .select({
+      deviceSessionId: sessionTable.deviceSessionId,
+      deviceId: deviceSessions.id,
+      revokedAt: deviceSessions.revokedAt,
+    })
+    .from(sessionTable)
+    .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
+    .where(eq(sessionTable.id, sessionId));
+  if (!row?.deviceSessionId) return false;
+  return !row.deviceId || row.revokedAt !== null;
+}
+
 export function resolvePrincipal(deps: AppDeps) {
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     const header = c.req.header("authorization") ?? "";
@@ -88,16 +105,26 @@ export function resolvePrincipal(deps: AppDeps) {
       } else {
         const s = await deps.auth.api.getSession({ headers: c.req.raw.headers });
         if (s && (s.user as UserRow).status === "active") {
-          const sessionRow = await deps.db.query.session.findFirst({
-            where: eq(sessionTable.id, s.session.id),
-          });
-          const userRow = s.user as unknown as UserRow;
-          username = (s.user as unknown as { username?: string }).username;
-          principal = principalFromUser(
-            userRow,
-            { id: s.session.id, roles: (sessionRow?.roles as string[] | null) ?? null },
-            await deps.driverProfileIdFor(userRow.id),
-          );
+          const [row] = await deps.db
+            .select({
+              roles: sessionTable.roles,
+              deviceSessionId: sessionTable.deviceSessionId,
+              deviceId: deviceSessions.id,
+              revokedAt: deviceSessions.revokedAt,
+            })
+            .from(sessionTable)
+            .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
+            .where(eq(sessionTable.id, s.session.id));
+          const deviceRevoked = !!row?.deviceSessionId && (!row.deviceId || row.revokedAt !== null);
+          if (row && !deviceRevoked) {
+            const userRow = s.user as unknown as UserRow;
+            username = (s.user as unknown as { username?: string }).username;
+            principal = principalFromUser(
+              userRow,
+              { id: s.session.id, roles: (row.roles as string[] | null) ?? null },
+              await deps.driverProfileIdFor(userRow.id),
+            );
+          }
         }
       }
     } catch (err) {

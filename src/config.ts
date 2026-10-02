@@ -23,7 +23,6 @@ const schema = z.object({
   RP_ORIGIN: z.string().url(),
   PORT: int(3000),
   AUTH_LOCAL_SIGNIN: bool.default("true"),
-  TRUSTED_PROXY_HOPS: z.coerce.number().int().nonnegative().default(0),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -43,6 +42,5 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     rpOrigin: e.RP_ORIGIN,
     port: e.PORT,
     authLocalSignIn: e.AUTH_LOCAL_SIGNIN,
-    trustedProxyHops: e.TRUSTED_PROXY_HOPS,
   };
 }

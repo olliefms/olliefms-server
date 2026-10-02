@@ -1,0 +1,301 @@
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { from, type TestApp, testApp } from "../helpers/app.js";
+import { createUser } from "../helpers/fixtures.js";
+
+const PASSWORD = "correct horse battery";
+
+let t: TestApp;
+beforeAll(async () => {
+  t = await testApp();
+});
+afterAll(async () => {
+  await t.stop();
+});
+
+const post = (path: string, body: unknown, ip: string, type = "application/json") =>
+  t.app.request(
+    path,
+    {
+      method: "POST",
+      headers: { "content-type": type },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    },
+    from(ip),
+  );
+
+const direct = (username: string, password: string, ip: string, roles?: string[]) =>
+  post("/v1/auth/sign-in", { username, password, ...(roles ? { roles } : {}) }, ip);
+
+async function waitSeconds(key: string): Promise<number> {
+  try {
+    const result = await t.db.execute(
+      sql`select extract(epoch from (next_allowed_at - now())) as delay from auth_failure where key = ${key}`,
+    );
+    const rows = (result as { rows?: Array<{ delay?: unknown }> }).rows;
+    const raw = rows?.[0]?.delay;
+    if (raw === undefined || raw === null) return 0;
+    const delay = typeof raw === "number" ? raw : Number(raw);
+    return Number.isFinite(delay) ? delay : -1;
+  } catch {
+    return -1;
+  }
+}
+
+describe("per-account sign-in limit", () => {
+  it("refuses the next attempt after one wrong password", async () => {
+    await createUser(t, { username: "backoff.user", password: PASSWORD, roles: ["owner"] });
+    expect((await direct("backoff.user", "nope", "198.51.100.1")).status).toBe(401);
+    expect((await direct("backoff.user", PASSWORD, "198.51.100.1")).status).toBe(429);
+  });
+
+  it("keeps that wait when the refused attempt arrives immediately", async () => {
+    const user = await createUser(t, { username: "hold.user", password: PASSWORD, roles: ["owner"] });
+    expect((await direct("hold.user", "nope", "198.51.100.2")).status).toBe(401);
+    expect((await direct("hold.user", PASSWORD, "198.51.100.2")).status).toBe(429);
+    const delay = await waitSeconds(`acct:${user.id}`);
+    expect(delay).toBeGreaterThan(0);
+    expect(delay).toBeLessThanOrEqual(1.5);
+  });
+
+  it("doubles the wait for the next admitted failure", async () => {
+    const user = await createUser(t, { username: "double.user", password: PASSWORD, roles: ["owner"] });
+    const key = `acct:${user.id}`;
+    expect((await direct("double.user", "nope", "198.51.100.3")).status).toBe(401);
+    const first = await waitSeconds(key);
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThanOrEqual(1.5);
+    try {
+      await t.db.execute(sql`update auth_failure set next_allowed_at = '-infinity' where key = ${key}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/auth_failure/.test(message)) throw err;
+    }
+    expect((await direct("double.user", "nope", "198.51.100.3")).status).toBe(401);
+    const second = await waitSeconds(key);
+    expect(second).toBeGreaterThan(1.5);
+    expect(second).toBeLessThanOrEqual(3);
+  });
+
+  it("refuses for the capped wait and allows a sign-in once that wait has passed", async () => {
+    const user = await createUser(t, { username: "cap.user", password: PASSWORD, roles: ["owner"] });
+    const key = `acct:${user.id}`;
+    try {
+      await t.db.execute(sql`
+        insert into auth_failure (key, failures, next_allowed_at)
+        values (${key}, 40, now() + make_interval(secs => 900))
+      `);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/auth_failure/.test(message)) throw err;
+    }
+    expect((await direct("cap.user", PASSWORD, "198.51.100.4")).status).toBe(429);
+    await t.db.execute(sql`update auth_failure set next_allowed_at = '-infinity' where key = ${key}`);
+    expect((await direct("cap.user", PASSWORD, "198.51.100.4")).status).toBe(200);
+    expect((await direct("cap.user", "nope", "198.51.100.4")).status).toBe(401);
+    const delay = await waitSeconds(key);
+    expect(delay).toBeGreaterThan(0);
+    expect(delay).toBeLessThanOrEqual(1.5);
+  });
+
+  it("shares one backoff across email, username, and the direct route", async () => {
+    await createUser(t, {
+      username: "shared.user",
+      email: "shared.user@example.test",
+      password: PASSWORD,
+      roles: ["owner"],
+    });
+    const email = await post(
+      "/v1/auth/sign-in/email",
+      { email: "Shared.User@Example.Test", password: "nope" },
+      "198.51.100.5",
+    );
+    expect(email.status).toBe(401);
+    expect((await direct("shared.user", PASSWORD, "198.51.100.6")).status).toBe(429);
+
+    await createUser(t, {
+      username: "shared.form",
+      email: "shared.form@example.test",
+      password: PASSWORD,
+      roles: ["owner"],
+    });
+    const form = await post(
+      "/v1/auth/sign-in/email",
+      new URLSearchParams({ email: "shared.form@example.test", password: "nope" }).toString(),
+      "198.51.100.7",
+      "application/x-www-form-urlencoded",
+    );
+    expect(form.status).toBe(401);
+    expect((await direct("shared.form", PASSWORD, "198.51.100.8")).status).toBe(429);
+
+    await createUser(t, {
+      username: "shared.name",
+      email: "shared.name@example.test",
+      password: PASSWORD,
+      roles: ["owner"],
+    });
+    const username = await post(
+      "/v1/auth/sign-in/username",
+      { username: "shared.name", password: "nope" },
+      "198.51.100.9",
+    );
+    expect(username.status).toBe(401);
+    const otherRoute = await post(
+      "/v1/auth/sign-in/email",
+      { email: "shared.name@example.test", password: PASSWORD },
+      "198.51.100.10",
+    );
+    expect(otherRoute.status).toBe(429);
+  });
+
+  it("does not count an email better-auth rejects with 400", async () => {
+    await createUser(t, {
+      username: "space.mail",
+      email: "space.mail@example.test",
+      password: PASSWORD,
+      roles: ["owner"],
+    });
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      const res = await post(
+        "/v1/auth/sign-in/email",
+        { email: " space.mail@example.test", password: "x" },
+        "198.51.100.11",
+      );
+      statuses.push(res.status);
+    }
+    expect(statuses).toEqual(Array(11).fill(400));
+    expect((await direct("space.mail", PASSWORD, "198.51.100.12")).status).toBe(200);
+  });
+
+  it("does not count a username body better-auth rejects with 400", async () => {
+    await createUser(t, { username: "only.user", password: PASSWORD, roles: ["owner"] });
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      const res = await post("/v1/auth/sign-in/username", { username: "only.user" }, "198.51.100.13");
+      statuses.push(res.status);
+    }
+    expect(statuses).toEqual(Array(11).fill(400));
+    expect((await direct("only.user", PASSWORD, "198.51.100.14")).status).toBe(200);
+  });
+
+  it("gives an unknown username the same responses as a real one", async () => {
+    await createUser(t, { username: "real.user", password: PASSWORD, roles: ["owner"] });
+    const ctx = await t.auth.$context;
+    const passwordApi = ctx.password as unknown as {
+      hash: (password: string) => Promise<string>;
+      verify: (input: { hash: string; password: string }) => Promise<boolean>;
+    };
+    const origHash = passwordApi.hash.bind(passwordApi);
+    const origVerify = passwordApi.verify.bind(passwordApi);
+    let hashes = 0;
+    let verifies = 0;
+    passwordApi.hash = async (password: string) => {
+      hashes += 1;
+      return origHash(password);
+    };
+    passwordApi.verify = async (input: { hash: string; password: string }) => {
+      verifies += 1;
+      return origVerify(input);
+    };
+    try {
+      hashes = 0;
+      verifies = 0;
+      const real = await direct("real.user", "nope", "198.51.100.15");
+      expect(real.status).toBe(401);
+      expect(verifies).toBe(1);
+      expect(hashes).toBe(0);
+      hashes = 0;
+      verifies = 0;
+      const missing = await direct("missing.user", "nope", "198.51.100.16");
+      expect(missing.status).toBe(401);
+      expect(hashes).toBe(1);
+      expect(verifies).toBe(0);
+      expect(await missing.json()).toEqual(await real.json());
+
+      hashes = 0;
+      verifies = 0;
+      const realAgain = await direct("real.user", PASSWORD, "198.51.100.17");
+      const missingAgain = await direct("missing.user", "nope", "198.51.100.18");
+      expect(realAgain.status).toBe(429);
+      expect(missingAgain.status).toBe(429);
+      expect(hashes).toBe(0);
+      expect(verifies).toBe(0);
+      expect(await missingAgain.json()).toEqual(await realAgain.json());
+
+      const other = await direct("missing.other", "nope", "198.51.100.19");
+      expect(other.status).toBe(401);
+    } finally {
+      passwordApi.hash = origHash;
+      passwordApi.verify = origVerify;
+    }
+  });
+
+  it("limits an email longer than 254 characters", async () => {
+    const email = `${"a".repeat(300)}@example.com`;
+    expect((await post("/v1/auth/sign-in/email", { email, password: "guess" }, "198.51.100.20")).status).toBe(
+      401,
+    );
+    expect((await post("/v1/auth/sign-in/email", { email, password: "guess" }, "198.51.100.21")).status).toBe(
+      429,
+    );
+  });
+
+  it("does not let unreadable forwarded bodies refuse a later sign-in", async () => {
+    await createUser(t, { username: "junk.body", password: PASSWORD, roles: ["owner"] });
+    for (let i = 0; i < 30; i++) {
+      await post("/v1/auth/sign-in/username", "{not json", "198.51.100.22");
+    }
+    expect((await direct("junk.body", PASSWORD, "198.51.100.22")).status).toBe(200);
+  });
+
+  it("does not let malformed usernames refuse the real account", async () => {
+    await createUser(t, { username: "plain.user", password: PASSWORD, roles: ["owner"] });
+    for (let i = 0; i < 30; i++) {
+      expect((await direct(`Bad.User.${i}`, "x", "198.51.100.23")).status).toBe(401);
+    }
+    expect((await direct("plain.user", PASSWORD, "198.51.100.23")).status).toBe(200);
+    for (let i = 0; i < 11; i++) {
+      expect(
+        (
+          await post(
+            "/v1/auth/sign-in/username",
+            { username: "Jim.Phillips", password: "x" },
+            "198.51.100.24",
+          )
+        ).status,
+      ).toBe(422);
+    }
+    expect((await direct("plain.user", PASSWORD, "198.51.100.25")).status).toBe(200);
+  });
+
+  it("does not start a backoff when the role set is refused", async () => {
+    const user = await createUser(t, { username: "role.user", password: PASSWORD, roles: ["driver"] });
+    expect((await direct("role.user", PASSWORD, "198.51.100.26", ["owner"])).status).toBe(403);
+    expect(await waitSeconds(`acct:${user.id}`)).toBe(0);
+  });
+
+  it("uses the same backoff for unlock", async () => {
+    await createUser(t, { username: "unlock.user", password: PASSWORD, roles: ["driver"] });
+    const signedIn = await direct("unlock.user", PASSWORD, "198.51.100.27");
+    expect(signedIn.status).toBe(200);
+    const { token } = (await signedIn.json()) as { token: string };
+    const enrol = await t.app.request("/v1/auth/device-sessions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ deviceName: "phone", platform: "android", pin: "4821" }),
+    });
+    expect(enrol.status).toBe(201);
+    const { deviceSessionId, deviceSecret } = (await enrol.json()) as {
+      deviceSessionId: string;
+      deviceSecret: string;
+    };
+    expect((await direct("unlock.user", "nope", "198.51.100.28")).status).toBe(401);
+    const unlock = await post(
+      "/v1/auth/unlock",
+      { deviceSessionId, deviceSecret, pin: "4821" },
+      "198.51.100.29",
+    );
+    expect(unlock.status).toBe(429);
+  });
+});

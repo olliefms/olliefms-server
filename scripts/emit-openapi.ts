@@ -1,6 +1,5 @@
 import { writeFileSync } from "node:fs";
 import { buildApp } from "../src/app.js";
-import { MemoryHotState } from "../src/hotstate/memory.js";
 
 const app = buildApp({
   db: null as never,
@@ -8,7 +7,6 @@ const app = buildApp({
   config: {} as never,
   version: process.env.npm_package_version ?? "0.0.0",
   eventBus: { subscribe: () => () => {} } as never,
-  hotState: new MemoryHotState(),
   issueSession: async () => "",
   driverProfileIdFor: async () => null,
 });

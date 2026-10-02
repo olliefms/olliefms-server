@@ -16,10 +16,6 @@ describe("loadConfig", () => {
     const c = loadConfig(base);
     expect(c.port).toBe(3000);
     expect(c.authLocalSignIn).toBe(true);
-    expect(c.trustedProxyHops).toBe(0);
-  });
-  it("rejects a negative TRUSTED_PROXY_HOPS", () => {
-    expect(() => loadConfig({ ...base, TRUSTED_PROXY_HOPS: "-1" })).toThrow(/TRUSTED_PROXY_HOPS/);
   });
   it("rejects a short AUTH_SECRET", () => {
     expect(() => loadConfig({ ...base, AUTH_SECRET: "short" })).toThrow(/AUTH_SECRET/);

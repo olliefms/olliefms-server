@@ -3,7 +3,6 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import bcrypt from "bcryptjs";
 import { and, eq, isNull } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
-import type { Db } from "../db/client.js";
 import {
   deviceSessions,
   passkey as passkeyTable,
@@ -12,11 +11,10 @@ import {
 } from "../db/schema/index.js";
 import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
-import { guardOf } from "./inFlight.js";
+import { accountKeyForUser, failureIsBlocked, recordFailure, resetFailures } from "./accountLimit.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser } from "./principal.js";
 import type { Role } from "./roles.js";
-import { throttleFailures } from "./signIn.js";
 
 const MAX_FAILURES_BEFORE_LOCK = 5;
 const LOCK_MINUTES = 15;
@@ -33,13 +31,6 @@ function secretMatches(secretHash: string, deviceSecret: string): boolean {
   const stored = Buffer.from(secretHash, "hex");
   const given = Buffer.from(sha256(deviceSecret), "hex");
   return stored.length === given.length && timingSafeEqual(stored, given);
-}
-
-// Unlock tags its new session and then re-reads revoked_at. Revoke writes
-// revoked_at and deletes that device's sessions in one transaction. Whichever
-// commits second, no session outlives the revocation.
-function endSessionsOf(db: Db, deviceSessionId: string) {
-  return db.delete(sessionTable).where(eq(sessionTable.deviceSessionId, deviceSessionId));
 }
 
 const EnrolBody = z.object({
@@ -83,7 +74,7 @@ export const unlockRoute = createRoute({
       description: "Unlocked",
       content: { "application/json": { schema: z.object({ token: z.string(), scopedDown: z.boolean() }) } },
     },
-    429: { description: "Too many failed unlocks from this address or for this device session" },
+    429: { description: "Too many failed unlocks for this account" },
   },
 });
 
@@ -127,14 +118,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     if (p.kind !== "user") throw unauthorized("A user session is required to enrol a device");
     const body = c.req.valid("json");
     const secret = randomBytes(32).toString("hex");
-    const releaseHash = await guardOf(deps).acquireHash();
-    if (!releaseHash) throw tooManyRequests("Too many attempts; try again later");
-    let pinHash: string;
-    try {
-      pinHash = await bcrypt.hash(body.pin, 10);
-    } finally {
-      releaseHash();
-    }
+    const pinHash = await bcrypt.hash(body.pin, 10);
     const [row] = await deps.db
       .insert(deviceSessions)
       .values({
@@ -153,117 +137,79 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
 
   app.openapi(unlockRoute, async (c) => {
     const body = c.req.valid("json");
-    const shed = async (refund: () => Promise<void>) => {
-      await refund();
+    const [row] = await deps.db
+      .select()
+      .from(deviceSessions)
+      .where(and(eq(deviceSessions.id, body.deviceSessionId), isNull(deviceSessions.revokedAt)))
+      .limit(1);
+    if (!row || !secretMatches(row.secretHash, body.deviceSecret)) {
+      await bcrypt.compare(body.pin, DUMMY_PIN_HASH);
+      throw unauthorized("Unknown device session");
+    }
+    if (row.lockedUntil && row.lockedUntil > new Date()) {
+      throw new Problem(423, "locked", "Locked", `Locked until ${row.lockedUntil.toISOString()}`);
+    }
+    const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, row.userId) });
+    if (owner?.status !== "active") throw unauthorized("Unknown device session");
+    const key = accountKeyForUser(row.userId);
+    if (await failureIsBlocked(deps.db, key)) {
       throw tooManyRequests("Too many failed unlock attempts; try again later");
-    };
-    // Address slot only. The device buckets wait until the secret matches,
-    // so a caller who lacks the secret cannot fill them.
-    const refundAddress = await throttleFailures(c, deps, "unlock", undefined, "address");
-    const releaseLookup = await guardOf(deps).acquireHash();
-    if (!releaseLookup) await shed(refundAddress);
-    let secretOk = false;
-    try {
-      const [row] = await deps.db
-        .select({ secretHash: deviceSessions.secretHash })
+    }
+    const pinOk = !!row.pinHash && (await bcrypt.compare(body.pin, row.pinHash));
+    // The device row lock covers the session insert. Revoke takes that same
+    // lock before it deletes sessions, so it cannot miss this insert.
+    // bcrypt ran above. Holding the lock across it would pin a pool connection.
+    const outcome = await deps.db.transaction(async (tx) => {
+      const [ds] = await tx
+        .select()
         .from(deviceSessions)
         .where(and(eq(deviceSessions.id, body.deviceSessionId), isNull(deviceSessions.revokedAt)))
-        .limit(1);
-      secretOk = !!row && secretMatches(row.secretHash, body.deviceSecret);
-      if (!secretOk) {
-        await bcrypt.compare(body.pin, DUMMY_PIN_HASH);
-        throw unauthorized("Unknown device session");
+        .for("update");
+      if (!ds || !secretMatches(ds.secretHash, body.deviceSecret)) return { kind: "unknown" } as const;
+      if (ds.lockedUntil && ds.lockedUntil > new Date()) {
+        return { kind: "locked", until: ds.lockedUntil } as const;
       }
-    } finally {
-      releaseLookup?.();
-    }
-    const releaseDevice = await guardOf(deps).acquireDevice(body.deviceSessionId);
-    if (!releaseDevice) await shed(refundAddress);
-    try {
-      const releaseHash = await guardOf(deps).acquireHash();
-      if (!releaseHash) await shed(refundAddress);
-      try {
-        // The address slot belongs to this request too. A full device bucket
-        // must give it back, the same as one throttleFailures call would.
-        let refundDevice: () => Promise<void>;
-        try {
-          refundDevice = await throttleFailures(c, deps, "unlock", body.deviceSessionId, "identifier");
-        } catch (err) {
-          await refundAddress();
-          throw err;
-        }
-        const refundAll = async () => {
-          await refundAddress();
-          await refundDevice();
-        };
-        // The row lock serializes attempts on a device session, so a burst can't
-        // all read "not locked" before the first failure is counted. Outcomes are
-        // returned rather than thrown so a failure's update commits. Use only tx
-        // while the lock is held. A query on deps.db would take a second pool
-        // connection and can deadlock the pool.
-        const outcome = await deps.db.transaction(async (tx) => {
-          const [ds] = await tx
-            .select()
-            .from(deviceSessions)
-            .where(and(eq(deviceSessions.id, body.deviceSessionId), isNull(deviceSessions.revokedAt)))
-            .for("update");
-          if (!ds || !secretMatches(ds.secretHash, body.deviceSecret)) return { kind: "unknown" } as const;
-          if (ds.lockedUntil && ds.lockedUntil > new Date()) {
-            return { kind: "locked", until: ds.lockedUntil } as const;
-          }
-          const owner = await tx.query.user.findFirst({ where: eq(userTable.id, ds.userId) });
-          if (owner?.status !== "active") return { kind: "inactive" } as const;
-          if (!ds.pinHash || !(await bcrypt.compare(body.pin, ds.pinHash))) {
-            const failures = ds.pinFailures + 1;
-            const revoke = failures >= MAX_FAILURES_BEFORE_REVOKE;
-            const lock = !revoke && failures % MAX_FAILURES_BEFORE_LOCK === 0;
-            await tx
-              .update(deviceSessions)
-              .set({
-                pinFailures: failures,
-                ...(lock ? { lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) } : {}),
-                ...(revoke ? { revokedAt: new Date() } : {}),
-              })
-              .where(eq(deviceSessions.id, ds.id));
-            if (revoke) await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, ds.id));
-            return { kind: "wrong-pin" } as const;
-          }
-          await tx
-            .update(deviceSessions)
-            .set({ pinFailures: 0, lockedUntil: null, lastUnlockAt: new Date() })
-            .where(eq(deviceSessions.id, ds.id));
-          return { kind: "unlocked", userId: ds.userId, roles: ds.roles as Role[] | null } as const;
-        });
-        if (outcome.kind === "unknown") throw unauthorized("Unknown device session");
-        if (outcome.kind === "locked") {
-          // The PIN was not read, so holding the slot would lock the owner out after lockedUntil passes.
-          await refundAll();
-          throw new Problem(423, "locked", "Locked", `Locked until ${outcome.until.toISOString()}`);
-        }
-        if (outcome.kind === "inactive" || outcome.kind === "wrong-pin") {
-          throw unauthorized(outcome.kind === "inactive" ? "Unknown device session" : "Incorrect PIN");
-        }
-        await refundAll();
-        const token = await deps.issueSession(outcome.userId, outcome.roles);
-        await deps.db
-          .update(sessionTable)
-          .set({ deviceSessionId: body.deviceSessionId })
-          .where(eq(sessionTable.token, token));
-        const [ds] = await deps.db
-          .select({ revokedAt: deviceSessions.revokedAt })
-          .from(deviceSessions)
-          .where(eq(deviceSessions.id, body.deviceSessionId));
-        if (ds?.revokedAt) {
-          await endSessionsOf(deps.db, body.deviceSessionId);
-          throw unauthorized("Unknown device session");
-        }
-        return c.json({ token, scopedDown: outcome.roles !== null });
-      } finally {
-        releaseHash?.();
+      const current = await tx.query.user.findFirst({ where: eq(userTable.id, ds.userId) });
+      if (current?.status !== "active") return { kind: "inactive" } as const;
+      if (await failureIsBlocked(tx, key)) return { kind: "backoff" } as const;
+      if (!pinOk) {
+        const failures = ds.pinFailures + 1;
+        const revoke = failures >= MAX_FAILURES_BEFORE_REVOKE;
+        const lock = !revoke && failures % MAX_FAILURES_BEFORE_LOCK === 0;
+        await tx
+          .update(deviceSessions)
+          .set({
+            pinFailures: failures,
+            ...(lock ? { lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) } : {}),
+            ...(revoke ? { revokedAt: new Date() } : {}),
+          })
+          .where(eq(deviceSessions.id, ds.id));
+        if (revoke) await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, ds.id));
+        await recordFailure(tx, key);
+        return { kind: "wrong-pin" } as const;
       }
-    } finally {
-      releaseDevice?.();
+      await tx
+        .update(deviceSessions)
+        .set({ pinFailures: 0, lockedUntil: null, lastUnlockAt: new Date() })
+        .where(eq(deviceSessions.id, ds.id));
+      await resetFailures(tx, key);
+      const token = await deps.issueSession(ds.userId, ds.roles as Role[] | null, tx, ds.id);
+      const [fresh] = await tx
+        .select({ revokedAt: deviceSessions.revokedAt })
+        .from(deviceSessions)
+        .where(eq(deviceSessions.id, ds.id))
+        .for("update");
+      if (fresh?.revokedAt) throw unauthorized("Unknown device session");
+      return { kind: "unlocked", token, scopedDown: ds.roles !== null } as const;
+    });
+    if (outcome.kind === "unknown" || outcome.kind === "inactive")
+      throw unauthorized("Unknown device session");
+    if (outcome.kind === "locked") {
+      throw new Problem(423, "locked", "Locked", `Locked until ${outcome.until.toISOString()}`);
     }
+    if (outcome.kind === "backoff") throw tooManyRequests("Too many failed unlock attempts; try again later");
+    if (outcome.kind === "wrong-pin") throw unauthorized("Incorrect PIN");
+    return c.json({ token: outcome.token, scopedDown: outcome.scopedDown });
   });
 
   app.openapi(listCredentialsRoute, async (c) => {
@@ -299,26 +245,20 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const { id: userId, credId } = c.req.valid("param");
     assertCanWriteUser(p, userId);
     const removed = await deps.db.transaction(async (tx) => {
-      const ds = await tx
-        .update(deviceSessions)
-        .set({ revokedAt: new Date() })
-        .where(
-          and(
-            eq(deviceSessions.id, credId),
-            eq(deviceSessions.userId, userId),
-            isNull(deviceSessions.revokedAt),
-          ),
-        )
-        .returning({ id: deviceSessions.id });
-      const [existing] = ds.length
-        ? ds
-        : await tx
-            .select({ id: deviceSessions.id })
-            .from(deviceSessions)
-            .where(and(eq(deviceSessions.id, credId), eq(deviceSessions.userId, userId)))
-            .limit(1);
-      if (existing) {
-        await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, credId));
+      // Same first lock as unlock. The session delete runs only after it.
+      const [locked] = await tx
+        .select({ id: deviceSessions.id, revokedAt: deviceSessions.revokedAt })
+        .from(deviceSessions)
+        .where(and(eq(deviceSessions.id, credId), eq(deviceSessions.userId, userId)))
+        .for("update");
+      if (locked) {
+        if (!locked.revokedAt) {
+          await tx
+            .update(deviceSessions)
+            .set({ revokedAt: new Date() })
+            .where(eq(deviceSessions.id, locked.id));
+        }
+        await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, locked.id));
         return "device" as const;
       }
       const pk = await tx

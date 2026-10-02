@@ -5,7 +5,6 @@ import { createDb } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, setSetting } from "./db/schema/settings.js";
 import { createEventBus } from "./events/bus.js";
-import { MemoryHotState } from "./hotstate/memory.js";
 import { uuidv7 } from "./ids.js";
 
 export async function boot(config: Config, version: string) {
@@ -20,7 +19,6 @@ export async function boot(config: Config, version: string) {
     config,
     version,
     eventBus,
-    hotState: new MemoryHotState(),
     issueSession: createSessionIssuer(auth, db),
     driverProfileIdFor: async () => null,
   });

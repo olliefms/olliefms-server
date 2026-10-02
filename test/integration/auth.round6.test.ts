@@ -123,6 +123,50 @@ describe("sign-in limiter key", () => {
   });
 });
 
+describe("forwarded username password work", () => {
+  it("does one hash or verify for a passwordless account, an unknown name, and a wrong password", async () => {
+    await createUser(t, { username: "m4.nopass", password: "", roles: ["driver"] });
+    await createUser(t, { username: "m4.haspass", password: PASSWORD, roles: ["driver"] });
+    const ctx = await t.auth.$context;
+    const passwordApi = ctx.password as unknown as {
+      hash: (password: string) => Promise<string>;
+      verify: (input: { hash: string; password: string }) => Promise<boolean>;
+    };
+    const origHash = passwordApi.hash.bind(passwordApi);
+    const origVerify = passwordApi.verify.bind(passwordApi);
+    let hashes = 0;
+    let verifies = 0;
+    passwordApi.hash = async (password: string) => {
+      hashes += 1;
+      return origHash(password);
+    };
+    passwordApi.verify = async (input: { hash: string; password: string }) => {
+      verifies += 1;
+      return origVerify(input);
+    };
+    const once = async (username: string, ip: string) => {
+      hashes = 0;
+      verifies = 0;
+      const res = await post("/v1/auth/sign-in/username", { username, password: "guess" }, ip);
+      return { status: res.status, ops: hashes + verifies };
+    };
+    try {
+      const nopass = await once("m4.nopass", "203.0.113.50");
+      const unknown = await once("m4.nobody", "203.0.113.51");
+      const wrong = await once("m4.haspass", "203.0.113.52");
+      expect(nopass.status).toBe(401);
+      expect(unknown.status).toBe(401);
+      expect(wrong.status).toBe(401);
+      expect(nopass.ops).toBe(1);
+      expect(unknown.ops).toBe(nopass.ops);
+      expect(wrong.ops).toBe(nopass.ops);
+    } finally {
+      passwordApi.hash = origHash;
+      passwordApi.verify = origVerify;
+    }
+  });
+});
+
 describe("auth_failure retention", () => {
   it("does not key an email longer than 254 characters", async () => {
     const email = `${"c".repeat(300)}@example.test`;

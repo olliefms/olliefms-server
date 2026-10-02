@@ -85,6 +85,29 @@ function countedEmail(body: Record<string, unknown> | undefined): string | undef
   return normalized;
 }
 
+// The username plugin returns 401 without hashing when the account has no
+// password. Unknown names hash once and a wrong password verifies once.
+async function hashWhenUsernameHasNoPassword(
+  deps: AppDeps,
+  username: string,
+  password: string,
+): Promise<void> {
+  const [user] = await deps.db
+    .select({ id: userTable.id })
+    .from(userTable)
+    .where(eq(userTable.username, username))
+    .limit(1);
+  if (!user) return;
+  const [cred] = await deps.db
+    .select({ password: account.password })
+    .from(account)
+    .where(and(eq(account.userId, user.id), eq(account.providerId, "credential")))
+    .limit(1);
+  if (cred?.password) return;
+  const ctx = await deps.auth.$context;
+  await ctx.password.hash(password);
+}
+
 export async function throttleForwardedSignIn(
   c: Context,
   deps: AppDeps,
@@ -100,6 +123,9 @@ export async function throttleForwardedSignIn(
   const charge = await chargeFailure(deps.db, key);
   if (!charge.ok) throw busy();
   await waitForPasswordWork();
+  if (field === "username" && typeof body?.password === "string") {
+    await hashWhenUsernameHasNoPassword(deps, normalized, body.password);
+  }
   const res = await forward();
   if (res.ok) await resetFailures(deps.db, key);
   else if (res.status !== 401) await undoCharge(deps.db, key, charge);

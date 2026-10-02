@@ -17,7 +17,7 @@ describe("DeliveredSet", () => {
     expect(delivered.add(1)).toBe(true);
     expect(delivered.add(2)).toBe(true);
     expect(delivered.add(3)).toBe(true);
-    // Cap reached: adding a 4th entry evicts id 1, so it can be re-added.
+    // Adding a 4th entry evicts id 1 once the cap is reached, so it can be re-added.
     expect(delivered.add(4)).toBe(true);
     expect(delivered.add(1)).toBe(true);
     // Re-adding 1 evicts 2. The set is 3, 4, and 1. Check 2 last, because adding it evicts 3.

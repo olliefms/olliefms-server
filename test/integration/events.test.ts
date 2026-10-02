@@ -262,7 +262,7 @@ describe("events", () => {
   });
 
   it("reconnects after its backend connection is killed, and releases the client cleanly on stop", async () => {
-    // Use a dedicated pool for this listener instead of the shared t.pool: t.pool already has
+    // Use a dedicated pool for this listener instead of the shared t.pool. t.pool already has
     // one client checked out forever for the app's own event bus (created in
     // test/helpers/app.ts), which would make a whole-pool idle/total comparison meaningless.
     const pool = new pg.Pool({ connectionString: t.url, max: 5 });

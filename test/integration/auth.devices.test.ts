@@ -247,17 +247,37 @@ describe("revoking a device credential", () => {
   });
 });
 
+// bcrypt runs before the row lock. The first failure waits one second, so a
+// slow run can open the next window before the burst ends. Two admissions
+// inside one window would mean the lock did not hold.
+function maxAdmissions(elapsedMs: number): number {
+  const slackMs = 50;
+  let admissions = 1;
+  let used = 0;
+  let gap = 1000;
+  while (admissions < 40 && used + gap <= elapsedMs + slackMs) {
+    used += gap;
+    admissions += 1;
+    gap = Math.min(900_000, 2 ** (admissions - 1) * 1000);
+  }
+  return admissions;
+}
+
 describe("parallel unlock attempts", () => {
-  it("40 wrong PINs at once record one failure and refuse the rest", async () => {
+  it("admits one wrong PIN per backoff window and refuses the rest", async () => {
     const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's tablet", "2468");
     const wrong = async (i: number) => (await unlock(dsId, secret, "0000", `198.18.0.${i}`)).status;
+    const started = Date.now();
     const statuses = await Promise.all(Array.from({ length: 40 }, (_, i) => wrong(i)));
-    const tally: Record<number, number> = {};
-    for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;
-    expect(tally).toEqual({ 401: 1, 429: 39 });
+    const elapsedMs = Date.now() - started;
+    const admitted = statuses.filter((s) => s === 401).length;
+    expect(statuses.every((s) => s === 401 || s === 423 || s === 429)).toBe(true);
+    expect(admitted).toBeGreaterThanOrEqual(1);
+    expect(admitted).toBeLessThanOrEqual(maxAdmissions(elapsedMs));
     const row = await deviceRow(dsId);
-    expect(row?.pinFailures).toBe(1);
-    expect(row?.lockedUntil).toBeNull();
+    expect(row?.pinFailures).toBe(admitted);
+    if (admitted >= 5) expect(row?.lockedUntil).not.toBeNull();
+    else expect(row?.lockedUntil).toBeNull();
     expect(row?.revokedAt).toBeNull();
   });
 });

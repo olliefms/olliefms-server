@@ -14,14 +14,52 @@ docker compose up
 ## Self-hosting
 
 `docker compose up` starts Postgres, the API, and a Caddy proxy. The proxy is
-the only published port. It sets `X-Forwarded-For`, and the API runs with
-`TRUSTED_PROXY_HOPS=1`, so the API reads the client address the proxy appended.
+the only published port. The API does not read `X-Forwarded-For`. There is no
+hop count. A leftover `TRUSTED_PROXY_HOPS` value is ignored.
 
-Any other deployment needs a reverse proxy in front of the API and
-`TRUSTED_PROXY_HOPS` set to how many proxies append to `X-Forwarded-For`.
-With no proxy, set the hop count to 0. The API then uses the socket address
-and ignores the header, because a client that connects directly can write any
-value there.
+`npm run dev` and `docker run --env-file .env` have no proxy in front of the
+API. The old example hop count of 1 was wrong for those runs, because it
+trusted a header the client can write. A hop count set higher than the number
+of proxies used to put every client on one shared key. That setting is gone.
+
+Per-IP limiting is not in effect. The `caddy:2` image has no rate limit module.
+Stock Caddy also replaces an incoming `X-Forwarded-For` with the peer it
+accepted, so a CDN or load balancer in front of it hides the client. Raising a
+hop count cannot recover that address. Put the limit on the proxy that sees
+the client, or configure that proxy with the CDN ranges (`trusted_proxies` in
+Caddy, `real_ip` in nginx).
+
+`nginx.conf.example` is an `limit_req` config keyed on `$binary_remote_addr`.
+To use Caddy instead, build an image with the module and add a zone. This
+shape is the module's, and the numbers are a starting point.
+
+```
+xcaddy build --with github.com/mholt/caddy-ratelimit
+```
+
+```
+rate_limit {
+	zone auth_ip {
+		key {remote_host}
+		events 30
+		window 1m
+	}
+}
+```
+
+The compose network has IPv6 enabled so the proxy can see IPv6 clients. Confirm
+that before you treat a per-IP limit as live. From the host, against the
+published proxy port.
+
+```bash
+curl -4 -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/v1/system/health
+curl -6 -s -o /dev/null -w '%{http_code}\n' 'http://[::1]:3000/v1/system/health'
+docker compose logs proxy
+```
+
+The proxy log is JSON. `request.remote_ip` for those two requests must be
+`127.0.0.1` and `::1`. A bridge gateway address, or the same address for both,
+means the proxy is not seeing the client and per-IP limiting is not in effect.
 
 ## Development
 

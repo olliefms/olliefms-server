@@ -1,0 +1,26 @@
+# Example only. The shipped compose file runs stock Caddy, which does not
+# load this config, so per-IP limiting is not in effect there.
+#
+# Key on the address this proxy accepted. Behind a CDN, set real_ip to the
+# CDN ranges first. Stock Caddy replaces X-Forwarded-For, and the API does
+# not read that header, so a hop count cannot recover the client either.
+
+limit_req_zone $binary_remote_addr zone=auth_ip:10m rate=30r/m;
+
+server {
+	listen 80;
+	listen [::]:80;
+
+	location /v1/auth/ {
+		limit_req zone=auth_ip burst=10 nodelay;
+		proxy_pass http://server:3000;
+		proxy_set_header Host $host;
+		proxy_set_header X-Forwarded-For $remote_addr;
+	}
+
+	location / {
+		proxy_pass http://server:3000;
+		proxy_set_header Host $host;
+		proxy_set_header X-Forwarded-For $remote_addr;
+	}
+}

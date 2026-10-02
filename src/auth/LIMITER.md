@@ -1,51 +1,71 @@
-# Sign-in and unlock limiter
+# Sign-in and unlock limit
 
-Sign-in and unlock share one failure budget. The budget is there to stop password and PIN guessing, and to stop one caller from pinning the CPU or the database pool. A success gives its slots back. A guess that fails keeps them. Work that is only in flight is a separate cap, and a refund does not release that cap.
+Sign-in and unlock share one Postgres row per account. A failed password or PIN moves that row forward. A successful sign-in or unlock deletes it. The wait is capped at 15 minutes and it always ends. Per-IP and volume limits belong on the reverse proxy. The API does not read `X-Forwarded-For`.
 
-## Identity
+## Row
 
-One account has one identifier key, whether the client sent the username or the email. A well-formed username or email is looked up first. A row that exists uses `acct:` plus that user's id. A well-formed value that matches no row uses `miss:` plus a hash of the spelling. The hash cannot equal a user id, so an unknown or mistyped value cannot spend a real account's slots. Malformed values, including a username the plugin would reject before lookup, take no identifier slot. They only take the address slot.
+Table `auth_failure`.
 
-The same spelling gets the same limits either way, so the status sequence for one spelling does not say whether an account exists. Two spellings share a budget only when the lookup says they are the same account.
+- `key` text, primary key
+- `failures` integer
+- `next_allowed_at` timestamptz
 
-## Address
+A known account uses `acct:` plus the user id. Username and email for that account are the same key, on `POST /v1/auth/sign-in`, `POST /v1/auth/sign-in/username`, and `POST /v1/auth/sign-in/email`.
 
-`TRUSTED_PROXY_HOPS=0` uses the socket peer and ignores `X-Forwarded-For`. At `N`, the key is the Nth entry from the right. A shorter header falls back to the socket peer. Entries further left are whatever the client sent.
+An unknown username that matches `^[a-z0-9._-]{3,64}$` uses `name:` plus that string. An unknown email that passes the same email check better-auth uses, with no trim, uses `mail:` plus the lowercased address. The prefix keeps those rows off a real user id. There is no cap on how many unknown rows exist. The proxy is what limits how fast new keys arrive.
 
-IPv4 keeps the full address. IPv6 uses the `/64` prefix, because one network hands out the whole prefix. An IPv4-mapped address (`::ffff:a.b.c.d`, including the hex form) uses the IPv4 address. A value that is not an address shares one `invalid` key, so it cannot open a new key per request.
+A username the plugin rejects before lookup, a body better-auth rejects before it checks a password, and a body that cannot be parsed do not touch a row.
+
+## The write
+
+One statement inserts or updates the row.
+
+```sql
+insert into auth_failure (key, failures, next_allowed_at)
+values ($key, 1, now() + make_interval(secs => 1))
+on conflict (key) do update set
+  failures = case
+    when auth_failure.next_allowed_at > now() then auth_failure.failures
+    else auth_failure.failures + 1
+  end,
+  next_allowed_at = case
+    when auth_failure.next_allowed_at > now() then auth_failure.next_allowed_at
+    else now() + make_interval(secs => least(900, power(2, least(auth_failure.failures, 10))::int))
+  end
+```
+
+The `on conflict` expressions see the old row. A row already inside its wait is left unchanged, so a refused request does not push the deadline out. The admit check is a separate `select next_allowed_at > now()`. Two requests that both pass that read can both check a password. Their writes then serialize, and only the first one moves the row.
+
+The first admitted failure waits 1 second. Each later admitted failure waits `min(900, 2^(old failures))` seconds. The exponent stops at 10, so the 11th admitted failure and every one after it waits 900 seconds. The wait is never permanent.
 
 ## What counts
 
-Each scope, `sign-in` or `unlock`, has three buckets over 15 minutes.
+A wrong password on an admitted sign-in counts. A wrong PIN counts only after the device secret matches and the attempt was admitted. Both run one password or PIN hash, including an unknown username or email, so the 401 does not say whether the account exists. A locked key returns 429 and does not hash.
 
-- Address, 30 failures.
-- Address plus identifier, 10 failures.
-- Identifier from every address, 100 failures.
+A successful sign-in deletes the row. A successful unlock deletes it too. A 403 for roles the user does not hold does neither, and it writes no session. A 400 or 422 does not count. The email is not trimmed before that decision, so a leading space is not this account. A direct username that fails the plugin pattern is a 401 with no hash and no row.
 
-The address bucket is counted first. A full address bucket does not open identifier keys.
+Unlock answers 423 for a device that is already PIN-locked before it consults this row, and that answer does not count. A wrong device secret is a 401 with one dummy PIN hash and does not count. An inactive user does not count.
 
-Sign-in counts all three before the password check when the identifier is well formed. A correct password gives every slot from that request back, including a correct password whose requested roles are refused. A wrong password keeps them. The role check happens before a session row is inserted, so a 403 leaves no session.
+## Device PIN
 
-Unlock counts the address bucket before any bcrypt and before the device lookup. The device buckets are counted only after the device secret matches. A wrong secret keeps the address slot, runs one dummy bcrypt, and does not touch the device buckets, so someone who knows the device session id but not the secret cannot lock the owner out. A wrong PIN keeps the slots it counted. A locked device (423) gives them back, because the PIN was not read. A successful unlock gives them back.
+Five counted wrong PINs lock the device for 15 minutes. Twenty revoke it. That counter is separate from this row. The account row only decides whether the next PIN is admitted.
 
-A request that is refused because a bucket is already full gives back only the slots that same request just took.
+## Unlock and revoke
 
-## In-flight work
+Unlock and revoke both take `SELECT FOR UPDATE` on the device row first. Unlock checks the PIN outside that transaction. Inside it, a right PIN clears the device counters, deletes the account row, and inserts the session on the same transaction with `device_session_id` already set. It then locks the device row again and, if `revoked_at` is set, rolls the insert back. Revoke sets `revoked_at` and deletes that device's sessions in the same transaction, after the same lock. A retry on a device that is already revoked still deletes the sessions.
 
-Failure slots are not a cap on work that is still running. A refund brings a slot back while the request may still hold a database connection or a bcrypt call. The pool max is 10 and `pg` waits forever for a connection, so auth work has its own caps.
+`resolvePrincipal` reads `revoked_at` from the database on every request. It does not keep a copy on the session. `GET /v1/auth/get-session` returns the signed-out body when that read says the device is revoked.
 
-At most 4 sign-in or unlock attempts may hash or hold the auth query at once. At most 1 unlock per device session may hold the row lock, with at most 64 waiting behind it. A device id that is not already tracked is refused when 256 devices are in flight. Past these caps the request is 429 and its failure slots are given back. The caps are released when the attempt finishes, not when a bucket is refunded.
+## Enrol
 
-## Store
-
-`MemoryHotState` keeps at most 10,000 keys. Expired windows are dropped first. A new key at the cap is refused and the map does not grow. A key that is already stored still counts. The refusal is a 429.
+Enrol does not use this row. A signed-in user can create device sessions with no per-account wait. That limit is a PM backlog item.
 
 ## better-auth
 
-better-auth enables its own router limiter when `NODE_ENV` is `production`, unless `rateLimit.enabled` is set on `betterAuth()`. That flag is not the `rateLimit` object inside the api-key plugin. The router limiter allows 3 requests per 10 seconds on `/sign-in`, successes included, and it does not see the socket. With hop count 0 it falls back to one shared bucket. Its 429 is not a successful sign-in, so our failure budget would keep it.
+`createAuth` sets `rateLimit.enabled` to false. better-auth's router limiter is not a second budget.
 
-`createAuth` sets `rateLimit.enabled` to false. Our buckets are the only sign-in limit.
+## Proxy
 
-## Deployment
+The shipped compose file publishes Caddy, and the API does not trust a forwarded address. Stock Caddy has no rate limit. `nginx.conf.example` is an `limit_req` config, and the README shows a `caddy-ratelimit` snippet for a custom Caddy build. Per-IP limiting is not in effect until one of those is enabled and the self-hosting check shows the proxy the real client address.
 
-The compose stack puts Caddy in front of the API and publishes only the proxy. Caddy sets `X-Forwarded-For`, and the stack sets `TRUSTED_PROXY_HOPS=1`. Any other deployment needs a proxy that appends the client address and a hop count equal to the number of those proxies. Hop count 0 is for a client that connects directly. That client can write the header, so the header is ignored.
+There is no hop count. A no-proxy run (`npm run dev`, or `docker run --env-file .env`) has nothing in front of the API, and a leftover `TRUSTED_PROXY_HOPS` value does nothing. A hop count that used to be higher than the real number of proxies collapsed every client onto the socket peer. Behind a CDN, stock Caddy replaces an incoming `X-Forwarded-For` with the peer it accepted, so the client address cannot be recovered by counting hops. The limiter has to run on the proxy that sees the client, or that proxy has to be configured with the CDN ranges (`trusted_proxies` in Caddy, `real_ip` in nginx).

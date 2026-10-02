@@ -4,8 +4,6 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
-      # Caddy below is the one proxy that appends the client address.
-      TRUSTED_PROXY_HOPS: "1"
     expose: ["3000"]
     depends_on:
       postgres: { condition: service_healthy }
@@ -19,4 +17,11 @@ services:
     environment: { POSTGRES_USER: olliefms, POSTGRES_PASSWORD: olliefms, POSTGRES_DB: olliefms }
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U olliefms"], interval: 5s, timeout: 3s, retries: 20 }
+networks:
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.31.200.0/24
+        - subnet: fd00:0:0:1::/64
 volumes: { pgdata: {} }

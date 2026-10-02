@@ -81,7 +81,7 @@
             }
           },
           "429": {
-            "description": "Too many failed sign-ins from this address or for this username"
+            "description": "Too many failed sign-ins for this account"
           }
         }
       }
@@ -300,7 +300,7 @@
             }
           },
           "429": {
-            "description": "Too many failed unlocks from this address or for this device session"
+            "description": "Too many failed unlocks for this account"
           }
         }
       }

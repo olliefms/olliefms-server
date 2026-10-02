@@ -1,3 +1,7 @@
 :80 {
+	log {
+		output stdout
+		format json
+	}
 	reverse_proxy server:3000
 }

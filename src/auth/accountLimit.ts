@@ -46,9 +46,10 @@ function asNumber(value: unknown): number | undefined {
 
 let chargePrune: ((db: SqlDb) => Promise<void>) | undefined;
 let beforeChargeLock: (() => Promise<void>) | undefined;
+let limiterClock: (() => Date) | undefined;
 
-// Tests cross two charges on this lock, or pause before it.
-// Production leaves these unset.
+// Tests cross two charges on this lock, pause before it, or freeze its clock.
+// Production leaves these unset. Config cannot set them.
 export function setChargePrune(next: ((db: SqlDb) => Promise<void>) | undefined): void {
   chargePrune = next;
 }
@@ -57,11 +58,20 @@ export function setBeforeChargeLock(next: (() => Promise<void>) | undefined): vo
   beforeChargeLock = next;
 }
 
+export function setLimiterClock(next: (() => Date) | undefined): void {
+  limiterClock = next;
+}
+
+function limiterNow() {
+  if (!limiterClock) return sql`now()`;
+  return sql`${limiterClock().toISOString()}::timestamptz`;
+}
+
 export async function pruneExpiredFailures(db: SqlDb): Promise<void> {
   await db.execute(sql`
     with doomed as (
       select key from auth_failure
-      where next_allowed_at < now() - make_interval(secs => ${FAILURE_PRUNE_AFTER_SECONDS})
+      where next_allowed_at < ${limiterNow()} - make_interval(secs => ${FAILURE_PRUNE_AFTER_SECONDS})
       order by next_allowed_at, key
       limit ${FAILURE_PRUNE_BATCH}
       for update skip locked
@@ -93,20 +103,20 @@ export async function chargeFailure(
       select
         ${key},
         coalesce(previous.failures, 0) + 1,
-        now() + make_interval(secs => least(
+        ${limiterNow()} + make_interval(secs => least(
           ${BACKOFF_CAP_SECONDS},
           power(2, least(coalesce(previous.failures, 0), 10))::int
         ))
       from (select 1) as one
       left join previous on true
-      where previous.failures is null or previous.next_allowed_at <= now()
+      where previous.failures is null or previous.next_allowed_at <= ${limiterNow()}
       on conflict (key) do update set
         failures = auth_failure.failures + 1,
-        next_allowed_at = now() + make_interval(secs => least(
+        next_allowed_at = ${limiterNow()} + make_interval(secs => least(
           ${BACKOFF_CAP_SECONDS},
           power(2, least(auth_failure.failures, 10))::int
         ))
-      where auth_failure.next_allowed_at <= now()
+      where auth_failure.next_allowed_at <= ${limiterNow()}
       returning failures
     )
     select

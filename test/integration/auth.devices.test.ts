@@ -1,5 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setLimiterClock } from "../../src/auth/accountLimit.js";
+import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
 import { deviceSessions, session as sessionTable, user as userTable } from "../../src/db/schema/index.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
@@ -264,6 +266,28 @@ describe("parallel unlock attempts", () => {
       expect(row?.revokedAt).toBeNull();
     } finally {
       release();
+    }
+  });
+
+  it("40 wrong PINs at once record one failure when the burst outlasts the first wait", async () => {
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's slow tablet", "2468");
+    const frozen = new Date();
+    setLimiterClock(() => frozen);
+    setPasswordWorkDelay(() => new Promise((resolve) => setTimeout(resolve, 1500)));
+    try {
+      const statuses = await Promise.all(
+        Array.from({ length: 40 }, async (_, i) => (await unlock(dsId, secret, "0000", `198.18.3.${i}`)).status),
+      );
+      const tally: Record<number, number> = {};
+      for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;
+      expect(tally).toEqual({ 401: 1, 429: 39 });
+      const row = await deviceRow(dsId);
+      expect(row?.pinFailures).toBe(1);
+      expect(row?.lockedUntil).toBeNull();
+      expect(row?.revokedAt).toBeNull();
+    } finally {
+      setPasswordWorkDelay(undefined);
+      setLimiterClock(undefined);
     }
   });
 });

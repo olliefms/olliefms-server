@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { setBeforeChargeLock, setChargePrune } from "../../src/auth/accountLimit.js";
+import { setBeforeChargeLock, setChargePrune, setLimiterClock } from "../../src/auth/accountLimit.js";
+import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 import { stallPasswordWork } from "../helpers/stallPasswordWork.js";
@@ -17,6 +18,8 @@ afterAll(async () => {
 afterEach(() => {
   setChargePrune(undefined);
   setBeforeChargeLock(undefined);
+  setLimiterClock(undefined);
+  setPasswordWorkDelay(undefined);
 });
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { setLimiterClock } from "../../src/auth/accountLimit.js";
+import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { stallPasswordWork } from "../helpers/stallPasswordWork.js";
@@ -330,6 +332,32 @@ describe("per-account sign-in limit", () => {
       expect(Number(rows?.[0]?.failures)).toBe(1);
     } finally {
       release();
+    }
+  });
+
+  it("40 wrong passwords at once record one failure when the burst outlasts the first wait", async () => {
+    await createUser(t, { username: "burst.slow", password: PASSWORD, roles: ["owner"] });
+    const frozen = new Date();
+    setLimiterClock(() => frozen);
+    setPasswordWorkDelay(() => new Promise((resolve) => setTimeout(resolve, 1500)));
+    try {
+      const statuses = await Promise.all(
+        Array.from(
+          { length: 40 },
+          async (_, i) => (await direct("burst.slow", "nope", `198.18.2.${i}`)).status,
+        ),
+      );
+      const tally: Record<number, number> = {};
+      for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;
+      expect(tally).toEqual({ 401: 1, 429: 39 });
+      const result = await t.db.execute(
+        sql`select failures from auth_failure where key = ${"name:burst.slow"}`,
+      );
+      const rows = (result as { rows?: Array<{ failures?: unknown }> }).rows;
+      expect(Number(rows?.[0]?.failures)).toBe(1);
+    } finally {
+      setPasswordWorkDelay(undefined);
+      setLimiterClock(undefined);
     }
   });
 

@@ -1,3 +1,4 @@
+import { setLimiterClock } from "../../src/auth/accountLimit.js";
 import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -7,6 +8,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // the first compare records. A single compare, which is what a pre-charge
 // admits, gives up after the cap and does not stall the suite.
 export function stallPasswordWork(): () => void {
+  const frozen = new Date();
+  setLimiterClock(() => frozen);
   let entered = 0;
   let openSecond: () => void = () => {};
   const secondEntered = new Promise<void>((resolve) => {
@@ -27,5 +30,8 @@ export function stallPasswordWork(): () => void {
     await firstFinishedWaiting;
     await sleep(2500);
   });
-  return () => setPasswordWorkDelay(undefined);
+  return () => {
+    setPasswordWorkDelay(undefined);
+    setLimiterClock(undefined);
+  };
 }

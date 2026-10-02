@@ -9,6 +9,7 @@ type Base = { userId: string; roles: Role[]; scopes: Scope[]; driverProfileId?: 
 export type Principal =
   | (Base & { kind: "user"; sessionId: string; scopedDown: boolean })
   | (Base & { kind: "apikey"; apiKeyId: string; scopedDown: boolean })
+  // Reserved for the signed-device phase (RFC 9421 signed requests).
   | { kind: "device"; deviceId: string; assetId?: string }
   | { kind: "anonymous" };
 

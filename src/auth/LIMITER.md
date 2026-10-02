@@ -72,7 +72,7 @@ The PIN counter is separate from the `dev:` row. That row only decides whether t
 
 ## Unlock and revoke
 
-The admit transaction takes `SELECT FOR UPDATE` on the device row, charges this row, increments `pin_failures`, and commits before the PIN compare. A correct PIN clears the device counters, deletes the account row, and inserts the session on one later transaction with `device_session_id` already set. It then locks the device row again and, if `revoked_at` is set, rolls the insert back. Revoke takes that same device lock first, then sets `revoked_at` and deletes that device's sessions in the same transaction. A retry on a device that is already revoked still deletes the sessions.
+The admit transaction takes `SELECT FOR UPDATE` on the device row, charges this row, increments `pin_failures`, and commits before the PIN compare. A correct PIN clears the device counters, deletes the `dev:` row, and inserts the session on one later transaction with `device_session_id` already set. It then locks the device row again and, if `revoked_at` is set, rolls the insert back. Revoke takes that same device lock first, then sets `revoked_at` and deletes that device's sessions in the same transaction. A retry on a device that is already revoked still deletes the sessions.
 
 `resolvePrincipal` reads `revoked_at` from the database on every request. It does not keep a copy on the session. `GET /v1/auth/get-session` returns the signed-out body when that read says the device is revoked.
 

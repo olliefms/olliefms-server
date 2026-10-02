@@ -54,18 +54,26 @@ function clientIp(c: Context, trustedProxyHops: number) {
 // no IP address, username or email address is longer.
 const cap = (value: string) => value.slice(0, 254).toLowerCase();
 
-// Counts the attempt in every bucket before better-auth sees the password, so
-// a full bucket refuses even a correct one and a burst can't all get in under
-// a limit. The caller runs the returned refund once the password proves right,
+// Counts the attempt in every bucket before the credential is checked, so a
+// full bucket refuses even a right one and a burst can't all get in under a
+// limit. The caller runs the returned refund once the credential proves right,
 // so only failures count; a refused attempt counts nowhere. The address goes
 // first so a blocked one can't keep opening identifier buckets.
-async function throttleSignIn(c: Context, deps: AppDeps, identifier: string | undefined) {
+export async function throttleFailures(
+  c: Context,
+  deps: AppDeps,
+  scope: "sign-in" | "unlock",
+  identifier: string | undefined,
+) {
   const ip = cap(clientIp(c, deps.config.trustedProxyHops));
-  const buckets: [string, number][] = [[`sign-in:ip:${ip}`, IP_LIMIT]];
+  const buckets: [string, number][] = [[`${scope}:ip:${ip}`, IP_LIMIT]];
   if (identifier !== undefined) {
     const id = cap(identifier);
     // An address has no spaces, so this key can't be split two ways.
-    buckets.push([`sign-in:ip-id:${ip} ${id}`, IP_IDENTIFIER_LIMIT], [`sign-in:id:${id}`, IDENTIFIER_LIMIT]);
+    buckets.push(
+      [`${scope}:ip-id:${ip} ${id}`, IP_IDENTIFIER_LIMIT],
+      [`${scope}:id:${id}`, IDENTIFIER_LIMIT],
+    );
   }
   const counted: string[] = [];
   const refund = async () => {
@@ -74,7 +82,7 @@ async function throttleSignIn(c: Context, deps: AppDeps, identifier: string | un
   for (const [key, limit] of buckets) {
     if (!(await deps.hotState.rateLimit(key, limit, WINDOW_SECONDS)).allowed) {
       await refund();
-      throw tooManyRequests("Too many failed sign-ins; try again later");
+      throw tooManyRequests(`Too many failed ${scope} attempts; try again later`);
     }
     counted.push(key);
   }
@@ -114,7 +122,7 @@ export async function throttleForwardedSignIn(
 ) {
   const field = FORWARDED_SIGN_IN.get(sub);
   if (!field) return forward();
-  const refund = await throttleSignIn(c, deps, await forwardedIdentifier(c.req.raw, field));
+  const refund = await throttleFailures(c, deps, "sign-in", await forwardedIdentifier(c.req.raw, field));
   const res = await forward();
   if (res.ok) await refund();
   return res;
@@ -123,7 +131,7 @@ export async function throttleForwardedSignIn(
 export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, PrincipalEnv> {
   return async (c) => {
     const { username, password, roles } = c.req.valid("json");
-    const refund = await throttleSignIn(c, deps, username);
+    const refund = await throttleFailures(c, deps, "sign-in", username);
     const result = await deps.auth.api
       .signInUsername({ body: { username, password }, asResponse: false })
       .catch(() => null);

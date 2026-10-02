@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
+import bcrypt from "bcryptjs";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deviceSessions, session as sessionTable, user as userTable } from "../../src/db/schema/index.js";
-import { type TestApp, testApp } from "../helpers/app.js";
+import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
 let t: TestApp;
@@ -36,8 +38,8 @@ async function enrol(deviceName: string, pin: string) {
   return (await res.json()) as { deviceSessionId: string; deviceSecret: string };
 }
 
-const unlock = (deviceSessionId: string, deviceSecret: string, pin: string) =>
-  t.app.request("/v1/auth/unlock", json({ deviceSessionId, deviceSecret, pin }));
+const unlock = (deviceSessionId: string, deviceSecret: string, pin: string, ip = "127.0.0.1") =>
+  t.app.request("/v1/auth/unlock", json({ deviceSessionId, deviceSecret, pin }), from(ip));
 
 async function unlockToken(deviceSessionId: string, deviceSecret: string, pin: string) {
   const res = await unlock(deviceSessionId, deviceSecret, pin);
@@ -68,7 +70,7 @@ describe("device sessions", () => {
   });
 
   it("unlocks with the PIN and keeps the narrowed roles", async () => {
-    const res = await t.app.request("/v1/auth/unlock", json({ deviceSessionId, deviceSecret, pin: "4821" }));
+    const res = await unlock(deviceSessionId, deviceSecret, "4821");
     expect(res.status).toBe(200);
     const body = await res.json();
     const me = await (
@@ -79,12 +81,9 @@ describe("device sessions", () => {
 
   it("locks after five wrong PINs", async () => {
     for (let i = 0; i < 5; i++) {
-      expect(
-        (await t.app.request("/v1/auth/unlock", json({ deviceSessionId, deviceSecret, pin: "0000" }))).status,
-      ).toBe(401);
+      expect((await unlock(deviceSessionId, deviceSecret, "0000")).status).toBe(401);
     }
-    const res = await t.app.request("/v1/auth/unlock", json({ deviceSessionId, deviceSecret, pin: "4821" }));
-    expect(res.status).toBe(423);
+    expect((await unlock(deviceSessionId, deviceSecret, "4821")).status).toBe(423);
   });
 
   it("lists and revokes credentials", async () => {
@@ -100,8 +99,7 @@ describe("device sessions", () => {
         })
       ).status,
     ).toBe(204);
-    const res = await t.app.request("/v1/auth/unlock", json({ deviceSessionId, deviceSecret, pin: "4821" }));
-    expect(res.status).toBe(401);
+    expect((await unlock(deviceSessionId, deviceSecret, "4821")).status).toBe(401);
   });
 
   it("refuses enrolment without a PIN", async () => {
@@ -135,11 +133,7 @@ describe("unlock refuses inactive users", () => {
     );
     const { deviceSessionId: dsId, deviceSecret: secret } = await enrol.json();
     await t.db.update(userTable).set({ status: "inactive" }).where(eq(userTable.id, u.id));
-    const res = await t.app.request(
-      "/v1/auth/unlock",
-      json({ deviceSessionId: dsId, deviceSecret: secret, pin: "1357" }),
-    );
-    expect(res.status).toBe(401);
+    expect((await unlock(dsId, secret, "1357")).status).toBe(401);
   });
 });
 
@@ -173,10 +167,13 @@ describe("device session lockout escalates to revocation", () => {
     const token = await unlockToken(dsId, secret, "9999");
     expect((await me(token)).status).toBe(200);
     for (let batch = 1; batch <= 4; batch++) {
-      for (let i = 0; i < 5; i++) expect((await unlock(dsId, secret, "0000")).status).toBe(401);
+      // The limiter's window doesn't follow the faked lock expiry below, so each
+      // batch comes from its own address to stay under the per-address limit.
+      const ip = `198.51.100.${batch}`;
+      for (let i = 0; i < 5; i++) expect((await unlock(dsId, secret, "0000", ip)).status).toBe(401);
       expect((await deviceRow(dsId))?.pinFailures).toBe(batch * 5);
       if (batch === 4) break;
-      expect((await unlock(dsId, secret, "9999")).status).toBe(423);
+      expect((await unlock(dsId, secret, "9999", ip)).status).toBe(423);
       // Stands in for the 15-minute lock running out.
       await t.db
         .update(deviceSessions)
@@ -230,9 +227,9 @@ describe("revoking a device credential", () => {
 describe("parallel unlock attempts", () => {
   it("40 wrong PINs at once lock after exactly five failures", async () => {
     const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's tablet", "2468");
-    const statuses = await Promise.all(
-      Array.from({ length: 40 }, async () => (await unlock(dsId, secret, "0000")).status),
-    );
+    // From 40 addresses, so the row lock, not the per-address limit, does the work.
+    const wrong = async (i: number) => (await unlock(dsId, secret, "0000", `198.18.0.${i}`)).status;
+    const statuses = await Promise.all(Array.from({ length: 40 }, (_, i) => wrong(i)));
     const tally: Record<number, number> = {};
     for (const s of statuses) tally[s] = (tally[s] ?? 0) + 1;
     expect(tally).toEqual({ 401: 5, 423: 35 });
@@ -241,5 +238,31 @@ describe("parallel unlock attempts", () => {
     expect(row?.lockedUntil?.getTime()).toBeGreaterThan(Date.now());
     expect(row?.revokedAt).toBeNull();
     expect((await unlock(dsId, secret, "2468")).status).toBe(423);
+  });
+});
+
+describe("unlock throttling", () => {
+  it("refuses junk unlocks from an address after 30 failures, before any bcrypt work", async () => {
+    const junk = () => unlock(randomUUID(), "f".repeat(64), "0000", "203.0.113.30");
+    const compare = vi.spyOn(bcrypt, "compare");
+    try {
+      for (let i = 0; i < 30; i++) expect((await junk()).status).toBe(401);
+      expect(compare).toHaveBeenCalledTimes(30);
+      compare.mockClear();
+      for (let i = 0; i < 10; i++) expect((await junk()).status).toBe(429);
+      expect(compare).not.toHaveBeenCalled();
+    } finally {
+      compare.mockRestore();
+    }
+  });
+
+  it("counts only failed unlocks, per address and device session", async () => {
+    const { deviceSessionId: dsId, deviceSecret: secret } = await enrol("Sam's work phone", "1470");
+    const junk = () => unlock(dsId, "0".repeat(64), "1470", "203.0.113.31");
+    for (let i = 0; i < 9; i++) expect((await junk()).status).toBe(401);
+    expect((await unlock(dsId, secret, "1470", "203.0.113.31")).status).toBe(200);
+    expect((await junk()).status).toBe(401);
+    expect((await unlock(dsId, secret, "1470", "203.0.113.31")).status).toBe(429);
+    expect((await unlock(dsId, secret, "1470", "203.0.113.32")).status).toBe(200);
   });
 });

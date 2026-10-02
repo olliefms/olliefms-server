@@ -15,6 +15,7 @@ import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser } from "./principal.js";
 import type { Role } from "./roles.js";
+import { throttleFailures } from "./signIn.js";
 
 const MAX_FAILURES_BEFORE_LOCK = 5;
 const LOCK_MINUTES = 15;
@@ -81,6 +82,7 @@ export const unlockRoute = createRoute({
       description: "Unlocked",
       content: { "application/json": { schema: z.object({ token: z.string(), scopedDown: z.boolean() }) } },
     },
+    429: { description: "Too many failed unlocks from this address or for this device session" },
   },
 });
 
@@ -142,6 +144,8 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
 
   app.openapi(unlockRoute, async (c) => {
     const body = c.req.valid("json");
+    // Ahead of every bcrypt call, so refused junk costs no CPU.
+    const refund = await throttleFailures(c, deps, "unlock", body.deviceSessionId);
     // The row lock serializes attempts on a device session, so a burst can't
     // all read "not locked" before the first failure is counted. Outcomes are
     // returned rather than thrown so a failure's update commits. Use only tx
@@ -191,6 +195,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       if (outcome.revoked) await endSessionsOf(deps.db, body.deviceSessionId);
       throw unauthorized("Incorrect PIN");
     }
+    await refund();
     const token = await deps.issueSession(outcome.userId, outcome.roles);
     await deps.db
       .update(sessionTable)

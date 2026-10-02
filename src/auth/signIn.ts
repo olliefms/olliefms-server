@@ -54,6 +54,15 @@ function clientIp(c: Context, trustedProxyHops: number) {
 // no IP address, username or email address is longer.
 const cap = (value: string) => value.slice(0, 254).toLowerCase();
 
+// The username plugin tests /^[a-z0-9._-]+$/ and length 3 to 64 on the raw
+// value, and rejects before lookup. Folding first would count that rejection
+// against the account the folded spelling names. A rejection is not an account key.
+const LOOKED_UP_USERNAME = /^[a-z0-9._-]{3,64}$/;
+
+function usernameLimitKey(username: string | undefined): string | undefined {
+  return username !== undefined && LOOKED_UP_USERNAME.test(username) ? username : undefined;
+}
+
 // Counts the attempt in every bucket before the credential is checked, so a
 // full bucket refuses even a right one and a burst can't all get in under a
 // limit. The caller runs the returned refund once the credential proves right,
@@ -122,7 +131,9 @@ export async function throttleForwardedSignIn(
 ) {
   const field = FORWARDED_SIGN_IN.get(sub);
   if (!field) return forward();
-  const refund = await throttleFailures(c, deps, "sign-in", await forwardedIdentifier(c.req.raw, field));
+  const raw = await forwardedIdentifier(c.req.raw, field);
+  const identifier = field === "username" ? usernameLimitKey(raw) : raw;
+  const refund = await throttleFailures(c, deps, "sign-in", identifier);
   const res = await forward();
   if (res.ok) await refund();
   return res;
@@ -131,7 +142,9 @@ export async function throttleForwardedSignIn(
 export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, PrincipalEnv> {
   return async (c) => {
     const { username, password, roles } = c.req.valid("json");
-    const refund = await throttleFailures(c, deps, "sign-in", username);
+    const usernameKey = usernameLimitKey(username);
+    const refund = await throttleFailures(c, deps, "sign-in", usernameKey);
+    if (usernameKey === undefined) throw unauthorized("Invalid username or password");
     const result = await deps.auth.api
       .signInUsername({ body: { username, password }, asResponse: false })
       .catch(() => null);

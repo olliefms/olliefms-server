@@ -179,6 +179,27 @@ describe("sign-in throttling", () => {
     );
     expect(res.status).toBe(429);
   });
+
+  it("does not spend a real account's attempts on a username the plugin rejects", async () => {
+    const malformed = { username: "Jim.Phillips", password: PASSWORD };
+    const right = { username: "jim.phillips", password: PASSWORD };
+    for (let i = 0; i < 10; i++) expect((await attempt("203.0.113.77", malformed)).status).toBe(401);
+    expect((await attempt("203.0.113.77", right)).status).toBe(200);
+    expect((await attempt("203.0.113.78", right)).status).toBe(200);
+    for (let i = 0; i < 10; i++) {
+      expect((await attempt("203.0.113.81", malformed, "/v1/auth/sign-in/username")).status).toBe(422);
+    }
+    expect((await attempt("203.0.113.81", right)).status).toBe(200);
+  });
+
+  it("still refuses an address after 30 usernames the plugin rejects", async () => {
+    const right = { username: "jim.phillips", password: PASSWORD };
+    for (let i = 0; i < 30; i++) {
+      expect((await attempt("203.0.113.79", { username: `Bad.User.${i}`, password: "x" })).status).toBe(401);
+    }
+    expect((await attempt("203.0.113.79", right)).status).toBe(429);
+    expect((await attempt("203.0.113.80", right)).status).toBe(200);
+  });
 });
 
 // An outer proxy at 10.0.0.1 forwards to an inner one at 10.0.0.2, which

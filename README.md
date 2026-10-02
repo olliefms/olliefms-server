@@ -14,7 +14,9 @@ docker compose up
 `AUTH_LOCAL_SIGNIN=false` refuses password sign-in on `/v1/auth/sign-in`,
 `/v1/auth/sign-in/username`, and `/v1/auth/sign-in/email`. The response is 403
 with problem type `local-sign-in-disabled`, and those routes charge no limiter
-row. The default is true. Passkey routes stay available.
+row. A direct sign-in body that fails schema validation still returns that
+validation error, and it is not charged. The default is true. Passkey routes
+stay available.
 
 ## Self-hosting
 

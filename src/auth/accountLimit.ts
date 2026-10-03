@@ -48,7 +48,7 @@ let chargePrune: ((db: SqlDb) => Promise<void>) | undefined;
 let beforeChargeLock: (() => Promise<void>) | undefined;
 let limiterClock: (() => Date) | undefined;
 
-// Tests cross two charges on this lock, pause before it, or freeze its clock.
+// Tests hook prune, pause before a charge, or freeze the clock.
 // Production leaves these unset. Config cannot set them.
 export function setChargePrune(next: ((db: SqlDb) => Promise<void>) | undefined): void {
   chargePrune = next;
@@ -68,6 +68,9 @@ function limiterNow() {
 }
 
 export async function pruneExpiredFailures(db: SqlDb): Promise<void> {
+  // The hook runs here so a prune that moves back under the device lock
+  // holds these row locks in that same transaction.
+  if (chargePrune) await chargePrune(db);
   await db.execute(sql`
     with doomed as (
       select key from auth_failure
@@ -89,7 +92,7 @@ export async function chargeFailure(
   key: string,
   opts?: { prune?: boolean },
 ): Promise<FailureCharge> {
-  if (opts?.prune !== false) await (chargePrune ?? pruneExpiredFailures)(db);
+  if (opts?.prune !== false) await pruneExpiredFailures(db);
   if (beforeChargeLock) await beforeChargeLock();
   const result = await db.execute(sql`
     with previous as (

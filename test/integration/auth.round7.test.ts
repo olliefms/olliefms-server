@@ -288,15 +288,20 @@ describe("unlock lock order", () => {
         (${keyB}, 4, now() - interval '3 days')
     `);
     let turn = 0;
-    const crossed = arrivedGate(2);
-    const atCharge = arrivedGate(2);
+    let crossedLocks = 0;
+    const held = arrivedGate(2);
+    // Opposite order deadlocks only while both statements share the device
+    // transaction. On the pool each statement commits, so the cross does not stick.
     setChargePrune(async (db) => {
       const mine = turn++;
-      const other = mine % 2 === 0 ? keyB : keyA;
-      await db.execute(sql`select key from auth_failure where key = ${other} for update`);
-      await crossed();
+      const first = mine % 2 === 0 ? keyA : keyB;
+      const second = mine % 2 === 0 ? keyB : keyA;
+      await db.execute(sql`select key from auth_failure where key = ${first} for update`);
+      crossedLocks += 1;
+      await held();
+      await db.execute(sql`select key from auth_failure where key = ${second} for update`);
+      crossedLocks += 1;
     });
-    setBeforeChargeLock(() => atCharge());
     const res = await Promise.all([
       post("/v1/auth/unlock", {
         deviceSessionId: a.deviceSessionId,
@@ -310,6 +315,7 @@ describe("unlock lock order", () => {
       }),
     ]);
     expect(res.map((r) => r.status).sort((x, y) => x - y)).toEqual([401, 401]);
+    expect(crossedLocks).toBe(4);
     const pins = await rows(sql`
       select id, pin_failures from device_sessions
       where id = ${a.deviceSessionId} or id = ${b.deviceSessionId}

@@ -59,13 +59,14 @@ const JSON_TYPE = /^application\/([a-z0-9.+-]*\+)?json/i;
 
 async function forwardedBody(req: Request): Promise<Record<string, unknown> | undefined> {
   const clone = req.clone();
+  const json = JSON_TYPE.test(req.headers.get("content-type") ?? "");
   try {
-    const body = JSON_TYPE.test(req.headers.get("content-type") ?? "")
-      ? await clone.json()
-      : Object.fromEntries(await clone.formData());
+    const body = json ? await clone.json() : Object.fromEntries(await clone.formData());
     if (!body || typeof body !== "object") return undefined;
     return body as Record<string, unknown>;
   } catch {
+    // JSON matches the OpenAPI bad-request problem. Form parse failures stay forwarded.
+    if (json) throw new Problem(400, "bad-request", "Bad Request", "Malformed JSON in request body");
     return undefined;
   }
 }

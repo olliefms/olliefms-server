@@ -358,6 +358,53 @@ describe("malformed JSON", () => {
     const after = Number((await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n);
     expect(after).toBe(before);
   });
+
+  it("returns the bad-request problem for an unparseable forwarded sign-in and writes no row", async () => {
+    const before = Number((await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const send = (path: string) =>
+      t.app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{not json",
+      });
+    const problem = {
+      type: "https://olliefms.org/problems/bad-request",
+      title: "Bad Request",
+      status: 400,
+      detail: "Malformed JSON in request body",
+    };
+    const disabled = {
+      type: "https://olliefms.org/problems/local-sign-in-disabled",
+      title: "Local Sign-In Disabled",
+      status: 403,
+      detail: "Password sign-in is disabled",
+    };
+    try {
+      const username = await send("/v1/auth/sign-in/username");
+      const email = await send("/v1/auth/sign-in/email");
+      for (const res of [username, email]) {
+        expect(res.status).toBe(400);
+        expect(res.headers.get("content-type")).toContain("application/problem+json");
+        expect(await res.json()).toEqual(problem);
+      }
+      expect(spy).not.toHaveBeenCalled();
+      t.config.authLocalSignIn = false;
+      const offUser = await send("/v1/auth/sign-in/username");
+      const offMail = await send("/v1/auth/sign-in/email");
+      for (const res of [offUser, offMail]) {
+        expect(res.status).toBe(403);
+        expect(res.headers.get("content-type")).toContain("application/problem+json");
+        expect(await res.json()).toEqual(disabled);
+      }
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      t.config.authLocalSignIn = true;
+      spy.mockRestore();
+    }
+    const after = Number((await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n);
+    expect(after).toBe(before);
+  });
 });
 
 describe("prune index", () => {

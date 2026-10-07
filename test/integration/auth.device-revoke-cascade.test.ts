@@ -188,4 +188,32 @@ describe("device revoke cascades to credentials that device minted", () => {
       .where(eq(deviceSessions.id, parent.deviceSessionId));
     expect(parentRow?.revokedAt).not.toBeNull();
   });
+
+  it("stamps a direct password sign-in from a device, and revoke kills that session", async () => {
+    const parent = await enrol("direct phone");
+    const parentToken = await unlock(parent.deviceSessionId, parent.deviceSecret);
+    const deviceHeaders = { authorization: `Bearer ${parentToken}` };
+    const minted = await t.app.request(
+      "/v1/auth/sign-in",
+      json({ username: "r12.cascade", password: PASSWORD }, deviceHeaders),
+    );
+    expect(minted.status).toBe(200);
+    const mintedToken = ((await minted.json()) as { token: string }).token;
+    expect(mintedToken).not.toBe(parentToken);
+    const [stamped] = await t.db
+      .select({ deviceSessionId: sessionTable.deviceSessionId })
+      .from(sessionTable)
+      .where(eq(sessionTable.token, mintedToken));
+    expect(stamped?.deviceSessionId).toBe(parent.deviceSessionId);
+    expect((await me(mintedToken)).status).toBe(200);
+    expect((await me(parentToken)).status).toBe(200);
+
+    const del = await t.app.request(`/v1/users/${userId}/credentials/${parent.deviceSessionId}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(del.status).toBe(204);
+    expect((await me(parentToken)).status).toBe(401);
+    expect((await me(mintedToken)).status).toBe(401);
+  });
 });

@@ -218,11 +218,11 @@ export function buildApp(deps: AppDeps) {
   // reaches the wider limit that covers the authenticated routes.
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
-  app.openapi(signInRoute, signInHandler(bound));
   app.use("/v1/*", resolvePrincipal(bound));
   // A device-unlocked session stamps provenance on any insert this request
   // reaches. The credential guard below refuses those routes; the stamp is
-  // there for a handler that runs anyway.
+  // there for a handler that runs anyway. Direct sign-in is mounted after
+  // this so a device bearer stamps that session too.
   app.use("/v1/*", async (c, next) => {
     const p = c.get("principal");
     if (p.kind !== "user") return next();
@@ -253,6 +253,8 @@ export function buildApp(deps: AppDeps) {
     }
     return next();
   });
+  // After the principal resolver and the device stamp. Body limits stay first.
+  app.openapi(signInRoute, signInHandler(bound));
   mountSystemRoutes(app, bound);
   mountDeviceSessions(app, bound);
   mountApiKeys(app, bound);

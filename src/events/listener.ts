@@ -4,7 +4,7 @@ const CHANNEL = "olliefms_events";
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
 
-export async function startListener(pool: pg.Pool, onEventId: (id: number) => void) {
+export async function startListener(pool: pg.Pool, onEventId: (id: number) => unknown) {
   let stopped = false;
   let client: pg.PoolClient | undefined;
   let reconnectTimer: NodeJS.Timeout | undefined;
@@ -58,7 +58,15 @@ export async function startListener(pool: pg.Pool, onEventId: (id: number) => vo
     }
 
     const notificationHandler = (msg: pg.Notification) => {
-      if (msg.channel === CHANNEL && msg.payload) onEventId(Number(msg.payload));
+      if (msg.channel !== CHANNEL || !msg.payload) return;
+      // The callback is async. A rejection here used to be unhandled, and Node
+      // exits on that. The client resumes from Last-Event-ID.
+      // then() catches a sync throw as well as a rejected promise.
+      void Promise.resolve()
+        .then(() => onEventId(Number(msg.payload)))
+        .catch((err: unknown) => {
+          console.error("events listener failed to handle notification", err);
+        });
     };
     const errorHandler = (err: Error) => {
       if (client !== c) return; // stale handler from an already-replaced connection

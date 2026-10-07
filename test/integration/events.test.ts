@@ -1,6 +1,7 @@
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Role } from "../../src/auth/roles.js";
+import { createEventBus } from "../../src/events/bus.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { startListener } from "../../src/events/listener.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
@@ -338,5 +339,65 @@ describe("events", () => {
       headers: { ...ownerH, "last-event-id": "1e300" },
     });
     expect(header.status).toBe(400);
+  });
+
+  it("logs a rejected notification handler and stays connected", async () => {
+    const pool = new pg.Pool({ connectionString: t.url, max: 2 });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const rejections: unknown[] = [];
+    const onRejection = (err: unknown) => {
+      rejections.push(err);
+    };
+    process.on("unhandledRejection", onRejection);
+    try {
+      const listener = await startListener(pool, () => Promise.reject(new Error("handler failed")));
+      await t.pool.query("notify olliefms_events, '7'");
+      const logged = await waitFor(
+        () => spy.mock.calls.some((call) => String(call[0]).includes("failed to handle notification")),
+        3000,
+      );
+      expect(logged).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(rejections).toEqual([]);
+      expect(await listener.backendPid()).toBeGreaterThan(0);
+      await listener.stop();
+    } finally {
+      process.off("unhandledRejection", onRejection);
+      spy.mockRestore();
+      await pool.end();
+    }
+  });
+
+  it("logs a failed event lookup and leaves the listener up", async () => {
+    const pool = new pg.Pool({ connectionString: t.url, max: 2 });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const rejections: unknown[] = [];
+    const onRejection = (err: unknown) => {
+      rejections.push(err);
+    };
+    process.on("unhandledRejection", onRejection);
+    const db = {
+      query: {
+        events: {
+          findFirst: () => Promise.reject(new Error("lookup failed")),
+        },
+      },
+    };
+    try {
+      const bus = await createEventBus(db as never, pool);
+      await t.pool.query("notify olliefms_events, '42'");
+      const logged = await waitFor(
+        () => spy.mock.calls.some((call) => String(call[0]).includes("failed to load event")),
+        3000,
+      );
+      expect(logged).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(rejections).toEqual([]);
+      await bus.stop();
+    } finally {
+      process.off("unhandledRejection", onRejection);
+      spy.mockRestore();
+      await pool.end();
+    }
   });
 });

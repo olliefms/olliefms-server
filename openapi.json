@@ -107,6 +107,33 @@
               }
             }
           },
+          "413": {
+            "description": "Request body exceeds 64 KiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many failed sign-ins for this username"
           }
@@ -273,6 +300,33 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "Request body exceeds 64 KiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
           }
         }
       }
@@ -322,6 +376,33 @@
                     }
                   },
                   "required": ["token", "scopedDown"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 64 KiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
                 }
               }
             }

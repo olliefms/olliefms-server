@@ -54,6 +54,19 @@ export const signInRoute = createRoute({
       },
     },
     429: { description: "Too many failed sign-ins for this username" },
+    413: {
+      description: "Request body exceeds 64 KiB",
+      content: {
+        "application/problem+json": {
+          schema: z.object({
+            type: z.literal("https://olliefms.org/problems/payload-too-large"),
+            title: z.string(),
+            status: z.literal(413),
+            detail: z.string(),
+          }),
+        },
+      },
+    },
   },
 });
 

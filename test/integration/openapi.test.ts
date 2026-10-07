@@ -33,7 +33,19 @@ describe("openapi.json", () => {
     );
     expect(doc.paths["/v1/events/stream"].get.responses["200"].content).toHaveProperty("text/event-stream");
     expect(doc.paths["/v1/auth/sign-in"].post.responses).toHaveProperty("403");
+    expect(doc.paths["/v1/auth/sign-in"].post.responses).toHaveProperty("413");
     expect(doc.paths["/v1/auth/unlock"].post.responses).toHaveProperty("423");
+    expect(doc.paths["/v1/auth/unlock"].post.responses).toHaveProperty("413");
+    expect(doc.paths["/v1/auth/device-sessions"].post.responses).toHaveProperty("413");
+    for (const operation of [
+      doc.paths["/v1/auth/sign-in"].post,
+      doc.paths["/v1/auth/unlock"].post,
+      doc.paths["/v1/auth/device-sessions"].post,
+    ]) {
+      expect(
+        operation.responses["413"].content["application/problem+json"].schema.properties.type.enum,
+      ).toEqual(["https://olliefms.org/problems/payload-too-large"]);
+    }
     const createKey = doc.paths["/v1/users/{id}/api-keys"].post;
     expect(createKey.requestBody.content["application/json"].schema.properties.name.maxLength).toBe(32);
     expect(createKey.requestBody.content["application/json"].schema.properties.expiresInDays.maximum).toBe(

@@ -104,6 +104,14 @@ describe("revoked device sessions", () => {
       headers: { authorization: `Bearer ${token}` },
     });
     expect(await session.json()).toBeNull();
+    const list = await t.app.request("/v1/auth/passkey/list-user-passkeys", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(list.status).toBe(401);
+    expect(await list.json()).toMatchObject({
+      type: "https://olliefms.org/problems/unauthorized",
+      detail: "Credential management requires a full user session",
+    });
   });
 
   it("a session minted while revoke is in flight does not survive the revoke", async () => {

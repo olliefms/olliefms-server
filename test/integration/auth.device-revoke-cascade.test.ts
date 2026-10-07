@@ -8,9 +8,9 @@ import {
 } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
-import { createSoftwarePasskey, passkeyChallengeCookie, registrationResponse } from "../helpers/webauthn.js";
 
 const PASSWORD = "correct horse battery";
+const GUARD_DETAIL = "Credential management requires a full user session";
 
 let t: TestApp;
 let userId: string;
@@ -18,9 +18,9 @@ let headers: Record<string, string>;
 
 beforeAll(async () => {
   t = await testApp();
-  userId = (await createUser(t, { username: "r11.cascade", password: PASSWORD, roles: ["owner", "driver"] }))
+  userId = (await createUser(t, { username: "r12.cascade", password: PASSWORD, roles: ["owner", "driver"] }))
     .id;
-  headers = (await signInAs(t, "r11.cascade", PASSWORD)).headers;
+  headers = (await signInAs(t, "r12.cascade", PASSWORD)).headers;
 });
 afterAll(async () => {
   await t.stop();
@@ -56,126 +56,120 @@ async function createKey(name: string) {
   return (await res.json()) as { id: string; key: string };
 }
 
-async function registerPasskey(name: string) {
-  const options = await t.app.request("/v1/auth/passkey/generate-register-options", { headers });
-  expect(options.status).toBe(200);
-  const challenge = ((await options.json()) as { challenge: string }).challenge;
-  const passkey = createSoftwarePasskey();
-  const verify = await t.app.request("/v1/auth/passkey/verify-registration", {
-    method: "POST",
-    headers: {
-      ...headers,
-      "content-type": "application/json",
-      origin: "http://localhost:3000",
-      cookie: passkeyChallengeCookie(options),
-    },
-    body: JSON.stringify({ name, response: registrationResponse(passkey, challenge) }),
-  });
-  expect(verify.status).toBe(200);
-  const [row] = await t.db
-    .select({ id: passkeyTable.id })
-    .from(passkeyTable)
-    .where(eq(passkeyTable.credentialID, passkey.id));
-  if (!row) throw new Error("registered passkey was not stored");
-  return row.id;
-}
-
 const me = (token: string) => t.app.request("/v1/me", { headers: { authorization: `Bearer ${token}` } });
 
-async function stampDevice(id: string, mintedBy: string) {
-  await t.db
-    .update(deviceSessions)
-    .set({ mintedByDeviceSessionId: mintedBy })
-    .where(eq(deviceSessions.id, id));
+async function counts() {
+  const devices = (
+    await t.db.select({ id: deviceSessions.id }).from(deviceSessions).where(eq(deviceSessions.userId, userId))
+  ).length;
+  const keys = (
+    await t.db.select({ id: apikeyTable.id }).from(apikeyTable).where(eq(apikeyTable.referenceId, userId))
+  ).length;
+  const passkeys = (
+    await t.db.select({ id: passkeyTable.id }).from(passkeyTable).where(eq(passkeyTable.userId, userId))
+  ).length;
+  return { devices, keys, passkeys };
 }
 
 describe("device revoke cascades to credentials that device minted", () => {
-  it("removes stamped devices, keys, and passkeys through the revoke route, and leaves the rest", async () => {
+  it("refuses device minting, and revoke kills a session that request minted", async () => {
     const parent = await enrol("lost phone");
-    const child = await enrol("cloned phone");
-    const grandchild = await enrol("cloned tablet");
-    const sibling = await enrol("other phone");
-    await stampDevice(child.deviceSessionId, parent.deviceSessionId);
-    await stampDevice(grandchild.deviceSessionId, child.deviceSessionId);
-
-    const stolen = await createKey("stolen");
     const kept = await createKey("kept");
-    await t.db
-      .update(apikeyTable)
-      .set({ mintedByDeviceSessionId: parent.deviceSessionId })
-      .where(eq(apikeyTable.id, stolen.id));
-    const passkeyId = await registerPasskey("stolen laptop");
-    await t.db
-      .update(passkeyTable)
-      .set({ mintedByDeviceSessionId: parent.deviceSessionId })
-      .where(eq(passkeyTable.id, passkeyId));
-
+    const [keptRow] = await t.db
+      .select({ mintedByDeviceSessionId: apikeyTable.mintedByDeviceSessionId })
+      .from(apikeyTable)
+      .where(eq(apikeyTable.id, kept.id));
+    expect(keptRow?.mintedByDeviceSessionId).toBeNull();
     const parentToken = await unlock(parent.deviceSessionId, parent.deviceSecret);
-    const childToken = await unlock(child.deviceSessionId, child.deviceSecret);
-    const grandchildToken = await unlock(grandchild.deviceSessionId, grandchild.deviceSecret);
-    const siblingToken = await unlock(sibling.deviceSessionId, sibling.deviceSecret);
+    const deviceHeaders = { authorization: `Bearer ${parentToken}` };
+    const before = await counts();
+
+    const attempts: Array<{ method: string; path: string; body?: unknown }> = [
+      {
+        method: "POST",
+        path: "/v1/auth/device-sessions",
+        body: { deviceName: "cloned", platform: "ios", pin: "4821" },
+      },
+      { method: "POST", path: `/v1/users/${userId}/api-keys`, body: { name: "stolen" } },
+      { method: "GET", path: "/v1/auth/passkey/generate-register-options" },
+      {
+        method: "POST",
+        path: "/v1/auth/passkey/verify-registration",
+        body: { name: "stolen", response: {} },
+      },
+      { method: "POST", path: "/v1/auth/passkey/update-passkey", body: { name: "renamed" } },
+      { method: "POST", path: "/v1/auth/passkey/delete-passkey", body: { id: parent.deviceSessionId } },
+      { method: "DELETE", path: `/v1/users/${userId}/credentials/${parent.deviceSessionId}` },
+      { method: "DELETE", path: `/v1/users/${userId}/api-keys/${kept.id}` },
+    ];
+    for (const attempt of attempts) {
+      const res = await t.app.request(attempt.path, {
+        method: attempt.method,
+        headers:
+          attempt.body === undefined
+            ? deviceHeaders
+            : { ...deviceHeaders, "content-type": "application/json" },
+        ...(attempt.body === undefined ? {} : { body: JSON.stringify(attempt.body) }),
+      });
+      expect(res.status, `${attempt.method} ${attempt.path}`).toBe(403);
+      expect(await res.json()).toMatchObject({ detail: GUARD_DETAIL });
+    }
+    expect(await counts()).toEqual(before);
+
+    const minted = await t.app.request(
+      "/v1/auth/sign-in/username",
+      json({ username: "r12.cascade", password: PASSWORD }, deviceHeaders),
+    );
+    expect(minted.status).toBe(200);
+    const mintedToken = ((await minted.json()) as { token: string }).token;
+    expect(mintedToken).not.toBe(parentToken);
+    const [stamped] = await t.db
+      .select({ deviceSessionId: sessionTable.deviceSessionId })
+      .from(sessionTable)
+      .where(eq(sessionTable.token, mintedToken));
+    expect(stamped?.deviceSessionId).toBe(parent.deviceSessionId);
+    expect((await me(mintedToken)).status).toBe(200);
     expect((await me(parentToken)).status).toBe(200);
-    expect((await me(stolen.key)).status).toBe(200);
+    expect((await me(kept.key)).status).toBe(200);
 
     const del = await t.app.request(`/v1/users/${userId}/credentials/${parent.deviceSessionId}`, {
       method: "DELETE",
       headers,
     });
     expect(del.status).toBe(204);
-
     expect((await me(parentToken)).status).toBe(401);
-    expect((await me(childToken)).status).toBe(401);
-    expect((await me(grandchildToken)).status).toBe(401);
-    expect((await me(stolen.key)).status).toBe(401);
-    expect((await me(siblingToken)).status).toBe(200);
+    expect((await me(mintedToken)).status).toBe(401);
     expect((await me(kept.key)).status).toBe(200);
     expect((await t.app.request("/v1/me", { headers })).status).toBe(200);
-
-    const revoked = async (id: string) =>
-      (
-        await t.db
-          .select({ revokedAt: deviceSessions.revokedAt })
-          .from(deviceSessions)
-          .where(eq(deviceSessions.id, id))
-      )[0]?.revokedAt;
-    expect(await revoked(parent.deviceSessionId)).not.toBeNull();
-    expect(await revoked(child.deviceSessionId)).not.toBeNull();
-    expect(await revoked(grandchild.deviceSessionId)).not.toBeNull();
-    expect(await revoked(sibling.deviceSessionId)).toBeNull();
-
-    const childSessions = await t.db
+    const [parentRow] = await t.db
+      .select({ revokedAt: deviceSessions.revokedAt })
+      .from(deviceSessions)
+      .where(eq(deviceSessions.id, parent.deviceSessionId));
+    expect(parentRow?.revokedAt).not.toBeNull();
+    const survivors = await t.db
       .select({ id: sessionTable.id })
       .from(sessionTable)
-      .where(eq(sessionTable.deviceSessionId, child.deviceSessionId));
-    expect(childSessions).toEqual([]);
-    const passkeys = await t.db
-      .select({ id: passkeyTable.id })
-      .from(passkeyTable)
-      .where(eq(passkeyTable.id, passkeyId));
-    expect(passkeys).toEqual([]);
-    const stolenKeys = await t.db
-      .select({ id: apikeyTable.id })
-      .from(apikeyTable)
-      .where(eq(apikeyTable.id, stolen.id));
-    expect(stolenKeys).toEqual([]);
-
+      .where(eq(sessionTable.deviceSessionId, parent.deviceSessionId));
+    expect(survivors).toEqual([]);
     const again = await t.app.request(
       "/v1/auth/unlock",
-      json({ deviceSessionId: child.deviceSessionId, deviceSecret: child.deviceSecret, pin: "4821" }, {}),
+      json({ deviceSessionId: parent.deviceSessionId, deviceSecret: parent.deviceSecret, pin: "4821" }, {}),
     );
     expect(again.status).toBe(401);
   });
 
-  it("a PIN revoke at the threshold cascades to a device and key that device minted", async () => {
+  it("a PIN revoke at the threshold removes the device's unlock session and leaves a full-session key", async () => {
     const parent = await enrol("pin phone");
-    const child = await enrol("pin clone");
-    await stampDevice(child.deviceSessionId, parent.deviceSessionId);
-    const stolen = await createKey("pin-key");
-    await t.db
-      .update(apikeyTable)
-      .set({ mintedByDeviceSessionId: parent.deviceSessionId })
-      .where(eq(apikeyTable.id, stolen.id));
+    const kept = await createKey("pin-kept");
     const token = await unlock(parent.deviceSessionId, parent.deviceSecret);
+    const deviceHeaders = { authorization: `Bearer ${token}` };
+    const before = await counts();
+    const child = await t.app.request(
+      "/v1/auth/device-sessions",
+      json({ deviceName: "pin clone", platform: "ios", pin: "4821" }, deviceHeaders),
+    );
+    expect(child.status).toBe(403);
+    expect(await counts()).toEqual(before);
     await t.db
       .update(deviceSessions)
       .set({ pinFailures: 20 })
@@ -187,12 +181,7 @@ describe("device revoke cascades to credentials that device minted", () => {
     );
     expect(attempt.status).toBe(401);
     expect((await me(token)).status).toBe(401);
-    expect((await me(stolen.key)).status).toBe(401);
-    const [childRow] = await t.db
-      .select({ revokedAt: deviceSessions.revokedAt })
-      .from(deviceSessions)
-      .where(eq(deviceSessions.id, child.deviceSessionId));
-    expect(childRow?.revokedAt).not.toBeNull();
+    expect((await me(kept.key)).status).toBe(200);
     const [parentRow] = await t.db
       .select({ revokedAt: deviceSessions.revokedAt })
       .from(deviceSessions)

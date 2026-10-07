@@ -52,5 +52,23 @@ describe("openapi.json", () => {
       365,
     );
     expect(createKey.parameters.find((p: { name: string }) => p.name === "id").schema.format).toBe("uuid");
+    const forbidden = "https://olliefms.org/problems/forbidden";
+    const guarded = [
+      doc.paths["/v1/auth/device-sessions"].post,
+      doc.paths["/v1/users/{id}/api-keys"].post,
+      doc.paths["/v1/users/{id}/api-keys/{keyId}"].delete,
+      doc.paths["/v1/users/{id}/credentials/{credId}"].delete,
+    ];
+    for (const operation of guarded) {
+      expect(
+        operation.responses["403"].content["application/problem+json"].schema.properties.type.enum,
+      ).toEqual([forbidden]);
+    }
+    for (const operation of guarded.slice(1)) {
+      expect(operation.responses["413"].description).toBe("Request body exceeds 1 MiB");
+      expect(
+        operation.responses["413"].content["application/problem+json"].schema.properties.type.enum,
+      ).toEqual(["https://olliefms.org/problems/payload-too-large"]);
+    }
   });
 });

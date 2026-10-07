@@ -1,47 +1,30 @@
 import type { Principal } from "../auth/principal.js";
 import { ALLOW, type Allow, type Deny, deny } from "./types.js";
 
-type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+// Every mounted route is one of these. A route that has neither fails startup.
+export type RouteAccess = "open" | "credential";
 
-export type CredentialRoute = { method: Method; path: string };
+export type CredentialDecision = "open" | "guard" | "refuse";
 
-// Every route that mints or removes a credential. The router requires
-// canManageCredentials for each of these. A request that matches
-// credentialRouteShape but is not in this list is refused, so a new
-// credential route does not run until it is registered here.
-export const CREDENTIAL_ROUTES: readonly CredentialRoute[] = [
-  { method: "POST", path: "/v1/auth/device-sessions" },
-  { method: "POST", path: "/v1/users/:id/api-keys" },
-  { method: "DELETE", path: "/v1/users/:id/api-keys/:keyId" },
-  { method: "DELETE", path: "/v1/users/:id/credentials/:credId" },
-  { method: "GET", path: "/v1/auth/passkey/generate-register-options" },
-  { method: "POST", path: "/v1/auth/passkey/verify-registration" },
-  { method: "POST", path: "/v1/auth/passkey/update-passkey" },
-  { method: "POST", path: "/v1/auth/passkey/delete-passkey" },
-];
+export const UNLISTED_AUTH_METHOD = "Method is not listed for this auth route";
 
-// Passkey account routes. Update and delete are also credential routes.
-// List is not a mint or a delete, but an inactive user must not use it.
-export const PASSKEY_MANAGEMENT_SUBPATHS = [
-  "passkey/list-user-passkeys",
-  "passkey/delete-passkey",
-  "passkey/update-passkey",
-] as const;
+// The /v1/auth/* handler dispatches the forwarded allowlist. It is not itself
+// one class: each sub-path declares its own. Only these methods are mounted.
+export const AUTH_DISPATCHER_PATH = "/v1/auth/*";
+const AUTH_DISPATCHER_METHODS = new Set(["GET", "POST"]);
 
-// Shapes that mint or remove credentials. Wider than CREDENTIAL_ROUTES on
-// purpose: a new passkey, api-key, device, or credential mutation that is
-// not registered is refused.
-const CREDENTIAL_SHAPES: ReadonlyArray<{ method: Method; pattern: RegExp }> = [
-  { method: "POST", pattern: /^\/v1\/auth\/device-sessions(?:\/.*)?$/ },
-  { method: "POST", pattern: /^\/v1\/users\/[^/]+\/api-keys(?:\/.*)?$/ },
-  { method: "DELETE", pattern: /^\/v1\/users\/[^/]+\/api-keys\/[^/]+$/ },
-  { method: "DELETE", pattern: /^\/v1\/users\/[^/]+\/credentials\/[^/]+$/ },
-  {
-    method: "GET",
-    pattern: /^\/v1\/auth\/passkey\/(?!generate-authenticate-options$|list-user-passkeys$).+/,
-  },
-  { method: "POST", pattern: /^\/v1\/auth\/passkey\/(?!verify-authentication$).+/ },
-];
+type DeclaredRoute = {
+  method: string;
+  path: string;
+  access: RouteAccess;
+  pattern: RegExp;
+};
+
+const declared: DeclaredRoute[] = [];
+
+export function honoPath(path: string): string {
+  return path.replaceAll(/\{([^}]+)\}/g, ":$1");
+}
 
 function templatePattern(path: string): RegExp {
   const body = path
@@ -51,12 +34,29 @@ function templatePattern(path: string): RegExp {
   return new RegExp(`^${body}$`);
 }
 
-const REGISTERED = CREDENTIAL_ROUTES.map((route) => ({
-  method: route.method,
-  pattern: templatePattern(route.path),
-}));
+// Idempotent for the same class so mounting the same route twice (tests) is safe.
+export function declareRoute(method: string, path: string, access: RouteAccess): void {
+  const verb = method.toUpperCase();
+  const normalized = honoPath(path);
+  const existing = declared.find((route) => route.method === verb && route.path === normalized);
+  if (existing) {
+    if (existing.access !== access) {
+      throw new Error(`Route ${verb} ${normalized} is classified as both ${existing.access} and ${access}`);
+    }
+    return;
+  }
+  declared.push({
+    method: verb,
+    path: normalized,
+    access,
+    pattern: templatePattern(normalized),
+  });
+}
 
-export type CredentialDecision = "open" | "guard" | "refuse";
+export function classifyRoute<T extends { method: string; path: string }>(access: RouteAccess, route: T): T {
+  declareRoute(route.method, route.path, access);
+  return route;
+}
 
 function normalizePath(path: string): string {
   const withoutQuery = path.split("?")[0] ?? path;
@@ -64,17 +64,78 @@ function normalizePath(path: string): string {
   return withoutQuery;
 }
 
-export function credentialDecision(method: string, path: string): CredentialDecision {
-  const verb = method.toUpperCase();
-  if (verb !== "GET" && verb !== "POST" && verb !== "PUT" && verb !== "PATCH" && verb !== "DELETE") {
-    return "open";
-  }
+function specificity(path: string): number {
+  return path.split("/").filter((segment) => segment !== "" && !segment.startsWith(":")).length;
+}
+
+// HEAD has no route of its own. Hono dispatches it to the GET route and leaves
+// c.req.method as HEAD, so the class is the GET class.
+export function routeAccessOf(method: string, path: string): RouteAccess | undefined {
+  const verb = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
   const concrete = normalizePath(path);
-  if (REGISTERED.some((route) => route.method === verb && route.pattern.test(concrete))) return "guard";
-  if (CREDENTIAL_SHAPES.some((shape) => shape.method === verb && shape.pattern.test(concrete)))
+  const found = declared
+    .filter((route) => route.method === verb && route.pattern.test(concrete))
+    .sort((a, b) => specificity(b.path) - specificity(a.path) || b.path.length - a.path.length);
+  return found[0]?.access;
+}
+
+export function credentialDecision(method: string, path: string): CredentialDecision {
+  const access = routeAccessOf(method, path);
+  if (access === "credential") return "guard";
+  if (access === "open") return "open";
+  // A known auth path whose method was not declared. HEAD is classified as GET
+  // above, so this is a method the sub does not list (POST on a GET-only sub).
+  const concrete = normalizePath(path);
+  if (concrete.startsWith("/v1/auth/") && declared.some((route) => route.path === concrete)) {
     return "refuse";
+  }
   return "open";
 }
+
+type ForwardedRoute = { method: string; sub: string; access: string };
+
+// buildApp calls this after every route is mounted. A route with no class throws.
+export function assertRoutesClassified(
+  routes: ReadonlyArray<{ method: string; path: string }>,
+  forwarded: ReadonlyArray<ForwardedRoute>,
+): void {
+  const missing: string[] = [];
+  const mountedDispatcher = new Set<string>();
+  const seen = new Set<string>();
+  for (const route of routes) {
+    if (route.method === "ALL") continue;
+    const key = `${route.method} ${route.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (route.path === AUTH_DISPATCHER_PATH) {
+      mountedDispatcher.add(route.method);
+      if (!AUTH_DISPATCHER_METHODS.has(route.method)) missing.push(key);
+      continue;
+    }
+    const access = declared.find((item) => item.method === route.method && item.path === route.path)?.access;
+    if (access !== "open" && access !== "credential") missing.push(key);
+  }
+  for (const route of forwarded) {
+    const path = `/v1/auth/${route.sub}`;
+    const key = `${route.method} ${path}`;
+    if (route.access !== "open" && route.access !== "credential") {
+      missing.push(key);
+      continue;
+    }
+    const access = declared.find((item) => item.method === route.method && item.path === path)?.access;
+    if (access !== route.access) missing.push(key);
+    if (!mountedDispatcher.has(route.method)) missing.push(`${route.method} ${AUTH_DISPATCHER_PATH}`);
+  }
+  if (missing.length > 0) throw new Error(`Unclassified route: ${missing.join(", ")}`);
+}
+
+// Passkey account routes. Update and delete are also credential routes.
+// List is not a mint or a delete, but an inactive or revoked session must not use it.
+export const PASSKEY_MANAGEMENT_SUBPATHS = [
+  "passkey/list-user-passkeys",
+  "passkey/delete-passkey",
+  "passkey/update-passkey",
+] as const;
 
 // A full user session only. Scoped-down sessions, device unlocks, and API
 // keys must not mint or remove credentials. deviceBound is the session row's

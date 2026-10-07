@@ -2,11 +2,18 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
 import { apikey as apikeyTable, deviceSessions, passkey as passkeyTable } from "../../src/db/schema/index.js";
-import { CREDENTIAL_ROUTES, credentialDecision } from "../../src/policy/credentials.js";
+import {
+  AUTH_DISPATCHER_PATH,
+  assertRoutesClassified,
+  type RouteAccess,
+  routeAccessOf,
+  UNLISTED_AUTH_METHOD,
+} from "../../src/policy/credentials.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
 const PASSWORD = "correct horse battery";
+const GUARD_DETAIL = "Credential management requires a full user session";
 
 let t: TestApp;
 let userId: string;
@@ -21,41 +28,47 @@ const json = (body: unknown, headers: Record<string, string>) => ({
   body: JSON.stringify(body),
 });
 
-function fill(path: string): string {
-  return path
-    .replaceAll(":id", userId)
-    .replaceAll(":keyId", "00000000-0000-4000-8000-000000000001")
-    .replaceAll(":credId", "00000000-0000-4000-8000-000000000002");
+function concrete(path: string): string {
+  return path.replaceAll(/:([A-Za-z0-9_]+)/g, (_match, name: string) =>
+    name === "id" ? userId : "00000000-0000-4000-8000-000000000099",
+  );
 }
 
-// Independent of CREDENTIAL_ROUTES. A mounted route the registry forgot
-// still matches here, and the assertion below requires decision "guard".
-function mustGuard(method: string, path: string): boolean {
-  if (method === "POST" && /^\/v1\/auth\/device-sessions$/.test(path)) return true;
-  if (method === "POST" && /^\/v1\/users\/[^/]+\/api-keys$/.test(path)) return true;
-  if (method === "DELETE" && /^\/v1\/users\/[^/]+\/api-keys\/[^/]+$/.test(path)) return true;
-  if (method === "DELETE" && /^\/v1\/users\/[^/]+\/credentials\/[^/]+$/.test(path)) return true;
-  if (method === "GET" && path === "/v1/auth/passkey/generate-register-options") return true;
-  if (method === "POST" && path === "/v1/auth/passkey/verify-registration") return true;
-  if (method === "POST" && path === "/v1/auth/passkey/update-passkey") return true;
-  if (method === "POST" && path === "/v1/auth/passkey/delete-passkey") return true;
-  if (
-    path.startsWith("/v1/auth/passkey/") &&
-    !path.endsWith("/generate-authenticate-options") &&
-    !path.endsWith("/verify-authentication") &&
-    !path.endsWith("/list-user-passkeys")
-  ) {
-    return true;
+type Found = { method: string; path: string; access: RouteAccess };
+
+// app.routes from the built app, plus every forwarded allowlist entry.
+// Classes come from the declarations those routes made, not from a shape list.
+function discoveredRoutes(): Found[] {
+  const found: Found[] = [];
+  const seen = new Set<string>();
+  for (const route of t.app.routes) {
+    if (route.method === "ALL") continue;
+    const key = `${route.method} ${route.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (route.path === AUTH_DISPATCHER_PATH) {
+      expect(["GET", "POST"], key).toContain(route.method);
+      continue;
+    }
+    const access = routeAccessOf(route.method, route.path);
+    expect(access, key).toMatch(/^(open|credential)$/);
+    found.push({ method: route.method, path: route.path, access: access as RouteAccess });
   }
-  return false;
+  for (const route of FORWARDED_AUTH_ROUTES) {
+    const path = `/v1/auth/${route.sub}`;
+    expect(["open", "credential"], `${route.method} ${path}`).toContain(route.access);
+    expect(routeAccessOf(route.method, path), `${route.method} ${path}`).toBe(route.access);
+    found.push({ method: route.method, path, access: route.access });
+  }
+  return found;
 }
 
 beforeAll(async () => {
   t = await testApp();
-  const user = await createUser(t, { username: "r11.guard", password: PASSWORD, roles: ["owner", "driver"] });
+  const user = await createUser(t, { username: "r12.guard", password: PASSWORD, roles: ["owner", "driver"] });
   userId = user.id;
-  fullHeaders = (await signInAs(t, "r11.guard", PASSWORD)).headers;
-  scopedHeaders = (await signInAs(t, "r11.guard", PASSWORD, ["driver"])).headers;
+  fullHeaders = (await signInAs(t, "r12.guard", PASSWORD)).headers;
+  scopedHeaders = (await signInAs(t, "r12.guard", PASSWORD, ["driver"])).headers;
   const enrol = await t.app.request(
     "/v1/auth/device-sessions",
     json({ deviceName: "guard phone", platform: "ios", pin: "4821" }, fullHeaders),
@@ -78,46 +91,34 @@ afterAll(async () => {
 });
 
 describe("every credential route goes through the central guard", () => {
-  it("enumerates app routes and the forwarded allowlist", () => {
-    const discovered = new Map<string, { method: string; path: string }>();
-    for (const route of t.app.routes) {
-      if (route.method === "ALL") continue;
-      discovered.set(`${route.method} ${route.path}`, { method: route.method, path: route.path });
-    }
-    for (const route of FORWARDED_AUTH_ROUTES) {
-      const path = `/v1/auth/${route.sub}`;
-      discovered.set(`${route.method} ${path}`, { method: route.method, path });
-    }
-
-    const guarded = [...discovered.values()].filter((route) => mustGuard(route.method, route.path));
-    expect(guarded.length).toBeGreaterThanOrEqual(CREDENTIAL_ROUTES.length);
-    for (const route of guarded) {
-      expect(credentialDecision(route.method, route.path), `${route.method} ${route.path}`).toBe("guard");
-    }
-    for (const route of CREDENTIAL_ROUTES) {
-      expect(discovered.has(`${route.method} ${route.path}`), `${route.method} ${route.path}`).toBe(true);
-    }
-    for (const route of discovered.values()) {
-      if (mustGuard(route.method, route.path)) continue;
-      expect(credentialDecision(route.method, route.path), `${route.method} ${route.path}`).not.toBe("guard");
-    }
+  it("classifies every real route and the forwarded allowlist", () => {
+    expect(() => assertRoutesClassified(t.app.routes, FORWARDED_AUTH_ROUTES)).not.toThrow();
+    const found = discoveredRoutes();
+    const credential = found.filter((route) => route.access === "credential");
+    expect(credential.length).toBeGreaterThan(0);
+    expect(found.some((route) => route.access === "open")).toBe(true);
   });
 
-  it("refuses an unregistered passkey mint even for a full session", async () => {
-    const res = await t.app.request("/v1/auth/passkey/brand-new-mint", {
+  it("answers 404 for an unknown auth path and 403 for a method that path does not list", async () => {
+    const unknown = await t.app.request("/v1/auth/passkey/brand-new-mint", {
       method: "POST",
       headers: fullHeaders,
     });
-    expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({
-      type: "https://olliefms.org/problems/forbidden",
-      detail: "Unregistered credential route",
-    });
+    expect(unknown.status).toBe(404);
     const missing = await t.app.request("/v1/auth/not-a-credential", {
       method: "POST",
       headers: fullHeaders,
     });
     expect(missing.status).toBe(404);
+    const unlisted = await t.app.request("/v1/auth/get-session", {
+      method: "POST",
+      headers: fullHeaders,
+    });
+    expect(unlisted.status).toBe(403);
+    expect(await unlisted.json()).toMatchObject({
+      type: "https://olliefms.org/problems/forbidden",
+      detail: UNLISTED_AUTH_METHOD,
+    });
   });
 
   it("refuses a device session, a scoped session, and an api key on every credential route", async () => {
@@ -136,9 +137,11 @@ describe("every credential route goes through the central guard", () => {
         .length;
     const before = { devices: await devices(), keys: await keys(), passkeys: await passkeys() };
     const callers = [deviceHeaders, scopedHeaders, { authorization: `Bearer ${apiKey}` }];
-    for (const route of CREDENTIAL_ROUTES) {
+    const credential = discoveredRoutes().filter((route) => route.access === "credential");
+    expect(credential.length).toBeGreaterThan(0);
+    for (const route of credential) {
       for (const headers of callers) {
-        const path = fill(route.path);
+        const path = concrete(route.path);
         const res = await t.app.request(path, {
           method: route.method,
           headers: route.method === "GET" ? headers : { ...headers, "content-type": "application/json" },
@@ -150,6 +153,7 @@ describe("every credential route goes through the central guard", () => {
         expect(await res.json()).toMatchObject({
           type: "https://olliefms.org/problems/forbidden",
           status: 403,
+          detail: GUARD_DETAIL,
         });
       }
     }
@@ -158,5 +162,29 @@ describe("every credential route goes through the central guard", () => {
     expect(await passkeys()).toBe(before.passkeys);
     const list = await t.app.request(`/v1/users/${userId}/credentials`, { headers: deviceHeaders });
     expect(list.status).toBe(200);
+  });
+
+  it("sends HEAD through the same class as GET and does not forward an unlisted method", async () => {
+    // Hono answers HEAD with the GET route's status and an empty body.
+    const credentialGets = discoveredRoutes().filter(
+      (route) => route.access === "credential" && route.method === "GET",
+    );
+    expect(credentialGets.length).toBeGreaterThan(0);
+    for (const route of credentialGets) {
+      const path = concrete(route.path);
+      const denied = await t.app.request(path, { method: "HEAD", headers: deviceHeaders });
+      expect(denied.status, `HEAD ${path}`).toBe(403);
+      if (route.path.startsWith("/v1/auth/")) {
+        const unlisted = await t.app.request(path, { method: "HEAD", headers: fullHeaders });
+        expect(unlisted.status, `HEAD ${path} full`).toBe(403);
+      }
+    }
+    const list = await t.app.request("/v1/auth/passkey/list-user-passkeys", {
+      method: "HEAD",
+      headers: fullHeaders,
+    });
+    expect(list.status).toBe(403);
+    const me = await t.app.request("/v1/me", { method: "HEAD", headers: deviceHeaders });
+    expect(me.status).toBe(200);
   });
 });

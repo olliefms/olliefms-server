@@ -3,64 +3,74 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { mcpDescriptors } from "../actions/registry.js";
 import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireUser } from "../auth/principal.js";
+import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { collectCapabilities } from "./capabilities.js";
 import { checkHealth } from "./health.js";
 
 const llms = readFileSync(new URL("../llms.txt", import.meta.url), "utf8");
 
-const versionRoute = createRoute({
-  method: "get",
-  path: "/v1/system/version",
-  tags: ["system"],
-  operationId: "system.version",
-  responses: {
-    200: {
-      description: "Server version and capabilities",
-      content: {
-        "application/json": {
-          schema: z.object({
-            version: z.string(),
-            apiMajor: z.number(),
-            capabilities: z.array(z.string()),
-            deprecations: z.array(z.string()),
-            minSdkVersion: z.string(),
-          }),
+const versionRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/system/version",
+    tags: ["system"],
+    operationId: "system.version",
+    responses: {
+      200: {
+        description: "Server version and capabilities",
+        content: {
+          "application/json": {
+            schema: z.object({
+              version: z.string(),
+              apiMajor: z.number(),
+              capabilities: z.array(z.string()),
+              deprecations: z.array(z.string()),
+              minSdkVersion: z.string(),
+            }),
+          },
         },
       },
     },
-  },
-});
+  }),
+);
 
-const healthRoute = createRoute({
-  method: "get",
-  path: "/v1/system/health",
-  tags: ["system"],
-  operationId: "system.health",
-  responses: {
-    200: {
-      description: "Healthy",
-      content: { "application/json": { schema: z.object({ status: z.literal("ok") }) } },
+const healthRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/system/health",
+    tags: ["system"],
+    operationId: "system.health",
+    responses: {
+      200: {
+        description: "Healthy",
+        content: { "application/json": { schema: z.object({ status: z.literal("ok") }) } },
+      },
+      503: {
+        description: "Degraded",
+        content: { "application/json": { schema: z.object({ status: z.literal("degraded") }) } },
+      },
     },
-    503: {
-      description: "Degraded",
-      content: { "application/json": { schema: z.object({ status: z.literal("degraded") }) } },
-    },
-  },
-});
+  }),
+);
 
-const actionsRoute = createRoute({
-  method: "get",
-  path: "/v1/system/actions",
-  tags: ["system"],
-  operationId: "system.actions",
-  middleware: [requireUser()],
-  responses: {
-    200: {
-      description: "Registered actions",
-      content: { "application/json": { schema: z.object({ actions: z.array(z.unknown()) }) } },
+const actionsRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/system/actions",
+    tags: ["system"],
+    operationId: "system.actions",
+    middleware: [requireUser()],
+    responses: {
+      200: {
+        description: "Registered actions",
+        content: { "application/json": { schema: z.object({ actions: z.array(z.unknown()) }) } },
+      },
     },
-  },
-});
+  }),
+);
 
 export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(versionRoute, (c) =>
@@ -78,5 +88,6 @@ export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     return c.json({ status: "ok" as const }, 200);
   });
   app.openapi(actionsRoute, (c) => c.json({ actions: mcpDescriptors() }));
+  declareRoute("GET", "/llms.txt", "open");
   app.get("/llms.txt", (c) => c.text(llms));
 }

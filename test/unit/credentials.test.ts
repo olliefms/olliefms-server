@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { buildApp, FORWARDED_AUTH_ROUTES } from "../../src/app.js";
 import type { Principal } from "../../src/auth/principal.js";
-import { canManageCredentials, credentialDecision } from "../../src/policy/credentials.js";
+import { mintedByDevice, withMintedBy } from "../../src/auth/provenance.js";
+import {
+  assertRoutesClassified,
+  canManageCredentials,
+  credentialDecision,
+} from "../../src/policy/credentials.js";
 import { isDeny } from "../../src/policy/types.js";
 
 const user = (over: Partial<Extract<Principal, { kind: "user" }>> = {}): Principal => ({
@@ -25,6 +31,7 @@ describe("credential route decision", () => {
       ["POST", "/v1/auth/passkey/verify-registration"],
       ["POST", "/v1/auth/passkey/update-passkey"],
       ["POST", "/v1/auth/passkey/delete-passkey"],
+      ["HEAD", "/v1/auth/passkey/generate-register-options"],
     ] as const;
     for (const [method, path] of guarded) expect(credentialDecision(method, path), path).toBe("guard");
   });
@@ -33,22 +40,51 @@ describe("credential route decision", () => {
     const open = [
       ["GET", "/v1/users/:id/api-keys"],
       ["GET", "/v1/users/:id/credentials"],
+      ["HEAD", "/v1/users/:id/credentials"],
       ["POST", "/v1/auth/sign-in"],
       ["POST", "/v1/auth/unlock"],
       ["GET", "/v1/auth/passkey/generate-authenticate-options"],
       ["POST", "/v1/auth/passkey/verify-authentication"],
       ["GET", "/v1/auth/passkey/list-user-passkeys"],
+      ["HEAD", "/v1/auth/passkey/list-user-passkeys"],
+      ["HEAD", "/v1/me"],
       ["GET", "/v1/me"],
       ["ALL", "/v1/*"],
+      // Not a declared route. The handler answers 404. Startup classification
+      // is what refuses a route we forgot to label.
+      ["POST", "/v1/auth/passkey/brand-new-mint"],
+      ["GET", "/v1/auth/passkey/brand-new-mint"],
+      ["POST", "/v1/users/:id/api-keys/rotate"],
+      ["POST", "/v1/auth/device-sessions/extra"],
     ] as const;
     for (const [method, path] of open) expect(credentialDecision(method, path), path).toBe("open");
   });
 
-  it("refuses an unregistered credential-shaped route", () => {
-    expect(credentialDecision("POST", "/v1/auth/passkey/brand-new-mint")).toBe("refuse");
-    expect(credentialDecision("GET", "/v1/auth/passkey/brand-new-mint")).toBe("refuse");
-    expect(credentialDecision("POST", "/v1/users/:id/api-keys/rotate")).toBe("refuse");
-    expect(credentialDecision("POST", "/v1/auth/device-sessions/extra")).toBe("refuse");
+  it("refuses a method that a known auth path does not list", () => {
+    expect(credentialDecision("POST", "/v1/auth/get-session")).toBe("refuse");
+    expect(credentialDecision("GET", "/v1/auth/device-sessions")).toBe("refuse");
+    expect(credentialDecision("HEAD", "/v1/auth/sign-in")).toBe("refuse");
+  });
+});
+
+describe("route classification startup check", () => {
+  it("buildApp accepts the real router and throws when a route has no class", () => {
+    const app = buildApp({
+      db: null as never,
+      auth: { handler: () => new Response() } as never,
+      config: {} as never,
+      version: "test",
+      eventBus: { subscribe: () => () => {} } as never,
+      issueSession: async () => "",
+      driverProfileIdFor: async () => null,
+    });
+    expect(() => assertRoutesClassified(app.routes, FORWARDED_AUTH_ROUTES)).not.toThrow();
+    expect(() =>
+      assertRoutesClassified(
+        [...app.routes, { method: "PUT", path: "/v1/new-thing" }],
+        FORWARDED_AUTH_ROUTES,
+      ),
+    ).toThrow("Unclassified route: PUT /v1/new-thing");
   });
 });
 
@@ -73,5 +109,15 @@ describe("canManageCredentials", () => {
         ),
       ),
     ).toBe(true);
+  });
+});
+
+describe("mintedByDevice", () => {
+  it("is set only inside the request that carries a device session", async () => {
+    expect(mintedByDevice()).toBeUndefined();
+    await withMintedBy("device-1", async () => {
+      expect(mintedByDevice()).toBe("device-1");
+    });
+    expect(mintedByDevice()).toBeUndefined();
   });
 });

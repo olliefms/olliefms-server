@@ -10,7 +10,28 @@ import type { Db } from "../db/client.js";
 import * as schema from "../db/schema/index.js";
 import { session as sessionTable } from "../db/schema/index.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
+import { mintedByDevice } from "./provenance.js";
 import type { Role } from "./roles.js";
+
+// Written on the INSERT. A follow-up UPDATE can commit the row and then fail,
+// and revoke would not find it. Undefined omits the column.
+const mintedByField = {
+  type: "string" as const,
+  required: false,
+  input: false,
+  returned: false,
+  defaultValue: () => mintedByDevice(),
+};
+
+// Plugin `schema` options only rename columns that already exist. The stamp
+// has to be a field on the plugin schema or adapter.create never writes it.
+function stampMintedBy<T>(plugin: T, model: string): T {
+  const fields = (plugin as { schema?: Record<string, { fields?: Record<string, unknown> }> }).schema?.[model]
+    ?.fields;
+  if (!fields) throw new Error(`better-auth plugin is missing the ${model} schema`);
+  fields.mintedByDeviceSessionId = mintedByField;
+  return plugin;
+}
 
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
 
@@ -44,7 +65,12 @@ export function createAuth(db: Db, config: Config) {
     session: {
       expiresIn: 60 * 60 * 24 * 30,
       updateAge: 60 * 60 * 24,
-      additionalFields: { roles: { type: "string[]", required: false, input: false } },
+      additionalFields: {
+        roles: { type: "string[]", required: false, input: false },
+        // A session minted while a device unlock is the caller. Revoke deletes
+        // sessions by this column. Unlock sets it itself; this covers better-auth.
+        deviceSessionId: mintedByField,
+      },
     },
     plugins: [
       username({
@@ -52,13 +78,23 @@ export function createAuth(db: Db, config: Config) {
         maxUsernameLength: USERNAME_KEY_MAX,
         usernameValidator: (u) => /^[a-z0-9._-]+$/.test(u),
       }),
-      passkey({ rpID: config.rpId, rpName: "olliefms", origin: config.rpOrigin }),
-      apiKey({
-        apiKeyHeaders: "authorization",
-        defaultPrefix: "olld_",
-        enableMetadata: true,
-        rateLimit: { enabled: false },
-      }),
+      stampMintedBy(
+        passkey({
+          rpID: config.rpId,
+          rpName: "olliefms",
+          origin: config.rpOrigin,
+        }),
+        "passkey",
+      ),
+      stampMintedBy(
+        apiKey({
+          apiKeyHeaders: "authorization",
+          defaultPrefix: "olld_",
+          enableMetadata: true,
+          rateLimit: { enabled: false },
+        }),
+        "apikey",
+      ),
       bearer(),
     ],
     advanced: { database: { generateId: false } },

@@ -2,7 +2,12 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setLimiterClock } from "../../src/auth/accountLimit.js";
 import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
-import { deviceSessions, session as sessionTable, user as userTable } from "../../src/db/schema/index.js";
+import {
+  deviceSessions,
+  passkey as passkeyTable,
+  session as sessionTable,
+  user as userTable,
+} from "../../src/db/schema/index.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 import { stallPasswordWork } from "../helpers/stallPasswordWork.js";
@@ -134,6 +139,77 @@ describe("device sessions", () => {
       json({ deviceName: "x", platform: "ios", passkeyCredentialId: "cred-1" }, headers),
     );
     expect(res.status).toBe(400);
+  });
+
+  it("rejects a passkeyCredentialId the user does not own", async () => {
+    const before = await t.db
+      .select({ id: deviceSessions.id })
+      .from(deviceSessions)
+      .where(eq(deviceSessions.userId, userId));
+    for (const passkeyCredentialId of ["cred-1", "00000000-0000-4000-8000-0000000000aa"]) {
+      const res = await t.app.request(
+        "/v1/auth/device-sessions",
+        json({ deviceName: "x", platform: "ios", pin: "4821", passkeyCredentialId }, headers),
+      );
+      expect(res.status, passkeyCredentialId).toBe(400);
+      expect(await res.json()).toMatchObject({
+        type: "https://olliefms.org/problems/validation",
+        detail: "passkeyCredentialId does not belong to this user",
+      });
+    }
+    const after = await t.db
+      .select({ id: deviceSessions.id })
+      .from(deviceSessions)
+      .where(eq(deviceSessions.userId, userId));
+    expect(after).toEqual(before);
+  });
+
+  it("stores the owned passkey row id when enrol names one", async () => {
+    const [pk] = await t.db
+      .insert(passkeyTable)
+      .values({
+        publicKey: "pk",
+        userId,
+        credentialID: "cred-owned-by-sam",
+        counter: 0,
+        deviceType: "singleDevice",
+        backedUp: false,
+      })
+      .returning({ id: passkeyTable.id });
+    if (!pk) throw new Error("passkey fixture was not stored");
+    const byCredential = await t.app.request(
+      "/v1/auth/device-sessions",
+      json(
+        {
+          deviceName: "with passkey",
+          platform: "ios",
+          pin: "4821",
+          passkeyCredentialId: "cred-owned-by-sam",
+        },
+        headers,
+      ),
+    );
+    expect(byCredential.status).toBe(201);
+    const created = (await byCredential.json()) as { deviceSessionId: string };
+    const [row] = await t.db
+      .select({ passkeyId: deviceSessions.passkeyId })
+      .from(deviceSessions)
+      .where(eq(deviceSessions.id, created.deviceSessionId));
+    expect(row?.passkeyId).toBe(pk.id);
+    const byId = await t.app.request(
+      "/v1/auth/device-sessions",
+      json(
+        { deviceName: "with passkey id", platform: "web", pin: "4821", passkeyCredentialId: pk.id },
+        headers,
+      ),
+    );
+    expect(byId.status).toBe(201);
+    const createdById = (await byId.json()) as { deviceSessionId: string };
+    const [rowById] = await t.db
+      .select({ passkeyId: deviceSessions.passkeyId })
+      .from(deviceSessions)
+      .where(eq(deviceSessions.id, createdById.deviceSessionId));
+    expect(rowById?.passkeyId).toBe(pk.id);
   });
 });
 

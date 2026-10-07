@@ -10,8 +10,10 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../db/schema/index.js";
+import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
 import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
+import { classifyRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { chargeFailure, deviceFailureKey, pruneExpiredFailures, resetFailures } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
@@ -27,30 +29,45 @@ type Tx = Parameters<Parameters<AppDeps["db"]["transaction"]>[0]>[0];
 
 // Revoke root and every device it minted, including grandchildren. Sessions,
 // API keys, and passkeys those devices minted go with them. Callers already
-// hold root FOR UPDATE. Remaining rows are locked in id order.
+// hold root FOR UPDATE. Rows are locked in id order, then children are read
+// again so a child that committed before the lock is not missed.
 export async function revokeDeviceTree(tx: Tx, rootId: string): Promise<void> {
   const seen = new Set<string>([rootId]);
   let frontier = [rootId];
-  while (frontier.length > 0) {
-    const children = await tx
+  for (;;) {
+    while (frontier.length > 0) {
+      const children = await tx
+        .select({ id: deviceSessions.id })
+        .from(deviceSessions)
+        .where(inArray(deviceSessions.mintedByDeviceSessionId, frontier));
+      frontier = [];
+      for (const child of children) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        frontier.push(child.id);
+      }
+    }
+    const ids = [...seen].sort();
+    for (const id of ids) {
+      await tx
+        .select({ id: deviceSessions.id })
+        .from(deviceSessions)
+        .where(eq(deviceSessions.id, id))
+        .for("update");
+    }
+    frontier = [];
+    const afterLock = await tx
       .select({ id: deviceSessions.id })
       .from(deviceSessions)
-      .where(inArray(deviceSessions.mintedByDeviceSessionId, frontier));
-    frontier = [];
-    for (const child of children) {
+      .where(inArray(deviceSessions.mintedByDeviceSessionId, ids));
+    for (const child of afterLock) {
       if (seen.has(child.id)) continue;
       seen.add(child.id);
       frontier.push(child.id);
     }
+    if (frontier.length === 0) break;
   }
   const ids = [...seen].sort();
-  for (const id of ids) {
-    await tx
-      .select({ id: deviceSessions.id })
-      .from(deviceSessions)
-      .where(eq(deviceSessions.id, id))
-      .for("update");
-  }
   await tx
     .update(deviceSessions)
     .set({ revokedAt: new Date() })
@@ -81,34 +98,38 @@ const EnrolBody = z.object({
   passkeyCredentialId: z.string().optional(),
 });
 
-export const enrolRoute = createRoute({
-  method: "post",
-  path: "/v1/auth/device-sessions",
-  tags: ["auth"],
-  operationId: "auth.enrolDeviceSession",
-  request: { body: { content: { "application/json": { schema: EnrolBody } } } },
-  responses: {
-    201: {
-      description: "Enrolled",
-      content: {
-        "application/json": { schema: z.object({ deviceSessionId: z.string(), deviceSecret: z.string() }) },
-      },
-    },
-    413: {
-      description: "Request body exceeds 64 KiB",
-      content: {
-        "application/problem+json": {
-          schema: z.object({
-            type: z.literal("https://olliefms.org/problems/payload-too-large"),
-            title: z.string(),
-            status: z.literal(413),
-            detail: z.string(),
-          }),
+export const enrolRoute = classifyRoute(
+  "credential",
+  createRoute({
+    method: "post",
+    path: "/v1/auth/device-sessions",
+    tags: ["auth"],
+    operationId: "auth.enrolDeviceSession",
+    request: { body: { content: { "application/json": { schema: EnrolBody } } } },
+    responses: {
+      201: {
+        description: "Enrolled",
+        content: {
+          "application/json": { schema: z.object({ deviceSessionId: z.string(), deviceSecret: z.string() }) },
         },
       },
+      413: {
+        description: "Request body exceeds 64 KiB",
+        content: {
+          "application/problem+json": {
+            schema: z.object({
+              type: z.literal("https://olliefms.org/problems/payload-too-large"),
+              title: z.string(),
+              status: z.literal(413),
+              detail: z.string(),
+            }),
+          },
+        },
+      },
+      403: credentialForbiddenResponse,
     },
-  },
-});
+  }),
+);
 
 const UnlockBody = z.object({
   deviceSessionId: z.string().uuid(),
@@ -116,46 +137,49 @@ const UnlockBody = z.object({
   pin: z.string().regex(/^\d{4,8}$/),
 });
 
-export const unlockRoute = createRoute({
-  method: "post",
-  path: "/v1/auth/unlock",
-  tags: ["auth"],
-  operationId: "auth.unlock",
-  request: { body: { content: { "application/json": { schema: UnlockBody } } } },
-  responses: {
-    200: {
-      description: "Unlocked",
-      content: { "application/json": { schema: z.object({ token: z.string(), scopedDown: z.boolean() }) } },
-    },
-    423: {
-      description: "The device is PIN-locked",
-      content: {
-        "application/problem+json": {
-          schema: z.object({
-            type: z.literal("https://olliefms.org/problems/locked"),
-            title: z.string(),
-            status: z.literal(423),
-            detail: z.string(),
-          }),
+export const unlockRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "post",
+    path: "/v1/auth/unlock",
+    tags: ["auth"],
+    operationId: "auth.unlock",
+    request: { body: { content: { "application/json": { schema: UnlockBody } } } },
+    responses: {
+      200: {
+        description: "Unlocked",
+        content: { "application/json": { schema: z.object({ token: z.string(), scopedDown: z.boolean() }) } },
+      },
+      423: {
+        description: "The device is PIN-locked",
+        content: {
+          "application/problem+json": {
+            schema: z.object({
+              type: z.literal("https://olliefms.org/problems/locked"),
+              title: z.string(),
+              status: z.literal(423),
+              detail: z.string(),
+            }),
+          },
+        },
+      },
+      429: { description: "Too many failed unlocks for this device" },
+      413: {
+        description: "Request body exceeds 64 KiB",
+        content: {
+          "application/problem+json": {
+            schema: z.object({
+              type: z.literal("https://olliefms.org/problems/payload-too-large"),
+              title: z.string(),
+              status: z.literal(413),
+              detail: z.string(),
+            }),
+          },
         },
       },
     },
-    429: { description: "Too many failed unlocks for this device" },
-    413: {
-      description: "Request body exceeds 64 KiB",
-      content: {
-        "application/problem+json": {
-          schema: z.object({
-            type: z.literal("https://olliefms.org/problems/payload-too-large"),
-            title: z.string(),
-            status: z.literal(413),
-            detail: z.string(),
-          }),
-        },
-      },
-    },
-  },
-});
+  }),
+);
 
 const CredentialItem = z.object({
   id: z.string(),
@@ -165,30 +189,78 @@ const CredentialItem = z.object({
   lastUsedAt: z.date().nullable(),
 });
 
-const listCredentialsRoute = createRoute({
-  method: "get",
-  path: "/v1/users/{id}/credentials",
-  tags: ["auth"],
-  operationId: "users.listCredentials",
-  middleware: [requireUser()],
-  request: { params: z.object({ id: z.string().uuid() }) },
-  responses: {
-    200: {
-      description: "Credentials",
-      content: { "application/json": { schema: z.object({ items: z.array(CredentialItem) }) } },
+const listCredentialsRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/users/{id}/credentials",
+    tags: ["auth"],
+    operationId: "users.listCredentials",
+    middleware: [requireUser()],
+    request: { params: z.object({ id: z.string().uuid() }) },
+    responses: {
+      200: {
+        description: "Credentials",
+        content: { "application/json": { schema: z.object({ items: z.array(CredentialItem) }) } },
+      },
     },
-  },
-});
+  }),
+);
 
-const deleteCredentialRoute = createRoute({
-  method: "delete",
-  path: "/v1/users/{id}/credentials/{credId}",
-  tags: ["auth"],
-  operationId: "users.deleteCredential",
-  middleware: [requireUser()],
-  request: { params: z.object({ id: z.string().uuid(), credId: z.string().uuid() }) },
-  responses: { 204: { description: "Revoked" } },
-});
+const deleteCredentialRoute = classifyRoute(
+  "credential",
+  createRoute({
+    method: "delete",
+    path: "/v1/users/{id}/credentials/{credId}",
+    tags: ["auth"],
+    operationId: "users.deleteCredential",
+    middleware: [requireUser()],
+    request: { params: z.object({ id: z.string().uuid(), credId: z.string().uuid() }) },
+    responses: {
+      204: { description: "Revoked" },
+      403: credentialForbiddenResponse,
+      413: payloadTooLargeResponse("1 MiB"),
+    },
+  }),
+);
+
+// The optional enrol field is a passkey this user already owns. Anything else
+// is rejected, so the column cannot store an arbitrary string.
+async function ownedPasskeyId(
+  tx: Tx,
+  userId: string,
+  credentialId: string | undefined,
+): Promise<string | null> {
+  if (!credentialId) return null;
+  const [byCredential] = await tx
+    .select({ id: passkeyTable.id })
+    .from(passkeyTable)
+    .where(and(eq(passkeyTable.userId, userId), eq(passkeyTable.credentialID, credentialId)))
+    .limit(1);
+  if (byCredential) return byCredential.id;
+  if (!z.string().uuid().safeParse(credentialId).success) {
+    throw new Problem(
+      400,
+      "validation",
+      "Validation Failed",
+      "passkeyCredentialId does not belong to this user",
+    );
+  }
+  const [byId] = await tx
+    .select({ id: passkeyTable.id })
+    .from(passkeyTable)
+    .where(and(eq(passkeyTable.userId, userId), eq(passkeyTable.id, credentialId)))
+    .limit(1);
+  if (!byId) {
+    throw new Problem(
+      400,
+      "validation",
+      "Validation Failed",
+      "passkeyCredentialId does not belong to this user",
+    );
+  }
+  return byId.id;
+}
 
 export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.use("/v1/auth/device-sessions", requireUser());
@@ -198,19 +270,32 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const body = c.req.valid("json");
     const secret = randomBytes(32).toString("hex");
     const pinHash = await bcrypt.hash(body.pin, 10);
-    const [row] = await deps.db
-      .insert(deviceSessions)
-      .values({
-        userId: p.userId,
-        deviceName: body.deviceName,
-        platform: body.platform,
-        secretHash: sha256(secret),
-        pinHash,
-        passkeyId: body.passkeyCredentialId ?? null,
-        roles: p.scopedDown ? p.roles : null,
-        mintedByDeviceSessionId: await sessionDeviceId(deps.db, p.sessionId),
-      })
-      .returning({ id: deviceSessions.id });
+    const mintedBy = await sessionDeviceId(deps.db, p.sessionId);
+    const [row] = await deps.db.transaction(async (tx) => {
+      if (mintedBy) {
+        const [parent] = await tx
+          .select({ revokedAt: deviceSessions.revokedAt })
+          .from(deviceSessions)
+          .where(eq(deviceSessions.id, mintedBy))
+          .for("update");
+        if (!parent || parent.revokedAt)
+          throw unauthorized("Credential management requires a full user session");
+      }
+      const passkeyId = await ownedPasskeyId(tx, p.userId, body.passkeyCredentialId);
+      return tx
+        .insert(deviceSessions)
+        .values({
+          userId: p.userId,
+          deviceName: body.deviceName,
+          platform: body.platform,
+          secretHash: sha256(secret),
+          pinHash,
+          passkeyId,
+          roles: p.scopedDown ? p.roles : null,
+          mintedByDeviceSessionId: mintedBy,
+        })
+        .returning({ id: deviceSessions.id });
+    });
     if (!row) throw new Problem(500, "internal", "Internal Server Error", "Failed to create device session");
     return c.json({ deviceSessionId: row.id, deviceSecret: secret }, 201);
   });

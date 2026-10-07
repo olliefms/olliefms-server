@@ -5,6 +5,7 @@ import { type ZodIssue, ZodIssueCode } from "zod";
 import type { AppDeps } from "../app.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized, validation } from "../http/problems.js";
+import { classifyRoute } from "../policy/credentials.js";
 import {
   chargeFailure,
   EMAIL_KEY_MAX,
@@ -32,43 +33,46 @@ const Reply = z.object({
   scopedDown: z.boolean(),
 });
 
-export const signInRoute = createRoute({
-  method: "post",
-  path: "/v1/auth/sign-in",
-  tags: ["auth"],
-  operationId: "auth.signIn",
-  request: { body: { content: { "application/json": { schema: Body } } } },
-  responses: {
-    200: { description: "Signed in", content: { "application/json": { schema: Reply } } },
-    403: {
-      description: "Password sign-in is disabled",
-      content: {
-        "application/problem+json": {
-          schema: z.object({
-            type: z.literal("https://olliefms.org/problems/local-sign-in-disabled"),
-            title: z.string(),
-            status: z.literal(403),
-            detail: z.string(),
-          }),
+export const signInRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "post",
+    path: "/v1/auth/sign-in",
+    tags: ["auth"],
+    operationId: "auth.signIn",
+    request: { body: { content: { "application/json": { schema: Body } } } },
+    responses: {
+      200: { description: "Signed in", content: { "application/json": { schema: Reply } } },
+      403: {
+        description: "Password sign-in is disabled",
+        content: {
+          "application/problem+json": {
+            schema: z.object({
+              type: z.literal("https://olliefms.org/problems/local-sign-in-disabled"),
+              title: z.string(),
+              status: z.literal(403),
+              detail: z.string(),
+            }),
+          },
+        },
+      },
+      429: { description: "Too many failed sign-ins for this username" },
+      413: {
+        description: "Request body exceeds 64 KiB",
+        content: {
+          "application/problem+json": {
+            schema: z.object({
+              type: z.literal("https://olliefms.org/problems/payload-too-large"),
+              title: z.string(),
+              status: z.literal(413),
+              detail: z.string(),
+            }),
+          },
         },
       },
     },
-    429: { description: "Too many failed sign-ins for this username" },
-    413: {
-      description: "Request body exceeds 64 KiB",
-      content: {
-        "application/problem+json": {
-          schema: z.object({
-            type: z.literal("https://olliefms.org/problems/payload-too-large"),
-            title: z.string(),
-            status: z.literal(413),
-            detail: z.string(),
-          }),
-        },
-      },
-    },
-  },
-});
+  }),
+);
 
 const busy = () => tooManyRequests("Too many failed sign-in attempts; try again later");
 

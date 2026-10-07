@@ -6,6 +6,7 @@ import { type PrincipalEnv, requireUser } from "../auth/principal.js";
 import { events } from "../db/schema/index.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
+import { classifyRoute } from "../policy/credentials.js";
 import { DeliveredSet } from "./dedup.js";
 import type { EventRow } from "./journal.js";
 import { eventVisibleTo } from "./policy.js";
@@ -48,39 +49,45 @@ function writeFrame(stream: SSEStreamingApi, e: EventRow) {
 
 const ListQuery = listParamsSchema.merge(Filter);
 
-const listEventsRoute = createRoute({
-  method: "get",
-  path: "/v1/events",
-  tags: ["events"],
-  operationId: "events.list",
-  middleware: [requireUser()],
-  request: { query: ListQuery },
-  responses: {
-    200: {
-      description: "Events",
-      content: {
-        "application/json": {
-          schema: z.object({ items: z.array(z.unknown()), nextCursor: z.string().nullable() }),
+const listEventsRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/events",
+    tags: ["events"],
+    operationId: "events.list",
+    middleware: [requireUser()],
+    request: { query: ListQuery },
+    responses: {
+      200: {
+        description: "Events",
+        content: {
+          "application/json": {
+            schema: z.object({ items: z.array(z.unknown()), nextCursor: z.string().nullable() }),
+          },
         },
       },
     },
-  },
-});
+  }),
+);
 
-const streamEventsRoute = createRoute({
-  method: "get",
-  path: "/v1/events/stream",
-  tags: ["events"],
-  operationId: "events.stream",
-  middleware: [requireUser()],
-  request: { query: Filter },
-  responses: {
-    200: {
-      description: "Server-sent event stream of events",
-      content: { "text/event-stream": { schema: z.string() } },
+const streamEventsRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/events/stream",
+    tags: ["events"],
+    operationId: "events.stream",
+    middleware: [requireUser()],
+    request: { query: Filter },
+    responses: {
+      200: {
+        description: "Server-sent event stream of events",
+        content: { "text/event-stream": { schema: z.string() } },
+      },
     },
-  },
-});
+  }),
+);
 
 export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listEventsRoute, async (c) => {

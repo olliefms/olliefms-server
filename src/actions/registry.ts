@@ -3,7 +3,9 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireScope } from "../auth/principal.js";
 import { replayOrRun } from "../http/idempotency.js";
+import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";
+import { classifyRoute } from "../policy/credentials.js";
 import { present } from "../policy/present.js";
 import { isDeny } from "../policy/types.js";
 import type { ActionDefinition } from "./types.js";
@@ -37,30 +39,34 @@ export function mcpDescriptors() {
 export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const { db, ...handlerDeps } = deps;
   for (const a of listActions()) {
-    const route = createRoute({
-      method: "post",
-      path: actionPath(a),
-      tags: [a.resource],
-      operationId: capabilityName(a),
-      summary: a.summary,
-      middleware: [requireScope(a.scope)],
-      request: {
-        params: z.object({ id: z.string() }),
-        body: {
-          content: {
-            "application/json": {
-              schema: a.input instanceof z.ZodObject ? a.input.strict() : (a.input as z.ZodTypeAny),
+    const route = classifyRoute(
+      "open",
+      createRoute({
+        method: "post",
+        path: actionPath(a),
+        tags: [a.resource],
+        operationId: capabilityName(a),
+        summary: a.summary,
+        middleware: [requireScope(a.scope)],
+        request: {
+          params: z.object({ id: z.string() }),
+          body: {
+            content: {
+              "application/json": {
+                schema: a.input instanceof z.ZodObject ? a.input.strict() : (a.input as z.ZodTypeAny),
+              },
             },
           },
         },
-      },
-      responses: {
-        200: {
-          description: "Updated",
-          content: { "application/json": { schema: a.output as z.ZodTypeAny } },
+        responses: {
+          200: {
+            description: "Updated",
+            content: { "application/json": { schema: a.output as z.ZodTypeAny } },
+          },
+          413: payloadTooLargeResponse("1 MiB"),
         },
-      },
-    });
+      }),
+    );
     app.openapi(route, async (c) => {
       const principal = c.get("principal");
       const { id } = c.req.valid("param");

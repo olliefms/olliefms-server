@@ -3,10 +3,12 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import { apikey as apikeyTable, user as userTable } from "../db/schema/index.js";
+import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
+import { classifyRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
-import { type PrincipalEnv, requireUser, sessionDeviceId } from "./principal.js";
+import { type PrincipalEnv, requireUser } from "./principal.js";
 import { effectiveScopes, hasScope, type Role } from "./roles.js";
 
 // @better-auth/api-key defaults. A longer name or expiry throws APIError,
@@ -32,40 +34,57 @@ const ApiKeyItem = z.object({
   lastUsedAt: z.date().nullable(),
 });
 
-const listApiKeysRoute = createRoute({
-  method: "get",
-  path: "/v1/users/{id}/api-keys",
-  tags: ["auth"],
-  operationId: "apiKeys.list",
-  request: { params: UserId },
-  responses: {
-    200: {
-      description: "API keys",
-      content: { "application/json": { schema: z.object({ items: z.array(ApiKeyItem) }) } },
+const listApiKeysRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/users/{id}/api-keys",
+    tags: ["auth"],
+    operationId: "apiKeys.list",
+    request: { params: UserId },
+    responses: {
+      200: {
+        description: "API keys",
+        content: { "application/json": { schema: z.object({ items: z.array(ApiKeyItem) }) } },
+      },
     },
-  },
-});
+  }),
+);
 
-const deleteApiKeyRoute = createRoute({
-  method: "delete",
-  path: "/v1/users/{id}/api-keys/{keyId}",
-  tags: ["auth"],
-  operationId: "apiKeys.delete",
-  request: { params: UserId.extend({ keyId: z.string().uuid() }) },
-  responses: { 204: { description: "Revoked" } },
-});
+const deleteApiKeyRoute = classifyRoute(
+  "credential",
+  createRoute({
+    method: "delete",
+    path: "/v1/users/{id}/api-keys/{keyId}",
+    tags: ["auth"],
+    operationId: "apiKeys.delete",
+    request: { params: UserId.extend({ keyId: z.string().uuid() }) },
+    responses: {
+      204: { description: "Revoked" },
+      403: credentialForbiddenResponse,
+      413: payloadTooLargeResponse("1 MiB"),
+    },
+  }),
+);
 
-export const createApiKeyRoute = createRoute({
-  method: "post",
-  path: "/v1/users/{id}/api-keys",
-  tags: ["auth"],
-  operationId: "apiKeys.create",
-  request: {
-    params: UserId,
-    body: { content: { "application/json": { schema: CreateBody } } },
-  },
-  responses: { 201: { description: "Created", content: { "application/json": { schema: Created } } } },
-});
+export const createApiKeyRoute = classifyRoute(
+  "credential",
+  createRoute({
+    method: "post",
+    path: "/v1/users/{id}/api-keys",
+    tags: ["auth"],
+    operationId: "apiKeys.create",
+    request: {
+      params: UserId,
+      body: { content: { "application/json": { schema: CreateBody } } },
+    },
+    responses: {
+      201: { description: "Created", content: { "application/json": { schema: Created } } },
+      403: credentialForbiddenResponse,
+      413: payloadTooLargeResponse("1 MiB"),
+    },
+  }),
+);
 
 // When no scopes are requested, default to the owner's own scopes bounded by
 // what the caller currently holds, so a scoped-down caller can't mint a key
@@ -104,15 +123,6 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     });
     // List returns the stored start. A missing start cannot match a list row.
     if (created.start === null) throw new Error("createApiKey returned no start");
-    if (p.kind === "user") {
-      const mintedBy = await sessionDeviceId(deps.db, p.sessionId);
-      if (mintedBy) {
-        await deps.db
-          .update(apikeyTable)
-          .set({ mintedByDeviceSessionId: mintedBy })
-          .where(eq(apikeyTable.id, created.id));
-      }
-    }
     return c.json({ id: created.id, key: created.key, prefix: created.start, name: body.name }, 201);
   });
 

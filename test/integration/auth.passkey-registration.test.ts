@@ -1,9 +1,14 @@
-import { randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { passkey as passkeyTable, session as sessionTable } from "../../src/db/schema/index.js";
+import {
+  apikey as apikeyTable,
+  deviceSessions,
+  passkey as passkeyTable,
+  session as sessionTable,
+} from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createSoftwarePasskey, passkeyChallengeCookie, registrationResponse } from "../helpers/webauthn.js";
 
 const PASSWORD = "correct horse battery";
 
@@ -65,6 +70,23 @@ const me = (token: string) => t.app.request("/v1/me", { headers: { authorization
 const getSession = async (token: string) =>
   (await t.app.request("/v1/auth/get-session", { headers: { authorization: `Bearer ${token}` } })).json();
 
+async function registerPasskey(headers: Record<string, string>, name: string) {
+  const options = await t.app.request("/v1/auth/passkey/generate-register-options", { headers });
+  const challenge = ((await options.json()) as { challenge?: string }).challenge ?? "";
+  const passkey = createSoftwarePasskey();
+  const verify = await t.app.request("/v1/auth/passkey/verify-registration", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "http://localhost:3000",
+      cookie: passkeyChallengeCookie(options),
+      ...headers,
+    },
+    body: JSON.stringify({ name, createSession: true, response: registrationResponse(passkey, challenge) }),
+  });
+  return { options, verify, passkey };
+}
+
 async function registrationAttempts(headers: Record<string, string>) {
   const options = await t.app.request("/v1/auth/passkey/generate-register-options", { headers });
   const verify = await t.app.request(
@@ -78,6 +100,26 @@ async function registrationAttempts(headers: Record<string, string>) {
 }
 
 describe("passkey registration cannot mint a full session", () => {
+  it("refuses an api key and leaves no passkey", async () => {
+    const created = await t.app.request(
+      `/v1/users/${userId}/api-keys`,
+      json({ name: "passkey-gate" }, fullHeaders),
+    );
+    expect(created.status).toBe(201);
+    const { key } = (await created.json()) as { key: string };
+    const before = await sessionTokens();
+    const passkeys = await passkeyCount();
+    const { options, verify } = await registrationAttempts({ authorization: `Bearer ${key}` });
+    expect(options.status).toBe(403);
+    expect(verify.status).toBe(403);
+    expect(await verify.json()).toMatchObject({
+      type: "https://olliefms.org/problems/forbidden",
+      status: 403,
+    });
+    expect(await sessionTokens()).toEqual(before);
+    expect(await passkeyCount()).toBe(passkeys);
+  });
+
   it("refuses a scoped-down session and leaves no passkey or session", async () => {
     const before = await sessionTokens();
     const passkeys = await passkeyCount();
@@ -95,7 +137,11 @@ describe("passkey registration cannot mint a full session", () => {
   });
 
   it("refuses a device-unlocked session, scoped or not", async () => {
-    const scopedDevice = await enrol(scopedHeaders, "scoped phone");
+    const scopedDevice = await enrol(fullHeaders, "scoped phone");
+    await t.db
+      .update(deviceSessions)
+      .set({ roles: ["driver"] })
+      .where(eq(deviceSessions.id, scopedDevice.deviceSessionId));
     const scopedUnlock = await unlockToken(scopedDevice.deviceSessionId, scopedDevice.deviceSecret);
     expect(scopedUnlock.scopedDown).toBe(true);
     const fullDevice = await enrol(fullHeaders, "full phone");
@@ -116,55 +162,64 @@ describe("passkey registration cannot mint a full session", () => {
     expect(who).toMatchObject({ roles: ["driver"], scopedDown: true });
   });
 
-  it("a full user session may start registration, and createSession is stripped", async () => {
+  it("a full user session registers a passkey, and createSession is stripped", async () => {
     const before = await sessionTokens();
-    const options = await t.app.request("/v1/auth/passkey/generate-register-options", {
-      headers: fullHeaders,
-    });
+    const passkeys = await passkeyCount();
+    const { options, verify } = await registerPasskey(fullHeaders, "laptop");
     expect(options.status).toBe(200);
-    const verify = await t.app.request(
-      "/v1/auth/passkey/verify-registration",
-      json(
-        { name: "laptop", createSession: true, response: { id: "not-a-passkey", response: {} } },
-        fullHeaders,
-      ),
-    );
-    expect(verify.status).not.toBe(403);
+    expect(verify.status).toBe(200);
+    const body = (await verify.json()) as { session?: unknown; credentialID?: string };
+    expect(body.credentialID).toEqual(expect.any(String));
+    expect(body.session).toBeUndefined();
+    expect(verify.headers.get("set-auth-token")).toBeNull();
     expect(await sessionTokens()).toEqual(before);
-    expect(await passkeyCount()).toBe(0);
+    expect(await passkeyCount()).toBe(passkeys + 1);
   });
 
-  it("revoking a device deletes every session derived from it, including a full-role one", async () => {
-    const { deviceSessionId, deviceSecret } = await enrol(scopedHeaders, "revoked phone");
-    const unlocked = await unlockToken(deviceSessionId, deviceSecret);
-    const now = new Date();
-    const minted = randomBytes(24).toString("base64url");
-    await t.db.insert(sessionTable).values({
-      userId,
-      token: minted,
-      expiresAt: new Date(now.getTime() + 86_400_000),
-      createdAt: now,
-      updatedAt: now,
-      roles: null,
-      deviceSessionId,
-    });
-    expect((await me(minted)).status).toBe(200);
-    expect(await getSession(minted)).not.toBeNull();
+  it("an unlock cannot mint credentials that outlive revoking the device", async () => {
+    const parent = await enrol(fullHeaders, "lost phone");
+    const unlocked = await unlockToken(parent.deviceSessionId, parent.deviceSecret);
+    const deviceHeaders = { authorization: `Bearer ${unlocked.token}` };
+    const deviceIds = async () =>
+      (
+        await t.db
+          .select({ id: deviceSessions.id })
+          .from(deviceSessions)
+          .where(eq(deviceSessions.userId, userId))
+      )
+        .map((row) => row.id)
+        .sort();
+    const keyIds = async () =>
+      (await t.db.select({ id: apikeyTable.id }).from(apikeyTable).where(eq(apikeyTable.referenceId, userId)))
+        .map((row) => row.id)
+        .sort();
+    const devicesBefore = await deviceIds();
+    const keysBefore = await keyIds();
+    const passkeys = await passkeyCount();
+    const sessions = await sessionTokens();
 
-    const del = await t.app.request(`/v1/users/${userId}/credentials/${deviceSessionId}`, {
+    const child = await t.app.request(
+      "/v1/auth/device-sessions",
+      json({ deviceName: "cloned", platform: "ios", pin: "4821" }, deviceHeaders),
+    );
+    expect(child.status).toBe(403);
+    const key = await t.app.request(`/v1/users/${userId}/api-keys`, json({ name: "cloned" }, deviceHeaders));
+    expect(key.status).toBe(403);
+    const { options, verify } = await registrationAttempts(deviceHeaders);
+    expect(options.status).toBe(403);
+    expect(verify.status).toBe(403);
+    expect(await deviceIds()).toEqual(devicesBefore);
+    expect(await keyIds()).toEqual(keysBefore);
+    expect(await passkeyCount()).toBe(passkeys);
+    expect(await sessionTokens()).toEqual(sessions);
+
+    const del = await t.app.request(`/v1/users/${userId}/credentials/${parent.deviceSessionId}`, {
       method: "DELETE",
       headers: fullHeaders,
     });
     expect(del.status).toBe(204);
     expect((await me(unlocked.token)).status).toBe(401);
-    expect((await me(minted)).status).toBe(401);
     expect(await getSession(unlocked.token)).toBeNull();
-    expect(await getSession(minted)).toBeNull();
-    const left = await t.db
-      .select({ id: sessionTable.id })
-      .from(sessionTable)
-      .where(eq(sessionTable.deviceSessionId, deviceSessionId));
-    expect(left).toEqual([]);
     expect((await t.app.request("/v1/me", { headers: fullHeaders })).status).toBe(200);
   });
 });

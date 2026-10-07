@@ -155,26 +155,27 @@ describe("api keys: owner minting a key for another user", () => {
   });
 });
 
-describe("api keys: scoped-down session mints a scoped-down key", () => {
-  it("a session scoped to a subset of the user's roles mints a key with only that subset's scopes", async () => {
+describe("api keys: a scoped-down session cannot mint a key", () => {
+  it("refuses a session scoped to a subset of the user's roles", async () => {
     const multiRole = await createUser(t, {
       username: "multi.role",
       password: "correct horse battery",
       roles: ["owner", "driver"],
     });
     const scopedHeaders = (await signInAs(t, "multi.role", "correct horse battery", ["driver"])).headers;
+    const before = (await t.db.select({ id: apikeyTable.id }).from(apikeyTable)).map((row) => row.id).sort();
     const res = await t.app.request(`/v1/users/${multiRole.id}/api-keys`, {
       method: "POST",
       headers: { ...scopedHeaders, "content-type": "application/json" },
       body: JSON.stringify({ name: "ci-agent" }),
     });
-    expect(res.status).toBe(201);
-    const { key: scopedKey } = await res.json();
-    const me = await (
-      await t.app.request("/v1/me", { headers: { authorization: `Bearer ${scopedKey}` } })
-    ).json();
-    expect((me as { scopes: string[] }).scopes).not.toContain("*");
-    expect((me as { scopes: string[] }).scopes).toContain("trips:read");
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      type: "https://olliefms.org/problems/forbidden",
+      status: 403,
+    });
+    const after = (await t.db.select({ id: apikeyTable.id }).from(apikeyTable)).map((row) => row.id).sort();
+    expect(after).toEqual(before);
   });
 });
 
@@ -325,17 +326,26 @@ describe("a narrowed api key cannot use the self-manage shortcut", () => {
     ).toBe(200);
   });
 
-  it("a key that holds users:write can mint a sibling and revoke a credential", async () => {
+  it("a key that holds users:write still cannot mint a credential or revoke one", async () => {
+    const before = (await t.db.select({ id: apikeyTable.id }).from(apikeyTable)).map((row) => row.id).sort();
     const mint = await t.app.request(`/v1/users/${ownerId}/api-keys`, {
       method: "POST",
       headers: asKey(writerKey),
       body: JSON.stringify({ name: "sibling", scopes: ["users:write"] }),
     });
-    expect(mint.status).toBe(201);
+    expect(mint.status).toBe(403);
+    const after = (await t.db.select({ id: apikeyTable.id }).from(apikeyTable)).map((row) => row.id).sort();
+    expect(after).toEqual(before);
     const dropDevice = await t.app.request(`/v1/users/${ownerId}/credentials/${deviceId}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${writerKey}` },
     });
-    expect(dropDevice.status).toBe(204);
+    expect(dropDevice.status).toBe(403);
+    const stillThere = await t.app.request(`/v1/users/${ownerId}/credentials`, { headers: ownerHeaders });
+    const creds = ((await stillThere.json()) as { items: Array<{ id: string }> }).items;
+    expect(creds.some((item) => item.id === deviceId)).toBe(true);
+    expect(
+      (await t.app.request("/v1/me", { headers: { authorization: `Bearer ${writerKey}` } })).status,
+    ).toBe(200);
   });
 });

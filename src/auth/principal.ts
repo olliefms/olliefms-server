@@ -64,6 +64,18 @@ export function principalFromApiKey(
 
 // The device row, not a cached session. A revoke that has committed is visible
 // on the next request even when the session row is still there.
+export async function sessionDeviceId(db: Db, sessionId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ deviceSessionId: sessionTable.deviceSessionId })
+    .from(sessionTable)
+    .where(eq(sessionTable.id, sessionId));
+  return row?.deviceSessionId ?? null;
+}
+
+export async function sessionDeviceBound(db: Db, sessionId: string): Promise<boolean> {
+  return (await sessionDeviceId(db, sessionId)) != null;
+}
+
 export async function sessionDeviceRevoked(db: Db, sessionId: string): Promise<boolean> {
   const [row] = await db
     .select({

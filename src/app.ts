@@ -1,5 +1,4 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
 import { mountApiKeys } from "./auth/apiKeys.js";
@@ -9,6 +8,7 @@ import {
   type PrincipalEnv,
   requireUser,
   resolvePrincipal,
+  sessionDeviceBound,
   sessionDeviceRevoked,
   sessionUserInactive,
 } from "./auth/principal.js";
@@ -16,10 +16,11 @@ import type { Role } from "./auth/roles.js";
 import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
-import { session as sessionTable } from "./db/schema/index.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { forbidden, notFound, Problem, problemHandler, unauthorized, validation } from "./http/problems.js";
+import { canManageCredentials, credentialDecision } from "./policy/credentials.js";
+import { isDeny } from "./policy/types.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
 // better-auth exposes many sub-routes under its own handler (including
@@ -27,27 +28,25 @@ import { mountSystemRoutes } from "./system/routes.js";
 // signed-in caller mint credentials the API layer never intended to grant.
 // Only the sub-paths we actually rely on are forwarded to it; everything
 // else falls through to a standard 404.
-const BETTER_AUTH_ALLOWLIST = new Set([
-  "sign-in/username",
-  "sign-in/email",
-  "sign-out",
-  "get-session",
-  "passkey/generate-register-options",
-  "passkey/verify-registration",
-  "passkey/generate-authenticate-options",
-  "passkey/verify-authentication",
-  "passkey/list-user-passkeys",
-  "passkey/delete-passkey",
-  "passkey/update-passkey",
-  "ok",
-  "error",
-]);
+// Methods are the ones better-auth actually mounts. The wildcard handler
+// accepts GET and POST; this list is what the router forwards.
+export const FORWARDED_AUTH_ROUTES = [
+  { method: "POST", sub: "sign-in/username" },
+  { method: "POST", sub: "sign-in/email" },
+  { method: "POST", sub: "sign-out" },
+  { method: "GET", sub: "get-session" },
+  { method: "GET", sub: "passkey/generate-register-options" },
+  { method: "POST", sub: "passkey/verify-registration" },
+  { method: "GET", sub: "passkey/generate-authenticate-options" },
+  { method: "POST", sub: "passkey/verify-authentication" },
+  { method: "GET", sub: "passkey/list-user-passkeys" },
+  { method: "POST", sub: "passkey/delete-passkey" },
+  { method: "POST", sub: "passkey/update-passkey" },
+  { method: "GET", sub: "ok" },
+  { method: "GET", sub: "error" },
+] as const;
 
-// Registration from a narrowed or device-unlocked session lets verify-registration
-// (createSession) and a later passkey sign-in mint an unscoped session that
-// device revoke does not own. Only a full user session, not tied to a device,
-// may register.
-const PASSKEY_REGISTRATION = new Set(["passkey/generate-register-options", "passkey/verify-registration"]);
+const BETTER_AUTH_ALLOWLIST = new Set<string>(FORWARDED_AUTH_ROUTES.map((route) => route.sub));
 
 // Sign-in, unlock, and the other forwarded auth routes read the body with no
 // session. One anonymous payload must not exhaust the process.
@@ -62,14 +61,6 @@ function limitUnauthenticatedAuthBody() {
       throw new Problem(413, "payload-too-large", "Payload Too Large", "Request body exceeds 64 KiB");
     },
   });
-}
-
-async function deviceBoundSession(db: Db, sessionId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ deviceSessionId: sessionTable.deviceSessionId })
-    .from(sessionTable)
-    .where(eq(sessionTable.id, sessionId));
-  return row?.deviceSessionId != null;
 }
 
 // better-auth's verify-registration calls internalAdapter.createSession when
@@ -146,6 +137,23 @@ export function buildApp(deps: AppDeps) {
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
   app.openapi(signInRoute, signInHandler(bound));
   app.use("/v1/*", resolvePrincipal(bound));
+  // One guard for every credential route, registered before those routes
+  // mount. An unregistered path that still matches a credential shape is
+  // refused here, including a new forwarded passkey route.
+  app.use("/v1/*", async (c, next) => {
+    const decision = credentialDecision(c.req.method, c.req.path);
+    if (decision === "refuse") throw forbidden("Unregistered credential route");
+    if (decision === "guard") {
+      const p = c.get("principal");
+      const deviceBound = p.kind === "user" && (await sessionDeviceBound(bound.db, p.sessionId));
+      const verdict = canManageCredentials(p, deviceBound);
+      if (isDeny(verdict)) {
+        if (p.kind === "anonymous" || p.kind === "device") throw unauthorized(verdict.deny);
+        throw forbidden(verdict.deny);
+      }
+    }
+    return next();
+  });
   mountSystemRoutes(app, bound);
   mountDeviceSessions(app, bound);
   mountApiKeys(app, bound);
@@ -164,12 +172,6 @@ export function buildApp(deps: AppDeps) {
       if (sessionId && (await sessionDeviceRevoked(bound.db, sessionId))) return c.json(null);
       if (sessionId && (await sessionUserInactive(bound.db, sessionId))) return c.json(null);
       return res;
-    }
-    if (PASSKEY_REGISTRATION.has(sub)) {
-      const p = c.get("principal");
-      if (p.kind !== "user" || p.scopedDown || (await deviceBoundSession(bound.db, p.sessionId))) {
-        throw forbidden("Passkey registration requires a full user session");
-      }
     }
     const request = sub === "passkey/verify-registration" ? await stripCreateSession(c.req.raw) : c.req.raw;
     return throttleForwardedSignIn(c, bound, sub, () => bound.auth.handler(request));

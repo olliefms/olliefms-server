@@ -18,7 +18,8 @@ beforeAll(async () => {
     roles: ["driver"],
   });
   userId = u.id;
-  headers = (await signInAs(t, "sam.driver", "correct horse battery", ["driver"])).headers;
+  // Enrolment requires a full session. A device row can still store roles.
+  headers = (await signInAs(t, "sam.driver", "correct horse battery")).headers;
 });
 afterAll(async () => {
   await t.stop();
@@ -80,7 +81,11 @@ describe("device sessions", () => {
     expect(deviceSecret).toHaveLength(64);
   });
 
-  it("unlocks with the PIN and keeps the narrowed roles", async () => {
+  it("unlocks with the PIN and keeps the roles stored on the device", async () => {
+    await t.db
+      .update(deviceSessions)
+      .set({ roles: ["driver"] })
+      .where(eq(deviceSessions.id, deviceSessionId));
     const res = await unlock(deviceSessionId, deviceSecret, "4821");
     expect(res.status).toBe(200);
     const body = await res.json();

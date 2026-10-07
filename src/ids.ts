@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
 
+// Path ids pass uuid() in any spelling. Postgres compares uuid as the same value,
+// but a text reference and a JS equality check need the lowercase form.
+export function canonicalUserId(id: string): string {
+  return id.toLowerCase();
+}
+
 export function uuidv7(now = Date.now()): string {
   const b = randomBytes(16);
   b.writeUIntBE(now, 0, 6);

@@ -104,13 +104,14 @@ describe("device sessions", () => {
   });
 
   it("lists and revokes credentials", async () => {
-    const list = await (await t.app.request(`/v1/users/${userId}/credentials`, { headers })).json();
+    const upper = userId.toUpperCase();
+    const list = await (await t.app.request(`/v1/users/${upper}/credentials`, { headers })).json();
     expect(list.items).toEqual([
       expect.objectContaining({ id: deviceSessionId, kind: "device_session", name: "Sam's phone" }),
     ]);
     expect(
       (
-        await t.app.request(`/v1/users/${userId}/credentials/${deviceSessionId}`, {
+        await t.app.request(`/v1/users/${upper}/credentials/${deviceSessionId}`, {
           method: "DELETE",
           headers,
         })

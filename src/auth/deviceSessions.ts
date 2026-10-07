@@ -1,25 +1,64 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import bcrypt from "bcryptjs";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import {
+  apikey as apikeyTable,
   deviceSessions,
   passkey as passkeyTable,
   session as sessionTable,
   user as userTable,
 } from "../db/schema/index.js";
 import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
+import { canonicalUserId } from "../ids.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { chargeFailure, deviceFailureKey, pruneExpiredFailures, resetFailures } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
-import { requireUser } from "./principal.js";
+import { requireUser, sessionDeviceId } from "./principal.js";
 import type { Role } from "./roles.js";
 
 const MAX_FAILURES_BEFORE_LOCK = 5;
 const LOCK_MINUTES = 15;
 const MAX_FAILURES_BEFORE_REVOKE = 20;
+
+type Tx = Parameters<Parameters<AppDeps["db"]["transaction"]>[0]>[0];
+
+// Revoke root and every device it minted, including grandchildren. Sessions,
+// API keys, and passkeys those devices minted go with them. Callers already
+// hold root FOR UPDATE. Remaining rows are locked in id order.
+export async function revokeDeviceTree(tx: Tx, rootId: string): Promise<void> {
+  const seen = new Set<string>([rootId]);
+  let frontier = [rootId];
+  while (frontier.length > 0) {
+    const children = await tx
+      .select({ id: deviceSessions.id })
+      .from(deviceSessions)
+      .where(inArray(deviceSessions.mintedByDeviceSessionId, frontier));
+    frontier = [];
+    for (const child of children) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      frontier.push(child.id);
+    }
+  }
+  const ids = [...seen].sort();
+  for (const id of ids) {
+    await tx
+      .select({ id: deviceSessions.id })
+      .from(deviceSessions)
+      .where(eq(deviceSessions.id, id))
+      .for("update");
+  }
+  await tx
+    .update(deviceSessions)
+    .set({ revokedAt: new Date() })
+    .where(and(inArray(deviceSessions.id, ids), isNull(deviceSessions.revokedAt)));
+  await tx.delete(sessionTable).where(inArray(sessionTable.deviceSessionId, ids));
+  await tx.delete(apikeyTable).where(inArray(apikeyTable.mintedByDeviceSessionId, ids));
+  await tx.delete(passkeyTable).where(inArray(passkeyTable.mintedByDeviceSessionId, ids));
+}
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -53,6 +92,19 @@ export const enrolRoute = createRoute({
       description: "Enrolled",
       content: {
         "application/json": { schema: z.object({ deviceSessionId: z.string(), deviceSecret: z.string() }) },
+      },
+    },
+    413: {
+      description: "Request body exceeds 64 KiB",
+      content: {
+        "application/problem+json": {
+          schema: z.object({
+            type: z.literal("https://olliefms.org/problems/payload-too-large"),
+            title: z.string(),
+            status: z.literal(413),
+            detail: z.string(),
+          }),
+        },
       },
     },
   },
@@ -89,6 +141,19 @@ export const unlockRoute = createRoute({
       },
     },
     429: { description: "Too many failed unlocks for this device" },
+    413: {
+      description: "Request body exceeds 64 KiB",
+      content: {
+        "application/problem+json": {
+          schema: z.object({
+            type: z.literal("https://olliefms.org/problems/payload-too-large"),
+            title: z.string(),
+            status: z.literal(413),
+            detail: z.string(),
+          }),
+        },
+      },
+    },
   },
 });
 
@@ -143,6 +208,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         pinHash,
         passkeyId: body.passkeyCredentialId ?? null,
         roles: p.scopedDown ? p.roles : null,
+        mintedByDeviceSessionId: await sessionDeviceId(deps.db, p.sessionId),
       })
       .returning({ id: deviceSessions.id });
     if (!row) throw new Problem(500, "internal", "Internal Server Error", "Failed to create device session");
@@ -188,8 +254,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       if (ds.pinFailures >= MAX_FAILURES_BEFORE_REVOKE) {
         // The 20th failure already counted. Finish the revoke before any charge,
         // or a row still inside its wait answers 429 and leaves the device signed in.
-        await tx.update(deviceSessions).set({ revokedAt: new Date() }).where(eq(deviceSessions.id, ds.id));
-        await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, ds.id));
+        await revokeDeviceTree(tx, ds.id);
         return { kind: "revoked" } as const;
       }
       const key = deviceFailureKey(ds.id);
@@ -231,11 +296,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
             .where(eq(deviceSessions.id, outcome.id))
             .for("update");
           if (!ds || ds.revokedAt || ds.pinFailures < MAX_FAILURES_BEFORE_REVOKE) return;
-          await tx
-            .update(deviceSessions)
-            .set({ revokedAt: new Date() })
-            .where(eq(deviceSessions.id, outcome.id));
-          await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, outcome.id));
+          await revokeDeviceTree(tx, outcome.id);
         });
       }
       throw unauthorized("Incorrect PIN");
@@ -270,7 +331,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
 
   app.openapi(listCredentialsRoute, async (c) => {
     const p = c.get("principal");
-    const { id: userId } = c.req.valid("param");
+    const userId = canonicalUserId(c.req.valid("param").id);
     assertCanReadUser(p, userId);
     const sessions = await deps.db.query.deviceSessions.findMany({
       where: and(eq(deviceSessions.userId, userId), isNull(deviceSessions.revokedAt)),
@@ -298,23 +359,18 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
 
   app.openapi(deleteCredentialRoute, async (c) => {
     const p = c.get("principal");
-    const { id: userId, credId } = c.req.valid("param");
+    const { credId } = c.req.valid("param");
+    const userId = canonicalUserId(c.req.valid("param").id);
     assertCanWriteUser(p, userId);
     const removed = await deps.db.transaction(async (tx) => {
-      // Same first lock as unlock. The session delete runs only after it.
+      // Same first lock as unlock. The cascade runs only after it.
       const [locked] = await tx
-        .select({ id: deviceSessions.id, revokedAt: deviceSessions.revokedAt })
+        .select({ id: deviceSessions.id })
         .from(deviceSessions)
         .where(and(eq(deviceSessions.id, credId), eq(deviceSessions.userId, userId)))
         .for("update");
       if (locked) {
-        if (!locked.revokedAt) {
-          await tx
-            .update(deviceSessions)
-            .set({ revokedAt: new Date() })
-            .where(eq(deviceSessions.id, locked.id));
-        }
-        await tx.delete(sessionTable).where(eq(sessionTable.deviceSessionId, locked.id));
+        await revokeDeviceTree(tx, locked.id);
         return "device" as const;
       }
       const pk = await tx

@@ -112,10 +112,13 @@ export const passkey = pgTable(
     transports: text("transports"),
     createdAt: timestamp("created_at", { withTimezone: true }),
     aaguid: text("aaguid"),
+    // The device session that registered this passkey. No foreign key: devices are revoked, not deleted.
+    mintedByDeviceSessionId: uuid("minted_by_device_session_id"),
   },
   (table) => [
     index("passkey_userId_idx").on(table.userId),
     index("passkey_credentialID_idx").on(table.credentialID),
+    index("passkey_mintedByDeviceSessionId_idx").on(table.mintedByDeviceSessionId),
   ],
 );
 
@@ -146,11 +149,14 @@ export const apikey = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
     permissions: text("permissions"),
     metadata: text("metadata"),
+    // The device session that created this key. No foreign key: devices are revoked, not deleted.
+    mintedByDeviceSessionId: uuid("minted_by_device_session_id"),
   },
   (table) => [
     index("apikey_configId_idx").on(table.configId),
     index("apikey_referenceId_idx").on(table.referenceId),
     index("apikey_key_idx").on(table.key),
+    index("apikey_mintedByDeviceSessionId_idx").on(table.mintedByDeviceSessionId),
   ],
 );
 

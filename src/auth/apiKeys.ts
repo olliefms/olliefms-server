@@ -4,8 +4,9 @@ import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import { apikey as apikeyTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, notFound } from "../http/problems.js";
+import { canonicalUserId } from "../ids.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
-import { type PrincipalEnv, requireUser } from "./principal.js";
+import { type PrincipalEnv, requireUser, sessionDeviceId } from "./principal.js";
 import { effectiveScopes, hasScope, type Role } from "./roles.js";
 
 // @better-auth/api-key defaults. A longer name or expiry throws APIError,
@@ -21,11 +22,6 @@ const CreateBody = z.object({
 
 const UserId = z.object({ id: z.string().uuid() });
 
-// reference_id is text. The path id can pass uuid() in another spelling, and
-// Postgres would accept it, but the stored reference must be the canonical id.
-function canonicalUserId(id: string): string {
-  return id.toLowerCase();
-}
 const Created = z.object({ id: z.string(), key: z.string(), prefix: z.string(), name: z.string() });
 const ApiKeyItem = z.object({
   id: z.string(),
@@ -108,6 +104,15 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     });
     // List returns the stored start. A missing start cannot match a list row.
     if (created.start === null) throw new Error("createApiKey returned no start");
+    if (p.kind === "user") {
+      const mintedBy = await sessionDeviceId(deps.db, p.sessionId);
+      if (mintedBy) {
+        await deps.db
+          .update(apikeyTable)
+          .set({ mintedByDeviceSessionId: mintedBy })
+          .where(eq(apikeyTable.id, created.id));
+      }
+    }
     return c.json({ id: created.id, key: created.key, prefix: created.start, name: body.name }, 201);
   });
 

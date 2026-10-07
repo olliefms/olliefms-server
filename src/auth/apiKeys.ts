@@ -13,6 +13,14 @@ const CreateBody = z.object({
   scopes: z.array(z.string().regex(/^[a-z-]+:([a-z-]+|\*)$|^\*$/)).optional(),
   expiresInDays: z.number().int().min(1).max(3650).optional(),
 });
+
+const UserId = z.object({ id: z.string().uuid() });
+
+// reference_id is text. The path id can pass uuid() in another spelling, and
+// Postgres would accept it, but the stored reference must be the canonical id.
+function canonicalUserId(id: string): string {
+  return id.toLowerCase();
+}
 const Created = z.object({ id: z.string(), key: z.string(), prefix: z.string(), name: z.string() });
 const ApiKeyItem = z.object({
   id: z.string(),
@@ -28,7 +36,7 @@ const listApiKeysRoute = createRoute({
   path: "/v1/users/{id}/api-keys",
   tags: ["auth"],
   operationId: "apiKeys.list",
-  request: { params: z.object({ id: z.string() }) },
+  request: { params: UserId },
   responses: {
     200: {
       description: "API keys",
@@ -42,7 +50,7 @@ const deleteApiKeyRoute = createRoute({
   path: "/v1/users/{id}/api-keys/{keyId}",
   tags: ["auth"],
   operationId: "apiKeys.delete",
-  request: { params: z.object({ id: z.string(), keyId: z.string().uuid() }) },
+  request: { params: UserId.extend({ keyId: z.string().uuid() }) },
   responses: { 204: { description: "Revoked" } },
 });
 
@@ -52,7 +60,7 @@ export const createApiKeyRoute = createRoute({
   tags: ["auth"],
   operationId: "apiKeys.create",
   request: {
-    params: z.object({ id: z.string() }),
+    params: UserId,
     body: { content: { "application/json": { schema: CreateBody } } },
   },
   responses: { 201: { description: "Created", content: { "application/json": { schema: Created } } } },
@@ -71,7 +79,7 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.use("/v1/users/:id/api-keys/*", requireUser());
 
   app.openapi(createApiKeyRoute, async (c) => {
-    const { id: userId } = c.req.valid("param");
+    const userId = canonicalUserId(c.req.valid("param").id);
     const p = c.get("principal");
     assertCanWriteUser(p, userId);
     const body = c.req.valid("json");
@@ -88,7 +96,7 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const created = await deps.auth.api.createApiKey({
       body: {
         name: body.name,
-        userId,
+        userId: owner.id,
         expiresIn: body.expiresInDays ? body.expiresInDays * 86_400 : undefined,
         metadata: { scopes: requested },
       },
@@ -100,7 +108,7 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listApiKeysRoute, async (c) => {
     const p = c.get("principal");
-    const { id: userId } = c.req.valid("param");
+    const userId = canonicalUserId(c.req.valid("param").id);
     assertCanReadUser(p, userId);
     const rows = await deps.db.query.apikey.findMany({ where: eq(apikeyTable.referenceId, userId) });
     return c.json({
@@ -117,7 +125,8 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(deleteApiKeyRoute, async (c) => {
     const p = c.get("principal");
-    const { id: userId, keyId } = c.req.valid("param");
+    const { keyId } = c.req.valid("param");
+    const userId = canonicalUserId(c.req.valid("param").id);
     assertCanWriteUser(p, userId);
     const deleted = await deps.db
       .delete(apikeyTable)

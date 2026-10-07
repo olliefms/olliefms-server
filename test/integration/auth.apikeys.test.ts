@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { user as userTable } from "../../src/db/schema/index.js";
+import { apikey as apikeyTable, user as userTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
@@ -175,6 +175,37 @@ describe("api keys: scoped-down session mints a scoped-down key", () => {
     ).json();
     expect((me as { scopes: string[] }).scopes).not.toContain("*");
     expect((me as { scopes: string[] }).scopes).toContain("trips:read");
+  });
+});
+
+describe("api key user id and plugin limits", () => {
+  it("stores the database user id when the path id is not canonical", async () => {
+    const upper = userId.toUpperCase();
+    const res = await t.app.request(`/v1/users/${upper}/api-keys`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ name: "canon" }),
+    });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as { id: string; key: string };
+    const [row] = await t.db.select().from(apikeyTable).where(eq(apikeyTable.id, created.id));
+    expect(row?.referenceId).toBe(userId);
+    const listed = await t.app.request(`/v1/users/${userId}/api-keys`, { headers });
+    const upperListed = await t.app.request(`/v1/users/${upper}/api-keys`, { headers });
+    expect(listed.status).toBe(200);
+    expect(upperListed.status).toBe(200);
+    const items = ((await listed.json()) as { items: Array<{ id: string }> }).items;
+    const upperItems = ((await upperListed.json()) as { items: Array<{ id: string }> }).items;
+    expect(items.some((item) => item.id === created.id)).toBe(true);
+    expect(upperItems.some((item) => item.id === created.id)).toBe(true);
+    const del = await t.app.request(`/v1/users/${upper}/api-keys/${created.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(del.status).toBe(204);
+    expect(
+      (await t.app.request("/v1/me", { headers: { authorization: `Bearer ${created.key}` } })).status,
+    ).toBe(401);
   });
 });
 

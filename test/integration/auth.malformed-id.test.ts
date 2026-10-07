@@ -43,10 +43,18 @@ describe("non-UUID credential and API key ids", () => {
       ["DELETE", `/v1/users/not-a-uuid/credentials/${NIL_UUID}`, ownerHeaders, "id"],
       ["GET", "/v1/users/not-a-uuid/credentials", ownerHeaders, "id"],
       ["DELETE", `/v1/users/${driverId}/api-keys/not-a-uuid`, driverHeaders, "keyId"],
+      ["POST", "/v1/users/not-a-uuid/api-keys", ownerHeaders, "id"],
+      ["GET", "/v1/users/not-a-uuid/api-keys", ownerHeaders, "id"],
+      ["DELETE", `/v1/users/not-a-uuid/api-keys/${NIL_UUID}`, ownerHeaders, "id"],
+      ["POST", "/v1/users/00000000000040008000000000000000/api-keys", ownerHeaders, "id"],
     ] as const;
     try {
       for (const [method, path, headers, field] of cases) {
-        const res = await t.app.request(path, { method, headers });
+        const res = await t.app.request(path, {
+          method,
+          headers: method === "POST" ? { ...headers, "content-type": "application/json" } : headers,
+          ...(method === "POST" ? { body: JSON.stringify({ name: "ci" }) } : {}),
+        });
         expect(res.status, path).toBe(400);
         expect(res.headers.get("content-type")).toContain("application/problem+json");
         expect(await res.json()).toEqual(validation(field));

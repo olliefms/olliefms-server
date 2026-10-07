@@ -1,5 +1,6 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { eq } from "drizzle-orm";
+import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
 import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth, SessionWriter } from "./auth/betterAuth.js";
@@ -18,7 +19,7 @@ import type { Db } from "./db/client.js";
 import { session as sessionTable } from "./db/schema/index.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
-import { forbidden, notFound, problemHandler, unauthorized, validation } from "./http/problems.js";
+import { forbidden, notFound, Problem, problemHandler, unauthorized, validation } from "./http/problems.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
 // better-auth exposes many sub-routes under its own handler (including
@@ -48,7 +49,20 @@ const BETTER_AUTH_ALLOWLIST = new Set([
 // may register.
 const PASSKEY_REGISTRATION = new Set(["passkey/generate-register-options", "passkey/verify-registration"]);
 
+// Sign-in, unlock, and the other forwarded auth routes read the body with no
+// session. One anonymous payload must not exhaust the process.
+export const UNAUTHENTICATED_AUTH_BODY_MAX = 64 * 1024;
+
 const JSON_TYPE = /^application\/([a-z0-9.+-]*\+)?json/i;
+
+function limitUnauthenticatedAuthBody() {
+  return bodyLimit({
+    maxSize: UNAUTHENTICATED_AUTH_BODY_MAX,
+    onError: () => {
+      throw new Problem(413, "payload-too-large", "Payload Too Large", "Request body exceeds 64 KiB");
+    },
+  });
+}
 
 async function deviceBoundSession(db: Db, sessionId: string): Promise<boolean> {
   const [row] = await db
@@ -129,6 +143,7 @@ export function buildApp(deps: AppDeps) {
   });
   app.onError(problemHandler);
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
+  app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
   app.openapi(signInRoute, signInHandler(bound));
   app.use("/v1/*", resolvePrincipal(bound));
   mountSystemRoutes(app, bound);

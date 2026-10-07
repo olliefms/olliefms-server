@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { UNAUTHENTICATED_AUTH_BODY_MAX } from "../../src/app.js";
+import { AUTHENTICATED_BODY_MAX, UNAUTHENTICATED_AUTH_BODY_MAX } from "../../src/app.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
@@ -67,18 +67,29 @@ describe("unauthenticated auth body limit", () => {
     expect(res.status).toBe(413);
   });
 
-  it("still accepts a normal sign-in body and does not cap other routes", async () => {
+  it("still accepts a normal sign-in body and caps authenticated routes at 1 MiB", async () => {
     const signIn = await post(
       "/v1/auth/sign-in",
       JSON.stringify({ username: "r10.body", password: "nope" }),
       "198.51.100.22",
     );
     expect(signIn.status).toBe(401);
-    const key = await t.app.request(`/v1/users/${userId}/api-keys`, {
+    const under = await t.app.request(`/v1/users/${userId}/api-keys`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: oversized,
     });
-    expect(key.status).not.toBe(413);
+    expect(under.status).not.toBe(413);
+    const over = await t.app.request(`/v1/users/${userId}/api-keys`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: "x".repeat(AUTHENTICATED_BODY_MAX + 1),
+    });
+    expect(over.status).toBe(413);
+    expect(await over.json()).toMatchObject({
+      type: "https://olliefms.org/problems/payload-too-large",
+      status: 413,
+      detail: "Request body exceeds 1 MiB",
+    });
   });
 });

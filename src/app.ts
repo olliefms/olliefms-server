@@ -1,14 +1,17 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
 import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth, SessionWriter } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
 import {
+  type Principal,
   type PrincipalEnv,
   requireUser,
   resolvePrincipal,
   sessionDeviceBound,
+  sessionDeviceId,
   sessionDeviceRevoked,
   sessionUserInactive,
 } from "./auth/principal.js";
@@ -16,10 +19,15 @@ import type { Role } from "./auth/roles.js";
 import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
+import { passkey as passkeyTable, session as sessionTable, user as userTable } from "./db/schema/index.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { forbidden, notFound, Problem, problemHandler, unauthorized, validation } from "./http/problems.js";
-import { canManageCredentials, credentialDecision } from "./policy/credentials.js";
+import {
+  canManageCredentials,
+  credentialDecision,
+  PASSKEY_MANAGEMENT_SUBPATHS,
+} from "./policy/credentials.js";
 import { isDeny } from "./policy/types.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
@@ -51,14 +59,25 @@ const BETTER_AUTH_ALLOWLIST = new Set<string>(FORWARDED_AUTH_ROUTES.map((route) 
 // Sign-in, unlock, and the other forwarded auth routes read the body with no
 // session. One anonymous payload must not exhaust the process.
 export const UNAUTHENTICATED_AUTH_BODY_MAX = 64 * 1024;
+export const AUTHENTICATED_BODY_MAX = 1024 * 1024;
 
 const JSON_TYPE = /^application\/([a-z0-9.+-]*\+)?json/i;
+const PASSKEY_MANAGEMENT = new Set<string>(PASSKEY_MANAGEMENT_SUBPATHS);
 
 function limitUnauthenticatedAuthBody() {
   return bodyLimit({
     maxSize: UNAUTHENTICATED_AUTH_BODY_MAX,
     onError: () => {
       throw new Problem(413, "payload-too-large", "Payload Too Large", "Request body exceeds 64 KiB");
+    },
+  });
+}
+
+function limitAuthenticatedBody() {
+  return bodyLimit({
+    maxSize: AUTHENTICATED_BODY_MAX,
+    onError: () => {
+      throw new Problem(413, "payload-too-large", "Payload Too Large", "Request body exceeds 1 MiB");
     },
   });
 }
@@ -83,6 +102,72 @@ export async function stripCreateSession(req: Request): Promise<Request> {
   const headers = new Headers(req.headers);
   headers.delete("content-length");
   return new Request(req.url, { method: req.method, headers, body: JSON.stringify(rest) });
+}
+
+function authenticationFailed(): Response {
+  return new Response(JSON.stringify({ message: "Authentication failed", code: "AUTHENTICATION_FAILED" }), {
+    status: 401,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+// verify-authentication always mints a session. A disabled user must not keep it,
+// and the body must match a failed authentication, with no session cookie.
+async function refuseInactivePasskeyAuthentication(deps: AppDeps, res: Response): Promise<Response> {
+  if (!res.ok) return res;
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as {
+    session?: { id?: unknown; token?: unknown; userId?: unknown };
+    user?: { id?: unknown };
+    token?: unknown;
+  } | null;
+  const userId =
+    typeof body?.user?.id === "string"
+      ? body.user.id
+      : typeof body?.session?.userId === "string"
+        ? body.session.userId
+        : undefined;
+  if (!userId) return res;
+  const [row] = await deps.db
+    .select({ status: userTable.status })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .limit(1);
+  if (row?.status === "active") return res;
+  const token =
+    typeof body?.session?.token === "string"
+      ? body.session.token
+      : typeof body?.token === "string"
+        ? body.token
+        : undefined;
+  const sessionId = typeof body?.session?.id === "string" ? body.session.id : undefined;
+  if (token) await deps.db.delete(sessionTable).where(eq(sessionTable.token, token));
+  if (sessionId) await deps.db.delete(sessionTable).where(eq(sessionTable.id, sessionId));
+  return authenticationFailed();
+}
+
+async function stampMintedPasskey(deps: AppDeps, principal: Principal, res: Response): Promise<Response> {
+  if (!res.ok || principal.kind !== "user") return res;
+  const mintedBy = await sessionDeviceId(deps.db, principal.sessionId);
+  if (!mintedBy) return res;
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { id?: unknown; credentialID?: unknown } | null;
+  if (typeof body?.id === "string") {
+    await deps.db
+      .update(passkeyTable)
+      .set({ mintedByDeviceSessionId: mintedBy })
+      .where(eq(passkeyTable.id, body.id));
+  } else if (typeof body?.credentialID === "string") {
+    await deps.db
+      .update(passkeyTable)
+      .set({ mintedByDeviceSessionId: mintedBy })
+      .where(eq(passkeyTable.credentialID, body.credentialID));
+  }
+  return res;
 }
 
 export type AppDeps = {
@@ -134,7 +219,10 @@ export function buildApp(deps: AppDeps) {
   });
   app.onError(problemHandler);
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
+  // The smaller auth cap is registered first, so an anonymous auth body never
+  // reaches the wider limit that covers the authenticated routes.
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
+  app.use("/v1/*", limitAuthenticatedBody());
   app.openapi(signInRoute, signInHandler(bound));
   app.use("/v1/*", resolvePrincipal(bound));
   // One guard for every credential route, registered before those routes
@@ -148,7 +236,14 @@ export function buildApp(deps: AppDeps) {
       const deviceBound = p.kind === "user" && (await sessionDeviceBound(bound.db, p.sessionId));
       const verdict = canManageCredentials(p, deviceBound);
       if (isDeny(verdict)) {
-        if (p.kind === "anonymous" || p.kind === "device") throw unauthorized(verdict.deny);
+        if (p.kind === "anonymous") {
+          const session = await bound.auth.api.getSession({ headers: c.req.raw.headers });
+          if (session && (await sessionUserInactive(bound.db, session.session.id))) {
+            throw forbidden("Credential management requires an active user");
+          }
+          throw unauthorized(verdict.deny);
+        }
+        if (p.kind === "device") throw unauthorized(verdict.deny);
         throw forbidden(verdict.deny);
       }
     }
@@ -173,8 +268,17 @@ export function buildApp(deps: AppDeps) {
       if (sessionId && (await sessionUserInactive(bound.db, sessionId))) return c.json(null);
       return res;
     }
+    if (PASSKEY_MANAGEMENT.has(sub)) {
+      const session = await bound.auth.api.getSession({ headers: c.req.raw.headers });
+      if (session && (await sessionUserInactive(bound.db, session.session.id))) {
+        throw forbidden("Credential management requires an active user");
+      }
+    }
     const request = sub === "passkey/verify-registration" ? await stripCreateSession(c.req.raw) : c.req.raw;
-    return throttleForwardedSignIn(c, bound, sub, () => bound.auth.handler(request));
+    const res = await throttleForwardedSignIn(c, bound, sub, () => bound.auth.handler(request));
+    if (sub === "passkey/verify-authentication") return refuseInactivePasskeyAuthentication(bound, res);
+    if (sub === "passkey/verify-registration") return stampMintedPasskey(bound, c.get("principal"), res);
+    return res;
   });
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");

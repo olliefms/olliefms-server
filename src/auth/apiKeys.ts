@@ -8,10 +8,15 @@ import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { type PrincipalEnv, requireUser } from "./principal.js";
 import { effectiveScopes, hasScope, type Role } from "./roles.js";
 
+// @better-auth/api-key defaults. A longer name or expiry throws APIError,
+// which is not an HTTPException and would become a 500.
+const API_KEY_NAME_MAX = 32;
+const API_KEY_EXPIRES_IN_DAYS_MAX = 365;
+
 const CreateBody = z.object({
-  name: z.string().min(1).max(80),
+  name: z.string().min(1).max(API_KEY_NAME_MAX),
   scopes: z.array(z.string().regex(/^[a-z-]+:([a-z-]+|\*)$|^\*$/)).optional(),
-  expiresInDays: z.number().int().min(1).max(3650).optional(),
+  expiresInDays: z.number().int().min(1).max(API_KEY_EXPIRES_IN_DAYS_MAX).optional(),
 });
 
 const UserId = z.object({ id: z.string().uuid() });

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { apikey as apikeyTable, user as userTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
@@ -206,6 +206,43 @@ describe("api key user id and plugin limits", () => {
     expect(
       (await t.app.request("/v1/me", { headers: { authorization: `Bearer ${created.key}` } })).status,
     ).toBe(401);
+  });
+
+  it("accepts the plugin's maximum name and expiry and rejects one past either", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const ok = await t.app.request(`/v1/users/${userId}/api-keys`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ name: "n".repeat(32), expiresInDays: 365 }),
+      });
+      expect(ok.status).toBe(201);
+      const longName = await t.app.request(`/v1/users/${userId}/api-keys`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ name: "n".repeat(33) }),
+      });
+      expect(longName.status).toBe(400);
+      expect(await longName.json()).toMatchObject({
+        type: "https://olliefms.org/problems/validation",
+        status: 400,
+        errors: [{ path: "name" }],
+      });
+      const longExpiry = await t.app.request(`/v1/users/${userId}/api-keys`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ name: "year", expiresInDays: 366 }),
+      });
+      expect(longExpiry.status).toBe(400);
+      expect(await longExpiry.json()).toMatchObject({
+        type: "https://olliefms.org/problems/validation",
+        status: 400,
+        errors: [{ path: "expiresInDays" }],
+      });
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

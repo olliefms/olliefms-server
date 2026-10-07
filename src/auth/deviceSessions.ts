@@ -13,13 +13,16 @@ import {
 import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
 import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
-import { classifyRoute } from "../policy/credentials.js";
+import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { chargeFailure, deviceFailureKey, pruneExpiredFailures, resetFailures } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser, sessionDeviceId } from "./principal.js";
 import type { Role } from "./roles.js";
+
+// requireUser is mounted as ALL on the enrol path. Declared so boot accepts it.
+declareRoute("ALL", "/v1/auth/device-sessions", "open");
 
 const MAX_FAILURES_BEFORE_LOCK = 5;
 const LOCK_MINUTES = 15;

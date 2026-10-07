@@ -62,6 +62,10 @@ for (const route of FORWARDED_AUTH_ROUTES) {
   declareRoute(route.method, `/v1/auth/${route.sub}`, route.access);
 }
 
+// Body-limit middleware is registered as ALL. Declared open so boot accepts it.
+declareRoute("ALL", "/v1/auth/*", "open");
+declareRoute("ALL", "/v1/*", "open");
+
 // Routes that read the caller's better-auth session. A revoked device must
 // not pass here even when the session row is still present.
 const CALLER_SESSION_SUBPATHS = new Set<string>([
@@ -231,7 +235,7 @@ export function buildApp(deps: AppDeps) {
     return withMintedBy(deviceId, () => next());
   });
   // Credential routes require a full session. A known auth path whose method
-  // is not the one that path declared is refused. Anything else is open.
+  // is not the one that path declared is refused. An unknown path is credential.
   app.use("/v1/*", async (c, next) => {
     const decision = credentialDecision(c.req.method, c.req.path);
     if (decision === "refuse") throw forbidden(UNLISTED_AUTH_METHOD);

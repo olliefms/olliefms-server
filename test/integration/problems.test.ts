@@ -11,7 +11,8 @@ afterAll(async () => {
 
 describe("error handling", () => {
   it("renders unknown routes as problem+json", async () => {
-    const res = await t.app.request("/v1/nope");
+    // An unknown /v1 path is a credential route. This path never reaches that guard.
+    const res = await t.app.request("/nope");
     expect(res.status).toBe(404);
     expect(res.headers.get("content-type")).toContain("application/problem+json");
     expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/not-found", status: 404 });

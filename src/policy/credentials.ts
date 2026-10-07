@@ -89,7 +89,8 @@ export function credentialDecision(method: string, path: string): CredentialDeci
   if (concrete.startsWith("/v1/auth/") && declared.some((route) => route.path === concrete)) {
     return "refuse";
   }
-  return "open";
+  // Deny by default. An unknown path or an undeclared ALL route is credential.
+  return "guard";
 }
 
 type ForwardedRoute = { method: string; sub: string; access: string };
@@ -103,10 +104,15 @@ export function assertRoutesClassified(
   const mountedDispatcher = new Set<string>();
   const seen = new Set<string>();
   for (const route of routes) {
-    if (route.method === "ALL") continue;
     const key = `${route.method} ${route.path}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    // Middleware is stored as ALL. It has to be declared. Anything else fails boot.
+    if (route.method === "ALL") {
+      const access = declared.find((item) => item.method === "ALL" && item.path === route.path)?.access;
+      if (access !== "open" && access !== "credential") missing.push(key);
+      continue;
+    }
     if (route.path === AUTH_DISPATCHER_PATH) {
       mountedDispatcher.add(route.method);
       if (!AUTH_DISPATCHER_METHODS.has(route.method)) missing.push(key);

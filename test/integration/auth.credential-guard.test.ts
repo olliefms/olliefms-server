@@ -42,10 +42,15 @@ function discoveredRoutes(): Found[] {
   const found: Found[] = [];
   const seen = new Set<string>();
   for (const route of t.app.routes) {
-    if (route.method === "ALL") continue;
     const key = `${route.method} ${route.path}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (route.method === "ALL") {
+      const access = routeAccessOf(route.method, route.path);
+      expect(access, key).toMatch(/^(open|credential)$/);
+      found.push({ method: route.method, path: route.path, access: access as RouteAccess });
+      continue;
+    }
     if (route.path === AUTH_DISPATCHER_PATH) {
       expect(["GET", "POST"], key).toContain(route.method);
       continue;
@@ -186,5 +191,18 @@ describe("every credential route goes through the central guard", () => {
     expect(list.status).toBe(403);
     const me = await t.app.request("/v1/me", { method: "HEAD", headers: deviceHeaders });
     expect(me.status).toBe(200);
+  });
+
+  it("treats an unknown path as a credential route", async () => {
+    const anon = await t.app.request("/v1/no-such-route");
+    expect(anon.status).toBe(401);
+    const device = await t.app.request("/v1/no-such-route", { headers: deviceHeaders });
+    expect(device.status).toBe(403);
+    expect(await device.json()).toMatchObject({
+      type: "https://olliefms.org/problems/forbidden",
+      detail: GUARD_DETAIL,
+    });
+    const full = await t.app.request("/v1/no-such-route", { headers: fullHeaders });
+    expect(full.status).toBe(404);
   });
 });

@@ -49,15 +49,27 @@ describe("credential route decision", () => {
       ["HEAD", "/v1/auth/passkey/list-user-passkeys"],
       ["HEAD", "/v1/me"],
       ["GET", "/v1/me"],
+      // Middleware mounted as ALL. Each path is declared open.
       ["ALL", "/v1/*"],
-      // Not a declared route. The handler answers 404. Startup classification
-      // is what refuses a route we forgot to label.
+      ["ALL", "/v1/auth/*"],
+      ["ALL", "/v1/auth/device-sessions"],
+      ["ALL", "/v1/users/:id/api-keys"],
+      ["ALL", "/v1/users/:id/api-keys/*"],
+    ] as const;
+    for (const [method, path] of open) expect(credentialDecision(method, path), path).toBe("open");
+  });
+
+  it("treats an unknown path and an undeclared ALL route as credential", () => {
+    const guarded = [
       ["POST", "/v1/auth/passkey/brand-new-mint"],
       ["GET", "/v1/auth/passkey/brand-new-mint"],
       ["POST", "/v1/users/:id/api-keys/rotate"],
       ["POST", "/v1/auth/device-sessions/extra"],
+      ["GET", "/v1/no-such-route"],
+      ["ALL", "/v1/users/:id/pin"],
+      ["ALL", "/v1/not-mounted"],
     ] as const;
-    for (const [method, path] of open) expect(credentialDecision(method, path), path).toBe("open");
+    for (const [method, path] of guarded) expect(credentialDecision(method, path), path).toBe("guard");
   });
 
   it("refuses a method that a known auth path does not list", () => {
@@ -85,6 +97,12 @@ describe("route classification startup check", () => {
         FORWARDED_AUTH_ROUTES,
       ),
     ).toThrow("Unclassified route: PUT /v1/new-thing");
+    expect(() =>
+      assertRoutesClassified(
+        [...app.routes, { method: "ALL", path: "/v1/users/:id/pin" }],
+        FORWARDED_AUTH_ROUTES,
+      ),
+    ).toThrow("Unclassified route: ALL /v1/users/:id/pin");
   });
 });
 

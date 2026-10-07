@@ -6,10 +6,14 @@ import { apikey as apikeyTable, user as userTable } from "../db/schema/index.js"
 import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
-import { classifyRoute } from "../policy/credentials.js";
+import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { type PrincipalEnv, requireUser } from "./principal.js";
 import { effectiveScopes, hasScope, type Role } from "./roles.js";
+
+// requireUser is mounted as ALL on these paths. Declared so boot accepts them.
+declareRoute("ALL", "/v1/users/:id/api-keys", "open");
+declareRoute("ALL", "/v1/users/:id/api-keys/*", "open");
 
 // @better-auth/api-key defaults. A longer name or expiry throws APIError,
 // which is not an HTTPException and would become a 500.

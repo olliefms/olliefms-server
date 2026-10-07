@@ -1,0 +1,6 @@
+# olliefms v3
+
+olliefms is a self-hosted freight transportation management system. This server exposes one REST API under /v1;
+the OpenAPI document is at /openapi.json and the version endpoint at /v1/system/version lists capabilities.
+
+Agents should use the olliefms MCP server (@olliefms/mcp), which is a client of this API.

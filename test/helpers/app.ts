@@ -1,0 +1,50 @@
+import { buildApp } from "../../src/app.js";
+import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
+import { loadConfig } from "../../src/config.js";
+import { createEventBus } from "../../src/events/bus.js";
+import { startTestDb, type TestDb } from "./db.js";
+
+export type TestApp = TestDb & {
+  app: ReturnType<typeof buildApp>;
+  auth: ReturnType<typeof createAuth>;
+  config: ReturnType<typeof loadConfig>;
+  eventBus: Awaited<ReturnType<typeof createEventBus>>;
+};
+
+// @hono/node-server hands the app each request's socket as env.incoming, which
+// is where getConnInfo reads the peer address. Pass this as app.request's env.
+export const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } });
+
+export async function testApp(env: Record<string, string> = {}): Promise<TestApp> {
+  const t = await startTestDb();
+  const config = loadConfig({
+    DATABASE_URL: t.url,
+    AUTH_SECRET: "t".repeat(40),
+    PUBLIC_BASE_URL: "http://localhost:3000",
+    RP_ID: "localhost",
+    RP_ORIGIN: "http://localhost:3000",
+    ...env,
+  });
+  const auth = createAuth(t.db, config);
+  const eventBus = await createEventBus(t.db, t.pool);
+  const app = buildApp({
+    db: t.db,
+    auth,
+    config,
+    version: "test",
+    driverProfileIdFor: async () => null,
+    issueSession: createSessionIssuer(auth, t.db),
+    eventBus,
+  });
+  return {
+    ...t,
+    app,
+    auth,
+    config,
+    eventBus,
+    stop: async () => {
+      await eventBus.stop();
+      await t.stop();
+    },
+  };
+}

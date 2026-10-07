@@ -1,0 +1,22 @@
+# olliefms-server agent guide
+
+API contract: openapi.json (regenerate with `npm run openapi`). Agent-facing overview: src/llms.txt.
+
+Rules that are structural, not advisory:
+- Access decisions live only in policies. Handlers return presented rows only.
+- registerAction adds a scoped POST route. Its handler runs in one transaction and writes an event only when it calls writeEvent. Production boot registers no actions. Sign-in, unlock, credential revoke, and API-key create and delete write their rows and do not write events.
+- Boot order: migrate, seed install_id when it is missing, create auth, await the events LISTEN, build the app, then bind HTTP in src/index.ts. There is no job runner and no recovery pass.
+- Within API major 1, only additive changes. Renames and removals go to /v2.
+- The previous olliefms (v2) is a behavioural reference, not code to port.
+
+Commands: npm test · npm run typecheck · npm run lint · npm run db:generate · npm run openapi
+Tests need Docker (testcontainers Postgres with pgvector).
+
+Action input schemas are made `.strict()` automatically by the registry
+(`mountActions` in src/actions/registry.ts), so a `ZodObject` action input
+rejects unknown fields with a 400 without needing `.strict()` written at
+each call site.
+
+The better-auth CLI config lives at scripts/better-auth-cli-config.ts (not
+under src/, so it isn't compiled into dist): `npx @better-auth/cli generate
+--config scripts/better-auth-cli-config.ts`.

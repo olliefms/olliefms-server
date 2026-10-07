@@ -1,0 +1,96 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { zodToJsonSchema } from "zod-to-json-schema";
+import type { AppDeps } from "../app.js";
+import { type PrincipalEnv, requireScope } from "../auth/principal.js";
+import { replayOrRun } from "../http/idempotency.js";
+import { payloadTooLargeResponse } from "../http/problemResponses.js";
+import { forbidden, notFound } from "../http/problems.js";
+import { classifyRoute } from "../policy/credentials.js";
+import { present } from "../policy/present.js";
+import { isDeny } from "../policy/types.js";
+import type { ActionDefinition } from "./types.js";
+
+const registry = new Map<string, ActionDefinition<object, unknown, unknown>>();
+
+export const capabilityName = (a: { resource: string; name: string }) => `${a.resource}.${a.name}`;
+export const actionPath = (a: { resource: string; name: string }) => `/v1/${a.resource}/{id}/${a.name}`;
+
+export function registerAction<Row extends object, In, Out>(def: ActionDefinition<Row, In, Out>) {
+  const key = capabilityName(def);
+  if (registry.has(key)) throw new Error(`Action ${key} already registered`);
+  registry.set(key, def as unknown as ActionDefinition<object, unknown, unknown>);
+}
+
+export const listActions = () => [...registry.values()];
+export const resetRegistry = () => registry.clear();
+
+export function mcpDescriptors() {
+  return listActions().map((a) => ({
+    name: a.mcp.name,
+    description: a.mcp.description,
+    aliases: a.mcp.aliases ?? [],
+    capability: capabilityName(a),
+    path: actionPath(a),
+    scope: a.scope,
+    inputSchema: zodToJsonSchema(a.input, { $refStrategy: "none" }),
+  }));
+}
+
+export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  const { db, ...handlerDeps } = deps;
+  for (const a of listActions()) {
+    const route = classifyRoute(
+      "open",
+      createRoute({
+        method: "post",
+        path: actionPath(a),
+        tags: [a.resource],
+        operationId: capabilityName(a),
+        summary: a.summary,
+        middleware: [requireScope(a.scope)],
+        request: {
+          params: z.object({ id: z.string() }),
+          body: {
+            content: {
+              "application/json": {
+                schema: a.input instanceof z.ZodObject ? a.input.strict() : (a.input as z.ZodTypeAny),
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: "Updated",
+            content: { "application/json": { schema: a.output as z.ZodTypeAny } },
+          },
+          413: payloadTooLargeResponse("1 MiB"),
+        },
+      }),
+    );
+    app.openapi(route, async (c) => {
+      const principal = c.get("principal");
+      const { id } = c.req.valid("param");
+      const input = c.req.valid("json");
+      const { status, body } = await replayOrRun(
+        db,
+        c.req.header("idempotency-key"),
+        principal,
+        "POST",
+        c.req.path,
+        async () => ({
+          status: 200,
+          body: await db.transaction(async (tx) => {
+            const ctx = { tx, principal, deps: handlerDeps, now: new Date() };
+            const row = await a.load(ctx, id);
+            if (!row || !a.policy.canRead(principal, row)) throw notFound(`${a.resource} ${id} not found`);
+            const verdict = a.policy.canAct(principal, a.name, row);
+            if (isDeny(verdict)) throw forbidden(verdict.deny);
+            const updated = await a.handler(ctx, row, input);
+            return present(updated, a.policy.fieldMask(principal));
+          }),
+        }),
+      );
+      return c.json(body as Record<string, unknown>, status as 200);
+    });
+  }
+}

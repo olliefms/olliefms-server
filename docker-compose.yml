@@ -1,0 +1,27 @@
+services:
+  server:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
+    # Loopback only. Never bind 0.0.0.0 or any other non-loopback address.
+    # TRUSTED_PROXY_HOPS is gone. The API does not read X-Forwarded-For and
+    # it has no per-IP limit of its own. A client that reaches this port
+    # directly skips the proxy's per-IP limits.
+    ports:
+      - "127.0.0.1:13000:3000"
+    depends_on:
+      postgres: { condition: service_healthy }
+  proxy:
+    image: caddy:2
+    # A published port is served by docker-proxy, and the client becomes the
+    # bridge gateway. Host network lets Caddy accept the connection itself.
+    network_mode: host
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    depends_on: [server]
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment: { POSTGRES_USER: olliefms, POSTGRES_PASSWORD: olliefms, POSTGRES_DB: olliefms }
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U olliefms"], interval: 5s, timeout: 3s, retries: 20 }
+volumes: { pgdata: {} }

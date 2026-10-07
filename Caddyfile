@@ -1,0 +1,12 @@
+# bind chooses the interfaces. The site address only matches the Host header.
+:3000 {
+	bind 0.0.0.0 ::
+	request_body {
+		max_size 1MiB
+	}
+	log {
+		output stdout
+		format json
+	}
+	reverse_proxy 127.0.0.1:13000
+}

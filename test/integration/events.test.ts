@@ -341,6 +341,27 @@ describe("events", () => {
     expect(header.status).toBe(400);
   });
 
+  it("returns the invalid-cursor problem for a malformed cursor", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cursor = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    try {
+      for (const value of [null, { id: "no" }, { id: "x" }, { id: -1 }, { id: 1.5 }, {}]) {
+        const res = await t.app.request(`/v1/events?cursor=${cursor(value)}`, { headers: ownerH });
+        expect(res.status).toBe(400);
+        expect(res.headers.get("content-type")).toContain("application/problem+json");
+        expect(await res.json()).toMatchObject({
+          type: "https://olliefms.org/problems/invalid-cursor",
+          status: 400,
+        });
+      }
+      const ok = await t.app.request(`/v1/events?cursor=${cursor({ id: 0 })}`, { headers: ownerH });
+      expect(ok.status).toBe(200);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("logs a rejected notification handler and stays connected", async () => {
     const pool = new pg.Pool({ connectionString: t.url, max: 2 });
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});

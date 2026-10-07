@@ -4,7 +4,7 @@ import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireUser } from "../auth/principal.js";
 import { events } from "../db/schema/index.js";
-import { decodeCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
 import { DeliveredSet } from "./dedup.js";
 import type { EventRow } from "./journal.js";
@@ -87,7 +87,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const { limit, cursor, since, ...f } = c.req.valid("query");
     const conds = entityConds(f);
     if (since !== undefined) conds.push(gt(events.id, since));
-    if (cursor) conds.push(gt(events.id, decodeCursor<{ id: number }>(cursor).id));
+    if (cursor) conds.push(gt(events.id, decodeEventCursor(cursor).id));
     const rows = await deps.db
       .select()
       .from(events)

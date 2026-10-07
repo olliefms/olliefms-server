@@ -177,3 +177,97 @@ describe("api keys: scoped-down session mints a scoped-down key", () => {
     expect((me as { scopes: string[] }).scopes).toContain("trips:read");
   });
 });
+
+describe("a narrowed api key cannot use the self-manage shortcut", () => {
+  let ownerId: string;
+  let ownerHeaders: Record<string, string>;
+  let narrowKey: string;
+  let writerKey: string;
+  let deviceId: string;
+
+  beforeAll(async () => {
+    const owner = await createUser(t, {
+      username: "r10.keyowner",
+      password: "correct horse battery",
+      roles: ["owner"],
+    });
+    ownerId = owner.id;
+    ownerHeaders = (await signInAs(t, "r10.keyowner", "correct horse battery")).headers;
+    const enrol = await t.app.request("/v1/auth/device-sessions", {
+      method: "POST",
+      headers: { ...ownerHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ deviceName: "owner phone", platform: "android", pin: "4821" }),
+    });
+    expect(enrol.status).toBe(201);
+    deviceId = ((await enrol.json()) as { deviceSessionId: string }).deviceSessionId;
+    const narrow = await t.app.request(`/v1/users/${ownerId}/api-keys`, {
+      method: "POST",
+      headers: { ...ownerHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ name: "trips", scopes: ["trips:read"] }),
+    });
+    expect(narrow.status).toBe(201);
+    narrowKey = ((await narrow.json()) as { key: string }).key;
+    const writer = await t.app.request(`/v1/users/${ownerId}/api-keys`, {
+      method: "POST",
+      headers: { ...ownerHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ name: "writer", scopes: ["users:write"] }),
+    });
+    expect(writer.status).toBe(201);
+    writerKey = ((await writer.json()) as { key: string }).key;
+  });
+
+  const asKey = (key: string) => ({
+    authorization: `Bearer ${key}`,
+    "content-type": "application/json",
+  });
+
+  it("cannot list, revoke, or mint for its own user", async () => {
+    const listKeys = await t.app.request(`/v1/users/${ownerId}/api-keys`, {
+      headers: { authorization: `Bearer ${narrowKey}` },
+    });
+    const listCreds = await t.app.request(`/v1/users/${ownerId}/credentials`, {
+      headers: { authorization: `Bearer ${narrowKey}` },
+    });
+    const mint = await t.app.request(`/v1/users/${ownerId}/api-keys`, {
+      method: "POST",
+      headers: asKey(narrowKey),
+      body: JSON.stringify({ name: "sibling", scopes: ["trips:read"] }),
+    });
+    const ownerList = await t.app.request(`/v1/users/${ownerId}/api-keys`, { headers: ownerHeaders });
+    const items = ((await ownerList.json()) as { items: Array<{ id: string; name: string | null }> }).items;
+    const writer = items.find((item) => item.name === "writer");
+    const dropById = await t.app.request(`/v1/users/${ownerId}/api-keys/${writer?.id}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${narrowKey}` },
+    });
+    const dropDevice = await t.app.request(`/v1/users/${ownerId}/credentials/${deviceId}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${narrowKey}` },
+    });
+    expect(listKeys.status).toBe(403);
+    expect(listCreds.status).toBe(403);
+    expect(mint.status).toBe(403);
+    expect(dropById.status).toBe(403);
+    expect(dropDevice.status).toBe(403);
+    const stillThere = await t.app.request(`/v1/users/${ownerId}/credentials`, { headers: ownerHeaders });
+    const creds = ((await stillThere.json()) as { items: Array<{ id: string }> }).items;
+    expect(creds.some((item) => item.id === deviceId)).toBe(true);
+    expect(
+      (await t.app.request("/v1/me", { headers: { authorization: `Bearer ${writerKey}` } })).status,
+    ).toBe(200);
+  });
+
+  it("a key that holds users:write can mint a sibling and revoke a credential", async () => {
+    const mint = await t.app.request(`/v1/users/${ownerId}/api-keys`, {
+      method: "POST",
+      headers: asKey(writerKey),
+      body: JSON.stringify({ name: "sibling", scopes: ["users:write"] }),
+    });
+    expect(mint.status).toBe(201);
+    const dropDevice = await t.app.request(`/v1/users/${ownerId}/credentials/${deviceId}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${writerKey}` },
+    });
+    expect(dropDevice.status).toBe(204);
+  });
+});

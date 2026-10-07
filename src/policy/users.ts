@@ -4,7 +4,10 @@ import { forbidden, unauthorized } from "../http/problems.js";
 
 function canManageUserWith(p: Principal, userId: string, scope: string): boolean {
   if (p.kind === "device" || p.kind === "anonymous") return false;
-  if (p.userId === userId) return true;
+  // A user session may manage its own account. An API key must hold the scope
+  // even for that same user, so a narrowed key cannot revoke sessions or keys
+  // or mint a sibling key.
+  if (p.kind === "user" && p.userId === userId) return true;
   return hasScope(p.scopes, scope);
 }
 

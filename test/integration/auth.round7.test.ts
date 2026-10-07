@@ -203,6 +203,11 @@ describe("empty forwarded password", () => {
         password: "",
       });
       expect(direct.status).toBe(400);
+      expect(direct.body).toMatchObject({
+        type: "https://olliefms.org/problems/validation",
+        status: 400,
+        errors: [{ path: "password", message: "String must contain at least 1 character(s)" }],
+      });
       expect(none).toEqual({ status: 400, ops: 0, body: direct.body });
       expect(unknown).toEqual(none);
       expect(has).toEqual(none);
@@ -249,6 +254,12 @@ describe("over-long email", () => {
       watched.reset();
       const ok = await post("/v1/auth/sign-in/email", { email, password: PASSWORD });
       expect(ok.status).toBe(400);
+      expect(ok.headers.get("content-type")).toContain("application/problem+json");
+      expect(await ok.json()).toMatchObject({
+        type: "https://olliefms.org/problems/validation",
+        status: 400,
+        errors: [{ path: "email", message: "String must contain at most 254 character(s)" }],
+      });
       expect(watched.ops()).toBe(0);
       watched.reset();
       const form = await t.app.request(

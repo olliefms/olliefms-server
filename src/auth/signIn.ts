@@ -1,6 +1,7 @@
 import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
 import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
+import { type ZodIssue, ZodIssueCode } from "zod";
 import type { AppDeps } from "../app.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized, validation } from "../http/problems.js";
@@ -90,19 +91,35 @@ function countedEmail(body: Record<string, unknown> | undefined): string | undef
   return normalized;
 }
 
+// min(1) rejects "". The direct route's body schema produces this same issue.
 function emptyPasswordProblem(): Problem {
-  const parsed = z.string().min(1).safeParse("");
-  if (parsed.success) return validation([]);
-  return validation(parsed.error.issues.map((issue) => ({ ...issue, path: ["password"] })));
+  const issue: ZodIssue = {
+    code: ZodIssueCode.too_small,
+    minimum: 1,
+    type: "string",
+    inclusive: true,
+    exact: false,
+    message: "String must contain at least 1 character(s)",
+    path: ["password"],
+  };
+  return validation([issue]);
 }
 
+// max(254) rejects a string that already failed the length gate above.
 function overlongEmailProblem(email: string): Problem | undefined {
   if (!z.string().email().safeParse(email).success) return undefined;
   const normalized = email.toLowerCase();
   if (normalized.length <= EMAIL_KEY_MAX) return undefined;
-  const parsed = z.string().max(EMAIL_KEY_MAX).safeParse(normalized);
-  if (parsed.success) return undefined;
-  return validation(parsed.error.issues.map((issue) => ({ ...issue, path: ["email"] })));
+  const issue: ZodIssue = {
+    code: ZodIssueCode.too_big,
+    maximum: EMAIL_KEY_MAX,
+    type: "string",
+    inclusive: true,
+    exact: false,
+    message: `String must contain at most ${EMAIL_KEY_MAX} character(s)`,
+    path: ["email"],
+  };
+  return validation([issue]);
 }
 
 // The username plugin returns 401 without hashing when the account has no

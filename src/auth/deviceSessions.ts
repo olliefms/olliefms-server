@@ -93,7 +93,7 @@ const listCredentialsRoute = createRoute({
   tags: ["auth"],
   operationId: "users.listCredentials",
   middleware: [requireUser()],
-  request: { params: z.object({ id: z.string() }) },
+  request: { params: z.object({ id: z.string().uuid() }) },
   responses: {
     200: {
       description: "Credentials",
@@ -108,7 +108,7 @@ const deleteCredentialRoute = createRoute({
   tags: ["auth"],
   operationId: "users.deleteCredential",
   middleware: [requireUser()],
-  request: { params: z.object({ id: z.string(), credId: z.string() }) },
+  request: { params: z.object({ id: z.string().uuid(), credId: z.string().uuid() }) },
   responses: { 204: { description: "Revoked" } },
 });
 

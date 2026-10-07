@@ -42,7 +42,7 @@ const deleteApiKeyRoute = createRoute({
   path: "/v1/users/{id}/api-keys/{keyId}",
   tags: ["auth"],
   operationId: "apiKeys.delete",
-  request: { params: z.object({ id: z.string(), keyId: z.string() }) },
+  request: { params: z.object({ id: z.string(), keyId: z.string().uuid() }) },
   responses: { 204: { description: "Revoked" } },
 });
 

@@ -111,6 +111,14 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   });
 
   app.openapi(streamEventsRoute, async (c) => {
+    // Hono answers HEAD by running this GET handler and discarding the body
+    // without cancelling it. streamSSE would keep its subscriber and heartbeat.
+    if (c.req.method === "HEAD") {
+      return c.body(null, 200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+      });
+    }
     const f = c.req.valid("query");
     const principal = c.get("principal");
     const lastHeader = c.req.header("last-event-id");

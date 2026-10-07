@@ -8,6 +8,7 @@ export type TestApp = TestDb & {
   app: ReturnType<typeof buildApp>;
   auth: ReturnType<typeof createAuth>;
   config: ReturnType<typeof loadConfig>;
+  eventBus: Awaited<ReturnType<typeof createEventBus>>;
 };
 
 // @hono/node-server hands the app each request's socket as env.incoming, which
@@ -40,6 +41,7 @@ export async function testApp(env: Record<string, string> = {}): Promise<TestApp
     app,
     auth,
     config,
+    eventBus,
     stop: async () => {
       await eventBus.stop();
       await t.stop();

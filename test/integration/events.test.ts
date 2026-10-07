@@ -370,6 +370,27 @@ describe("events", () => {
     expect((list.items as Array<{ id: number }>)[0]?.id).toBe(after.id);
   });
 
+  it("HEAD on the stream returns the headers and leaves no subscriber", async () => {
+    const baseline = t.eventBus.subscriberCount();
+    const live = await t.app.request("/v1/events/stream", { headers: ownerH });
+    expect(live.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
+    await live.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(t.eventBus.subscriberCount()).toBe(baseline);
+
+    for (let i = 0; i < 3; i++) {
+      const head = await t.app.request("/v1/events/stream", { method: "HEAD", headers: ownerH });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-type")).toContain("text/event-stream");
+      expect(head.headers.get("cache-control")).toContain("no-cache");
+      expect(await head.text()).toBe("");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(t.eventBus.subscriberCount()).toBe(baseline);
+  });
+
   it("rejects an out-of-range since on the list and the stream", async () => {
     for (const path of [
       "/v1/events?since=1e300",

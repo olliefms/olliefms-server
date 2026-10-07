@@ -6,7 +6,10 @@ import type { EventRow } from "./journal.js";
 import { startListener } from "./listener.js";
 import type { EventBus } from "./stream.js";
 
-export async function createEventBus(db: Db, pool: pg.Pool): Promise<EventBus & { stop(): Promise<void> }> {
+export async function createEventBus(
+  db: Db,
+  pool: pg.Pool,
+): Promise<EventBus & { subscriberCount(): number; stop(): Promise<void> }> {
   const subs = new Set<(e: EventRow) => void>();
   const listener = await startListener(pool, async (id) => {
     try {
@@ -21,6 +24,7 @@ export async function createEventBus(db: Db, pool: pg.Pool): Promise<EventBus & 
       subs.add(fn);
       return () => subs.delete(fn);
     },
+    subscriberCount: () => subs.size,
     stop: () => listener.stop(),
   };
 }

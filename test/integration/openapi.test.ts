@@ -32,5 +32,13 @@ describe("openapi.json", () => {
       ]),
     );
     expect(doc.paths["/v1/events/stream"].get.responses["200"].content).toHaveProperty("text/event-stream");
+    expect(doc.paths["/v1/auth/sign-in"].post.responses).toHaveProperty("403");
+    expect(doc.paths["/v1/auth/unlock"].post.responses).toHaveProperty("423");
+    const createKey = doc.paths["/v1/users/{id}/api-keys"].post;
+    expect(createKey.requestBody.content["application/json"].schema.properties.name.maxLength).toBe(32);
+    expect(createKey.requestBody.content["application/json"].schema.properties.expiresInDays.maximum).toBe(
+      365,
+    );
+    expect(createKey.parameters.find((p: { name: string }) => p.name === "id").schema.format).toBe("uuid");
   });
 });

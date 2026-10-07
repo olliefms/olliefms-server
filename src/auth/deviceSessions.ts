@@ -75,6 +75,19 @@ export const unlockRoute = createRoute({
       description: "Unlocked",
       content: { "application/json": { schema: z.object({ token: z.string(), scopedDown: z.boolean() }) } },
     },
+    423: {
+      description: "The device is PIN-locked",
+      content: {
+        "application/problem+json": {
+          schema: z.object({
+            type: z.literal("https://olliefms.org/problems/locked"),
+            title: z.string(),
+            status: z.literal(423),
+            detail: z.string(),
+          }),
+        },
+      },
+    },
     429: { description: "Too many failed unlocks for this device" },
   },
 });

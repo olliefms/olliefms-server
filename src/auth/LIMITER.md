@@ -1,6 +1,6 @@
 # Sign-in and unlock limit
 
-Password sign-in and device unlock do not share a row. A failed password moves the sign-in row. A failed PIN moves that device's row. A successful sign-in deletes the sign-in row. A successful unlock deletes the device row. The wait is capped at 15 minutes and it always ends. Per-IP and volume limits belong on the reverse proxy. The API does not read `X-Forwarded-For`.
+Password sign-in and device unlock do not share a row. A failed password moves the sign-in row. A failed PIN moves that device's row. A successful sign-in deletes the sign-in row. A successful unlock deletes that device's `auth_failure` row and clears the PIN counter. The wait is capped at 15 minutes and it always ends. Per-IP and volume limits belong on the reverse proxy. The API does not read `X-Forwarded-For`.
 
 ## Row
 

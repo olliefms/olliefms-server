@@ -40,6 +40,19 @@ export const signInRoute = createRoute({
   request: { body: { content: { "application/json": { schema: Body } } } },
   responses: {
     200: { description: "Signed in", content: { "application/json": { schema: Reply } } },
+    403: {
+      description: "Password sign-in is disabled",
+      content: {
+        "application/problem+json": {
+          schema: z.object({
+            type: z.literal("https://olliefms.org/problems/local-sign-in-disabled"),
+            title: z.string(),
+            status: z.literal(403),
+            detail: z.string(),
+          }),
+        },
+      },
+    },
     429: { description: "Too many failed sign-ins for this username" },
   },
 });
@@ -105,7 +118,8 @@ function emptyPasswordProblem(): Problem {
   return validation([issue]);
 }
 
-// max(254) rejects a string that already failed the length gate above.
+// A valid address whose lowercased form is longer than 254 characters is a
+// validation error and is not charged.
 function overlongEmailProblem(email: string): Problem | undefined {
   if (!z.string().email().safeParse(email).success) return undefined;
   const normalized = email.toLowerCase();

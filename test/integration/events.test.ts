@@ -65,6 +65,50 @@ async function readOneSse(
   throw new Error("no SSE frame");
 }
 
+type SseFrame = { id: string; event: string; data: unknown };
+
+// The shared listener can still be loading an event written by an earlier test
+// when this subscriber attaches, so that stale frame may arrive first. Keep
+// reading until `accept` matches, bounded by timeoutMs.
+async function readSseUntil(
+  res: Response,
+  accept: (frame: SseFrame) => boolean,
+  timeoutMs = 5000,
+): Promise<SseFrame> {
+  if (!res.body) throw new Error("no response body");
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  const seen: string[] = [];
+  const deadline = Date.now() + timeoutMs;
+  try {
+    while (Date.now() < deadline) {
+      const remaining = deadline - Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<{ value: undefined; done: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ value: undefined, done: true }), Math.max(remaining, 0));
+      });
+      const { value, done } = await Promise.race([reader.read(), timeout]);
+      if (timer) clearTimeout(timer);
+      if (done || !value) break;
+      buf += dec.decode(value);
+      let m: RegExpMatchArray | null;
+      // biome-ignore lint/suspicious/noAssignInExpressions: readable loop
+      while ((m = buf.match(/id: (\S+)\nevent: (\S+)\ndata: (.+)\n\n/))) {
+        buf = buf.slice((m.index ?? 0) + m[0].length);
+        if (!m[1] || !m[2] || !m[3]) continue;
+        const frame: SseFrame = { id: m[1], event: m[2], data: JSON.parse(m[3]) };
+        const entityId = (frame.data as { entityId?: unknown }).entityId;
+        seen.push(typeof entityId === "string" ? entityId : frame.id);
+        if (accept(frame)) return frame;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  throw new Error(`no matching SSE frame within ${timeoutMs}ms (saw ${seen.join(", ") || "none"})`);
+}
+
 async function readAllSse(
   res: Response,
   windowMs: number,
@@ -126,7 +170,7 @@ describe("events", () => {
     const res = await t.app.request("/v1/events/stream?entityKind=widget", { headers: ownerH });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/event-stream");
-    const pending = readOneSse(res);
+    const pending = readSseUntil(res, (frame) => (frame.data as { entityId?: string }).entityId === "w9");
     await t.db.transaction((tx) =>
       writeEvent(tx, {
         type: "widget.poked",

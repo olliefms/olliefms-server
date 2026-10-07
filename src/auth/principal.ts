@@ -78,6 +78,17 @@ export async function sessionDeviceRevoked(db: Db, sessionId: string): Promise<b
   return !row.deviceId || row.revokedAt !== null;
 }
 
+// get-session reads better-auth's user payload and would otherwise return a
+// disabled account. The signed-out body is the same one a revoked device gets.
+export async function sessionUserInactive(db: Db, sessionId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ status: userTable.status })
+    .from(sessionTable)
+    .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
+    .where(eq(sessionTable.id, sessionId));
+  return row?.status !== "active";
+}
+
 export function resolvePrincipal(deps: AppDeps) {
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     const header = c.req.header("authorization") ?? "";

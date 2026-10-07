@@ -9,6 +9,7 @@ import {
   requireUser,
   resolvePrincipal,
   sessionDeviceRevoked,
+  sessionUserInactive,
 } from "./auth/principal.js";
 import type { Role } from "./auth/roles.js";
 import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
@@ -146,6 +147,7 @@ export function buildApp(deps: AppDeps) {
         .catch(() => null)) as { session?: { id?: string } } | null;
       const sessionId = body?.session?.id;
       if (sessionId && (await sessionDeviceRevoked(bound.db, sessionId))) return c.json(null);
+      if (sessionId && (await sessionUserInactive(bound.db, sessionId))) return c.json(null);
       return res;
     }
     if (PASSKEY_REGISTRATION.has(sub)) {

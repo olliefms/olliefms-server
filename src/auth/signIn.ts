@@ -1,5 +1,5 @@
 import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { type ZodIssue, ZodIssueCode } from "zod";
 import type { AppDeps } from "../app.js";
@@ -170,9 +170,51 @@ export async function throttleForwardedSignIn(
     await hashWhenUsernameHasNoPassword(deps, normalized, body.password);
   }
   const res = await forward();
-  if (res.ok) await resetFailures(deps.db, key);
-  else if (res.status !== 401) await undoCharge(deps.db, key, charge);
+  if (!res.ok) {
+    if (res.status !== 401) await undoCharge(deps.db, key, charge);
+    return res;
+  }
+  // The password already verified, so this 401 costs the same work as a wrong
+  // password. Leave the charge in place and do not return the session.
+  if (await identifierInactive(deps, field, normalized)) {
+    await deleteForwardedSession(deps, res);
+    return invalidForwardedCredentials(field);
+  }
+  await resetFailures(deps.db, key);
   return res;
+}
+
+async function identifierInactive(
+  deps: AppDeps,
+  field: "username" | "email",
+  normalized: string,
+): Promise<boolean> {
+  const where =
+    field === "username"
+      ? eq(userTable.username, normalized)
+      : sql`lower(${userTable.email}) = ${normalized}`;
+  const [user] = await deps.db.select({ status: userTable.status }).from(userTable).where(where).limit(1);
+  return user !== undefined && user.status !== "active";
+}
+
+async function deleteForwardedSession(deps: AppDeps, res: Response): Promise<void> {
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { token?: unknown } | null;
+  if (typeof body?.token !== "string" || body.token.length === 0) return;
+  await deps.db.delete(sessionTable).where(eq(sessionTable.token, body.token));
+}
+
+// Same JSON better-auth returns for a wrong password, so the status is not
+// visible in the body. No session cookie and no bearer token.
+function invalidForwardedCredentials(field: "username" | "email"): Response {
+  const code = field === "username" ? "INVALID_USERNAME_OR_PASSWORD" : "INVALID_EMAIL_OR_PASSWORD";
+  const message = field === "username" ? "Invalid username or password" : "Invalid email or password";
+  return new Response(JSON.stringify({ message, code }), {
+    status: 401,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, PrincipalEnv> {
@@ -202,6 +244,9 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
     if (!(await ctx.password.verify({ hash: passwordHash, password }))) {
       throw unauthorized("Invalid username or password");
     }
+    // Same verify, same 401, and the charge stays. A disabled account must not
+    // look faster than a wrong password or clear the limiter row.
+    if (user.status !== "active") throw unauthorized("Invalid username or password");
     const narrowed = narrowRoles(user.roles as Role[], roles);
     if ("deny" in narrowed) {
       await undoCharge(deps.db, key, charge);

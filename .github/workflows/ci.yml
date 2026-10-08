@@ -12,7 +12,8 @@ jobs:
       # `npm audit --omit=dev` still reports the devOptional
       # drizzle-kit / esbuild / @esbuild-kit chain (4 moderate on this
       # lockfile). Those packages are not reachable from the root
-      # production dependencies, and the runtime image removes them.
+      # dependencies, optionalDependencies, or peerDependencies, and the
+      # runtime image removes them.
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
@@ -27,17 +28,39 @@ jobs:
       # basename, so a directory named vite inside a production package is
       # not a hit. Also fails for @esbuild/*, @esbuild-kit/*, a non-directory
       # named esbuild (the platform binary), and .bin entries for these
-      # tools. find's exit status is checked; a find or docker error fails
-      # the step. npm 11 exits 0 for `npm ls --omit=dev` even when it prints
-      # extraneous packages. `npm ls --omit=dev --all` is the invocation that
-      # exits 1 on that tree (ELSPROBLEMS, including UNMET DEPENDENCY
-      # esbuild). Both must exit 0.
+      # tools. A second find (`-xtype l`) fails on any broken symlink under
+      # node_modules and lists it. find's exit status is checked; a find or
+      # docker error fails the step.
+      #
+      # npm 11 exits 0 for `npm ls --omit=dev` when every problem is
+      # extraneous, and that command does not walk far enough to see every
+      # nested missing dependency. `npm ls --omit=dev --all` walks the whole
+      # tree. It exits non-zero only when at least one problem does not start
+      # with `extraneous:` (for example `missing: esbuild@~0.18.20, required
+      # by @esbuild-kit/core-utils`). Extraneous packages alone do not change
+      # that exit code. Those are read from `npm ls --omit=dev --all --json`:
+      # a dependency with `"extraneous": true`, or a problem string that
+      # starts with `extraneous:`. node on the runner parses that JSON. The
+      # runner already has Node from setup-node, and the check is of the
+      # image's npm output. Empty or invalid JSON fails the step. A non-zero
+      # exit from any of the three npm ls runs fails the step; a non-zero
+      # exit is never treated as a pass.
+      #
+      # `--omit=dev` does not mark an installed root devDependency as
+      # extraneous. It omits that dependency, so typescript and
+      # `@biomejs/biome` on disk would not change the JSON or the exit code.
+      # node inside the image reads the image's package.json and fails if any
+      # devDependency directory exists under /app/node_modules. GATE_IMAGE
+      # overrides the tag so a local proof can run this same script. CI
+      # leaves it unset (`olliefms-server:ci`).
       - name: Runtime image has no dev tooling
         run: |
           set -euo pipefail
+          image="${GATE_IMAGE:-olliefms-server:ci}"
+          echo "checking image ${image}"
           hits=$(mktemp)
           status=0
-          if ! docker run --rm --user root --entrypoint find olliefms-server:ci /app/node_modules \
+          if ! docker run --rm --user root --entrypoint find "$image" /app/node_modules \
             \( \
               \( -type d \( \
                 -path '*/node_modules/drizzle-kit' -o \
@@ -65,15 +88,141 @@ jobs:
             status=1
           fi
           rm -f "$hits"
-          if ! docker run --rm --user root --entrypoint npm olliefms-server:ci ls --omit=dev; then
+          broken=$(mktemp)
+          if ! docker run --rm --user root --entrypoint find "$image" /app/node_modules -xtype l -print >"$broken"; then
+            echo "find broken symlinks failed" >&2
+            status=1
+          elif [ -s "$broken" ]; then
+            echo "runtime image contains broken symlinks:" >&2
+            cat "$broken" >&2
+            status=1
+          fi
+          rm -f "$broken"
+          # --omit=dev hides installed devDependencies instead of marking them
+          # extraneous. Fail if any of those directories is on disk.
+          if ! docker run --rm -i --user root --entrypoint node "$image" --input-type=module <<'EOF'
+          import fs from "node:fs";
+
+          let pkg;
+          try {
+            pkg = JSON.parse(fs.readFileSync("/app/package.json", "utf8"));
+          } catch (error) {
+            console.error(`cannot read /app/package.json: ${error.message}`);
+            process.exit(1);
+          }
+          const dev = pkg.devDependencies;
+          if (!dev || typeof dev !== "object" || Array.isArray(dev)) {
+            console.error("package.json devDependencies is missing or not an object");
+            process.exit(1);
+          }
+          const hits = [];
+          for (const name of Object.keys(dev)) {
+            if (name.includes("..") || name.startsWith("/") || name.includes("\\")) {
+              console.error(`unsafe devDependency name: ${name}`);
+              process.exit(1);
+            }
+            const dir = `/app/node_modules/${name}`;
+            if (fs.existsSync(dir)) hits.push(dir);
+          }
+          if (hits.length > 0) {
+            console.error("runtime image contains installed devDependencies:");
+            for (const hit of hits.sort()) console.error(hit);
+            process.exit(1);
+          }
+          EOF
+          then
+            echo "devDependency check failed" >&2
+            status=1
+          fi
+          if ! docker run --rm --user root --entrypoint npm "$image" ls --omit=dev; then
             echo "npm ls --omit=dev failed" >&2
             status=1
           fi
-          if ! docker run --rm --user root --entrypoint npm olliefms-server:ci ls --omit=dev --all; then
+          if ! docker run --rm --user root --entrypoint npm "$image" ls --omit=dev --all; then
             echo "npm ls --omit=dev --all failed" >&2
             status=1
           fi
+          json=$(mktemp)
+          if ! docker run --rm --user root --entrypoint npm "$image" ls --omit=dev --all --json >"$json"; then
+            echo "npm ls --omit=dev --all --json failed" >&2
+            status=1
+          fi
+          if ! GATE_JSON="$json" node --input-type=module <<'EOF'
+          import fs from "node:fs";
+
+          const file = process.env.GATE_JSON;
+          if (!file) {
+            console.error("GATE_JSON is not set");
+            process.exit(1);
+          }
+          let raw;
+          try {
+            raw = fs.readFileSync(file, "utf8");
+          } catch (error) {
+            console.error(`cannot read npm ls json: ${error.message}`);
+            process.exit(1);
+          }
+          if (!raw.trim()) {
+            console.error("npm ls --omit=dev --all --json produced empty output");
+            process.exit(1);
+          }
+          let tree;
+          try {
+            tree = JSON.parse(raw);
+          } catch (error) {
+            console.error(`npm ls --omit=dev --all --json is not valid JSON: ${error.message}`);
+            process.exit(1);
+          }
+          if (!tree || typeof tree !== "object" || Array.isArray(tree)) {
+            console.error("npm ls --omit=dev --all --json is not an object");
+            process.exit(1);
+          }
+          if (
+            !tree.dependencies ||
+            typeof tree.dependencies !== "object" ||
+            Array.isArray(tree.dependencies)
+          ) {
+            console.error("npm ls --omit=dev --all --json has no dependencies object");
+            process.exit(1);
+          }
+          if (Object.keys(tree.dependencies).length === 0) {
+            console.error("npm ls --omit=dev --all --json dependencies object is empty");
+            process.exit(1);
+          }
+
+          const found = new Set();
+          function note(line) {
+            if (line) found.add(line);
+          }
+          function walk(node, trail) {
+            if (!node || typeof node !== "object" || Array.isArray(node)) return;
+            if (node.extraneous === true) {
+              const version = typeof node.version === "string" && node.version ? `@${node.version}` : "";
+              note(`${trail}${version} extraneous`);
+            }
+            if (Array.isArray(node.problems)) {
+              for (const problem of node.problems) {
+                if (typeof problem === "string" && problem.startsWith("extraneous:")) note(problem);
+              }
+            }
+            const deps = node.dependencies;
+            if (!deps || typeof deps !== "object" || Array.isArray(deps)) return;
+            for (const [name, child] of Object.entries(deps)) {
+              walk(child, trail ? `${trail} > ${name}` : name);
+            }
+          }
+          walk(tree, "");
+          if (found.size > 0) {
+            console.error("extraneous packages:");
+            for (const line of [...found].sort()) console.error(line);
+            process.exit(1);
+          }
+          EOF
+          then
+            status=1
+          fi
+          rm -f "$json"
           if [ "$status" -ne 0 ]; then
             exit "$status"
           fi
-          echo "runtime image has no dev tooling; npm ls --omit=dev and npm ls --omit=dev --all passed"
+          echo "runtime image has no dev tooling; no broken symlinks; no installed devDependencies; npm ls --omit=dev and npm ls --omit=dev --all passed; no extraneous packages"

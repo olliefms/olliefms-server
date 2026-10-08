@@ -1,6 +1,7 @@
 services:
   server:
     build: .
+    restart: unless-stopped
     env_file: .env
     environment:
       DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
@@ -14,6 +15,7 @@ services:
       postgres: { condition: service_healthy }
   proxy:
     image: caddy:2
+    restart: unless-stopped
     # A published port is served by docker-proxy, and the client becomes the
     # bridge gateway. Host network lets Caddy accept the connection itself.
     network_mode: host
@@ -21,6 +23,7 @@ services:
     depends_on: [server]
   postgres:
     image: pgvector/pgvector:pg17
+    restart: unless-stopped
     environment: { POSTGRES_USER: olliefms, POSTGRES_PASSWORD: olliefms, POSTGRES_DB: olliefms }
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U olliefms"], interval: 5s, timeout: 3s, retries: 20 }

@@ -2,13 +2,14 @@ name: ci
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      # Production deps only. The image prunes dev deps, so this gates what ships.
+      # Production dependencies. High advisories fail the job. The image also
+      # drops devOptional peers that this audit still sees.
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
@@ -19,3 +20,13 @@ jobs:
         with: { name: openapi, path: openapi.json }
       - run: npm run build
       - run: docker build -t olliefms-server:ci .
+      # Optional peers put these back on the next dependency bump unless this fails the job.
+      - run: |
+          set -euo pipefail
+          hits="$(docker run --rm --user root --entrypoint find olliefms-server:ci /app/node_modules -type d \( -name drizzle-kit -o -name esbuild -o -name tsx -o -name vite -o -name vitest \))"
+          if [ -n "$hits" ]; then
+            echo "runtime image contains dev tooling:"
+            printf '%s\n' "$hits"
+            exit 1
+          fi
+          echo "runtime image has none of drizzle-kit, esbuild, tsx, vite, vitest"

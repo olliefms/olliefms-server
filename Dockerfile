@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
@@ -15,20 +16,31 @@ RUN npm run build
 # pg's optional dependency pg-cloudflare is part of the runtime tree.
 #
 # The script keeps a package only when it is reachable from the root
-# "dependencies" entry. From each kept package it follows dependencies,
-# optionalDependencies, and non-optional peerDependencies, and resolves
-# each name in that package's own node_modules, then each parent (node's
-# lookup). Every other lockfile path is dev-only: dev, devOptional, a
-# peer the production tree does not use, or an optional package reachable
-# only through those. Those directories are removed by lockfile path.
-# A path that is not on disk is skipped and counted. Dangling links in
-# any node_modules/.bin directory are removed. node_modules/.package-lock.json
+# dependencies, optionalDependencies, or peerDependencies. From each kept
+# package it follows dependencies, optionalDependencies, and non-optional
+# peerDependencies, and resolves each name in that package's own
+# node_modules, then each parent (node's lookup). A root optional
+# dependency that is not installed is skipped. A root optional peer that
+# is not installed is skipped. A root non-optional peer that does not
+# resolve fails the build, as does one that resolves but is not installed.
+# Every other lockfile path is dev-only: dev, devOptional, a peer the
+# production tree does not use, or an optional package reachable only
+# through those. Those directories are removed by
+# lockfile path. A path that is not on disk is skipped and counted.
+# Dangling links in any node_modules/.bin directory are removed. This
+# script does not check for them again; the CI gate fails the job if any
+# broken symlink under node_modules remains. node_modules/.package-lock.json
 # is rewritten so its packages map lists only directories that are still
 # on disk; the copy npm ci wrote still names the removed packages.
 # npm ls does not print those names from the stale file, but the file
 # would disagree with the tree. The script fails the build on a bad
-# lockfile, a missing production package, a leftover dev-tool path, a
-# dangling .bin link, or a non-zero npm ls.
+# lockfile, a missing required package, a leftover dev-tool path, or a
+# non-zero npm ls. npm 11 exits non-zero for npm ls only when at least
+# one problem does not start with "extraneous:" (a missing or invalid
+# dependency). npm ls --omit=dev does not walk far enough to see every
+# nested missing dependency. npm ls --omit=dev --all does. Extraneous
+# packages alone do not fail either exit code. The CI gate reads them
+# from npm ls --omit=dev --all --json.
 FROM node:24-bookworm-slim AS runtime-deps
 WORKDIR /app
 COPY package*.json ./
@@ -140,18 +152,6 @@ function visit(pkgPath, kind) {
   }
 }
 
-for (const name of Object.keys(root.dependencies)) {
-  const resolved = resolveDep("", name);
-  if (!resolved) {
-    missingRequired.push(`<root> -> ${name}`);
-    continue;
-  }
-  visit(resolved, "dep");
-}
-if (missingRequired.length > 0) {
-  fail(`unresolved production dependency:\n${missingRequired.join("\n")}`);
-}
-
 function exists(absPath) {
   try {
     fs.lstatSync(absPath);
@@ -160,6 +160,52 @@ function exists(absPath) {
     if (error.code === "ENOENT") return false;
     throw error;
   }
+}
+
+function plainMap(value, label) {
+  if (value == null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) fail(`${label} is not an object`);
+  return value;
+}
+
+const rootOptional = plainMap(root.optionalDependencies, "root optionalDependencies");
+const rootPeers = plainMap(root.peerDependencies, "root peerDependencies");
+const rootPeerMeta = plainMap(root.peerDependenciesMeta, "root peerDependenciesMeta");
+
+for (const name of Object.keys(root.dependencies)) {
+  const resolved = resolveDep("", name);
+  if (!resolved) {
+    missingRequired.push(`<root> -> ${name}`);
+    continue;
+  }
+  visit(resolved, "dep");
+}
+
+// npm ci --omit=dev installs root optionalDependencies. Skip a name that
+// is not installed. Visiting an installed one keeps it; otherwise the
+// lockfile path is unreachable and this script would delete it.
+for (const name of Object.keys(rootOptional)) {
+  const resolved = resolveDep("", name);
+  if (!resolved || !exists(path.resolve(app, resolved))) continue;
+  visit(resolved, "dep");
+}
+
+// A root non-optional peer must resolve. An optional peer that is not
+// installed is skipped. An installed peer is kept.
+for (const name of Object.keys(rootPeers)) {
+  const meta = rootPeerMeta[name];
+  const optional = Boolean(meta && meta.optional);
+  const resolved = resolveDep("", name);
+  if (!resolved) {
+    if (!optional) missingRequired.push(`<root> peer -> ${name}`);
+    continue;
+  }
+  if (optional && !exists(path.resolve(app, resolved))) continue;
+  visit(resolved, "peer");
+}
+
+if (missingRequired.length > 0) {
+  fail(`unresolved production dependency:\n${missingRequired.join("\n")}`);
 }
 
 const nodeModules = path.join(app, "node_modules");
@@ -253,20 +299,6 @@ function unlinkDanglingBins(dir) {
 }
 unlinkDanglingBins(nodeModules);
 
-let danglingLeft = 0;
-function countDanglingBins(dir) {
-  walk(dir, (parent, ent) => {
-    const full = path.join(parent, ent.name);
-    if (ent.isSymbolicLink()) {
-      if (path.basename(parent) === ".bin" && isDangling(full)) danglingLeft += 1;
-      return;
-    }
-    if (ent.isDirectory()) countDanglingBins(full);
-  });
-}
-countDanglingBins(nodeModules);
-if (danglingLeft > 0) fail(`${danglingLeft} dangling .bin links remain`);
-
 const hiddenPath = path.join(nodeModules, ".package-lock.json");
 if (!exists(hiddenPath)) fail("npm did not write node_modules/.package-lock.json");
 let hidden;
@@ -323,11 +355,13 @@ function runNpmLs(extraArgs) {
   if (result.status !== 0) fail(`npm ${args.join(" ")} exited ${result.status}`);
 }
 
-// npm 11 exits 0 for `npm ls --omit=dev` even when it lists extraneous
-// packages. `--all` is the invocation that exits 1 (ELSPROBLEMS) on that
-// tree, including UNMET DEPENDENCY esbuild. Optional peers that are not
-// installed (better-auth's drizzle-kit and vitest, drizzle-orm's driver
-// peers) are printed as unmet optional dependencies and do not fail.
+// npm 11 exits non-zero only when a problem does not start with
+// "extraneous:". `--omit=dev` misses some nested missing dependencies;
+// `--all` walks the whole tree and reports those (for example
+// `missing: esbuild@~0.18.20, required by @esbuild-kit/core-utils`).
+// Extraneous packages alone do not fail either command. Unmet optional
+// peers are not a failure. The CI gate reads extraneous from
+// `npm ls --omit=dev --all --json`.
 runNpmLs([]);
 runNpmLs(["--all"]);
 EOF

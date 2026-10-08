@@ -8,8 +8,11 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      # Production dependencies. High advisories fail the job. The image also
-      # drops devOptional peers that this audit still sees.
+      # High advisories fail the job. This audit is not the image.
+      # `npm audit --omit=dev` still reports the devOptional
+      # drizzle-kit / esbuild / @esbuild-kit chain (4 moderate on this
+      # lockfile). Those packages are not reachable from the root
+      # production dependencies, and the runtime image removes them.
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
@@ -20,13 +23,57 @@ jobs:
         with: { name: openapi, path: openapi.json }
       - run: npm run build
       - run: docker build -t olliefms-server:ci .
-      # Optional peers put these back on the next dependency bump unless this fails the job.
-      - run: |
+      # Package roots are matched by path (`*/node_modules/<name>`), not by
+      # basename, so a directory named vite inside a production package is
+      # not a hit. Also fails for @esbuild/*, @esbuild-kit/*, a non-directory
+      # named esbuild (the platform binary), and .bin entries for these
+      # tools. find's exit status is checked; a find or docker error fails
+      # the step. npm 11 exits 0 for `npm ls --omit=dev` even when it prints
+      # extraneous packages. `npm ls --omit=dev --all` is the invocation that
+      # exits 1 on that tree (ELSPROBLEMS, including UNMET DEPENDENCY
+      # esbuild). Both must exit 0.
+      - name: Runtime image has no dev tooling
+        run: |
           set -euo pipefail
-          hits="$(docker run --rm --user root --entrypoint find olliefms-server:ci /app/node_modules -type d \( -name drizzle-kit -o -name esbuild -o -name tsx -o -name vite -o -name vitest \))"
-          if [ -n "$hits" ]; then
-            echo "runtime image contains dev tooling:"
-            printf '%s\n' "$hits"
-            exit 1
+          hits=$(mktemp)
+          status=0
+          if ! docker run --rm --user root --entrypoint find olliefms-server:ci /app/node_modules \
+            \( \
+              \( -type d \( \
+                -path '*/node_modules/drizzle-kit' -o \
+                -path '*/node_modules/esbuild' -o \
+                -path '*/node_modules/tsx' -o \
+                -path '*/node_modules/vite' -o \
+                -path '*/node_modules/vitest' -o \
+                -path '*/node_modules/@esbuild' -o \
+                -path '*/node_modules/@esbuild/*' -o \
+                -path '*/node_modules/@esbuild-kit' -o \
+                -path '*/node_modules/@esbuild-kit/*' \
+              \) \) \
+              -o -path '*/.bin/drizzle-kit' \
+              -o -path '*/.bin/esbuild' \
+              -o -path '*/.bin/tsx' \
+              -o -path '*/.bin/vite' \
+              -o -path '*/.bin/vitest' \
+              -o \( ! -type d -name esbuild \) \
+            \) -print >"$hits"; then
+            echo "find failed" >&2
+            status=1
+          elif [ -s "$hits" ]; then
+            echo "runtime image contains dev tooling:" >&2
+            cat "$hits" >&2
+            status=1
           fi
-          echo "runtime image has none of drizzle-kit, esbuild, tsx, vite, vitest"
+          rm -f "$hits"
+          if ! docker run --rm --user root --entrypoint npm olliefms-server:ci ls --omit=dev; then
+            echo "npm ls --omit=dev failed" >&2
+            status=1
+          fi
+          if ! docker run --rm --user root --entrypoint npm olliefms-server:ci ls --omit=dev --all; then
+            echo "npm ls --omit=dev --all failed" >&2
+            status=1
+          fi
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          echo "runtime image has no dev tooling; npm ls --omit=dev and npm ls --omit=dev --all passed"

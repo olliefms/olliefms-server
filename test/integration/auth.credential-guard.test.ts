@@ -45,12 +45,8 @@ function discoveredRoutes(): Found[] {
     const key = `${route.method} ${route.path}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (route.method === "ALL") {
-      const access = routeAccessOf(route.method, route.path);
-      expect(access, key).toMatch(/^(open|credential)$/);
-      found.push({ method: route.method, path: route.path, access: access as RouteAccess });
-      continue;
-    }
+    // ALL is middleware. It is not a runtime route, and routeAccessOf ignores it.
+    if (route.method === "ALL") continue;
     if (route.path === AUTH_DISPATCHER_PATH) {
       expect(["GET", "POST"], key).toContain(route.method);
       continue;
@@ -193,16 +189,85 @@ describe("every credential route goes through the central guard", () => {
     expect(me.status).toBe(200);
   });
 
-  it("treats an unknown path as a credential route", async () => {
+  it("requires a sign-in before an unknown /v1 path and then returns the not-found problem", async () => {
     const anon = await t.app.request("/v1/no-such-route");
     expect(anon.status).toBe(401);
-    const device = await t.app.request("/v1/no-such-route", { headers: deviceHeaders });
+    expect(anon.headers.get("content-type")).toContain("application/problem+json");
+    const anonBody = await anon.json();
+    expect(anonBody).toMatchObject({ type: "https://olliefms.org/problems/unauthorized", status: 401 });
+    expect(anonBody.detail).not.toBe(GUARD_DETAIL);
+
+    for (const headers of [
+      fullHeaders,
+      deviceHeaders,
+      scopedHeaders,
+      { authorization: `Bearer ${apiKey}` },
+    ]) {
+      const res = await t.app.request("/v1/no-such-route", { headers });
+      expect(res.status).toBe(404);
+      expect(res.headers.get("content-type")).toContain("application/problem+json");
+      expect(await res.json()).toMatchObject({
+        type: "https://olliefms.org/problems/not-found",
+        status: 404,
+        detail: "No route for GET /v1/no-such-route",
+      });
+    }
+  });
+
+  it("returns a problem for an authenticated caller using a method the route does not declare", async () => {
+    for (const headers of [
+      fullHeaders,
+      deviceHeaders,
+      scopedHeaders,
+      { authorization: `Bearer ${apiKey}` },
+    ]) {
+      const res = await t.app.request("/v1/me", { method: "POST", headers });
+      expect([404, 405]).toContain(res.status);
+      expect(res.headers.get("content-type")).toContain("application/problem+json");
+      const body = (await res.json()) as { status: number; type: string; detail?: string };
+      expect(body.status).toBe(res.status);
+      expect(body.detail).not.toBe(GUARD_DETAIL);
+      if (res.status === 404) expect(body.type).toBe("https://olliefms.org/problems/not-found");
+    }
+    const anon = await t.app.request("/v1/me", { method: "POST" });
+    expect(anon.status).toBe(401);
+    expect((await anon.json()).detail).not.toBe(GUARD_DETAIL);
+  });
+
+  it("declared credential routes still require a full session", async () => {
+    const anon = await t.app.request("/v1/auth/device-sessions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceName: "x", platform: "ios", pin: "4821" }),
+    });
+    expect(anon.status).toBe(401);
+    expect(await anon.json()).toMatchObject({
+      type: "https://olliefms.org/problems/unauthorized",
+      detail: GUARD_DETAIL,
+    });
+    const device = await t.app.request("/v1/auth/device-sessions", {
+      method: "POST",
+      headers: { ...deviceHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ deviceName: "x", platform: "ios", pin: "4821" }),
+    });
     expect(device.status).toBe(403);
     expect(await device.json()).toMatchObject({
       type: "https://olliefms.org/problems/forbidden",
       detail: GUARD_DETAIL,
     });
-    const full = await t.app.request("/v1/no-such-route", { headers: fullHeaders });
-    expect(full.status).toBe(404);
+  });
+
+  it("refuses scoped and device sessions on passkey list the same way as other credential routes", async () => {
+    for (const headers of [deviceHeaders, scopedHeaders, { authorization: `Bearer ${apiKey}` }]) {
+      const res = await t.app.request("/v1/auth/passkey/list-user-passkeys", { headers });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({
+        type: "https://olliefms.org/problems/forbidden",
+        status: 403,
+        detail: GUARD_DETAIL,
+      });
+    }
+    const full = await t.app.request("/v1/auth/passkey/list-user-passkeys", { headers: fullHeaders });
+    expect(full.status).toBe(200);
   });
 });

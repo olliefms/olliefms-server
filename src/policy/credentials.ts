@@ -4,7 +4,7 @@ import { ALLOW, type Allow, type Deny, deny } from "./types.js";
 // Every mounted route is one of these. A route that has neither fails startup.
 export type RouteAccess = "open" | "credential";
 
-export type CredentialDecision = "open" | "guard" | "refuse";
+export type CredentialDecision = "open" | "guard" | "refuse" | "unknown";
 
 export const UNLISTED_AUTH_METHOD = "Method is not listed for this auth route";
 
@@ -22,6 +22,11 @@ type DeclaredRoute = {
 
 const declared: DeclaredRoute[] = [];
 
+// Middleware is mounted as ALL. That set is only for the boot check. A runtime
+// lookup must not treat method ALL as a real route (credentialDecision("ALL")
+// used to answer "open" because these shared the request table).
+const declaredAll: Array<{ path: string; access: RouteAccess }> = [];
+
 export function honoPath(path: string): string {
   return path.replaceAll(/\{([^}]+)\}/g, ":$1");
 }
@@ -38,6 +43,17 @@ function templatePattern(path: string): RegExp {
 export function declareRoute(method: string, path: string, access: RouteAccess): void {
   const verb = method.toUpperCase();
   const normalized = honoPath(path);
+  if (verb === "ALL") {
+    const existing = declaredAll.find((route) => route.path === normalized);
+    if (existing) {
+      if (existing.access !== access) {
+        throw new Error(`Route ALL ${normalized} is classified as both ${existing.access} and ${access}`);
+      }
+      return;
+    }
+    declaredAll.push({ path: normalized, access });
+    return;
+  }
   const existing = declared.find((route) => route.method === verb && route.path === normalized);
   if (existing) {
     if (existing.access !== access) {
@@ -89,8 +105,9 @@ export function credentialDecision(method: string, path: string): CredentialDeci
   if (concrete.startsWith("/v1/auth/") && declared.some((route) => route.path === concrete)) {
     return "refuse";
   }
-  // Deny by default. An unknown path or an undeclared ALL route is credential.
-  return "guard";
+  // No declared method. The router requires an authenticated caller and then
+  // falls through to the normal 404 or 405. It is not a credential route.
+  return "unknown";
 }
 
 type ForwardedRoute = { method: string; sub: string; access: string };
@@ -108,8 +125,9 @@ export function assertRoutesClassified(
     if (seen.has(key)) continue;
     seen.add(key);
     // Middleware is stored as ALL. It has to be declared. Anything else fails boot.
+    // The ALL set is not the runtime table routeAccessOf reads.
     if (route.method === "ALL") {
-      const access = declared.find((item) => item.method === "ALL" && item.path === route.path)?.access;
+      const access = declaredAll.find((item) => item.path === route.path)?.access;
       if (access !== "open" && access !== "credential") missing.push(key);
       continue;
     }

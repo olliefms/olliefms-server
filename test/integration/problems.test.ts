@@ -11,7 +11,7 @@ afterAll(async () => {
 
 describe("error handling", () => {
   it("renders unknown routes as problem+json", async () => {
-    // An unknown /v1 path is a credential route. This path never reaches that guard.
+    // Outside /v1. An unknown path under /v1 is covered by the credential-guard test.
     const res = await t.app.request("/nope");
     expect(res.status).toBe(404);
     expect(res.headers.get("content-type")).toContain("application/problem+json");

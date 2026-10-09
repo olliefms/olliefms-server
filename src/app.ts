@@ -51,7 +51,8 @@ export const FORWARDED_AUTH_ROUTES = [
   { method: "POST", sub: "passkey/verify-registration", access: "credential" },
   { method: "GET", sub: "passkey/generate-authenticate-options", access: "open" },
   { method: "POST", sub: "passkey/verify-authentication", access: "open" },
-  { method: "GET", sub: "passkey/list-user-passkeys", access: "open" },
+  // Names and dates. Same rule as the other credential-management routes.
+  { method: "GET", sub: "passkey/list-user-passkeys", access: "credential" },
   { method: "POST", sub: "passkey/delete-passkey", access: "credential" },
   { method: "POST", sub: "passkey/update-passkey", access: "credential" },
   { method: "GET", sub: "ok", access: "open" },
@@ -237,10 +238,16 @@ export function buildApp(deps: AppDeps) {
     return withMintedBy(deviceId, () => next());
   });
   // Credential routes require a full session. A known auth path whose method
-  // is not the one that path declared is refused. An unknown path is credential.
+  // is not the one that path declared is refused. An unknown path or method
+  // requires a signed-in caller and then falls through to 404 or 405.
   app.use("/v1/*", async (c, next) => {
     const decision = credentialDecision(c.req.method, c.req.path);
     if (decision === "refuse") throw forbidden(UNLISTED_AUTH_METHOD);
+    if (decision === "unknown") {
+      const p = c.get("principal");
+      if (p.kind === "anonymous" || p.kind === "device") throw unauthorized("Sign in required");
+      return next();
+    }
     if (decision === "guard") {
       const p = c.get("principal");
       const deviceBound = p.kind === "user" && (await sessionDeviceBound(bound.db, p.sessionId));

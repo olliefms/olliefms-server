@@ -16,7 +16,7 @@ import {
 } from "./auth/principal.js";
 import { withMintedBy } from "./auth/provenance.js";
 import type { Role } from "./auth/roles.js";
-import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
+import { isPasswordSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import { session as sessionTable, user as userTable } from "./db/schema/index.js";
@@ -228,11 +228,13 @@ export function buildApp(deps: AppDeps) {
   app.use("/v1/*", resolvePrincipal(bound));
   // A device-unlocked session stamps provenance on any insert this request
   // reaches. The credential guard below refuses those routes; the stamp is
-  // there for a handler that runs anyway. Direct sign-in is mounted after
-  // this so a device bearer stamps that session too.
+  // there for a handler that runs anyway. Password sign-in is not stamped
+  // here: the handler stamps the new session only when the signing-in user
+  // owns this device. The blanket stamp would bind the other user to it.
   app.use("/v1/*", async (c, next) => {
     const p = c.get("principal");
     if (p.kind !== "user") return next();
+    if (isPasswordSignIn(c.req.method, c.req.path)) return next();
     const deviceId = await sessionDeviceId(bound.db, p.sessionId);
     if (!deviceId) return next();
     return withMintedBy(deviceId, () => next());

@@ -3,7 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { type ZodIssue, ZodIssueCode } from "zod";
 import type { AppDeps } from "../app.js";
-import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
+import { account, deviceSessions, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized, validation } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
@@ -15,7 +15,8 @@ import {
   undoCharge,
 } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
-import type { PrincipalEnv } from "./principal.js";
+import { type Principal, type PrincipalEnv, sessionDeviceId } from "./principal.js";
+import { withMintedBy } from "./provenance.js";
 import { narrowRoles, ROLES, type Role } from "./roles.js";
 
 // The username plugin tests this on the raw value and rejects before lookup.
@@ -75,6 +76,59 @@ export const signInRoute = classifyRoute(
 );
 
 const busy = () => tooManyRequests("Too many failed sign-in attempts; try again later");
+
+export function isPasswordSignIn(method: string, path: string): boolean {
+  return (
+    method.toUpperCase() === "POST" &&
+    (path === "/v1/auth/sign-in" || path === "/v1/auth/sign-in/username" || path === "/v1/auth/sign-in/email")
+  );
+}
+
+// device_sessions.user_id is the assigned user. A missing row, or a row with
+// no user id, has no owner and stamps no one. The column is NOT NULL; the
+// null check is the "no assigned user" case.
+async function ownedDeviceForSignIn(
+  deps: AppDeps,
+  principal: Principal,
+  signingInUserId: string,
+): Promise<string | undefined> {
+  if (principal.kind !== "user") return undefined;
+  const deviceId = await sessionDeviceId(deps.db, principal.sessionId);
+  if (!deviceId) return undefined;
+  const [device] = await deps.db
+    .select({ userId: deviceSessions.userId })
+    .from(deviceSessions)
+    .where(eq(deviceSessions.id, deviceId))
+    .limit(1);
+  const assigned = device?.userId ?? null;
+  if (assigned === null || assigned !== signingInUserId) return undefined;
+  return deviceId;
+}
+
+async function withOwnedDevice<T>(
+  deps: AppDeps,
+  principal: Principal,
+  signingInUserId: string | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!signingInUserId) return fn();
+  const deviceId = await ownedDeviceForSignIn(deps, principal, signingInUserId);
+  if (!deviceId) return fn();
+  return withMintedBy(deviceId, fn);
+}
+
+async function userIdForIdentifier(
+  deps: AppDeps,
+  field: "username" | "email",
+  normalized: string,
+): Promise<string | undefined> {
+  const where =
+    field === "username"
+      ? eq(userTable.username, normalized)
+      : sql`lower(${userTable.email}) = ${normalized}`;
+  const [user] = await deps.db.select({ id: userTable.id }).from(userTable).where(where).limit(1);
+  return user?.id;
+}
 
 export function localSignInDisabled(): Problem {
   return new Problem(403, "local-sign-in-disabled", "Local Sign-In Disabled", "Password sign-in is disabled");
@@ -177,7 +231,7 @@ async function hashWhenUsernameHasNoPassword(
 }
 
 export async function throttleForwardedSignIn(
-  c: Context,
+  c: Context<PrincipalEnv>,
   deps: AppDeps,
   sub: string,
   forward: () => Promise<Response>,
@@ -200,7 +254,11 @@ export async function throttleForwardedSignIn(
   if (field === "username" && typeof body?.password === "string") {
     await hashWhenUsernameHasNoPassword(deps, normalized, body.password);
   }
-  const res = await forward();
+  // No device bearer: nothing to stamp, and no extra user read on the common path.
+  const principal = c.get("principal");
+  const signingInUserId =
+    principal.kind === "user" ? await userIdForIdentifier(deps, field, normalized) : undefined;
+  const res = await withOwnedDevice(deps, principal, signingInUserId, () => forward());
   if (!res.ok) {
     if (res.status !== 401) await undoCharge(deps.db, key, charge);
     return res;
@@ -283,7 +341,9 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
       await undoCharge(deps.db, key, charge);
       throw forbidden("Requested roles are not held by this user");
     }
-    const session = await ctx.internalAdapter.createSession(user.id);
+    const session = await withOwnedDevice(deps, c.get("principal"), user.id, () =>
+      ctx.internalAdapter.createSession(user.id),
+    );
     if (!session?.token) {
       await undoCharge(deps.db, key, charge);
       throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");

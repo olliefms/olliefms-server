@@ -1,8 +1,13 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
 import type { Db } from "../db/client.js";
-import { deviceSessions, session as sessionTable, user as userTable } from "../db/schema/index.js";
+import {
+  apikey as apikeyTable,
+  deviceSessions,
+  session as sessionTable,
+  user as userTable,
+} from "../db/schema/index.js";
 import { forbidden, unauthorized } from "../http/problems.js";
 import { effectiveScopes, hasScope, type Role, type Scope, scopesEqual } from "./roles.js";
 
@@ -88,6 +93,50 @@ export async function sessionDeviceRevoked(db: Db, sessionId: string): Promise<b
     .where(eq(sessionTable.id, sessionId));
   if (!row?.deviceSessionId) return false;
   return !row.deviceId || row.revokedAt !== null;
+}
+
+// One indexed read for an open SSE stream. Session id and API-key id are
+// primary keys; the user and device joins are primary keys too. A missing
+// session, a revoked device, a deleted key, or a user who is not active all
+// come back as not live. Callers check this on the heartbeat, not per event.
+export async function streamPrincipalLive(db: Db, principal: Principal): Promise<boolean> {
+  if (principal.kind === "user") {
+    const [row] = await db
+      .select({ id: sessionTable.id })
+      .from(sessionTable)
+      .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
+      .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
+      .where(
+        and(
+          eq(sessionTable.id, principal.sessionId),
+          eq(userTable.status, "active"),
+          gt(sessionTable.expiresAt, new Date()),
+          or(
+            isNull(sessionTable.deviceSessionId),
+            and(isNotNull(deviceSessions.id), isNull(deviceSessions.revokedAt)),
+          ),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+  if (principal.kind === "apikey") {
+    const [row] = await db
+      .select({ id: apikeyTable.id })
+      .from(apikeyTable)
+      .innerJoin(userTable, sql`${userTable.id} = ${apikeyTable.referenceId}::uuid`)
+      .where(
+        and(
+          eq(apikeyTable.id, principal.apiKeyId),
+          eq(userTable.status, "active"),
+          or(isNull(apikeyTable.enabled), eq(apikeyTable.enabled, true)),
+          or(isNull(apikeyTable.expiresAt), gt(apikeyTable.expiresAt, new Date())),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+  return false;
 }
 
 // get-session reads better-auth's user payload and would otherwise return a

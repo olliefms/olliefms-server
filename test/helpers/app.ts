@@ -15,7 +15,10 @@ export type TestApp = TestDb & {
 // is where getConnInfo reads the peer address. Pass this as app.request's env.
 export const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress } } });
 
-export async function testApp(env: Record<string, string> = {}): Promise<TestApp> {
+export async function testApp(
+  env: Record<string, string> = {},
+  options: { sseHeartbeatMs?: number } = {},
+): Promise<TestApp> {
   const t = await startTestDb();
   const config = loadConfig({
     DATABASE_URL: t.url,
@@ -35,6 +38,7 @@ export async function testApp(env: Record<string, string> = {}): Promise<TestApp
     driverProfileIdFor: async () => null,
     issueSession: createSessionIssuer(auth, t.db),
     eventBus,
+    ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),
   });
   return {
     ...t,

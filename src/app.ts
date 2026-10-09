@@ -179,6 +179,8 @@ export type AppDeps = {
     deviceSessionId?: string,
   ) => Promise<string>;
   eventBus: EventBus;
+  // SSE keepalive and the principal re-check. Defaults to 25s inside the stream.
+  sseHeartbeatMs?: number;
 };
 
 const meRoute = classifyRoute(

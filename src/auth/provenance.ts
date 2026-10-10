@@ -11,3 +11,16 @@ export function mintedByDevice(): string | undefined {
 export function withMintedBy<T>(deviceSessionId: string, fn: () => Promise<T>): Promise<T> {
   return mintedBy.run(deviceSessionId, fn);
 }
+
+// The caller's device during a sign-in that mints a session. Unlike mintedBy,
+// this does not stamp the insert by itself. The session hook stamps only when
+// the signing-in user owns the device.
+const signInDevice = new AsyncLocalStorage<string>();
+
+export function signInDeviceCandidate(): string | undefined {
+  return signInDevice.getStore();
+}
+
+export function withSignInDevice<T>(deviceSessionId: string, fn: () => Promise<T>): Promise<T> {
+  return signInDevice.run(deviceSessionId, fn);
+}

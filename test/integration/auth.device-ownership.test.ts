@@ -3,6 +3,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { deviceSessions, session as sessionTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
+import {
+  authenticationResponse,
+  createSoftwarePasskey,
+  passkeyChallengeCookie,
+  registrationResponse,
+  type SoftwarePasskey,
+} from "../helpers/webauthn.js";
 
 const PASSWORD = "correct horse battery";
 
@@ -117,5 +124,75 @@ describe("password sign-in stamps only the device owner", () => {
     expect((await me(bob)).status).toBe(200);
     expect((await me(deviceToken)).status).toBe(401);
     expect((await me(aliceStamped)).status).toBe(401);
+  });
+});
+
+async function registerPasskey(headers: Record<string, string>, name: string): Promise<SoftwarePasskey> {
+  const options = await t.app.request("/v1/auth/passkey/generate-register-options", { headers });
+  expect(options.status).toBe(200);
+  const challenge = ((await options.json()) as { challenge: string }).challenge;
+  const passkey = createSoftwarePasskey();
+  const verify = await t.app.request("/v1/auth/passkey/verify-registration", {
+    method: "POST",
+    headers: {
+      ...headers,
+      "content-type": "application/json",
+      origin: "http://localhost:3000",
+      cookie: passkeyChallengeCookie(options),
+    },
+    body: JSON.stringify({ name, response: registrationResponse(passkey, challenge) }),
+  });
+  expect(verify.status).toBe(200);
+  return passkey;
+}
+
+async function passkeySignIn(passkey: SoftwarePasskey, deviceToken: string) {
+  const options = await t.app.request("/v1/auth/passkey/generate-authenticate-options");
+  expect(options.status).toBe(200);
+  const challenge = ((await options.json()) as { challenge: string }).challenge;
+  const res = await t.app.request("/v1/auth/passkey/verify-authentication", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: "http://localhost:3000",
+      cookie: passkeyChallengeCookie(options),
+      authorization: `Bearer ${deviceToken}`,
+    },
+    body: JSON.stringify({ response: authenticationResponse(passkey, challenge) }),
+  });
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as {
+    user?: { id?: string };
+    session?: { token?: string; userId?: string };
+  };
+  const token = body.session?.token;
+  if (!token) throw new Error("passkey sign-in did not return a session token");
+  const userId = body.user?.id ?? body.session?.userId;
+  if (!userId) throw new Error("passkey sign-in did not return a user id");
+  return { token, userId };
+}
+
+describe("passkey sign-in stamps only the device owner", () => {
+  it("does not stamp user B's passkey sign-in on user A's unlocked device", async () => {
+    const bob = await signInAs(t, "own.bob", PASSWORD);
+    const aliceKey = await registerPasskey(aliceHeaders, "alice laptop");
+    const bobKey = await registerPasskey(bob.headers, "bob laptop");
+    const device = await enrol("alice passkey tablet");
+    const deviceToken = await unlock(device.deviceSessionId, device.deviceSecret);
+
+    const bobSigned = await passkeySignIn(bobKey, deviceToken);
+    const aliceSigned = await passkeySignIn(aliceKey, deviceToken);
+    expect(bobSigned.userId).not.toBe(aliceId);
+    expect(await deviceOf(bobSigned.token)).toBeNull();
+    expect(await deviceOf(aliceSigned.token)).toBe(device.deviceSessionId);
+
+    const del = await t.app.request(`/v1/users/${aliceId}/credentials/${device.deviceSessionId}`, {
+      method: "DELETE",
+      headers: aliceHeaders,
+    });
+    expect(del.status).toBe(204);
+    expect((await me(bobSigned.token)).status).toBe(200);
+    expect((await me(aliceSigned.token)).status).toBe(401);
+    expect((await me(deviceToken)).status).toBe(401);
   });
 });

@@ -12,11 +12,17 @@ import type { EventRow } from "./journal.js";
 import { eventVisibleTo } from "./policy.js";
 
 const HEARTBEAT_MS = 25_000;
-// One page. A full page ends the stream so the client resumes from the last
-// id this page sent. The live buffer held while that page loads is capped at
-// the same size and dropped on close, so it cannot grow with the connection.
+// One page. A full page ends the stream once a visible id from it has been
+// sent, so the client resumes from that id. The live buffer held while pages
+// load is capped at the same size and dropped on that close.
 const REPLAY_LIMIT = 500;
 const LIVE_BUFFER_LIMIT = REPLAY_LIMIT;
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
 
 function poolAlreadyEnded(err: unknown): boolean {
   const seen: unknown[] = [err];
@@ -151,10 +157,16 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
     const heartbeatMs = deps.sseHeartbeatMs ?? HEARTBEAT_MS;
     return streamSSE(c, async (stream) => {
-      // Subscribe before the replay so an insert that commits while the query
-      // is in flight is not lost between the two steps. The buffer is capped.
-      // After a short page it is discarded and the stream ends: emitting one
-      // of those live ids would move Last-Event-ID past rows the page skipped.
+      // Subscribe before the replay so an insert that commits while a query
+      // is in flight is not lost. The buffer is capped. It is discarded, and
+      // the stream ends, only after a visible id has been sent: a full page,
+      // or a buffer that overflowed. Emitting a live id above that page would
+      // move Last-Event-ID past rows the page did not include. A short page
+      // drains the buffer and the stream stays open. A full page that sent no
+      // visible id does not end the stream. The client would reconnect with
+      // the same cursor. Those pages are skipped, yielding between them, until
+      // a visible id goes out or the backlog drains. Hidden rows are not sent
+      // as id-only frames.
       let buffering = true;
       let stop = false;
       // Tracks every event id already delivered. The bus can deliver events
@@ -190,30 +202,101 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         unsubscribe();
         resolveWait?.();
       };
+      // One indexed lookup. Failure, including a thrown read, is not live.
+      // A closed pool during abort is the same end, without a log line.
+      // Hono's write swallows writer errors, so a dead client is not visible
+      // here. onAbort runs end() and drops this timer.
+      const principalStillLive = async (): Promise<boolean> => {
+        if (stop) return false;
+        try {
+          return await streamPrincipalLive(deps.db, principal);
+        } catch (err) {
+          if (!stop && !poolAlreadyEnded(err)) console.error("events stream principal check failed", err);
+          return false;
+        }
+      };
+      const tick = () => {
+        void (async () => {
+          if (stop) return;
+          const live = await principalStillLive();
+          if (stop) return;
+          if (!live) {
+            end();
+            return;
+          }
+          await stream.write(": keepalive\n\n");
+        })();
+      };
       stream.onAbort(end);
       if (stream.aborted) end();
+      // Armed before replay, not after it. The replay loop stops when this
+      // fires, so a revoke during the page is observed within one heartbeat.
+      heartbeat = setInterval(tick, heartbeatMs);
+      heartbeat.unref?.();
+      if (stop || stream.aborted) {
+        clearInterval(heartbeat);
+        end();
+        return;
+      }
 
       let replayed = false;
       try {
-        let truncated = false;
+        let sentVisible = false;
+        let closeAndResume = false;
         if (lastId > 0 && !stop) {
-          const conds = [gt(events.id, lastId), ...entityConds(f)];
-          const missed = await deps.db
-            .select()
-            .from(events)
-            .where(and(...conds))
-            .orderBy(events.id)
-            .limit(REPLAY_LIMIT);
-          for (const e of missed) {
+          let cursor = lastId;
+          let firstPage = true;
+          while (!stop) {
+            if (!firstPage) {
+              await yieldEventLoop();
+              if (stop || stream.aborted) break;
+              const live = await principalStillLive();
+              if (stop || !live) {
+                if (!stop) end();
+                break;
+              }
+            }
+            firstPage = false;
+            const missed = await deps.db
+              .select()
+              .from(events)
+              .where(and(gt(events.id, cursor), ...entityConds(f)))
+              .orderBy(events.id)
+              .limit(REPLAY_LIMIT);
             if (stop) break;
-            if (eventVisibleTo(principal, e) && delivered.add(e.id)) await writeFrame(stream, e);
+            if (missed.length === 0) break;
+            for (const e of missed) {
+              if (stop) break;
+              cursor = e.id;
+              if (eventVisibleTo(principal, e) && delivered.add(e.id)) {
+                await writeFrame(stream, e);
+                sentVisible = true;
+              }
+            }
+            if (stop) break;
+            const full = missed.length === REPLAY_LIMIT;
+            // Close-and-resume only once the client has a new id. A full page
+            // of hidden rows would otherwise reconnect at the same cursor.
+            if (full && sentVisible) {
+              closeAndResume = true;
+              break;
+            }
+            if (!full) {
+              // The backlog is drained as of this query. Rows the capped
+              // buffer dropped are still in the table. Read those before
+              // going live when this connection has not sent an id yet.
+              if (bufferOverflow && !sentVisible && missed.length > 0) {
+                buffered.length = 0;
+                bufferOverflow = false;
+                continue;
+              }
+              break;
+            }
           }
-          truncated = missed.length === REPLAY_LIMIT;
         }
-        // Close-and-resume. Returning ends the SSE response normally (no error
-        // frame). The client reconnects with Last-Event-ID set to the last id
-        // it was sent and reads the rest, including anything buffered here.
-        if (stop || truncated || bufferOverflow) {
+        // Returning ends the SSE response normally (no error frame). The
+        // client reconnects with Last-Event-ID set to the last id it was sent.
+        if (stop || closeAndResume || (bufferOverflow && sentVisible)) {
           buffered.length = 0;
           replayed = true;
           end();
@@ -231,44 +314,6 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         if (!replayed) end();
       }
       if (stop || stream.aborted) {
-        end();
-        return;
-      }
-
-      // Re-check the principal on this timer, not on each event. One indexed
-      // lookup covers session revoke, device revoke, API-key delete, and a
-      // disabled user. Failure closes the stream; the reconnect gets the 401.
-      heartbeat = setInterval(() => {
-        void (async () => {
-          if (stop) return;
-          let live = false;
-          try {
-            live = await streamPrincipalLive(deps.db, principal);
-          } catch (err) {
-            // Abort wins the race with an in-flight read when the pool is
-            // already closing. That is not a failed check. The driver also
-            // reports the closed pool as a query error; the stream just ends.
-            if (stop) return;
-            if (!poolAlreadyEnded(err)) console.error("events stream principal check failed", err);
-          }
-          if (stop) return;
-          if (!live) {
-            end();
-            return;
-          }
-          try {
-            await stream.write(": keepalive\n\n");
-          } catch {
-            // The client is gone. Closing here drops the timer.
-            end();
-          }
-        })();
-      }, heartbeatMs);
-      heartbeat.unref?.();
-      // end() may have run between the aborted check and this assignment.
-      // clearInterval here as well: end() would no-op once stop is set.
-      if (stop || stream.aborted) {
-        clearInterval(heartbeat);
         end();
         return;
       }

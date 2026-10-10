@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   apikey as apikeyTable,
+  deviceSessions,
   events,
   session as sessionTable,
   user as userTable,
@@ -18,9 +19,11 @@ const HEARTBEAT_MS = 300;
 // resolution. A missed tick would take about another heartbeat, which is
 // outside this budget. Nothing here sleeps longer than the heartbeat.
 const CLOSE_BUDGET_MS = HEARTBEAT_MS + 100;
-// The stream replays at most one page, then ends. 600 rows after the cursor
-// is the #6 case (101–700) plus the row inserted during that replay.
+// One replay page is 500 rows. 600 rows after the cursor is the #6 case
+// (101–700) plus the row inserted during that replay.
 const REPLAY_PAGE = 500;
+// Same cap as LIVE_BUFFER_LIMIT in src/events/stream.ts.
+const LIVE_BUFFER_CAP = REPLAY_PAGE;
 const BACKLOG = 600;
 
 let t: TestApp;
@@ -28,6 +31,10 @@ let t: TestApp;
 beforeAll(async () => {
   t = await testApp({}, { sseHeartbeatMs: HEARTBEAT_MS });
   registerEventVisibility("replaygap", (p) => p.kind !== "anonymous" && p.kind !== "device");
+  registerEventVisibility("replaylive", (p) => p.kind !== "anonymous" && p.kind !== "device");
+  // Rows 101–600 are hidden. 601 and above are visible. Nothing is visible by
+  // default; this registration is the test's rule only.
+  registerEventVisibility("replayhidden", (_p, e) => Number(e.entityId) >= 601);
 });
 
 afterAll(async () => {
@@ -94,13 +101,60 @@ function pullFrames(buf: string): { ids: number[]; rest: string } {
   return { ids, rest };
 }
 
-async function openStream(headers: Record<string, string>, lastEventId?: string) {
-  const res = await t.app.request("/v1/events/stream", {
+async function openStream(headers: Record<string, string>, lastEventId?: string, query?: string) {
+  const path = query ? `/v1/events/stream?${query}` : "/v1/events/stream";
+  const res = await t.app.request(path, {
     headers: lastEventId === undefined ? headers : { ...headers, "last-event-id": lastEventId },
   });
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toContain("text/event-stream");
   return res;
+}
+
+async function collectUntil(res: Response, deadlineMs: number, stop?: (ids: number[]) => boolean) {
+  if (!res.body) throw new Error("no response body");
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let text = "";
+  const ids: number[] = [];
+  let ended = false;
+  const deadline = Date.now() + deadlineMs;
+  let pending: Promise<unknown> | undefined;
+  try {
+    while (Date.now() < deadline) {
+      const remaining = Math.max(deadline - Date.now(), 0);
+      const read = reader.read().then((chunk) => ({ ...chunk, timeout: false as const }));
+      pending = read;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const chunk = await Promise.race([
+        read,
+        new Promise<{ done: false; value: undefined; timeout: true }>((resolve) => {
+          timer = setTimeout(() => resolve({ done: false, value: undefined, timeout: true }), remaining);
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      if (chunk.timeout) break;
+      pending = undefined;
+      if (chunk.value) {
+        const piece = dec.decode(chunk.value, { stream: true });
+        text += piece;
+        buf += piece;
+        const parsed = pullFrames(buf);
+        buf = parsed.rest;
+        ids.push(...parsed.ids);
+      }
+      if (chunk.done) {
+        ended = true;
+        break;
+      }
+      if (stop?.(ids)) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    await pending?.catch(() => {});
+  }
+  return { ids, ended, text };
 }
 
 describe("SSE streams end when the principal is revoked", () => {
@@ -143,11 +197,17 @@ describe("SSE streams end when the principal is revoked", () => {
     const res = await openStream(deviceHeaders);
     await new Promise((resolve) => setImmediate(resolve));
     expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
-    const del = await t.app.request(`/v1/users/${owner.id}/credentials/${device.deviceSessionId}`, {
-      method: "DELETE",
-      headers: owner.headers,
-    });
-    expect(del.status).toBe(204);
+    // The session row stays. Revoke-by-delete would miss the device branch of
+    // streamPrincipalLive and close on a missing session instead.
+    await t.db
+      .update(deviceSessions)
+      .set({ revokedAt: new Date() })
+      .where(eq(deviceSessions.id, device.deviceSessionId));
+    const [sessionRow] = await t.db
+      .select({ id: sessionTable.id })
+      .from(sessionTable)
+      .where(eq(sessionTable.token, token));
+    expect(sessionRow).toBeDefined();
     const started = Date.now();
     await expectClosedWithin(res, started);
     expect(t.eventBus.subscriberCount()).toBe(baseline);
@@ -330,9 +390,8 @@ describe("SSE replay close-and-resume", () => {
     const expected = [...want].sort((a, b) => a - b);
     expect(delivered).toHaveLength(new Set(delivered).size);
     expect(deliveredSet).toEqual(expected);
-    if (!ended && firstIds.some((id) => id > pageEnd)) {
-      expect(ended).toBe(true);
-    }
+    expect(ended).toBe(true);
+    expect(firstIds.some((id) => id > pageEnd)).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(t.eventBus.subscriberCount()).toBe(baseline);
   });
@@ -360,5 +419,276 @@ describe("HEAD Last-Event-ID", () => {
     expect(ok.status).toBe(200);
     expect(ok.headers.get("content-type")).toContain("text/event-stream");
     expect(t.eventBus.subscriberCount()).toBe(baseline);
+  });
+});
+
+const REPLAY_ROWS = 20;
+
+async function seedReplay(entityId: string) {
+  const anchor = await writeEvent(t.db, {
+    type: "replay.anchor",
+    entityKind: "replaylive",
+    entityId,
+    actor: { kind: "system" },
+  });
+  await t.db.insert(events).values(
+    Array.from({ length: REPLAY_ROWS }, () => ({
+      type: "replay.row",
+      entityKind: "replaylive",
+      entityId,
+      actorKind: "system",
+      payload: {},
+    })),
+  );
+  return anchor.id;
+}
+
+// Replay blocks on the first unread frame, so the heartbeat can run. The
+// subscriber drops when the re-check fails. Reading after that must end the
+// body and must not deliver the rest of the page.
+async function expectRevokeDuringReplay(
+  headers: Record<string, string>,
+  entityId: string,
+  revoke: () => Promise<void>,
+) {
+  const anchorId = await seedReplay(entityId);
+  const baseline = t.eventBus.subscriberCount();
+  const res = await openStream(
+    headers,
+    String(anchorId),
+    `entityKind=replaylive&entityId=${encodeURIComponent(entityId)}`,
+  );
+  const armedUntil = Date.now() + HEARTBEAT_MS;
+  while (t.eventBus.subscriberCount() < baseline + 1 && Date.now() < armedUntil) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  await revoke();
+  const started = Date.now();
+  while (t.eventBus.subscriberCount() > baseline && Date.now() - started <= CLOSE_BUDGET_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(t.eventBus.subscriberCount()).toBe(baseline);
+  expect(Date.now() - started).toBeLessThanOrEqual(CLOSE_BUDGET_MS);
+  const body = await collectUntil(res, HEARTBEAT_MS);
+  expect(body.ended).toBe(true);
+  expect(body.text).not.toContain("event: error");
+  expect(body.ids.length).toBeLessThan(REPLAY_ROWS);
+}
+
+describe("SSE replay stops when the principal is revoked", () => {
+  it("closes during replay within one heartbeat after the session is revoked and sends no further frames", async () => {
+    const owner = await user("sse.replay.session");
+    await expectRevokeDuringReplay(owner.headers, "sse.replay.session", async () => {
+      await t.db.delete(sessionTable).where(eq(sessionTable.token, owner.token));
+    });
+  });
+
+  it("closes during replay within one heartbeat after the device is revoked and sends no further frames", async () => {
+    const owner = await user("sse.replay.device");
+    const enrol = await t.app.request("/v1/auth/device-sessions", {
+      method: "POST",
+      headers: { ...owner.headers, "content-type": "application/json" },
+      body: JSON.stringify({ deviceName: "tablet", platform: "ios", pin: "4821" }),
+    });
+    expect(enrol.status).toBe(201);
+    const device = (await enrol.json()) as { deviceSessionId: string; deviceSecret: string };
+    const unlock = await t.app.request("/v1/auth/unlock", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        deviceSessionId: device.deviceSessionId,
+        deviceSecret: device.deviceSecret,
+        pin: "4821",
+      }),
+    });
+    expect(unlock.status).toBe(200);
+    const token = ((await unlock.json()) as { token: string }).token;
+    await expectRevokeDuringReplay({ authorization: `Bearer ${token}` }, "sse.replay.device", async () => {
+      await t.db
+        .update(deviceSessions)
+        .set({ revokedAt: new Date() })
+        .where(eq(deviceSessions.id, device.deviceSessionId));
+      const [sessionRow] = await t.db
+        .select({ id: sessionTable.id })
+        .from(sessionTable)
+        .where(eq(sessionTable.token, token));
+      expect(sessionRow).toBeDefined();
+    });
+  });
+
+  it("closes during replay within one heartbeat after the api key is deleted and sends no further frames", async () => {
+    const owner = await user("sse.replay.apikey");
+    const created = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
+      method: "POST",
+      headers: { ...owner.headers, "content-type": "application/json" },
+      body: JSON.stringify({ name: "replay-key" }),
+    });
+    expect(created.status).toBe(201);
+    const key = (await created.json()) as { id: string; key: string };
+    await expectRevokeDuringReplay({ authorization: `Bearer ${key.key}` }, "sse.replay.apikey", async () => {
+      const del = await t.app.request(`/v1/users/${owner.id}/api-keys/${key.id}`, {
+        method: "DELETE",
+        headers: owner.headers,
+      });
+      expect(del.status).toBe(204);
+    });
+  });
+
+  it("closes during replay within one heartbeat after the user is disabled and sends no further frames", async () => {
+    const owner = await user("sse.replay.disabled");
+    await expectRevokeDuringReplay(owner.headers, "sse.replay.disabled", async () => {
+      await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, owner.id));
+    });
+  });
+});
+
+describe("SSE replay skips hidden pages", () => {
+  it("delivers 601+ after a full page of hidden rows 101–600 without reconnecting", async () => {
+    const owner = await user("sse.hidden");
+    const anchor = await writeEvent(t.db, {
+      type: "replay.anchor",
+      entityKind: "replayhidden",
+      entityId: "100",
+      actor: { kind: "system" },
+    });
+    await t.db.insert(events).values(
+      Array.from({ length: REPLAY_PAGE }, (_, i) => ({
+        type: "replay.row",
+        entityKind: "replayhidden",
+        entityId: String(101 + i),
+        actorKind: "system",
+        payload: {},
+      })),
+    );
+    const visible = await t.db
+      .insert(events)
+      .values(
+        [601, 602, 603].map((n) => ({
+          type: "replay.row",
+          entityKind: "replayhidden",
+          entityId: String(n),
+          actorKind: "system",
+          payload: {},
+        })),
+      )
+      .returning({ id: events.id });
+    const visibleIds = visible.map((row) => row.id).sort((a, b) => a - b);
+    const res = await openStream(owner.headers, String(anchor.id), "entityKind=replayhidden");
+    const first = await collectUntil(res, 15_000, (ids) => ids.length >= visibleIds.length);
+    expect(first.ids).toEqual(visibleIds);
+    expect(first.text).not.toContain("event: error");
+    expect(first.text).not.toMatch(/id: \d+\n\n/);
+  });
+});
+
+describe("SSE live buffer cap", () => {
+  it("closes and resumes when the live buffer overflows, with no gap", async () => {
+    const owner = await user("sse.buffer");
+    const entityId = "buffer-cap";
+    const anchor = await writeEvent(t.db, {
+      type: "replay.anchor",
+      entityKind: "replaylive",
+      entityId,
+      actor: { kind: "system" },
+    });
+    const replayCount = 5;
+    const replay = await t.db
+      .insert(events)
+      .values(
+        Array.from({ length: replayCount }, () => ({
+          type: "replay.row",
+          entityKind: "replaylive",
+          entityId,
+          actorKind: "system",
+          payload: {},
+        })),
+      )
+      .returning({ id: events.id });
+    const replayIds = replay.map((row) => row.id).sort((a, b) => a - b);
+    const query = `entityKind=replaylive&entityId=${encodeURIComponent(entityId)}`;
+    const res = await openStream(owner.headers, String(anchor.id), query);
+    if (!res.body) throw new Error("no response body");
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const firstIds: number[] = [];
+    const firstDeadline = Date.now() + 10_000;
+    while (firstIds.length < 1 && Date.now() < firstDeadline) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (!chunk.value) continue;
+      buf += dec.decode(chunk.value, { stream: true });
+      const parsed = pullFrames(buf);
+      buf = parsed.rest;
+      firstIds.push(...parsed.ids);
+    }
+    expect(firstIds).toHaveLength(1);
+
+    const extraCount = LIVE_BUFFER_CAP + 1;
+    let seen = 0;
+    const mark = t.eventBus.subscribe((e) => {
+      if (e.entityKind === "replaylive" && e.entityId === entityId && e.id > (replayIds.at(-1) ?? 0))
+        seen += 1;
+    });
+    const extra = await t.db
+      .insert(events)
+      .values(
+        Array.from({ length: extraCount }, () => ({
+          type: "replay.row",
+          entityKind: "replaylive",
+          entityId,
+          actorKind: "system",
+          payload: {},
+        })),
+      )
+      .returning({ id: events.id });
+    const extraIds = extra.map((row) => row.id).sort((a, b) => a - b);
+    const seenDeadline = Date.now() + 15_000;
+    while (seen < extraIds.length && Date.now() < seenDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    mark();
+    expect(seen).toBe(extraIds.length);
+
+    let ended = false;
+    let text = "";
+    const endDeadline = Date.now() + 10_000;
+    while (Date.now() < endDeadline) {
+      const chunk = await reader.read();
+      if (chunk.value) {
+        const piece = dec.decode(chunk.value, { stream: true });
+        text += piece;
+        buf += piece;
+        const parsed = pullFrames(buf);
+        buf = parsed.rest;
+        firstIds.push(...parsed.ids);
+      }
+      if (chunk.done) {
+        ended = true;
+        break;
+      }
+    }
+    await reader.cancel().catch(() => {});
+    expect(ended).toBe(true);
+    expect(text).not.toContain("event: error");
+    expect(firstIds.filter((id) => extraIds.includes(id))).toEqual([]);
+    expect([...firstIds].sort((a, b) => a - b)).toEqual(replayIds);
+
+    const want = [...replayIds, ...extraIds];
+    const got = new Set(firstIds);
+    let resumeAt = Math.max(...firstIds);
+    let resumes = 0;
+    while (got.size < want.length && resumes < 4) {
+      resumes += 1;
+      const next = await openStream(owner.headers, String(resumeAt), query);
+      const page = await collectUntil(next, 15_000, (ids) => got.size + ids.length >= want.length);
+      expect(page.text).not.toContain("event: error");
+      for (const id of page.ids) got.add(id);
+      if (page.ids.length > 0) resumeAt = Math.max(resumeAt, ...page.ids);
+    }
+    expect([...got].sort((a, b) => a - b)).toEqual(want);
+    expect(resumes).toBeGreaterThan(0);
   });
 });

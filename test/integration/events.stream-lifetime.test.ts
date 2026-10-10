@@ -478,14 +478,14 @@ async function expectRevokeDuringReplay(
 }
 
 describe("SSE replay stops when the principal is revoked", () => {
-  it("closes during replay within one heartbeat after the session is revoked and sends no further frames", async () => {
+  it("ends within one heartbeat when the session is revoked during replay, with no error frame, before the full page is sent", async () => {
     const owner = await user("sse.replay.session");
     await expectRevokeDuringReplay(owner.headers, "sse.replay.session", async () => {
       await t.db.delete(sessionTable).where(eq(sessionTable.token, owner.token));
     });
   });
 
-  it("closes during replay within one heartbeat after the device is revoked and sends no further frames", async () => {
+  it("ends within one heartbeat when the device is revoked during replay, with no error frame, before the full page is sent", async () => {
     const owner = await user("sse.replay.device");
     const enrol = await t.app.request("/v1/auth/device-sessions", {
       method: "POST",
@@ -518,7 +518,7 @@ describe("SSE replay stops when the principal is revoked", () => {
     });
   });
 
-  it("closes during replay within one heartbeat after the api key is deleted and sends no further frames", async () => {
+  it("ends within one heartbeat when the api key is deleted during replay, with no error frame, before the full page is sent", async () => {
     const owner = await user("sse.replay.apikey");
     const created = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
       method: "POST",
@@ -536,7 +536,7 @@ describe("SSE replay stops when the principal is revoked", () => {
     });
   });
 
-  it("closes during replay within one heartbeat after the user is disabled and sends no further frames", async () => {
+  it("ends within one heartbeat when the user is disabled during replay, with no error frame, before the full page is sent", async () => {
     const owner = await user("sse.replay.disabled");
     await expectRevokeDuringReplay(owner.headers, "sse.replay.disabled", async () => {
       await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, owner.id));

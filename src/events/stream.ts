@@ -14,7 +14,9 @@ import { eventVisibleTo } from "./policy.js";
 const HEARTBEAT_MS = 25_000;
 // One page. A full page ends the stream once a visible id from it has been
 // sent, so the client resumes from that id. The live buffer held while pages
-// load is capped at the same size and dropped on that close.
+// load is capped at the same size. Overflow discards that buffer and ends the
+// stream even when no visible id has been sent, so a later live id cannot
+// move Last-Event-ID past the dropped rows.
 const REPLAY_LIMIT = 500;
 const LIVE_BUFFER_LIMIT = REPLAY_LIMIT;
 
@@ -158,15 +160,18 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const heartbeatMs = deps.sseHeartbeatMs ?? HEARTBEAT_MS;
     return streamSSE(c, async (stream) => {
       // Subscribe before the replay so an insert that commits while a query
-      // is in flight is not lost. The buffer is capped. It is discarded, and
-      // the stream ends, only after a visible id has been sent: a full page,
-      // or a buffer that overflowed. Emitting a live id above that page would
-      // move Last-Event-ID past rows the page did not include. A short page
-      // drains the buffer and the stream stays open. A full page that sent no
-      // visible id does not end the stream. The client would reconnect with
-      // the same cursor. Those pages are skipped, yielding between them, until
-      // a visible id goes out or the backlog drains. Hidden rows are not sent
-      // as id-only frames.
+      // is in flight is not lost. The buffer is capped. If it overflows, it is
+      // discarded and the stream ends, whether or not a visible replay id has
+      // been sent. No live frame is written after that. Emitting one would
+      // move Last-Event-ID past rows the buffer dropped. The client resumes
+      // from the last id it was sent. A short page that did not overflow
+      // drains the buffer and the stream stays open. A full page that sent a
+      // visible id also ends the stream, and that buffer is discarded rather
+      // than drained. A full page that sent no visible id does not end the
+      // stream by itself. The client would reconnect with the same cursor.
+      // Those pages are skipped, yielding between them, until a visible id
+      // goes out or the backlog drains. Hidden rows are not sent as id-only
+      // frames.
       let buffering = true;
       let stop = false;
       // Tracks every event id already delivered. The bus can deliver events
@@ -274,6 +279,13 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
               }
             }
             if (stop) break;
+            // Overflow ends the stream even when this page sent no visible id.
+            // An empty page breaks before this line; the flag still closes it
+            // below, and the buffered live rows are not written.
+            if (bufferOverflow) {
+              closeAndResume = true;
+              break;
+            }
             const full = missed.length === REPLAY_LIMIT;
             // Close-and-resume only once the client has a new id. A full page
             // of hidden rows would otherwise reconnect at the same cursor.
@@ -281,22 +293,14 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
               closeAndResume = true;
               break;
             }
-            if (!full) {
-              // The backlog is drained as of this query. Rows the capped
-              // buffer dropped are still in the table. Read those before
-              // going live when this connection has not sent an id yet.
-              if (bufferOverflow && !sentVisible && missed.length > 0) {
-                buffered.length = 0;
-                bufferOverflow = false;
-                continue;
-              }
-              break;
-            }
+            if (!full) break;
           }
         }
         // Returning ends the SSE response normally (no error frame). The
         // client reconnects with Last-Event-ID set to the last id it was sent.
-        if (stop || closeAndResume || (bufferOverflow && sentVisible)) {
+        // bufferOverflow covers the empty-page break above, which leaves the
+        // loop before the in-loop close. The buffer is dropped, not drained.
+        if (stop || closeAndResume || bufferOverflow) {
           buffered.length = 0;
           replayed = true;
           end();

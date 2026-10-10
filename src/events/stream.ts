@@ -160,18 +160,21 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     const heartbeatMs = deps.sseHeartbeatMs ?? HEARTBEAT_MS;
     return streamSSE(c, async (stream) => {
       // Subscribe before the replay so an insert that commits while a query
-      // is in flight is not lost. The buffer is capped. If it overflows, it is
-      // discarded and the stream ends, whether or not a visible replay id has
-      // been sent. No live frame is written after that. Emitting one would
-      // move Last-Event-ID past rows the buffer dropped. The client resumes
-      // from the last id it was sent. A short page that did not overflow
-      // drains the buffer and the stream stays open. A full page that sent a
-      // visible id also ends the stream, and that buffer is discarded rather
-      // than drained. A full page that sent no visible id does not end the
-      // stream by itself. The client would reconnect with the same cursor.
-      // Those pages are skipped, yielding between them, until a visible id
-      // goes out or the backlog drains. Hidden rows are not sent as id-only
-      // frames.
+      // is in flight is not lost. The buffer is capped. If it overflows, the
+      // buffer is discarded and the stream ends when this scan stops, whether
+      // or not a visible replay id has been sent. No live frame is written
+      // after that. Emitting one would move Last-Event-ID past rows the
+      // buffer dropped. The client resumes from the last id it was sent. A
+      // short page that did not overflow drains the buffer and the stream
+      // stays open. A full page that sent a visible id also ends the stream,
+      // and that buffer is discarded rather than drained. A full page that
+      // sent no visible id does not end the stream by itself, even when the
+      // buffer overflowed while that page was read. The client would reconnect
+      // with the same cursor. Those pages keep being read from the table,
+      // yielding between them, until a visible id goes out or the page comes
+      // back short or empty. If the buffer overflowed, that close then runs
+      // and the buffered live rows are not written. Hidden rows are not sent
+      // as id-only frames.
       let buffering = true;
       let stop = false;
       // Tracks every event id already delivered. The bus can deliver events
@@ -279,13 +282,6 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
               }
             }
             if (stop) break;
-            // Overflow ends the stream even when this page sent no visible id.
-            // An empty page breaks before this line; the flag still closes it
-            // below, and the buffered live rows are not written.
-            if (bufferOverflow) {
-              closeAndResume = true;
-              break;
-            }
             const full = missed.length === REPLAY_LIMIT;
             // Close-and-resume only once the client has a new id. A full page
             // of hidden rows would otherwise reconnect at the same cursor.
@@ -298,8 +294,10 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         }
         // Returning ends the SSE response normally (no error frame). The
         // client reconnects with Last-Event-ID set to the last id it was sent.
-        // bufferOverflow covers the empty-page break above, which leaves the
-        // loop before the in-loop close. The buffer is dropped, not drained.
+        // The loop above stops on an empty page, a short page, or a full page
+        // that sent a visible id. bufferOverflow closes on those exits too,
+        // including a hidden backlog that filled the buffer before a visible
+        // id was sent. The buffer is dropped, not drained.
         if (stop || closeAndResume || bufferOverflow) {
           buffered.length = 0;
           replayed = true;

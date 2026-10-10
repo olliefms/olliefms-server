@@ -309,3 +309,67 @@ describe("SSE replay revoke between pages", () => {
     expect(events.subscriberCount()).toBe(0);
   });
 });
+
+// More than one buffer cap of visible rows arrives while a hidden backlog is
+// scanned. 200 per query overflows the 500 cap before four hidden pages end.
+const VISIBLE_PER_QUERY = 200;
+const VISIBLE_FROM = 5001;
+
+describe("SSE replay hidden backlog under a visible load", () => {
+  it("sends a new visible id on each reconnect when hidden pages overflow the buffer", async () => {
+    const kind = "hidlivelock";
+    registerEventVisibility(kind, (_p, e) => e.id >= VISIBLE_FROM);
+    const hidden = Array.from({ length: 4 * PAGE }, (_, i) => row(101 + i, kind));
+    const events = bus();
+    let nextVisible = VISIBLE_FROM;
+    const state: QueryState = {
+      rows: [...hidden],
+      live: true,
+      eventQueries: 0,
+      sessionQueries: 0,
+      emptyOnce: false,
+      // Each replay query commits the new rows and delivers them on the bus
+      // while the subscriber is attached, same as an insert during the scan.
+      onEventQuery: () => {
+        for (let i = 0; i < VISIBLE_PER_QUERY; i++) {
+          const e = row(nextVisible, kind);
+          nextVisible += 1;
+          state.rows.push(e);
+          events.emit(e);
+        }
+      },
+    };
+    const app = mount(state, events);
+    const got: number[] = [];
+    let cursor = 100;
+    for (let n = 1; n <= 5; n++) {
+      const from = cursor;
+      const res = await app.request("/v1/events/stream?entityKind=hidlivelock", {
+        headers: { "last-event-id": String(from) },
+      });
+      expect(res.status).toBe(200);
+      const page = await readBody(res, 1_000);
+      expect(page.text).not.toContain("event: error");
+      expect(page.ids.length, `reconnect ${n} from ${from}`).toBeGreaterThan(0);
+      expect(page.ids.every((id) => id > from)).toBe(true);
+      got.push(...page.ids);
+      cursor = Math.max(from, ...page.ids);
+      expect(events.subscriberCount()).toBe(0);
+    }
+    const visible = state.rows
+      .filter((r) => r.id >= VISIBLE_FROM)
+      .map((r) => r.id)
+      .sort((a, b) => a - b);
+    const holes: number[] = [];
+    for (let i = 1; i < got.length; i++) {
+      const prev = got[i - 1];
+      const id = got[i];
+      if (prev === undefined || id === undefined || id !== prev + 1) holes.push(id ?? -1);
+    }
+    expect(holes).toEqual([]);
+    expect(new Set(got).size).toBe(got.length);
+    expect(idsAboveGap(got, visible)).toEqual([]);
+    expect(got[0]).toBe(VISIBLE_FROM);
+    expect(events.subscriberCount()).toBe(0);
+  });
+});

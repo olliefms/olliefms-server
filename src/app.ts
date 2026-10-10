@@ -226,11 +226,13 @@ export function buildApp(deps: AppDeps) {
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
   app.use("/v1/*", resolvePrincipal(bound));
-  // A device-unlocked session stamps provenance on any insert this request
+  // A device-unlocked session stamps provenance on inserts this request
   // reaches. The credential guard below refuses those routes; the stamp is
-  // there for a handler that runs anyway. Sign-in is not stamped here. The
-  // session insert stamps the caller's device only when the user id on that
-  // new session owns it. The blanket stamp would bind the other user to it.
+  // there for a handler that runs anyway. Passkeys and API keys still take
+  // it. A listed sign-in records the device as a candidate only, and the
+  // session hook stamps it when the new session's user owns it. Any other
+  // sign-in still runs under the blanket context, and that hook writes no
+  // device on the session. Unlock writes deviceSessionId itself.
   app.use("/v1/*", async (c, next) => {
     const p = c.get("principal");
     if (p.kind !== "user") return next();

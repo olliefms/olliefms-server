@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { withMintedBy } from "../../src/auth/provenance.js";
 import { deviceSessions, session as sessionTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
@@ -15,12 +16,13 @@ const PASSWORD = "correct horse battery";
 
 let t: TestApp;
 let aliceId: string;
+let bobId: string;
 let aliceHeaders: Record<string, string>;
 
 beforeAll(async () => {
   t = await testApp();
   aliceId = (await createUser(t, { username: "own.alice", password: PASSWORD, roles: ["owner"] })).id;
-  await createUser(t, { username: "own.bob", password: PASSWORD, roles: ["driver"] });
+  bobId = (await createUser(t, { username: "own.bob", password: PASSWORD, roles: ["driver"] })).id;
   aliceHeaders = (await signInAs(t, "own.alice", PASSWORD)).headers;
 });
 
@@ -194,5 +196,48 @@ describe("passkey sign-in stamps only the device owner", () => {
     expect((await me(bobSigned.token)).status).toBe(200);
     expect((await me(aliceSigned.token)).status).toBe(401);
     expect((await me(deviceToken)).status).toBe(401);
+  });
+});
+
+describe("email sign-in stamps only the device owner", () => {
+  it("does not stamp user B's email sign-in on user A's unlocked device, and stamps A's", async () => {
+    const device = await enrol("alice email tablet");
+    const deviceToken = await unlock(device.deviceSessionId, device.deviceSecret);
+    const bob = await t.app.request(
+      "/v1/auth/sign-in/email",
+      json(
+        { email: "own.bob@local.invalid", password: PASSWORD },
+        { authorization: `Bearer ${deviceToken}` },
+      ),
+    );
+    const alice = await t.app.request(
+      "/v1/auth/sign-in/email",
+      json(
+        { email: "own.alice@local.invalid", password: PASSWORD },
+        { authorization: `Bearer ${deviceToken}` },
+      ),
+    );
+    expect(bob.status).toBe(200);
+    expect(alice.status).toBe(200);
+    const bobToken = ((await bob.json()) as { token?: string }).token;
+    const aliceToken = ((await alice.json()) as { token?: string }).token;
+    if (!bobToken || !aliceToken) throw new Error("email sign-in did not return a token");
+    expect(await deviceOf(bobToken)).toBeNull();
+    expect(await deviceOf(aliceToken)).toBe(device.deviceSessionId);
+  });
+});
+
+describe("unlisted session insert does not take the blanket device stamp", () => {
+  it("leaves deviceSessionId null when a session is created under the blanket device context", async () => {
+    const device = await enrol("alice blanket tablet");
+    const ctx = await t.auth.$context;
+    // The insert an unlisted sign-in runs: the caller's device is the blanket
+    // stamp context, and better-auth creates the session. That must not bind
+    // the new session to the device.
+    const created = await withMintedBy(device.deviceSessionId, () =>
+      ctx.internalAdapter.createSession(bobId),
+    );
+    if (!created?.token) throw new Error("createSession did not return a token");
+    expect(await deviceOf(created.token)).toBeNull();
   });
 });

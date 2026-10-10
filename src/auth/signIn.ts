@@ -78,9 +78,10 @@ export const signInRoute = classifyRoute(
 
 const busy = () => tooManyRequests("Too many failed sign-in attempts; try again later");
 
-// Sign-in routes that mint a session for whoever just authenticated. The
-// blanket device stamp would bind that user to the caller's device. Password
-// sign-in and passkey authentication are the ones this router forwards.
+// Sign-in routes that mint a session for whoever just authenticated. These
+// get the ownership stamp. A sign-in route that is not listed gets no device
+// stamp: the session insert does not fall back to the blanket device stamp.
+// Password sign-in and passkey authentication are the ones this router forwards.
 export function isOwnershipSignIn(method: string, path: string): boolean {
   return (
     method.toUpperCase() === "POST" &&

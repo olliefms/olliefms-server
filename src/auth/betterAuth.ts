@@ -68,21 +68,31 @@ export function createAuth(db: Db, config: Config) {
       updateAge: 60 * 60 * 24,
       additionalFields: {
         roles: { type: "string[]", required: false, input: false },
-        // A session minted while a device unlock is the caller. Revoke deletes
-        // sessions by this column. Unlock sets it itself; this covers better-auth.
-        deviceSessionId: mintedByField,
+        // No default. The ownership hook sets this on a listed sign-in, and
+        // unlock writes the column itself. A mintedByDevice() default would
+        // stamp a sign-in route that is not on that list.
+        deviceSessionId: {
+          type: "string",
+          required: false,
+          input: false,
+          returned: false,
+        },
       },
     },
     // Sign-in stamps on the INSERT. The user id is the one better-auth put on
     // this session, which is the user the sign-in authenticated. A follow-up
     // UPDATE can commit the row and then fail, and revoke would miss it.
+    // A session insert that is not an ownership sign-in does not take the
+    // blanket device stamp, even when that context is active for other rows.
     databaseHooks: {
       session: {
         create: {
           before: async (session) => {
-            if (!signInDeviceCandidate()) return;
-            const deviceId = await deviceIdForSignInSession(db, session.userId);
-            return { data: { deviceSessionId: deviceId } };
+            if (signInDeviceCandidate()) {
+              const deviceId = await deviceIdForSignInSession(db, session.userId);
+              return { data: { deviceSessionId: deviceId } };
+            }
+            if (mintedByDevice()) return { data: { deviceSessionId: null } };
           },
         },
       },

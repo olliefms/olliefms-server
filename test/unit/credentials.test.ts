@@ -31,6 +31,8 @@ describe("credential route decision", () => {
       ["POST", "/v1/auth/passkey/verify-registration"],
       ["POST", "/v1/auth/passkey/update-passkey"],
       ["POST", "/v1/auth/passkey/delete-passkey"],
+      ["GET", "/v1/auth/passkey/list-user-passkeys"],
+      ["HEAD", "/v1/auth/passkey/list-user-passkeys"],
       ["HEAD", "/v1/auth/passkey/generate-register-options"],
     ] as const;
     for (const [method, path] of guarded) expect(credentialDecision(method, path), path).toBe("guard");
@@ -45,31 +47,34 @@ describe("credential route decision", () => {
       ["POST", "/v1/auth/unlock"],
       ["GET", "/v1/auth/passkey/generate-authenticate-options"],
       ["POST", "/v1/auth/passkey/verify-authentication"],
-      ["GET", "/v1/auth/passkey/list-user-passkeys"],
-      ["HEAD", "/v1/auth/passkey/list-user-passkeys"],
       ["HEAD", "/v1/me"],
       ["GET", "/v1/me"],
-      // Middleware mounted as ALL. Each path is declared open.
-      ["ALL", "/v1/*"],
-      ["ALL", "/v1/auth/*"],
-      ["ALL", "/v1/auth/device-sessions"],
-      ["ALL", "/v1/users/:id/api-keys"],
-      ["ALL", "/v1/users/:id/api-keys/*"],
     ] as const;
     for (const [method, path] of open) expect(credentialDecision(method, path), path).toBe("open");
   });
 
-  it("treats an unknown path and an undeclared ALL route as credential", () => {
-    const guarded = [
+  it("treats an unknown path and an undeclared method as unknown, not a credential route", () => {
+    const unknown = [
       ["POST", "/v1/auth/passkey/brand-new-mint"],
       ["GET", "/v1/auth/passkey/brand-new-mint"],
       ["POST", "/v1/users/:id/api-keys/rotate"],
       ["POST", "/v1/auth/device-sessions/extra"],
       ["GET", "/v1/no-such-route"],
+      ["POST", "/v1/me"],
       ["ALL", "/v1/users/:id/pin"],
       ["ALL", "/v1/not-mounted"],
     ] as const;
-    for (const [method, path] of guarded) expect(credentialDecision(method, path), path).toBe("guard");
+    for (const [method, path] of unknown) expect(credentialDecision(method, path), path).toBe("unknown");
+  });
+
+  it('does not answer open for credentialDecision("ALL", "/v1/*")', () => {
+    expect(credentialDecision("ALL", "/v1/*")).toBe("unknown");
+    expect(credentialDecision("ALL", "/v1/auth/*")).toBe("unknown");
+    // A real method is declared on this path, so an undeclared verb is refused.
+    // It must not be open just because middleware is mounted here as ALL.
+    expect(credentialDecision("ALL", "/v1/auth/device-sessions")).toBe("refuse");
+    expect(credentialDecision("ALL", "/v1/users/:id/api-keys")).toBe("unknown");
+    expect(credentialDecision("ALL", "/v1/users/:id/api-keys/*")).toBe("unknown");
   });
 
   it("refuses a method that a known auth path does not list", () => {

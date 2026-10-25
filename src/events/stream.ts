@@ -2,7 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, eq, gt, type SQL } from "drizzle-orm";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import type { AppDeps } from "../app.js";
-import { type PrincipalEnv, requireUser } from "../auth/principal.js";
+import { type PrincipalEnv, requireUser, streamPrincipalLive } from "../auth/principal.js";
 import { events } from "../db/schema/index.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
@@ -12,6 +12,36 @@ import type { EventRow } from "./journal.js";
 import { eventVisibleTo } from "./policy.js";
 
 const HEARTBEAT_MS = 25_000;
+// One page. A full page ends the stream once a visible id from it has been
+// sent, so the client resumes from that id. The live buffer held while pages
+// load is capped at the same size. Overflow discards that buffer and ends the
+// stream even when no visible id has been sent, so a later live id cannot
+// move Last-Event-ID past the dropped rows.
+const REPLAY_LIMIT = 500;
+const LIVE_BUFFER_LIMIT = REPLAY_LIMIT;
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+function poolAlreadyEnded(err: unknown): boolean {
+  const seen: unknown[] = [err];
+  for (let i = 0; i < seen.length && i < 4; i++) {
+    const current = seen[i];
+    if (!(current instanceof Error)) continue;
+    if (current.message.includes("after calling end on the pool")) return true;
+    if (current.cause !== undefined) seen.push(current.cause);
+  }
+  return false;
+}
+
+function rejectLastEventId(header: string): void {
+  if (!/^\d{1,16}$/.test(header) || !Number.isSafeInteger(Number(header))) {
+    throw new Problem(400, "validation", "Validation Failed", "last-event-id is out of range");
+  }
+}
 
 const Filter = z.object({
   entityKind: z.string().optional(),
@@ -111,44 +141,56 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
   });
 
   app.openapi(streamEventsRoute, async (c) => {
-    // Hono answers HEAD by running this GET handler and discarding the body
-    // without cancelling it. streamSSE would keep its subscriber and heartbeat.
+    const f = c.req.valid("query");
+    // HEAD runs this GET handler. Validate the cursor before the early return
+    // so a bad Last-Event-ID is 400 on HEAD, the same as GET. The return is
+    // what keeps streamSSE from leaving a subscriber and a heartbeat behind.
+    const lastHeader = c.req.header("last-event-id");
+    if (lastHeader !== undefined) rejectLastEventId(lastHeader);
     if (c.req.method === "HEAD") {
       return c.body(null, 200, {
         "content-type": "text/event-stream",
         "cache-control": "no-cache",
       });
     }
-    const f = c.req.valid("query");
     const principal = c.get("principal");
-    const lastHeader = c.req.header("last-event-id");
     let lastId = f.since ?? 0;
-    if (lastHeader !== undefined) {
-      if (!/^\d{1,16}$/.test(lastHeader)) {
-        throw new Problem(400, "validation", "Validation Failed", "last-event-id is out of range");
-      }
-      lastId = Number(lastHeader);
-      if (!Number.isSafeInteger(lastId)) {
-        throw new Problem(400, "validation", "Validation Failed", "last-event-id is out of range");
-      }
-    }
+    if (lastHeader !== undefined) lastId = Number(lastHeader);
 
+    const heartbeatMs = deps.sseHeartbeatMs ?? HEARTBEAT_MS;
     return streamSSE(c, async (stream) => {
-      // Subscribe before running the replay so events written while the
-      // replay query is in flight aren't lost between the two steps. They
-      // are buffered until the replay finishes, then drained de-duplicated
-      // against what the replay already delivered.
+      // Subscribe before the replay so an insert that commits while a query
+      // is in flight is not lost. The buffer is capped. If it overflows, the
+      // buffer is discarded and the stream ends when this scan stops, whether
+      // or not a visible replay id has been sent. No live frame is written
+      // after that. Emitting one would move Last-Event-ID past rows the
+      // buffer dropped. The client resumes from the last id it was sent. A
+      // short page that did not overflow drains the buffer and the stream
+      // stays open. A full page that sent a visible id also ends the stream,
+      // and that buffer is discarded rather than drained. A full page that
+      // sent no visible id does not end the stream by itself, even when the
+      // buffer overflowed while that page was read. The client would reconnect
+      // with the same cursor. Those pages keep being read from the table,
+      // yielding between them, until a visible id goes out or the page comes
+      // back short or empty. If the buffer overflowed, that close then runs
+      // and the buffered live rows are not written. Hidden rows are not sent
+      // as id-only frames.
       let buffering = true;
-      // Tracks every event id already delivered (by replay or by an earlier
-      // live write), bounded so long-lived connections don't grow it
-      // unboundedly. The bus can deliver events out of id order (each NOTIFY
-      // does its own DB round trip), so membership, not a high-water mark,
-      // is what decides whether an event still needs to go out.
+      let stop = false;
+      // Tracks every event id already delivered. The bus can deliver events
+      // out of id order (each NOTIFY does its own DB round trip), so
+      // membership, not a high-water mark, decides whether an event still
+      // needs to go out.
       const delivered = new DeliveredSet();
       const buffered: EventRow[] = [];
+      let bufferOverflow = false;
       const unsubscribe = deps.eventBus.subscribe((e) => {
-        if (!matches(f, e) || !eventVisibleTo(principal, e)) return;
+        if (stop || !matches(f, e) || !eventVisibleTo(principal, e)) return;
         if (buffering) {
+          if (buffered.length >= LIVE_BUFFER_LIMIT) {
+            bufferOverflow = true;
+            return;
+          }
           buffered.push(e);
           return;
         }
@@ -156,44 +198,133 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         void writeFrame(stream, e);
       });
 
+      // Registered before any await. A cancel that arrives during replay, or
+      // before this callback starts, still has to drop the subscriber. Abort
+      // does not replay listeners that subscribe after it has already run.
+      let resolveWait: (() => void) | undefined;
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      const end = () => {
+        if (stop) return;
+        stop = true;
+        if (heartbeat) clearInterval(heartbeat);
+        unsubscribe();
+        resolveWait?.();
+      };
+      // One indexed lookup. Failure, including a thrown read, is not live.
+      // A closed pool during abort is the same end, without a log line.
+      // Hono's write swallows writer errors, so a dead client is not visible
+      // here. onAbort runs end() and drops this timer.
+      const principalStillLive = async (): Promise<boolean> => {
+        if (stop) return false;
+        try {
+          return await streamPrincipalLive(deps.db, principal);
+        } catch (err) {
+          if (!stop && !poolAlreadyEnded(err)) console.error("events stream principal check failed", err);
+          return false;
+        }
+      };
+      const tick = () => {
+        void (async () => {
+          if (stop) return;
+          const live = await principalStillLive();
+          if (stop) return;
+          if (!live) {
+            end();
+            return;
+          }
+          await stream.write(": keepalive\n\n");
+        })();
+      };
+      stream.onAbort(end);
+      if (stream.aborted) end();
+      // Armed before replay, not after it. The replay loop stops when this
+      // fires, so a revoke during the page is observed within one heartbeat.
+      heartbeat = setInterval(tick, heartbeatMs);
+      heartbeat.unref?.();
+      if (stop || stream.aborted) {
+        clearInterval(heartbeat);
+        end();
+        return;
+      }
+
       let replayed = false;
       try {
-        if (lastId > 0) {
-          const conds = [gt(events.id, lastId), ...entityConds(f)];
-          const missed = await deps.db
-            .select()
-            .from(events)
-            .where(and(...conds))
-            .orderBy(events.id)
-            .limit(500);
-          for (const e of missed) {
-            if (eventVisibleTo(principal, e) && delivered.add(e.id)) await writeFrame(stream, e);
+        let sentVisible = false;
+        let closeAndResume = false;
+        if (lastId > 0 && !stop) {
+          let cursor = lastId;
+          let firstPage = true;
+          while (!stop) {
+            if (!firstPage) {
+              await yieldEventLoop();
+              if (stop || stream.aborted) break;
+              const live = await principalStillLive();
+              if (stop || !live) {
+                if (!stop) end();
+                break;
+              }
+            }
+            firstPage = false;
+            const missed = await deps.db
+              .select()
+              .from(events)
+              .where(and(gt(events.id, cursor), ...entityConds(f)))
+              .orderBy(events.id)
+              .limit(REPLAY_LIMIT);
+            if (stop) break;
+            if (missed.length === 0) break;
+            for (const e of missed) {
+              if (stop) break;
+              cursor = e.id;
+              if (eventVisibleTo(principal, e) && delivered.add(e.id)) {
+                await writeFrame(stream, e);
+                sentVisible = true;
+              }
+            }
+            if (stop) break;
+            const full = missed.length === REPLAY_LIMIT;
+            // Close-and-resume only once the client has a new id. A full page
+            // of hidden rows would otherwise reconnect at the same cursor.
+            if (full && sentVisible) {
+              closeAndResume = true;
+              break;
+            }
+            if (!full) break;
           }
-          if (missed.length === 500) await stream.write(": replay-truncated\n\n");
+        }
+        // Returning ends the SSE response normally (no error frame). The
+        // client reconnects with Last-Event-ID set to the last id it was sent.
+        // The loop above stops on an empty page, a short page, or a full page
+        // that sent a visible id. bufferOverflow closes on those exits too,
+        // including a hidden backlog that filled the buffer before a visible
+        // id was sent. The buffer is dropped, not drained.
+        if (stop || closeAndResume || bufferOverflow) {
+          buffered.length = 0;
+          replayed = true;
+          end();
+          return;
         }
 
         buffering = false;
         for (const e of buffered) {
+          if (stop) break;
           if (delivered.add(e.id)) await writeFrame(stream, e);
         }
         buffered.length = 0;
         replayed = true;
       } finally {
-        if (!replayed) unsubscribe();
+        if (!replayed) end();
+      }
+      if (stop || stream.aborted) {
+        end();
+        return;
       }
 
-      const heartbeat = setInterval(() => {
-        void stream.write(": keepalive\n\n");
-      }, HEARTBEAT_MS);
-      heartbeat.unref?.();
-
-      const cleanup = () => {
-        clearInterval(heartbeat);
-        unsubscribe();
-      };
-      stream.onAbort(cleanup);
-      await new Promise<void>((resolve) => stream.onAbort(resolve));
-      cleanup();
+      await new Promise<void>((resolve) => {
+        resolveWait = resolve;
+        stream.onAbort(resolve);
+      });
+      end();
     });
   });
 }

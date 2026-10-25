@@ -14,9 +14,9 @@ import {
   sessionDeviceRevoked,
   sessionUserInactive,
 } from "./auth/principal.js";
-import { withMintedBy } from "./auth/provenance.js";
+import { withMintedBy, withSignInDevice } from "./auth/provenance.js";
 import type { Role } from "./auth/roles.js";
-import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
+import { isOwnershipSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import { session as sessionTable, user as userTable } from "./db/schema/index.js";
@@ -51,7 +51,8 @@ export const FORWARDED_AUTH_ROUTES = [
   { method: "POST", sub: "passkey/verify-registration", access: "credential" },
   { method: "GET", sub: "passkey/generate-authenticate-options", access: "open" },
   { method: "POST", sub: "passkey/verify-authentication", access: "open" },
-  { method: "GET", sub: "passkey/list-user-passkeys", access: "open" },
+  // Names and dates. Same rule as the other credential-management routes.
+  { method: "GET", sub: "passkey/list-user-passkeys", access: "credential" },
   { method: "POST", sub: "passkey/delete-passkey", access: "credential" },
   { method: "POST", sub: "passkey/update-passkey", access: "credential" },
   { method: "GET", sub: "ok", access: "open" },
@@ -179,6 +180,8 @@ export type AppDeps = {
     deviceSessionId?: string,
   ) => Promise<string>;
   eventBus: EventBus;
+  // SSE keepalive and the principal re-check. Defaults to 25s inside the stream.
+  sseHeartbeatMs?: number;
 };
 
 const meRoute = classifyRoute(
@@ -223,22 +226,32 @@ export function buildApp(deps: AppDeps) {
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
   app.use("/v1/*", resolvePrincipal(bound));
-  // A device-unlocked session stamps provenance on any insert this request
+  // A device-unlocked session stamps provenance on inserts this request
   // reaches. The credential guard below refuses those routes; the stamp is
-  // there for a handler that runs anyway. Direct sign-in is mounted after
-  // this so a device bearer stamps that session too.
+  // there for a handler that runs anyway. Passkeys and API keys still take
+  // it. A listed sign-in records the device as a candidate only, and the
+  // session hook stamps it when the new session's user owns it. Any other
+  // sign-in still runs under the blanket context, and that hook writes no
+  // device on the session. Unlock writes deviceSessionId itself.
   app.use("/v1/*", async (c, next) => {
     const p = c.get("principal");
     if (p.kind !== "user") return next();
     const deviceId = await sessionDeviceId(bound.db, p.sessionId);
     if (!deviceId) return next();
+    if (isOwnershipSignIn(c.req.method, c.req.path)) return withSignInDevice(deviceId, () => next());
     return withMintedBy(deviceId, () => next());
   });
   // Credential routes require a full session. A known auth path whose method
-  // is not the one that path declared is refused. An unknown path is credential.
+  // is not the one that path declared is refused. An unknown path or method
+  // requires a signed-in caller and then falls through to 404 or 405.
   app.use("/v1/*", async (c, next) => {
     const decision = credentialDecision(c.req.method, c.req.path);
     if (decision === "refuse") throw forbidden(UNLISTED_AUTH_METHOD);
+    if (decision === "unknown") {
+      const p = c.get("principal");
+      if (p.kind === "anonymous" || p.kind === "device") throw unauthorized("Sign in required");
+      return next();
+    }
     if (decision === "guard") {
       const p = c.get("principal");
       const deviceBound = p.kind === "user" && (await sessionDeviceBound(bound.db, p.sessionId));

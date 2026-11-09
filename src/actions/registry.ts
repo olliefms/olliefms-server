@@ -76,18 +76,16 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         principal,
         "POST",
         c.req.path,
-        async () => ({
-          status: 200,
-          body: await db.transaction(async (tx) => {
-            const ctx = { tx, principal, deps: handlerDeps, now: new Date() };
-            const row = await a.load(ctx, id);
-            if (!row || !a.policy.canRead(principal, row)) throw notFound(`${a.resource} ${id} not found`);
-            const verdict = a.policy.canAct(principal, a.name, row);
-            if (isDeny(verdict)) throw forbidden(verdict.deny);
-            const updated = await a.handler(ctx, row, input);
-            return present(updated, a.policy.fieldMask(principal));
-          }),
-        }),
+        // replayOrRun owns the transaction so the recorded response commits with the action.
+        async (tx) => {
+          const ctx = { tx, principal, deps: handlerDeps, now: new Date() };
+          const row = await a.load(ctx, id);
+          if (!row || !a.policy.canRead(principal, row)) throw notFound(`${a.resource} ${id} not found`);
+          const verdict = a.policy.canAct(principal, a.name, row);
+          if (isDeny(verdict)) throw forbidden(verdict.deny);
+          const updated = await a.handler(ctx, row, input);
+          return { status: 200, body: present(updated, a.policy.fieldMask(principal)) };
+        },
       );
       return c.json(body as Record<string, unknown>, status as 200);
     });

@@ -1,10 +1,12 @@
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Principal } from "../auth/principal.js";
 import type { Db } from "../db/client.js";
 import { idempotencyKeys } from "../db/schema/index.js";
 import { idempotencyInProgress, idempotencyMismatch } from "./problems.js";
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
+export type IdempotentResult = { status: number; body: unknown };
 
 export const principalKey = (p: Principal) =>
   p.kind === "user" || p.kind === "apikey"
@@ -13,71 +15,45 @@ export const principalKey = (p: Principal) =>
       ? `device:${p.deviceId}`
       : "anonymous";
 
-async function finalize(
-  db: Db,
-  key: string,
-  pid: string,
-  run: () => Promise<{ status: number; body: unknown }>,
-): Promise<{ status: number; body: unknown }> {
-  try {
-    const result = await run();
-    await db
-      .update(idempotencyKeys)
-      .set({ status: result.status, body: result.body as object })
-      .where(and(eq(idempotencyKeys.key, key), eq(idempotencyKeys.principalId, pid)));
-    return result;
-  } catch (err) {
-    await db
-      .delete(idempotencyKeys)
-      .where(and(eq(idempotencyKeys.key, key), eq(idempotencyKeys.principalId, pid)));
-    throw err;
-  }
-}
-
+// The key row is written in the action's own transaction, so the action's
+// writes and its recorded response commit or roll back together. A request
+// with the same key waits on the insert until that transaction ends, then
+// replays the committed response or, after a rollback, runs itself. No
+// in-progress row is ever committed, so a crash cannot strand the key.
 export async function replayOrRun(
   db: Db,
   key: string | undefined,
   principal: Principal,
   method: string,
   path: string,
-  run: () => Promise<{ status: number; body: unknown }>,
-): Promise<{ status: number; body: unknown }> {
-  if (!key) return run();
+  run: (tx: Db) => Promise<IdempotentResult>,
+): Promise<IdempotentResult> {
+  if (!key) return db.transaction((tx) => run(tx));
   const pid = principalKey(principal);
-
-  const reserved = await db
-    .insert(idempotencyKeys)
-    .values({ key, principalId: pid, method, path, status: 0, body: {} })
-    .onConflictDoNothing()
-    .returning();
-  if (reserved.length > 0) return finalize(db, key, pid, run);
-
-  const existing = await db.query.idempotencyKeys.findFirst({
-    where: and(eq(idempotencyKeys.key, key), eq(idempotencyKeys.principalId, pid)),
-  });
-  // Row vanished between the failed insert and this read (e.g. the reserver's request failed
-  // and deleted it); retry from the top so we either reserve it ourselves or see its new state.
-  if (!existing) return replayOrRun(db, key, principal, method, path, run);
-
-  const isStale = Date.now() - existing.createdAt.getTime() > IDEMPOTENCY_TTL_MS;
-  if (isStale) {
-    const reclaimed = await db
+  const where = and(eq(idempotencyKeys.key, key), eq(idempotencyKeys.principalId, pid));
+  return db.transaction(async (tx) => {
+    const reserved = await tx
+      .insert(idempotencyKeys)
+      .values({ key, principalId: pid, method, path, status: 0, body: {} })
+      .onConflictDoNothing()
+      .returning({ key: idempotencyKeys.key });
+    if (reserved.length === 0) {
+      const [existing] = await tx.select().from(idempotencyKeys).where(where).for("update");
+      // Nothing deletes a key row inside its TTL. A row that is gone was pruned.
+      if (!existing) throw idempotencyInProgress("The key was released; retry the request");
+      const stale = Date.now() - existing.createdAt.getTime() > IDEMPOTENCY_TTL_MS;
+      if (!stale) {
+        // Status 0 is only committed by servers older than this change.
+        if (existing.status === 0) throw idempotencyInProgress();
+        if (existing.method !== method || existing.path !== path) throw idempotencyMismatch();
+        return { status: existing.status, body: existing.body };
+      }
+    }
+    const result = await run(tx);
+    await tx
       .update(idempotencyKeys)
-      .set({ method, path, status: 0, body: {}, createdAt: new Date() })
-      .where(
-        and(
-          eq(idempotencyKeys.key, key),
-          eq(idempotencyKeys.principalId, pid),
-          lt(idempotencyKeys.createdAt, new Date(Date.now() - IDEMPOTENCY_TTL_MS)),
-        ),
-      )
-      .returning();
-    if (reclaimed.length > 0) return finalize(db, key, pid, run);
-    // Someone else reclaimed or refreshed it first; re-evaluate against its current state.
-    return replayOrRun(db, key, principal, method, path, run);
-  }
-
-  if (existing.status === 0) throw idempotencyInProgress();
-  if (existing.method !== method || existing.path !== path) throw idempotencyMismatch();
-  return { status: existing.status, body: existing.body };
+      .set({ method, path, status: result.status, body: result.body as object, createdAt: new Date() })
+      .where(where);
+    return result;
+  });
 }

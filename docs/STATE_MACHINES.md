@@ -1,0 +1,374 @@
+# State machines
+
+Every stateful thing in olliefms-server, with its states, invariants, and transitions. Some machines are explicit (a column or a flag that names the state). Others are implicit (the state is a combination of rows, timestamps, and in-memory flags). The last section lists invalid states and transitions the code could actually reach, with evidence and their status.
+
+Keep this file current. A change that adds a state, a transition, or a guard to any machine below updates its table in the same PR.
+
+Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit unless they say otherwise.
+
+## Contents
+
+1. [User status](#1-user-status)
+2. [Session](#2-session)
+3. [Device session](#3-device-session)
+4. [Credential provenance and the revoke cascade](#4-credential-provenance-and-the-revoke-cascade)
+5. [Sign-in and unlock failure limiter](#5-sign-in-and-unlock-failure-limiter)
+6. [API key](#6-api-key)
+7. [Idempotency key](#7-idempotency-key)
+8. [Event journal](#8-event-journal)
+9. [Events listener connection](#9-events-listener-connection)
+10. [SSE stream](#10-sse-stream)
+11. [Boot](#11-boot)
+12. [Findings](#12-findings)
+
+Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
+
+---
+
+## 1. User status
+
+Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). No API changes it yet; it is set at creation (`src/auth/users.ts`) or directly in the database.
+
+| State | Meaning |
+| --- | --- |
+| Active | `status = 'active'` |
+| Inactive | any other value |
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | `createUserAccount` | Active | |
+| Active | status changed in the database | Inactive | Nothing is deleted. Every credential below stops resolving. |
+| Inactive | status changed back | Active | Every credential that was not deleted or revoked works again. |
+
+Invariants, enforced at each use, not at the transition:
+
+- An inactive user resolves to the anonymous principal for sessions (`resolvePrincipal`, `src/auth/principal.ts`) and API keys.
+- Unlock answers 401 without charging the limiter (`src/auth/deviceSessions.ts`, both pre-checks).
+- Password sign-in verifies the password, keeps the charge, and answers 401 (`signInHandler`; `throttleForwardedSignIn` deletes the forwarded session).
+- Passkey authentication deletes the minted session and answers 401 (`refuseInactivePasskeyAuthentication`, `src/app.ts`).
+- Open SSE streams end at the next heartbeat (`streamPrincipalLive`).
+
+## 2. Session
+
+Implicit. A `session` row plus its `roles`, `device_session_id`, `expires_at`, and the owner's status. Created by better-auth (password sign-in, forwarded sign-in, passkey authentication) or by unlock (`createSessionIssuer`, device path).
+
+States:
+
+| State | Row | Resolves to |
+| --- | --- | --- |
+| Full | `roles IS NULL`, `device_session_id IS NULL` | user principal with all of the user's current roles |
+| Scoped | `roles` is a non-empty subset | user principal with `roles ∩ user.roles`, `scopedDown = true` |
+| Device-bound | `device_session_id` set, device not revoked | user principal; credential routes refused |
+| Orphaned | `device_session_id` set, device revoked or missing | anonymous |
+| Dormant | owner inactive | anonymous |
+| Expired | `expires_at <= now` | anonymous (better-auth) |
+| Deleted | no row | anonymous; *terminal* |
+
+| From | Event | Guard | To |
+| --- | --- | --- | --- |
+| (none) | `POST /v1/auth/sign-in` | password ok, active, roles ⊆ held | Full or Scoped |
+| (none) | forwarded `sign-in/username` / `sign-in/email` | password ok, active | Full |
+| (none) | `passkey/verify-authentication` | active | Full |
+| (none) | `POST /v1/auth/unlock` | PIN ok, device not revoked, active | Device-bound (roles = device roles) |
+| any of the above | sign-in under a device-unlocked caller | signing-in user owns the device | Device-bound (ownership stamp, `databaseHooks.session.create.before`) |
+| Device-bound | device or an ancestor revoked | | Deleted (the cascade deletes the row) |
+| any | `sign-out` | | Deleted |
+| Full, Scoped | owner made inactive | | Dormant |
+| Scoped | user loses every role in `roles` | | anonymous at resolution (`principalFromUser` returns anonymous on an empty intersection) |
+| any live | time passes `expires_at` | | Expired |
+
+Invariants:
+
+- **S1.** A session never resolves to more roles than the user currently holds: effective roles are `session.roles ∩ user.roles`, computed per request.
+- **S2.** A session row never carries more roles than its sign-in requested. The narrowed roles are written on the INSERT. Before #16 (F7) they were written by a follow-up UPDATE.
+- **S3.** A device-bound session never outlives its device: the session is inserted while holding the device row lock and after re-checking `revoked_at` (unlock), and revoke deletes sessions in the same transaction that sets `revoked_at`.
+- **S4.** Credential management (enrol, API-key create and delete, passkey routes, credential delete) needs a Full session: not scoped, not device-bound, not an API key (`canManageCredentials`, `src/policy/credentials.ts`).
+
+## 3. Device session
+
+Explicit columns, implicit state: `device_sessions.revoked_at`, `pin_failures`, `locked_until`, plus the limiter row `dev:<id>` (section 5). Code: `src/auth/deviceSessions.ts`.
+
+Constants: lock for 15 minutes after failures 5, 10, and 15. Revoke at 20 failures.
+
+States (`n = pin_failures`):
+
+| State | Condition |
+| --- | --- |
+| Active(n) | not revoked, `locked_until` null or past, `0 ≤ n < 20` |
+| Locked(n) | not revoked, `locked_until > now`, `n ∈ {5, 10, 15}` |
+| Backoff | limiter row `dev:<id>` has `next_allowed_at > now` (orthogonal to Active and Locked) |
+| Exhausted | not revoked, `n ≥ 20` (only between the 20th charge and its revoke) |
+| Revoked | `revoked_at` set; *terminal* (rows are never deleted) |
+
+Unlock runs as: pre-check without locks → prune limiter → transaction 1 (lock row, charge) → bcrypt compare outside any transaction → transaction 2 (revoke if exhausted) or transaction 3 (lock row, reset, insert session).
+
+| From | Event | Guard | To | Side effects |
+| --- | --- | --- | --- | --- |
+| (none) | `POST /v1/auth/device-sessions` | Full session; parent device (if any) not revoked, locked | Active(0) | secret returned once, PIN bcrypt-hashed |
+| any | unlock | unknown id, wrong secret, or revoked | same | dummy bcrypt, 401, no charge |
+| Locked | unlock | | same | 423, no charge |
+| any non-revoked | unlock | owner inactive | same | 401, no charge |
+| Exhausted | unlock | | Revoked | cascade (section 4), 401 |
+| Active, Locked expired | unlock | Backoff | same | 429, no charge |
+| Active(n) | unlock, charged, wrong PIN | `n+1 ∈ {5,10,15}` | Locked(n+1) | `locked_until = now + 15 min` |
+| Active(19) | unlock, charged, wrong PIN | | Revoked | transaction 2 re-locks, re-checks `n ≥ 20`, cascades |
+| Active(n) | unlock, charged, wrong PIN | otherwise | Active(n+1) | |
+| Active(n) | unlock, charged, correct PIN | not revoked, owner active (re-checked under lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
+| any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
+| any | an ancestor device revoked | | Revoked | cascade |
+
+Invariants:
+
+- **D1.** Revoked is terminal and every transition into it runs the cascade in the same transaction.
+- **D2.** A failure is charged before the PIN compare, so a crash after the charge keeps the failure, and a burst loses the admit check before anyone hashes.
+- **D3.** A correct PIN also charges first, then resets. A correct PIN that lands on failure 5, 10, or 15 sets the lock and clears it in transaction 3.
+- **D4.** A new session commits only while transaction 3 holds the device row lock and sees `revoked_at IS NULL`.
+
+## 4. Credential provenance and the revoke cascade
+
+Implicit tree. Device sessions, sessions, API keys, and passkeys record the device that minted them (`minted_by_device_session_id`, `session.device_session_id`). There are no foreign keys, because devices are revoked and never deleted.
+
+`revokeDeviceTree` (`src/auth/deviceSessions.ts`):
+
+1. Collect the root and its descendants breadth-first.
+2. Lock every collected device row in id order.
+3. Re-read children of the locked set and repeat until no new child appears, so a child committed before the locks is not missed.
+4. Set `revoked_at` on all of them, then delete their sessions, API keys, and passkeys.
+
+Invariants:
+
+- **P1.** After a revoke commits, no session, API key, or passkey minted by any device in the subtree exists.
+- **P2.** Enrol locks the parent row and refuses a revoked parent, so a child cannot be committed under a parent whose revoke has already locked it.
+- **P3.** Locks are taken in id order, and unlock takes the device lock before the cascade does, so unlock and revoke do not deadlock (`test/integration/auth.revoke-during-unlock.test.ts`).
+
+## 5. Sign-in and unlock failure limiter
+
+Explicit row per key in `auth_failure`: `name:<username>`, `mail:<email>`, or `dev:<device id>` (`src/auth/accountLimit.ts`). After `n` failures the next attempt waits `min(900, 2^(n-1))` seconds.
+
+| State | Condition |
+| --- | --- |
+| Absent | no row |
+| Waiting(n) | `next_allowed_at > now` |
+| Ready(n) | `next_allowed_at ≤ now` |
+| Prunable | `next_allowed_at < now - 24 h` |
+
+| From | Event | To | Notes |
+| --- | --- | --- | --- |
+| Absent | `chargeFailure` | Waiting(1) | single statement |
+| Ready(n) | `chargeFailure` | Waiting(n+1) | |
+| Waiting(n) | `chargeFailure` | Waiting(n) | returns `ok: false`, caller answers 429 without hashing |
+| Waiting(n+1) | `undoCharge` (a non-401 outcome) | the prior row, or Absent | compare-and-set on `failures`, so it never undoes someone else's charge |
+| any | `resetFailures` (success) | Absent | |
+| Prunable | `pruneExpiredFailures` | Absent | at most 32 rows per call, `skip locked` |
+
+Invariants:
+
+- **L1.** At most one charge per wait window per key. The charge is one statement that locks the row (`for update`) and re-checks `next_allowed_at`.
+- **L2.** Real and unknown identifiers share key shapes, so a key does not reveal whether an account exists.
+- **L3.** A disabled account keeps its charge and looks like a wrong password.
+
+Known and tracked: ADV-10, failed sign-ins letting someone lock a real user out of their account (#7).
+
+## 6. API key
+
+Implicit: `apikey` row (`enabled`, `expires_at`, `metadata.scopes`) plus the owner's status. Code: `src/auth/apiKeys.ts`, `resolvePrincipal`.
+
+| State | Condition |
+| --- | --- |
+| Usable | row exists, enabled, not expired, owner active |
+| Disabled | `enabled = false` (better-auth; no route sets it) |
+| Expired | `expires_at ≤ now` |
+| Dormant | owner inactive |
+| Deleted | no row; *terminal* |
+
+| From | Event | Guard | To |
+| --- | --- | --- | --- |
+| (none) | `POST /v1/users/{id}/api-keys` | Full session; owner active; requested scopes ⊆ owner scopes ∩ caller scopes | Usable |
+| any | `DELETE /v1/users/{id}/api-keys/{keyId}` | | Deleted |
+| any | minting device revoked | | Deleted (cascade) |
+| Usable | time passes `expires_at` | | Expired |
+| Usable | owner made inactive | | Dormant |
+
+Invariants:
+
+- **K1.** A key's scopes at use are `metadata.scopes ∩ owner's current scopes` (`principalFromApiKey`).
+- **K2.** A key cannot mint or delete credentials (S4).
+
+Known and tracked: a key's roles are the owner's current roles, not bounded by its minter. Role-based field masks can show it more than its minter could see (ADV-5, #13).
+
+## 7. Idempotency key
+
+Explicit row in `idempotency_keys`, primary key `(key, principal_id)`. Code: `src/http/idempotency.ts`, used by every registered action (`src/actions/registry.ts`).
+
+### Before #14 (c4cc30c)
+
+```
+Absent --reserve (commit status 0)--> InProgress --action tx commits--> [response recorded] --> Completed
+InProgress --action throws--> Absent (delete)
+InProgress --recording the response throws--> Absent (delete)   <-- F1: the action already committed
+InProgress --process dies--> InProgress for 24 h                  <-- F2: nothing deletes it
+Completed (older than 24 h) --same key--> InProgress (reclaimed)
+```
+
+### Since #14
+
+One transaction holds the reservation, the action, and the recorded response. A reserved row is visible only to its own transaction until it commits as Completed.
+
+| State | Visible to others | Condition |
+| --- | --- | --- |
+| Absent | yes | no row |
+| Reserved | no | inserted in the running action's transaction |
+| Completed | yes | committed with the response status and body |
+| Stale | yes | Completed, `created_at` older than 24 h |
+| Legacy in-progress | yes | `status = 0` committed by an older server |
+
+| From | Event | Guard | To | Response |
+| --- | --- | --- | --- | --- |
+| Absent | request with key | | Reserved | runs the action |
+| Reserved | action and response commit | | Completed | action result |
+| Reserved | action throws, or commit fails | | Absent | the error |
+| Reserved (another request's) | request with the same key | | waits on the insert, then reads the outcome | |
+| Completed | same key, same method and path | | Completed | replays the stored response |
+| Completed | same key, different method or path | | Completed | 422 `idempotency-mismatch` |
+| Stale | same key | | Reserved (the row is reused under lock) | runs the action |
+| Legacy in-progress | same key | not stale | unchanged | 409 `idempotency-in-progress` |
+
+Invariants:
+
+- **I1.** An action with a key commits at most once per key per 24 hours. Its writes and its stored response commit together.
+- **I2.** No committed row claims a request is running, so a crash cannot strand a key.
+- **I3.** Keys are scoped per principal kind and user (`user:<id>`, `apikey:<id>`).
+
+Not implemented yet: pruning old keys (spec §14, the maintenance job). Rows stay until the same key is reused after 24 hours.
+
+## 8. Event journal
+
+`events` is append-only: triggers reject UPDATE, DELETE, and TRUNCATE (migrations 0006, 0007). An AFTER INSERT trigger sends `pg_notify('olliefms_events', id)`, which Postgres delivers at commit (migration 0004). `writeEvent` (`src/events/journal.ts`) is the only writer.
+
+Per row: Uncommitted → Committed (*terminal*), or Uncommitted → rolled back (the id becomes a permanent gap).
+
+Invariants:
+
+- **E1.** Committed rows never change.
+- **E2.** Ids become visible in increasing order. A reader that has seen id `x` never later sees a committed id `< x`, which makes `id > cursor` a lossless resume (`Last-Event-ID`, `since`, list cursors).
+  - Before #15, a bigserial drawn at insert let two writers commit out of id order (F3).
+  - Since #15, `writeEvent` takes `pg_advisory_xact_lock(EVENTS_WRITE_LOCK)` before the insert. Event-writing transactions therefore commit in id order.
+  - Cost: event-writing transactions serialize from their first `writeEvent` until commit, so write the event last in an action.
+- **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, unlock, credential revoke, and API-key create and delete write no events.
+- **E4.** An event's visibility is decided per entity kind (`registerEventVisibility`). An unregistered kind is visible to no one. Production registers none yet (tracked on #7).
+
+## 9. Events listener connection
+
+In memory, one per process (`src/events/listener.ts`). It holds a dedicated pool client running `LISTEN olliefms_events`.
+
+| State | Condition |
+| --- | --- |
+| Connecting | `connect()` in flight |
+| Listening | `client` set, handlers attached |
+| Backoff | `reconnectTimer` set; delay doubles from 1 s to 30 s |
+| Stopped | `stopped = true`; *terminal* |
+
+`missedNotifications` (since #15) is set whenever LISTEN was not active: a failed connect, a failed LISTEN, or a connection error.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| Connecting | connect and LISTEN succeed | Listening | backoff reset. Since #15, if `missedNotifications` is set, `onGap()` runs and the flag clears. |
+| Connecting | connect or LISTEN fails | Backoff | flag set |
+| Listening | client `error` (terminated, network) | Backoff | client released and destroyed, flag set |
+| Backoff | timer fires | Connecting | |
+| any | `stop()` | Stopped | UNLISTEN, release |
+
+Invariants:
+
+- **N1.** At most one active LISTEN client per listener. Stale error handlers from replaced clients are ignored.
+- **N2.** Since #15, every period without LISTEN ends with `onGap()`. The bus also signals a gap when it cannot load a notified row. Before #15 both cases dropped events silently (F4).
+
+## 10. SSE stream
+
+In memory, one per `GET /v1/events/stream` (`src/events/stream.ts`).
+
+Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, plus the `delivered` id set (capped at 1000) and the heartbeat timer.
+
+| State | Meaning |
+| --- | --- |
+| Subscribed | subscribed to the bus before any read; live rows are buffered (cap 500) |
+| Replaying | paging `id > cursor` in pages of 500, yielding and re-checking the principal between pages |
+| Draining | replay finished short; buffered rows are written in arrival order, minus ids already delivered |
+| Live | rows are written as the bus delivers them; a heartbeat re-checks the principal every 25 s |
+| Ended | unsubscribed, timer cleared; *terminal* |
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | request (not HEAD) | Subscribed → Replaying (when a cursor is given) or Draining |
+| Replaying | empty or short page | Draining (or Ended if the buffer overflowed) |
+| Replaying | full page that sent a visible id | Ended (client resumes from that id) |
+| Replaying | full page of hidden rows | Replaying (next page) |
+| Draining | buffer written | Live |
+| any | client abort | Ended |
+| any | heartbeat or between-page check: principal not live (session gone or expired, device revoked, key gone, user inactive) | Ended |
+| any | bus gap (since #15) | Ended (client resumes with `Last-Event-ID`) |
+
+Invariants:
+
+- **T1.** No live frame is written after the buffer overflowed, so `Last-Event-ID` never moves past a row the stream dropped.
+- **T2.** Each event id is written at most once per stream.
+- **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it.
+- **T4.** A stream ends within one heartbeat of its principal losing access through a credential or user status. Losing a role is not rechecked (#7).
+
+Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
+
+## 11. Boot
+
+`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth → await LISTEN → build app → bind HTTP.
+
+| Step | Concurrency rule |
+| --- | --- |
+| Migrate | Since #16, a session advisory lock (`MIGRATION_LOCK`) on one connection, with drizzle's migrator on that same connection. Before #16, two instances could both apply a pending migration and one boot failed (F5). |
+| `install_id` | Since #16, insert-if-absent, then read. Before #16, a get-then-upsert let concurrent boots replace a stored id (F6). |
+| LISTEN | A failed first connect continues into Backoff, so the server serves without live events until LISTEN succeeds. Since #15 that ends with a gap signal. |
+
+Invariants:
+
+- **B1.** Migrations run one instance at a time.
+- **B2.** `install_id` is written once and never replaced.
+
+---
+
+## 12. Findings
+
+Each finding was confirmed by a test that failed on c4cc30c and passes after the fix. Ranked by impact once Phase 1b registers actions; current production reachability is given separately.
+
+| # | Finding | Machine | Impact | Reachable in production today | Issue | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| F1 | Recording an action's response after the action committed: if the record fails, the key is deleted and a retry runs the action again | Idempotency key | High: double-applied writes from outbox retries | No (production registers no actions) | #14 | Fixed |
+| F3 | Event ids commit out of id order, so a cursor at the higher id skips the lower one forever | Event journal | High: silent, permanent loss for resuming clients and list readers | No (no events are written yet) | #15 | Fixed |
+| F4 | LISTEN reconnect or a failed row fetch drops NOTIFYs, and open streams stay Live without them | Listener, SSE stream | Medium-high: silent loss until the client happens to reconnect | The deaf state, yes (database restart or failover); nothing to lose yet | #15 | Fixed |
+| F2 | A committed `status = 0` reservation is stranded by a crash and answers 409 for 24 h; a mid-run retry also gets 409 | Idempotency key | Medium: the outbox cannot complete for a day | No | #14 | Fixed |
+| F5 | Concurrent boots both apply a pending migration; one fails | Boot | Low-medium: failed boot, recovers on restart | Yes, with two instances | #16 | Fixed |
+| F6 | Concurrent boots replace `install_id` after another instance read it | Boot | Low: nothing consumes it yet | Yes, with two instances | #16 | Fixed |
+| F7 | Scoped sign-in inserts a full-role session, then narrows it; a failed UPDATE leaves the full-role row | Session | Low: the token is never returned | Yes, on a database fault | #16 | Fixed |
+
+### Evidence
+
+| # | Code at c4cc30c | Regression test |
+| --- | --- | --- |
+| F1 | `src/http/idempotency.ts` `finalize`: the `catch` deletes the key after `run()` has committed its own transaction in `src/actions/registry.ts` | `test/integration/idempotency.atomic.test.ts`: "does not run the action again when recording its response fails" (expected 1 run, got 2) |
+| F2 | `src/http/idempotency.ts` `replayOrRun`: the `status = 0` insert commits before `run()` | same file: "answers a retry that arrives mid-run with the first response, not a 409" (got 409) |
+| F3 | `src/events/journal.ts` `writeEvent`: a plain insert into a `bigserial` table | `test/integration/events.delivery-gaps.test.ts`: "never commits an id below one a reader has already seen" (skipped id 1) |
+| F4 | `src/events/listener.ts` reconnect path; `src/events/bus.ts` `catch` that only logs | same file: "ends an open stream once the listener is back…" (stream stayed open, event never delivered) |
+| F5 | `src/db/migrate.ts`; drizzle `PgDialect.migrate` takes no lock | `test/integration/boot.concurrent.test.ts`: "both finish migrating an empty database" (one rejected) |
+| F6 | `src/boot.ts`: `if (!getSetting) setSetting` with an upserting `setSetting` | same file: "never replaces an install_id once one is stored" (7 distinct ids from 16 seeders) |
+| F7 | `src/auth/signIn.ts` `signInHandler`: `createSession` then `update(session).set({ roles })`; the same in `createSessionIssuer` | `test/integration/auth.signin-roles-atomic.test.ts` (a `roles: null` row remained) |
+
+### Checked and not defects
+
+- **Unlock with a correct PIN clears a lock set by a concurrent wrong PIN.** Both attempts were admitted before the lock existed, and the limiter allows only one charge per wait window, so this needs the two charges in separate windows. That is the intended outcome of a correct PIN (D3).
+- **Deleting an already revoked device answers 204.** It re-runs an idempotent cascade. The credential list hides revoked devices.
+- **A device's `passkey_id` can point to a deleted passkey.** Nothing reads it for authorization; unlock takes only a PIN.
+- **Concurrent stale idempotency reclaims.** Before #14, a conditional UPDATE on `created_at` let only one reclaim win. Since #14, the row lock does the same.
+
+### Known and tracked elsewhere
+
+- ADV-5: API-key roles are not bounded by the minter (#13).
+- ADV-10: the sign-in limiter can lock a user out of their account; role removal is not rechecked on open streams; the live write queue is unbounded for a slow reader; event visibility is not registered in production (all on #7).
+- SSE heartbeat overlap, hidden-page cap, and the `referenceId::uuid` cast (#12).

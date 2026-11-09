@@ -49,7 +49,9 @@ const Filter = z.object({
   since: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 
-export type EventBus = { subscribe(fn: (e: EventRow) => void): () => void };
+// onGap means the bus lost events it cannot redeliver. The subscriber ends,
+// and the client resumes from the events table with Last-Event-ID.
+export type EventBus = { subscribe(fn: (e: EventRow) => void, onGap?: () => void): () => void };
 
 export function envelope(e: EventRow) {
   return {
@@ -184,19 +186,22 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       const delivered = new DeliveredSet();
       const buffered: EventRow[] = [];
       let bufferOverflow = false;
-      const unsubscribe = deps.eventBus.subscribe((e) => {
-        if (stop || !matches(f, e) || !eventVisibleTo(principal, e)) return;
-        if (buffering) {
-          if (buffered.length >= LIVE_BUFFER_LIMIT) {
-            bufferOverflow = true;
+      const unsubscribe = deps.eventBus.subscribe(
+        (e) => {
+          if (stop || !matches(f, e) || !eventVisibleTo(principal, e)) return;
+          if (buffering) {
+            if (buffered.length >= LIVE_BUFFER_LIMIT) {
+              bufferOverflow = true;
+              return;
+            }
+            buffered.push(e);
             return;
           }
-          buffered.push(e);
-          return;
-        }
-        if (!delivered.add(e.id)) return;
-        void writeFrame(stream, e);
-      });
+          if (!delivered.add(e.id)) return;
+          void writeFrame(stream, e);
+        },
+        () => end(),
+      );
 
       // Registered before any await. A cancel that arrives during replay, or
       // before this callback starts, still has to drop the subscriber. Abort

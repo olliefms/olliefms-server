@@ -4,8 +4,16 @@ const CHANNEL = "olliefms_events";
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
 
-export async function startListener(pool: pg.Pool, onEventId: (id: number) => unknown) {
+// onGap runs when LISTEN comes back after it was down: after a dropped
+// connection, or after a first connect that failed. NOTIFYs sent while it was
+// down are gone, so subscribers must resume from the events table.
+export async function startListener(
+  pool: pg.Pool,
+  onEventId: (id: number) => unknown,
+  onGap: () => void = () => {},
+) {
   let stopped = false;
+  let missedNotifications = false;
   let client: pg.PoolClient | undefined;
   let reconnectTimer: NodeJS.Timeout | undefined;
   let backoffMs = INITIAL_BACKOFF_MS;
@@ -36,6 +44,7 @@ export async function startListener(pool: pg.Pool, onEventId: (id: number) => un
       c = await pool.connect();
     } catch (err) {
       console.error("events listener failed to connect", err);
+      missedNotifications = true;
       scheduleReconnect();
       return;
     }
@@ -47,6 +56,7 @@ export async function startListener(pool: pg.Pool, onEventId: (id: number) => un
       await c.query(`LISTEN ${CHANNEL}`);
     } catch (err) {
       console.error("events listener failed to LISTEN", err);
+      missedNotifications = true;
       c.release(true);
       scheduleReconnect();
       return;
@@ -72,6 +82,7 @@ export async function startListener(pool: pg.Pool, onEventId: (id: number) => un
       if (client !== c) return; // stale handler from an already-replaced connection
       console.error("events listener connection error", err);
       client = undefined;
+      missedNotifications = true;
       detach(c, notificationHandler, errorHandler);
       c.release(true);
       scheduleReconnect();
@@ -81,6 +92,14 @@ export async function startListener(pool: pg.Pool, onEventId: (id: number) => un
 
     client = c;
     backoffMs = INITIAL_BACKOFF_MS;
+    if (missedNotifications) {
+      missedNotifications = false;
+      try {
+        onGap();
+      } catch (err) {
+        console.error("events listener gap handler failed", err);
+      }
+    }
   }
 
   await connect();

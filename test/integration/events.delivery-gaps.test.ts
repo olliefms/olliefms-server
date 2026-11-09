@@ -1,0 +1,134 @@
+import { and, eq, gt } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { events } from "../../src/db/schema/index.js";
+import { writeEvent } from "../../src/events/journal.js";
+import { registerEventVisibility } from "../../src/events/policy.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { createUser, signInAs } from "../helpers/fixtures.js";
+
+let t: TestApp;
+let h: Record<string, string>;
+beforeAll(async () => {
+  t = await testApp();
+  await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] });
+  h = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
+  registerEventVisibility("gap", (p) => p.kind === "user" || p.kind === "apikey");
+});
+afterAll(async () => {
+  await t.stop();
+});
+
+const system = { kind: "system" } as const;
+const gapEvent = (entityId: string) => ({ type: "gap.made", entityKind: "gap", entityId, actor: system });
+
+async function waitFor(check: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return check();
+}
+
+async function gapIds(): Promise<number[]> {
+  const rows = await t.db
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.entityKind, "gap"), gt(events.id, 0)));
+  return rows.map((r) => r.id);
+}
+
+describe("event ids are a resumable cursor", () => {
+  it("never commits an id below one a reader has already seen", async () => {
+    let release!: () => void;
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    let wrote!: () => void;
+    const firstWrote = new Promise<void>((r) => {
+      wrote = r;
+    });
+    const first = t.db.transaction(async (tx) => {
+      const row = await writeEvent(tx, gapEvent("slow"));
+      wrote();
+      await hold;
+      return row;
+    });
+    await firstWrote;
+    let secondDone = false;
+    const second = t.db
+      .transaction((tx) => writeEvent(tx, gapEvent("fast")))
+      .finally(() => {
+        secondDone = true;
+      });
+    // Either the second writer commits now, or it waits on a lock until the first finishes.
+    await waitFor(async () => {
+      if (secondDone) return true;
+      const waiting = await t.pool.query("select 1 from pg_locks where not granted limit 1");
+      return (waiting.rowCount ?? 0) > 0;
+    }, 5000);
+    // A reader polling now sees these rows and keeps the highest id as its cursor.
+    const visibleThen = new Set(await gapIds());
+    const cursor = Math.max(0, ...visibleThen);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    // A row the reader could not see must sort after its cursor, or `id > cursor` never returns it.
+    const skipped = (await gapIds()).filter((id) => id <= cursor && !visibleThen.has(id));
+    expect(skipped).toEqual([]);
+    expect(a.id).toBeLessThan(b.id);
+  });
+});
+
+describe("live streams across a listener reconnect", () => {
+  it("ends an open stream once the listener is back, so the client replays what it missed", async () => {
+    const baseline = await t.db.transaction((tx) => writeEvent(tx, gapEvent("baseline")));
+    const res = await t.app.request("/v1/events/stream?entityKind=gap", {
+      headers: { ...h, "last-event-id": String(baseline.id) },
+    });
+    expect(res.status).toBe(200);
+    if (!res.body) throw new Error("no body");
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let text = "";
+    let ended = false;
+    const pump = (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) {
+          ended = true;
+          return;
+        }
+        text += dec.decode(value, { stream: true });
+      }
+    })();
+    try {
+      const listening = await t.pool.query<{ pid: number }>(
+        "select pid from pg_stat_activity where query ilike 'LISTEN olliefms_events%' and pid <> pg_backend_pid()",
+      );
+      const pid = listening.rows[0]?.pid;
+      expect(pid).toBeDefined();
+      await t.pool.query("select pg_terminate_backend($1)", [pid]);
+      // Written while nothing is listening, so its NOTIFY reaches no one.
+      const missed = await t.db.transaction((tx) => writeEvent(tx, gapEvent("missed")));
+      const resolved = await waitFor(async () => ended || text.includes(`id: ${missed.id}\n`), 8000);
+      expect(resolved).toBe(true);
+      const resumed = await t.app.request("/v1/events/stream?entityKind=gap", {
+        headers: { ...h, "last-event-id": String(baseline.id) },
+      });
+      if (!resumed.body) throw new Error("no body");
+      const r2 = resumed.body.getReader();
+      let replay = "";
+      const deadline = Date.now() + 5000;
+      while (!replay.includes(`id: ${missed.id}\n`) && Date.now() < deadline) {
+        const { value, done } = await r2.read();
+        if (done) break;
+        replay += dec.decode(value, { stream: true });
+      }
+      await r2.cancel();
+      expect(replay).toContain(`id: ${missed.id}\n`);
+    } finally {
+      await reader.cancel().catch(() => {});
+      await pump.catch(() => {});
+    }
+  });
+});

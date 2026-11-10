@@ -206,7 +206,7 @@ describe("empty forwarded password", () => {
       expect(direct.body).toMatchObject({
         type: "https://olliefms.org/problems/validation",
         status: 400,
-        errors: [{ path: "password", message: "String must contain at least 1 character(s)" }],
+        errors: [{ path: "password", message: "Too small: expected string to have >=1 characters" }],
       });
       expect(none).toEqual({ status: 400, ops: 0, body: direct.body });
       expect(unknown).toEqual(none);
@@ -258,7 +258,7 @@ describe("over-long email", () => {
       expect(await ok.json()).toMatchObject({
         type: "https://olliefms.org/problems/validation",
         status: 400,
-        errors: [{ path: "email", message: "String must contain at most 254 character(s)" }],
+        errors: [{ path: "email", message: "Too big: expected string to have <=254 characters" }],
       });
       expect(watched.ops()).toBe(0);
       watched.reset();

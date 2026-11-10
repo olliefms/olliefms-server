@@ -506,10 +506,12 @@
                             "type": "string"
                           },
                           "createdAt": {
-                            "type": ["string", "null"]
+                            "type": ["string", "null"],
+                            "format": "date-time"
                           },
                           "lastUsedAt": {
-                            "type": ["string", "null"]
+                            "type": ["string", "null"],
+                            "format": "date-time"
                           }
                         },
                         "required": ["id", "kind", "name", "createdAt", "lastUsedAt"]
@@ -772,13 +774,16 @@
                             "type": ["string", "null"]
                           },
                           "createdAt": {
-                            "type": "string"
+                            "type": "string",
+                            "format": "date-time"
                           },
                           "expiresAt": {
-                            "type": ["string", "null"]
+                            "type": ["string", "null"],
+                            "format": "date-time"
                           },
                           "lastUsedAt": {
-                            "type": ["string", "null"]
+                            "type": ["string", "null"],
+                            "format": "date-time"
                           }
                         },
                         "required": ["id", "name", "prefix", "createdAt", "expiresAt", "lastUsedAt"]

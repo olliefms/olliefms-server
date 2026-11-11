@@ -18,7 +18,7 @@ export async function ensureInstallId(db: Db): Promise<string> {
 
 export async function boot(config: Config, version: string) {
   const { db, pool } = createDb(config.databaseUrl);
-  await runMigrations(db);
+  await runMigrations(pool);
   await ensureInstallId(db);
   const auth = createAuth(db, config);
   const eventBus = await createEventBus(db, pool);

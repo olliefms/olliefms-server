@@ -4,6 +4,7 @@ import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
 import { events, idempotencyKeys } from "../../src/db/schema/index.js";
 import { writeEvent } from "../../src/events/journal.js";
+import { setIdempotencyKeyWait } from "../../src/http/idempotency.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW, type Policy } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
@@ -21,6 +22,7 @@ const policy: Policy<Entry, null> = {
 
 let gate: Promise<void> | undefined;
 let entered: (() => void) | undefined;
+let actionLockTimeout: string | undefined;
 
 function registerLedger() {
   registerAction({
@@ -34,6 +36,8 @@ function registerLedger() {
     policy,
     load: async (_ctx, id) => internal({ id }),
     handler: async (ctx, row) => {
+      const setting = await ctx.tx.execute<{ v: string }>(sql`select current_setting('lock_timeout') as v`);
+      actionLockTimeout = setting.rows[0]?.v;
       await writeEvent(ctx.tx, {
         type: "ledger.appended",
         entityKind: "ledger",
@@ -126,6 +130,36 @@ describe("idempotency is atomic with the action", () => {
       expect(await b.json()).toEqual(await a.json());
       expect(await committedRuns("e-mid-run")).toBe(1);
     } finally {
+      gate = undefined;
+      entered = undefined;
+    }
+  });
+
+  it("answers 409 when the first request outlasts the key wait, and the action runs without it", async () => {
+    let release!: () => void;
+    gate = new Promise((r) => {
+      release = r;
+    });
+    const inside = new Promise<void>((r) => {
+      entered = r;
+    });
+    setIdempotencyKeyWait(300);
+    try {
+      const first = append("e-wait-bound", "wait-bound");
+      await inside;
+      entered = undefined;
+      // The key wait applies only to the key row, not to the action's own statements.
+      expect(actionLockTimeout).toBe("0");
+      const started = Date.now();
+      const retry = await append("e-wait-bound", "wait-bound");
+      expect(retry.status).toBe(409);
+      expect((await retry.json()).type).toBe("https://olliefms.org/problems/idempotency-in-progress");
+      expect(Date.now() - started).toBeLessThan(5_000);
+      release();
+      expect((await first).status).toBe(200);
+      expect(await committedRuns("e-wait-bound")).toBe(1);
+    } finally {
+      setIdempotencyKeyWait(5_000);
       gate = undefined;
       entered = undefined;
     }

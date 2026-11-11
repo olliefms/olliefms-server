@@ -227,7 +227,9 @@ One transaction holds the reservation, the action, and the recorded response. A 
 | Absent | request with key | | Reserved | runs the action |
 | Reserved | action and response commit | | Completed | action result |
 | Reserved | action throws, or commit fails | | Absent | the error |
-| Reserved (another request's) | request with the same key | | waits on the insert, then reads the outcome | |
+| Reserved (another request's) | request with the same key | other ends within 5 s | waits on the insert, then reads the outcome | |
+| Reserved (another request's) | request with the same key | still running after 5 s | unchanged | 409 `idempotency-in-progress` (`lock_timeout`, so a waiter holds a pool connection for at most 5 s) |
+| (row seen on insert, gone on read) | same key | | inserts again, up to 3 times | runs the action |
 | Completed | same key, same method and path | | Completed | replays the stored response |
 | Completed | same key, different method or path | | Completed | 422 `idempotency-mismatch` |
 | Stale | same key | | Reserved (the row is reused under lock) | runs the action |
@@ -238,6 +240,7 @@ Invariants:
 - **I1.** An action with a key commits at most once per key per 24 hours. Its writes and its stored response commit together.
 - **I2.** No committed row claims a request is running, so a crash cannot strand a key.
 - **I3.** Keys are scoped per principal kind and user (`user:<id>`, `apikey:<id>`).
+- **I4.** A request waits at most `keyWaitMs` (5 s) for another request with the same key. The timeout covers only the key row; the action runs under the session's own `lock_timeout`.
 
 Not implemented yet: pruning old keys (spec §14, the maintenance job). Rows stay until the same key is reused after 24 hours.
 
@@ -253,7 +256,7 @@ Invariants:
 - **E2.** Ids become visible in increasing order. A reader that has seen id `x` never later sees a committed id `< x`, which makes `id > cursor` a lossless resume (`Last-Event-ID`, `since`, list cursors).
   - Before #15, a bigserial drawn at insert let two writers commit out of id order (F3).
   - Since #15, `writeEvent` takes `pg_advisory_xact_lock(EVENTS_WRITE_LOCK)` before the insert. Event-writing transactions therefore commit in id order.
-  - Cost: event-writing transactions serialize from their first `writeEvent` until commit, so write the event last in an action.
+  - Cost: event-writing transactions serialize from their first `writeEvent` until commit, so write the event last in an action. Throughput, the unenforced write-last rule, and a lock-free alternative are on #19.
 - **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, unlock, credential revoke, and API-key create and delete write no events.
 - **E4.** An event's visibility is decided per entity kind (`registerEventVisibility`). An unregistered kind is visible to no one. Production registers none yet (tracked on #7).
 
@@ -282,6 +285,7 @@ Invariants:
 
 - **N1.** At most one active LISTEN client per listener. Stale error handlers from replaced clients are ignored.
 - **N2.** Since #15, every period without LISTEN ends with `onGap()`. The bus also signals a gap when it cannot load a notified row. Before #15 both cases dropped events silently (F4).
+- **N3.** The bus hands events to subscribers in id order. NOTIFYs arrive in commit order, E2 makes that id order, and the bus loads and delivers one notification at a time. A gap is queued behind loads already in flight, so it reaches subscribers before any later event. Before, each NOTIFY loaded its row concurrently, so a stream could write a later id first and resume past the earlier one (F8).
 
 ## 10. SSE stream
 
@@ -312,7 +316,7 @@ Invariants:
 
 - **T1.** No live frame is written after the buffer overflowed, so `Last-Event-ID` never moves past a row the stream dropped.
 - **T2.** Each event id is written at most once per stream.
-- **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it.
+- **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. A stream opened without a cursor that has not written a frame gives its client nothing to resume from, so it still loses the gap's events (#19).
 - **T4.** A stream ends within one heartbeat of its principal losing access through a credential or user status. Losing a role is not rechecked (#7).
 
 Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
@@ -336,14 +340,16 @@ Invariants:
 
 ## 12. Findings
 
-Each finding was confirmed by a test that failed on c4cc30c and passes after the fix. Ranked by impact once Phase 1b registers actions; current production reachability is given separately.
+Each finding was confirmed by a test that failed before its fix and passes after: F1–F8 on c4cc30c, F9 on #14's first version. Ranked by impact once Phase 1b registers actions; current production reachability is given separately.
 
 | # | Finding | Machine | Impact | Reachable in production today | Issue | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | F1 | Recording an action's response after the action committed: if the record fails, the key is deleted and a retry runs the action again | Idempotency key | High: double-applied writes from outbox retries | No (production registers no actions) | #14 | Fixed |
 | F3 | Event ids commit out of id order, so a cursor at the higher id skips the lower one forever | Event journal | High: silent, permanent loss for resuming clients and list readers | No (no events are written yet) | #15 | Fixed |
+| F8 | The bus loads notified rows concurrently, so live frames go out of id order and a failed load's gap can follow a later frame; either lets a resuming client skip an event | Listener, SSE stream | High once events flow: the same silent loss as F3, through live delivery | No (no events are written yet) | #15 (found in review of #17) | Fixed |
 | F4 | LISTEN reconnect or a failed row fetch drops NOTIFYs, and open streams stay Live without them | Listener, SSE stream | Medium-high: silent loss until the client happens to reconnect | The deaf state, yes (database restart or failover); nothing to lose yet | #15 | Fixed |
 | F2 | A committed `status = 0` reservation is stranded by a crash and answers 409 for 24 h; a mid-run retry also gets 409 | Idempotency key | Medium: the outbox cannot complete for a day | No | #14 | Fixed |
+| F9 | Since #14, a duplicate request waits with no limit on the key row, holding a pool connection | Idempotency key | Medium: retries of a slow action can exhaust the pool of 10 | No | #14 (found in review of #17) | Fixed |
 | F5 | Concurrent boots both apply a pending migration; one fails | Boot | Low-medium: failed boot, recovers on restart | Yes, with two instances | #16 | Fixed |
 | F6 | Concurrent boots replace `install_id` after another instance read it | Boot | Low: nothing consumes it yet | Yes, with two instances | #16 | Fixed |
 | F7 | Scoped sign-in inserts a full-role session, then narrows it; a failed UPDATE leaves the full-role row | Session | Low: the token is never returned | Yes, on a database fault | #16 | Fixed |
@@ -359,6 +365,8 @@ Each finding was confirmed by a test that failed on c4cc30c and passes after the
 | F5 | `src/db/migrate.ts`; drizzle `PgDialect.migrate` takes no lock | `test/integration/boot.concurrent.test.ts`: "both finish migrating an empty database" (one rejected) |
 | F6 | `src/boot.ts`: `if (!getSetting) setSetting` with an upserting `setSetting` | same file: "never replaces an install_id once one is stored" (7 distinct ids from 16 seeders) |
 | F7 | `src/auth/signIn.ts` `signInHandler`: `createSession` then `update(session).set({ roles })`; the same in `createSessionIssuer` | `test/integration/auth.signin-roles-atomic.test.ts` (a `roles: null` row remained) |
+| F8 | `src/events/bus.ts`: each NOTIFY's `findFirst` runs concurrently | `test/integration/events.delivery-gaps.test.ts`: "does not deliver a later event while an earlier one is still loading" (got `[4, 3]`) and "reports a failed load before delivering anything after it" (later event delivered, no gap first) |
+| F9 | `src/http/idempotency.ts` after #14: the key insert waits on the other transaction with no `lock_timeout` | `test/integration/idempotency.atomic.test.ts`: "answers 409 when the first request outlasts the key wait…" |
 
 ### Checked and not defects
 
@@ -372,3 +380,4 @@ Each finding was confirmed by a test that failed on c4cc30c and passes after the
 - ADV-5: API-key roles are not bounded by the minter (#13).
 - ADV-10: the sign-in limiter can lock a user out of their account; role removal is not rechecked on open streams; the live write queue is unbounded for a slow reader; event visibility is not registered in production (all on #7).
 - SSE heartbeat overlap, hidden-page cap, and the `referenceId::uuid` cast (#12).
+- The global events write lock (throughput, the unenforced write-last rule) and streams with no cursor across a gap (#19).

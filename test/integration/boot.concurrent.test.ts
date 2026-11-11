@@ -29,7 +29,7 @@ describe("two instances booting against one database", () => {
     const a = await freshDatabase("migrate_race");
     const b = createDb(a.pool.options.connectionString as string);
     try {
-      const results = await Promise.allSettled([runMigrations(a.db), runMigrations(b.db)]);
+      const results = await Promise.allSettled([runMigrations(a.pool), runMigrations(b.pool)]);
       expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
     } finally {
       await endPool(a.pool);
@@ -40,7 +40,7 @@ describe("two instances booting against one database", () => {
   it("never replaces an install_id once one is stored", async () => {
     const { db, pool } = await freshDatabase("install_race");
     try {
-      await runMigrations(db);
+      await runMigrations(pool);
       await recordInstallIdChanges(db);
       const seen = await Promise.all(Array.from({ length: 16 }, () => ensureInstallId(db)));
       const stored = await getSetting<string>(db, "install_id");

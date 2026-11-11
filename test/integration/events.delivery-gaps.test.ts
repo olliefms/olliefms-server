@@ -1,6 +1,8 @@
 import { and, eq, gt } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Db } from "../../src/db/client.js";
 import { events } from "../../src/db/schema/index.js";
+import { createEventBus } from "../../src/events/bus.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { type TestApp, testApp } from "../helpers/app.js";
@@ -76,6 +78,71 @@ describe("event ids are a resumable cursor", () => {
     const skipped = (await gapIds()).filter((id) => id <= cursor && !visibleThen.has(id));
     expect(skipped).toEqual([]);
     expect(a.id).toBeLessThan(b.id);
+  });
+});
+
+// A second bus on the same LISTEN channel whose row loads go through `before`,
+// called with each load's index. It can delay a load or make it fail; the row
+// itself comes from the real table. (Superusers bypass row-level security, so a
+// policy cannot slow the real bus's query.)
+async function busWithLoads(before: (call: number) => Promise<void>) {
+  let calls = 0;
+  const db = {
+    query: {
+      events: {
+        findFirst: async (args: Parameters<typeof t.db.query.events.findFirst>[0]) => {
+          await before(calls++);
+          return t.db.query.events.findFirst(args);
+        },
+      },
+    },
+  } as unknown as Db;
+  const bus = await createEventBus(db, t.pool);
+  const seen: (number | "gap")[] = [];
+  bus.subscribe(
+    (e) => {
+      if (e.entityKind === "gap") seen.push(e.id);
+    },
+    () => seen.push("gap"),
+  );
+  return { seen, stop: () => bus.stop() };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe("the bus hands out events in id order", () => {
+  it("does not deliver a later event while an earlier one is still loading", async () => {
+    const bus = await busWithLoads(async (call) => {
+      if (call === 0) await sleep(500);
+    });
+    try {
+      const slow = await t.db.transaction((tx) => writeEvent(tx, gapEvent("slow-load")));
+      const quick = await t.db.transaction((tx) => writeEvent(tx, gapEvent("after-slow")));
+      expect(await waitFor(async () => bus.seen.length >= 2, 5000)).toBe(true);
+      // A stream that wrote `quick` first would resume after it and never send `slow`.
+      expect(bus.seen).toEqual([slow.id, quick.id]);
+    } finally {
+      await bus.stop();
+    }
+  });
+
+  it("reports a failed load before delivering anything after it", async () => {
+    const bus = await busWithLoads(async (call) => {
+      if (call === 0) {
+        await sleep(300);
+        throw new Error("injected load failure");
+      }
+    });
+    try {
+      const bad = await t.db.transaction((tx) => writeEvent(tx, gapEvent("bad-load")));
+      const next = await t.db.transaction((tx) => writeEvent(tx, gapEvent("after-bad")));
+      expect(await waitFor(async () => bus.seen.includes(next.id), 5000)).toBe(true);
+      // The gap ends streams with their cursor still below `bad`, so a resume replays it.
+      expect(bus.seen).toEqual(["gap", next.id]);
+      expect(bus.seen).not.toContain(bad.id);
+    } finally {
+      await bus.stop();
+    }
   });
 });
 

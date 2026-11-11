@@ -179,10 +179,9 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // as id-only frames.
       let buffering = true;
       let stop = false;
-      // Tracks every event id already delivered. The bus can deliver events
-      // out of id order (each NOTIFY does its own DB round trip), so
-      // membership, not a high-water mark, decides whether an event still
-      // needs to go out.
+      // Tracks every event id already delivered. Live rows arrive in id order,
+      // but the buffer and the replay overlap, so membership, not a high-water
+      // mark, decides whether an event still needs to go out.
       const delivered = new DeliveredSet();
       const buffered: EventRow[] = [];
       let bufferOverflow = false;

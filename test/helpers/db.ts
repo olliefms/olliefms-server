@@ -32,7 +32,7 @@ export async function startTestDb(): Promise<TestDb> {
   const container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
   const url = container.getConnectionUri();
   const { db, pool } = createDb(url);
-  await runMigrations(db);
+  await runMigrations(pool);
   return {
     db,
     pool,

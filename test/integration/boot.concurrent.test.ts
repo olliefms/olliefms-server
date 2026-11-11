@@ -5,6 +5,7 @@ import { ensureInstallId } from "../../src/boot.js";
 import { createDb, type Db } from "../../src/db/client.js";
 import { runMigrations } from "../../src/db/migrate.js";
 import { getSetting } from "../../src/db/schema/settings.js";
+import { endPool } from "../helpers/db.js";
 
 let container: StartedPostgreSqlContainer;
 beforeAll(async () => {
@@ -17,7 +18,7 @@ afterAll(async () => {
 async function freshDatabase(name: string) {
   const admin = createDb(container.getConnectionUri());
   await admin.db.execute(sql.raw(`create database ${name}`));
-  await admin.pool.end();
+  await endPool(admin.pool);
   const url = new URL(container.getConnectionUri());
   url.pathname = `/${name}`;
   return createDb(url.toString());
@@ -31,8 +32,8 @@ describe("two instances booting against one database", () => {
       const results = await Promise.allSettled([runMigrations(a.db), runMigrations(b.db)]);
       expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
     } finally {
-      await a.pool.end();
-      await b.pool.end();
+      await endPool(a.pool);
+      await endPool(b.pool);
     }
   });
 
@@ -47,7 +48,7 @@ describe("two instances booting against one database", () => {
       const changes = await db.execute(sql`select count(*)::int as n from install_id_changes`);
       expect(changes.rows[0]?.n).toBe(0);
     } finally {
-      await pool.end();
+      await endPool(pool);
     }
   });
 });

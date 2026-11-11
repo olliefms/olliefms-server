@@ -4,8 +4,9 @@ API contract: openapi.json (regenerate with `npm run openapi`). Agent-facing ove
 
 Rules that are structural, not advisory:
 - Access decisions live only in policies. Handlers return presented rows only.
-- registerAction adds a scoped POST route. Its handler runs in one transaction and writes an event only when it calls writeEvent. Production boot registers no actions. Sign-in, unlock, credential revoke, and API-key create and delete write their rows and do not write events.
+- registerAction adds a scoped POST route. Its handler runs in one transaction, the same one that records its Idempotency-Key response, and writes an event only when it calls writeEvent. writeEvent holds a lock until commit so event ids commit in order: call it last. Production boot registers no actions. Sign-in, unlock, credential revoke, and API-key create and delete write their rows and do not write events.
 - Boot order: migrate, seed install_id when it is missing, create auth, await the events LISTEN, build the app, then bind HTTP in src/index.ts. There is no job runner and no recovery pass.
+- State machines, their invariants, and transition tables: docs/STATE_MACHINES.md. A change to any of them updates that file.
 - Within API major 1, only additive changes. Renames and removals go to /v2.
 - The previous olliefms (v2) is a behavioural reference, not code to port.
 

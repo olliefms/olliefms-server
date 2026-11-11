@@ -305,16 +305,16 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
       await undoCharge(deps.db, key, charge);
       throw forbidden("Requested roles are not held by this user");
     }
-    const session = await ctx.internalAdapter.createSession(user.id);
+    // Narrowed roles go on the INSERT. A follow-up UPDATE could fail after the
+    // row committed and leave a full-role session behind.
+    const session = await ctx.internalAdapter.createSession(
+      user.id,
+      false,
+      roles !== undefined ? { roles: narrowed } : undefined,
+    );
     if (!session?.token) {
       await undoCharge(deps.db, key, charge);
       throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");
-    }
-    if (roles !== undefined) {
-      await deps.db
-        .update(sessionTable)
-        .set({ roles: narrowed })
-        .where(eq(sessionTable.token, session.token));
     }
     await resetFailures(deps.db, key);
     return c.json({

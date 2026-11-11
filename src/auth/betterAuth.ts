@@ -4,7 +4,6 @@ import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { bearer, username } from "better-auth/plugins";
-import { eq } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import * as schema from "../db/schema/index.js";
@@ -141,11 +140,13 @@ export function createSessionIssuer(auth: Auth, db: Db) {
     // device lock commit together. Password sign-in uses better-auth's insert.
     if (deviceSessionId === undefined) {
       const ctx = await auth.$context;
-      const s = await ctx.internalAdapter.createSession(userId);
+      // Roles on the INSERT, as in password sign-in: no full-role row first.
+      const s = await ctx.internalAdapter.createSession(
+        userId,
+        false,
+        roles !== null ? { roles } : undefined,
+      );
       if (!s?.token) throw new Error("Failed to create session");
-      if (roles !== null) {
-        await store.update(sessionTable).set({ roles }).where(eq(sessionTable.token, s.token));
-      }
       return s.token;
     }
     const now = new Date();

@@ -1,5 +1,4 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { zodToJsonSchema } from "zod-to-json-schema";
 import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireScope } from "../auth/principal.js";
 import { replayOrRun } from "../http/idempotency.js";
@@ -32,7 +31,7 @@ export function mcpDescriptors() {
     capability: capabilityName(a),
     path: actionPath(a),
     scope: a.scope,
-    inputSchema: zodToJsonSchema(a.input, { $refStrategy: "none" }),
+    inputSchema: z.toJSONSchema(a.input, { io: "input", unrepresentable: "any" }),
   }));
 }
 

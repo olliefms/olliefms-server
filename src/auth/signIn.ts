@@ -1,7 +1,6 @@
 import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
 import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import { type ZodIssue, ZodIssueCode } from "zod";
 import type { AppDeps } from "../app.js";
 import type { Db } from "../db/client.js";
 import { account, deviceSessions, session as sessionTable, user as userTable } from "../db/schema/index.js";
@@ -154,18 +153,16 @@ function countedEmail(body: Record<string, unknown> | undefined): string | undef
   return normalized;
 }
 
+// The issue a schema reports for one field, so these problems match what a
+// body schema on the direct route reports for the same value.
+function fieldIssues(field: string, schema: z.ZodType, value: unknown) {
+  const result = z.object({ [field]: schema }).safeParse({ [field]: value });
+  return result.success ? [] : result.error.issues;
+}
+
 // min(1) rejects "". The direct route's body schema produces this same issue.
 function emptyPasswordProblem(): Problem {
-  const issue: ZodIssue = {
-    code: ZodIssueCode.too_small,
-    minimum: 1,
-    type: "string",
-    inclusive: true,
-    exact: false,
-    message: "String must contain at least 1 character(s)",
-    path: ["password"],
-  };
-  return validation([issue]);
+  return validation(fieldIssues("password", Body.shape.password, ""));
 }
 
 // A valid address whose lowercased form is longer than 254 characters is a
@@ -174,16 +171,7 @@ function overlongEmailProblem(email: string): Problem | undefined {
   if (!z.string().email().safeParse(email).success) return undefined;
   const normalized = email.toLowerCase();
   if (normalized.length <= EMAIL_KEY_MAX) return undefined;
-  const issue: ZodIssue = {
-    code: ZodIssueCode.too_big,
-    maximum: EMAIL_KEY_MAX,
-    type: "string",
-    inclusive: true,
-    exact: false,
-    message: `String must contain at most ${EMAIL_KEY_MAX} character(s)`,
-    path: ["email"],
-  };
-  return validation([issue]);
+  return validation(fieldIssues("email", z.string().max(EMAIL_KEY_MAX), normalized));
 }
 
 // The username plugin returns 401 without hashing when the account has no

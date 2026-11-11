@@ -31,7 +31,7 @@ function validation(path: string) {
     title: "Validation Failed",
     status: 400,
     detail: "One or more fields are invalid",
-    errors: [{ path, message: "Invalid uuid" }],
+    errors: [{ path, message: "Invalid UUID" }],
   };
 }
 

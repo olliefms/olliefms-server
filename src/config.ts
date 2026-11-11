@@ -22,7 +22,7 @@ const schema = z.object({
   RP_ID: z.string().min(1),
   RP_ORIGIN: z.string().url(),
   PORT: int(3000),
-  AUTH_LOCAL_SIGNIN: bool.default("true"),
+  AUTH_LOCAL_SIGNIN: bool.default(true),
 });
 
 export type Config = ReturnType<typeof loadConfig>;

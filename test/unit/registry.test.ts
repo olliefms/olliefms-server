@@ -12,7 +12,7 @@ describe("action registry", () => {
     expect(a).toBeDefined();
     if (!a) return;
     expect(capabilityName(a)).toBe("widgets.poke");
-    expect(a.scope).toBe("widgets:write");
+    expect(a.scope).toBe("maintenance:delete");
   });
   it("rejects duplicate registration", () => {
     expect(() => registerWidgetActions()).toThrow(/already registered/);

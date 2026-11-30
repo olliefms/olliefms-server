@@ -1,0 +1,15 @@
+import { SCOPE, type Scope } from "./scopes.js";
+
+// What a truck device credential holds. A device acts for its truck, so every
+// record scope here is a :self one.
+export const TRUCK_DEVICE_SCOPES: readonly Scope[] = Object.freeze([
+  SCOPE.meRead,
+  SCOPE.tripsReadSelf,
+  SCOPE.stopsReadSelf,
+  SCOPE.stopsWriteSelf,
+  SCOPE.checkCallsReadSelf,
+  SCOPE.checkCallsWriteSelf,
+  SCOPE.positionsWriteSelf,
+  SCOPE.blobsReadSelf,
+  SCOPE.blobsWriteSelf,
+]);

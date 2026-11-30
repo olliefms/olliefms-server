@@ -33,6 +33,7 @@ const versionRoute = classifyRoute(
       },
     },
   }),
+  { kind: "public" },
 );
 
 const healthRoute = classifyRoute(
@@ -53,6 +54,7 @@ const healthRoute = classifyRoute(
       },
     },
   }),
+  { kind: "public" },
 );
 
 const actionsRoute = classifyRoute(
@@ -70,6 +72,7 @@ const actionsRoute = classifyRoute(
       },
     },
   }),
+  { kind: "authenticated" },
 );
 
 export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
@@ -88,6 +91,6 @@ export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     return c.json({ status: "ok" as const }, 200);
   });
   app.openapi(actionsRoute, (c) => c.json({ actions: mcpDescriptors() }));
-  declareRoute("GET", "/llms.txt", "open");
+  declareRoute("GET", "/llms.txt", "open", { kind: "public" });
   app.get("/llms.txt", (c) => c.text(llms));
 }

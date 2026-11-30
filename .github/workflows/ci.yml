@@ -20,6 +20,8 @@ jobs:
       - run: npm test
       - run: npm run openapi
       - run: git diff --exit-code openapi.json
+      - run: npm run scopes
+      - run: git diff --exit-code docs/scopes.md
       - uses: actions/upload-artifact@v7
         with: { name: openapi, path: openapi.json }
       - run: npm run build

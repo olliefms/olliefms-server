@@ -14,7 +14,7 @@ const user = (over: Partial<Extract<Principal, { kind: "user" }>> = {}): Princip
   userId: "user-1",
   sessionId: "session-1",
   roles: ["owner"],
-  scopes: ["*"],
+  scopes: ["users:write"],
   scopedDown: false,
   ...over,
 });
@@ -125,7 +125,7 @@ describe("canManageCredentials", () => {
             userId: "user-1",
             apiKeyId: "key-1",
             roles: ["owner"],
-            scopes: ["*"],
+            scopes: ["users:write"],
             scopedDown: false,
           },
           false,

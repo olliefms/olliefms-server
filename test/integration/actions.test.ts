@@ -26,7 +26,7 @@ beforeAll(async () => {
     username: "diego.driver",
     password: "correct horse battery",
     roles: ["driver"],
-    extraScopes: ["widgets:write"],
+    extraScopes: ["maintenance:delete"],
   });
   ownerH = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
   driverH = (await signInAs(t, "dan.driver", "correct horse battery")).headers;

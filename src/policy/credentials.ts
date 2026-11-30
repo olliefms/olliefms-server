@@ -1,8 +1,18 @@
 import type { Principal } from "../auth/principal.js";
+import type { Scope } from "../core/auth/scopes.js";
 import { ALLOW, type Allow, type Deny, deny } from "./types.js";
 
 // Every mounted route is one of these. A route that has neither fails startup.
 export type RouteAccess = "open" | "credential";
+
+// What a route asks of its caller. It describes what the route and its handler
+// enforce, and enforces nothing itself.
+export type RouteAuth =
+  | { kind: "public" }
+  | { kind: "authenticated" }
+  // orOwnAccount: a user may act on their own account without the scopes. They
+  // are needed for anyone else's.
+  | { kind: "scoped"; scopes: readonly Scope[]; orOwnAccount?: true };
 
 export type CredentialDecision = "open" | "guard" | "refuse" | "unknown";
 
@@ -17,6 +27,7 @@ type DeclaredRoute = {
   method: string;
   path: string;
   access: RouteAccess;
+  auth: RouteAuth;
   pattern: RegExp;
 };
 
@@ -39,8 +50,17 @@ function templatePattern(path: string): RegExp {
   return new RegExp(`^${body}$`);
 }
 
-// Idempotent for the same class so mounting the same route twice (tests) is safe.
-export function declareRoute(method: string, path: string, access: RouteAccess): void {
+function sameAuth(a: RouteAuth, b: RouteAuth): boolean {
+  if (a.kind !== "scoped" || b.kind !== "scoped") return a.kind === b.kind;
+  const scopes = (auth: typeof a) => [...auth.scopes].sort().join(" ");
+  return a.orOwnAccount === b.orOwnAccount && scopes(a) === scopes(b);
+}
+
+// Idempotent for the same declaration so mounting the same route twice (tests)
+// is safe. Middleware (ALL) is not a route and has no auth requirement.
+export function declareRoute(method: "ALL", path: string, access: RouteAccess): void;
+export function declareRoute(method: string, path: string, access: RouteAccess, auth: RouteAuth): void;
+export function declareRoute(method: string, path: string, access: RouteAccess, auth?: RouteAuth): void {
   const verb = method.toUpperCase();
   const normalized = honoPath(path);
   if (verb === "ALL") {
@@ -54,10 +74,14 @@ export function declareRoute(method: string, path: string, access: RouteAccess):
     declaredAll.push({ path: normalized, access });
     return;
   }
+  if (!auth) throw new Error(`Route ${verb} ${normalized} declares no auth requirement`);
   const existing = declared.find((route) => route.method === verb && route.path === normalized);
   if (existing) {
     if (existing.access !== access) {
       throw new Error(`Route ${verb} ${normalized} is classified as both ${existing.access} and ${access}`);
+    }
+    if (!sameAuth(existing.auth, auth)) {
+      throw new Error(`Route ${verb} ${normalized} is declared with a different auth requirement`);
     }
     return;
   }
@@ -65,13 +89,25 @@ export function declareRoute(method: string, path: string, access: RouteAccess):
     method: verb,
     path: normalized,
     access,
+    auth,
     pattern: templatePattern(normalized),
   });
 }
 
-export function classifyRoute<T extends { method: string; path: string }>(access: RouteAccess, route: T): T {
-  declareRoute(route.method, route.path, access);
+export function classifyRoute<T extends { method: string; path: string }>(
+  access: RouteAccess,
+  route: T,
+  auth: RouteAuth,
+): T {
+  declareRoute(route.method, route.path, access, auth);
   return route;
+}
+
+// By declared template, in either the OpenAPI or the hono spelling.
+export function routeAuthOf(method: string, path: string): RouteAuth | undefined {
+  const verb = method.toUpperCase();
+  const normalized = honoPath(path);
+  return declared.find((route) => route.method === verb && route.path === normalized)?.auth;
 }
 
 function normalizePath(path: string): string {

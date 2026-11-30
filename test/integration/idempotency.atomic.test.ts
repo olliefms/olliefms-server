@@ -28,7 +28,7 @@ function registerLedger() {
   registerAction({
     resource: "ledger",
     name: "append",
-    scope: "ledger:write",
+    scope: "terminals:write",
     summary: "Append a ledger event",
     input: z.object({}),
     output: z.object({ id: z.string() }),

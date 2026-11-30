@@ -42,25 +42,27 @@ import { mountSystemRoutes } from "./system/routes.js";
 // else falls through to a standard 404.
 // Methods are the ones better-auth actually mounts. The wildcard handler
 // accepts GET and POST; this list is what the router forwards.
+const PUBLIC = { kind: "public" } as const;
+const AUTHENTICATED = { kind: "authenticated" } as const;
 export const FORWARDED_AUTH_ROUTES = [
-  { method: "POST", sub: "sign-in/username", access: "open" },
-  { method: "POST", sub: "sign-in/email", access: "open" },
-  { method: "POST", sub: "sign-out", access: "open" },
-  { method: "GET", sub: "get-session", access: "open" },
-  { method: "GET", sub: "passkey/generate-register-options", access: "credential" },
-  { method: "POST", sub: "passkey/verify-registration", access: "credential" },
-  { method: "GET", sub: "passkey/generate-authenticate-options", access: "open" },
-  { method: "POST", sub: "passkey/verify-authentication", access: "open" },
+  { method: "POST", sub: "sign-in/username", access: "open", auth: PUBLIC },
+  { method: "POST", sub: "sign-in/email", access: "open", auth: PUBLIC },
+  { method: "POST", sub: "sign-out", access: "open", auth: PUBLIC },
+  { method: "GET", sub: "get-session", access: "open", auth: PUBLIC },
+  { method: "GET", sub: "passkey/generate-register-options", access: "credential", auth: AUTHENTICATED },
+  { method: "POST", sub: "passkey/verify-registration", access: "credential", auth: AUTHENTICATED },
+  { method: "GET", sub: "passkey/generate-authenticate-options", access: "open", auth: PUBLIC },
+  { method: "POST", sub: "passkey/verify-authentication", access: "open", auth: PUBLIC },
   // Names and dates. Same rule as the other credential-management routes.
-  { method: "GET", sub: "passkey/list-user-passkeys", access: "credential" },
-  { method: "POST", sub: "passkey/delete-passkey", access: "credential" },
-  { method: "POST", sub: "passkey/update-passkey", access: "credential" },
-  { method: "GET", sub: "ok", access: "open" },
-  { method: "GET", sub: "error", access: "open" },
+  { method: "GET", sub: "passkey/list-user-passkeys", access: "credential", auth: AUTHENTICATED },
+  { method: "POST", sub: "passkey/delete-passkey", access: "credential", auth: AUTHENTICATED },
+  { method: "POST", sub: "passkey/update-passkey", access: "credential", auth: AUTHENTICATED },
+  { method: "GET", sub: "ok", access: "open", auth: PUBLIC },
+  { method: "GET", sub: "error", access: "open", auth: PUBLIC },
 ] as const;
 
 for (const route of FORWARDED_AUTH_ROUTES) {
-  declareRoute(route.method, `/v1/auth/${route.sub}`, route.access);
+  declareRoute(route.method, `/v1/auth/${route.sub}`, route.access, route.auth);
 }
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
@@ -210,6 +212,7 @@ const meRoute = classifyRoute(
       },
     },
   }),
+  { kind: "authenticated" },
 );
 
 export function buildApp(deps: AppDeps) {
@@ -316,7 +319,7 @@ export function buildApp(deps: AppDeps) {
   });
   mountActions(app, bound);
   mountEventRoutes(app, bound);
-  declareRoute("GET", "/openapi.json", "open");
+  declareRoute("GET", "/openapi.json", "open", { kind: "public" });
   app.doc31("/openapi.json", { openapi: "3.1.0", info: { title: "olliefms", version: deps.version } });
   assertRoutesClassified(app.routes, FORWARDED_AUTH_ROUTES);
   return app;

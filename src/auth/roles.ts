@@ -1,73 +1,152 @@
+import { isScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+
 export const ROLES = ["owner", "fleet_manager", "dispatcher", "driver"] as const;
 export type Role = (typeof ROLES)[number];
-export type Scope = string;
 export type Deny = { deny: string };
 
-const DISPATCHER_SCOPES: Scope[] = [
-  "loads:read",
-  "loads:write",
-  "loads:invoice",
-  "loads:cancel",
-  "trips:read",
-  "trips:write",
-  "stops:read",
-  "stops:write",
-  "check-calls:read",
-  "check-calls:write",
-  "drivers:read",
-  "drivers:write",
-  "assets:read",
-  "assets:write",
-  "positions:read",
-  "devices:read",
-  "devices:write",
-  "facilities:read",
-  "facilities:write",
-  "terminals:read",
-  "blobs:read",
-  "blobs:write",
-  "expenses:read",
-  "expenses:write",
-  "expenses:review",
-  "maintenance:read",
-  "maintenance:write",
-  "compliance:read",
-  "events:read",
-  "notifications:*",
-  "me:*",
+const OWNER_SCOPES: readonly Scope[] = [
+  SCOPE.systemAdmin,
+  SCOPE.usersRead,
+  SCOPE.usersWrite,
+  SCOPE.meRead,
+  SCOPE.meWrite,
+  SCOPE.notificationsRead,
+  SCOPE.notificationsWrite,
+  SCOPE.devicesRead,
+  SCOPE.devicesWrite,
+  SCOPE.eventsRead,
+  SCOPE.webhooksRead,
+  SCOPE.webhooksWrite,
+  SCOPE.loadsRead,
+  SCOPE.loadsWrite,
+  SCOPE.loadsDelete,
+  SCOPE.loadsInvoice,
+  SCOPE.loadsCancel,
+  SCOPE.ratesRead,
+  SCOPE.ratesWrite,
+  SCOPE.customersRead,
+  SCOPE.customersWrite,
+  SCOPE.payRead,
+  SCOPE.payWrite,
+  SCOPE.revenueSettlementsRead,
+  SCOPE.revenueSettlementsWrite,
+  SCOPE.driverSettlementsRead,
+  SCOPE.driverSettlementsWrite,
+  SCOPE.tripsRead,
+  SCOPE.tripsWrite,
+  SCOPE.tripsDelete,
+  SCOPE.stopsRead,
+  SCOPE.stopsWrite,
+  SCOPE.checkCallsRead,
+  SCOPE.checkCallsWrite,
+  SCOPE.driversRead,
+  SCOPE.driversWrite,
+  SCOPE.driversDelete,
+  SCOPE.assetsRead,
+  SCOPE.assetsWrite,
+  SCOPE.assetsDelete,
+  SCOPE.positionsRead,
+  SCOPE.facilitiesRead,
+  SCOPE.facilitiesWrite,
+  SCOPE.facilitiesDelete,
+  SCOPE.terminalsRead,
+  SCOPE.terminalsWrite,
+  SCOPE.blobsRead,
+  SCOPE.blobsWrite,
+  SCOPE.blobsDelete,
+  SCOPE.expensesRead,
+  SCOPE.expensesWrite,
+  SCOPE.expensesReview,
+  SCOPE.expensesDelete,
+  SCOPE.maintenanceRead,
+  SCOPE.maintenanceWrite,
+  SCOPE.maintenanceDelete,
+  SCOPE.complianceRead,
+  SCOPE.complianceWrite,
+  SCOPE.fuelRead,
+  SCOPE.fuelWrite,
+  SCOPE.tollsRead,
+  SCOPE.tollsWrite,
+  SCOPE.scaleTicketsRead,
+  SCOPE.scaleTicketsWrite,
 ];
 
-const DRIVER_SCOPES: Scope[] = [
-  "trips:read",
-  "stops:write",
-  "check-calls:read",
-  "check-calls:write",
-  "blobs:read",
-  "blobs:write",
-  "expenses:read",
-  "expenses:write",
-  "notifications:*",
-  "me:*",
+const FLEET_MANAGER_SCOPES: readonly Scope[] = OWNER_SCOPES.filter((s) => s !== SCOPE.systemAdmin);
+
+const DISPATCHER_SCOPES: readonly Scope[] = [
+  SCOPE.meRead,
+  SCOPE.meWrite,
+  SCOPE.notificationsRead,
+  SCOPE.notificationsWrite,
+  SCOPE.devicesRead,
+  SCOPE.eventsRead,
+  SCOPE.loadsRead,
+  SCOPE.loadsWrite,
+  SCOPE.loadsInvoice,
+  SCOPE.loadsCancel,
+  SCOPE.ratesRead,
+  SCOPE.ratesWrite,
+  SCOPE.customersRead,
+  SCOPE.customersWrite,
+  SCOPE.tripsRead,
+  SCOPE.tripsWrite,
+  SCOPE.stopsRead,
+  SCOPE.stopsWrite,
+  SCOPE.checkCallsRead,
+  SCOPE.checkCallsWrite,
+  SCOPE.driversRead,
+  SCOPE.driversWrite,
+  SCOPE.assetsRead,
+  SCOPE.assetsWrite,
+  SCOPE.positionsRead,
+  SCOPE.facilitiesRead,
+  SCOPE.facilitiesWrite,
+  SCOPE.terminalsRead,
+  SCOPE.blobsRead,
+  SCOPE.blobsWrite,
+  SCOPE.expensesRead,
+  SCOPE.expensesWrite,
+  SCOPE.expensesReview,
+  SCOPE.maintenanceRead,
+  SCOPE.maintenanceWrite,
+  SCOPE.complianceRead,
+  SCOPE.fuelRead,
+  SCOPE.fuelWrite,
+  SCOPE.tollsRead,
+  SCOPE.tollsWrite,
+  SCOPE.scaleTicketsRead,
+  SCOPE.scaleTicketsWrite,
+];
+
+const DRIVER_SCOPES: readonly Scope[] = [
+  SCOPE.tripsRead,
+  SCOPE.stopsWrite,
+  SCOPE.checkCallsRead,
+  SCOPE.checkCallsWrite,
+  SCOPE.blobsRead,
+  SCOPE.blobsWrite,
+  SCOPE.expensesRead,
+  SCOPE.expensesWrite,
+  SCOPE.notificationsRead,
+  SCOPE.notificationsWrite,
+  SCOPE.meRead,
+  SCOPE.meWrite,
 ];
 
 export function roleScopes(role: Role): Scope[] {
-  if (role === "owner" || role === "fleet_manager") return ["*"];
+  if (role === "owner") return [...OWNER_SCOPES];
+  if (role === "fleet_manager") return [...FLEET_MANAGER_SCOPES];
   if (role === "dispatcher") return [...DISPATCHER_SCOPES];
   return [...DRIVER_SCOPES];
 }
 
-export function effectiveScopes(roles: Role[], extra: Scope[]): Scope[] {
-  const all = [...new Set([...roles.flatMap(roleScopes), ...extra])];
-  return all.includes("*") ? ["*"] : all;
+// Extras are stored strings. A wildcard or a name outside the catalog is
+// dropped, never expanded.
+export function effectiveScopes(roles: Role[], extra: readonly string[]): Scope[] {
+  return [...new Set([...roles.flatMap(roleScopes), ...extra.filter(isScope)])];
 }
 
-export function hasScope(scopes: Scope[], required: Scope): boolean {
-  if (scopes.includes("*") || scopes.includes(required)) return true;
-  const [resource] = required.split(":");
-  return scopes.includes(`${resource}:*`);
-}
-
-export function scopesEqual(a: Scope[], b: Scope[]): boolean {
+export function scopesEqual(a: readonly Scope[], b: readonly Scope[]): boolean {
   if (a.length !== b.length) return false;
   const setB = new Set(b);
   return a.every((s) => setB.has(s));

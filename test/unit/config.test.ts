@@ -16,7 +16,22 @@ describe("loadConfig", () => {
     const c = loadConfig(base);
     expect(c.port).toBe(3000);
     expect(c.authLocalSignIn).toBe(true);
+    expect(c.scopePrefix).toBe("olliefms:");
   });
+  it("loads an empty scope prefix and a custom one", () => {
+    expect(loadConfig({ ...base, OIDC_SCOPE_PREFIX: "" }).scopePrefix).toBe("");
+    expect(loadConfig({ ...base, OIDC_SCOPE_PREFIX: "fleet.example-1_a:" }).scopePrefix).toBe(
+      "fleet.example-1_a:",
+    );
+  });
+  it.each(["olliefms", "Olliefms:", "*:", "a b:", ":", "-a:", "a::", " "])(
+    "rejects the scope prefix %j",
+    (prefix) => {
+      expect(() => loadConfig({ ...base, OIDC_SCOPE_PREFIX: prefix })).toThrow(
+        /^Invalid configuration: OIDC_SCOPE_PREFIX: /,
+      );
+    },
+  );
   it("rejects a short AUTH_SECRET", () => {
     expect(() => loadConfig({ ...base, AUTH_SECRET: "short" })).toThrow(/AUTH_SECRET/);
   });
@@ -28,7 +43,7 @@ describe("loadConfig", () => {
   it("boots from the shipped .env.example only once AUTH_SECRET is set", () => {
     const example = parseEnv(readFileSync(new URL("../../.env.example", import.meta.url), "utf8"));
     expect(() => loadConfig(example)).toThrow(/AUTH_SECRET/);
-    expect(() => loadConfig({ ...example, AUTH_SECRET: "x".repeat(32) })).not.toThrow();
+    expect(loadConfig({ ...example, AUTH_SECRET: "x".repeat(32) }).scopePrefix).toBe("olliefms:");
   });
   it("strips a trailing slash from PUBLIC_BASE_URL", () => {
     expect(loadConfig({ ...base, PUBLIC_BASE_URL: "https://x.example/" }).publicBaseUrl).toBe(

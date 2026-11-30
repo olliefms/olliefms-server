@@ -144,7 +144,7 @@ function mount(state: QueryState, eventBus: Bus) {
       userId: "user-1",
       sessionId: "session-1",
       roles: ["owner"],
-      scopes: ["*"],
+      scopes: ["events:read"],
       scopedDown: false,
     });
     await next();

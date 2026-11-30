@@ -1,6 +1,7 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Role } from "../../src/auth/roles.js";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { startListener } from "../../src/events/listener.js";
@@ -31,12 +32,12 @@ beforeAll(async () => {
   driverH = (await signInAs(t, "dan.driver", "correct horse battery")).headers;
   registerEventVisibility(
     "widget",
-    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes("*"),
+    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes(SCOPE.systemAdmin),
   );
   registerEventVisibility("mixed", (_p, e) => e.entityId !== "hidden");
   registerEventVisibility(
     "sincelist",
-    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes("*"),
+    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes(SCOPE.systemAdmin),
   );
 });
 afterAll(async () => {
@@ -150,7 +151,7 @@ describe("events", () => {
           userId: ownerId,
           sessionId: "s",
           roles: ["owner"] as Role[],
-          scopes: ["*"],
+          scopes: [SCOPE.systemAdmin],
           scopedDown: false,
         },
         payload: { times: 2 },
@@ -181,7 +182,7 @@ describe("events", () => {
           userId: ownerId,
           sessionId: "s",
           roles: ["owner"] as Role[],
-          scopes: ["*"],
+          scopes: [SCOPE.systemAdmin],
           scopedDown: false,
         },
       }),
@@ -205,7 +206,7 @@ describe("events", () => {
           userId: ownerId,
           sessionId: "s",
           roles: ["owner"] as Role[],
-          scopes: ["*"],
+          scopes: [SCOPE.systemAdmin],
           scopedDown: false,
         },
       }),
@@ -224,7 +225,7 @@ describe("events", () => {
           userId: ownerId,
           sessionId: "s",
           roles: ["owner"] as Role[],
-          scopes: ["*"],
+          scopes: [SCOPE.systemAdmin],
           scopedDown: false,
         },
       }),
@@ -243,7 +244,7 @@ describe("events", () => {
       userId: ownerId,
       sessionId: "s",
       roles: ["owner"] as Role[],
-      scopes: ["*"],
+      scopes: [SCOPE.systemAdmin],
       scopedDown: false,
     };
     const e1 = await t.db.transaction((tx) =>
@@ -267,7 +268,7 @@ describe("events", () => {
       userId: ownerId,
       sessionId: "s",
       roles: ["owner"] as Role[],
-      scopes: ["*"],
+      scopes: [SCOPE.systemAdmin],
       scopedDown: false,
     };
     await t.db.transaction((tx) => writeEvent(tx, { type: "m1", entityKind: "mixed", entityId: "a", actor }));
@@ -288,7 +289,7 @@ describe("events", () => {
       userId: ownerId,
       sessionId: "s",
       roles: ["owner"] as Role[],
-      scopes: ["*"],
+      scopes: [SCOPE.systemAdmin],
       scopedDown: false,
     };
     const e1 = await t.db.transaction((tx) =>
@@ -354,7 +355,7 @@ describe("events", () => {
       userId: ownerId,
       sessionId: "s",
       roles: ["owner"] as Role[],
-      scopes: ["*"],
+      scopes: [SCOPE.systemAdmin],
       scopedDown: false,
     };
     const before = await t.db.transaction((tx) =>

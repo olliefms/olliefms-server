@@ -20,7 +20,8 @@ describe("docs/scopes.md", () => {
     expect(rows).toHaveLength(ALL_SCOPES.length);
     const row = (scope: string) => rows.find((line) => line.startsWith(`| \`${scope}\` |`));
     expect(row("users:read")).toContain("| `olliefms:users:read` | all | O F | in use |");
-    expect(row("me:read")).toContain("| own | O F D V T | reserved: P3 |");
+    expect(row("me:read")).toContain("| own | O F D V T | reserved: R25 |");
+    expect(row("events:read")).toContain("| per-event | O F D | in use |");
     expect(row("positions:write")).toContain("| - | reserved: R23; service accounts only |");
     expect(row("loads:read:self")).toContain("| - | reserved: R21; held by nobody |");
     expect(row("hos:read")).toContain("| - | backlog |");

@@ -28,15 +28,103 @@
                     "type": "string",
                     "minLength": 1
                   },
-                  "roles": {
+                  "scopes": {
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                      "enum": [
+                        "system:admin",
+                        "users:read",
+                        "users:write",
+                        "me:read",
+                        "me:write",
+                        "notifications:read",
+                        "notifications:write",
+                        "devices:read",
+                        "devices:write",
+                        "events:read",
+                        "webhooks:read",
+                        "webhooks:write",
+                        "loads:read",
+                        "loads:read:self",
+                        "loads:write",
+                        "loads:delete",
+                        "loads:invoice",
+                        "loads:cancel",
+                        "rates:read",
+                        "rates:write",
+                        "customers:read",
+                        "customers:write",
+                        "pay:read",
+                        "pay:write",
+                        "revenue-settlements:read",
+                        "revenue-settlements:write",
+                        "driver-settlements:read",
+                        "driver-settlements:write",
+                        "driver-settlements:read:self",
+                        "trips:read",
+                        "trips:read:self",
+                        "trips:write",
+                        "trips:delete",
+                        "stops:read",
+                        "stops:read:self",
+                        "stops:write",
+                        "stops:write:self",
+                        "check-calls:read",
+                        "check-calls:read:self",
+                        "check-calls:write",
+                        "check-calls:write:self",
+                        "drivers:read",
+                        "drivers:write",
+                        "drivers:delete",
+                        "assets:read",
+                        "assets:write",
+                        "assets:delete",
+                        "positions:read",
+                        "positions:write",
+                        "positions:write:self",
+                        "facilities:read",
+                        "facilities:write",
+                        "facilities:delete",
+                        "terminals:read",
+                        "terminals:write",
+                        "blobs:read",
+                        "blobs:write",
+                        "blobs:delete",
+                        "blobs:read:self",
+                        "blobs:write:self",
+                        "expenses:read",
+                        "expenses:write",
+                        "expenses:review",
+                        "expenses:delete",
+                        "expenses:read:self",
+                        "expenses:write:self",
+                        "maintenance:read",
+                        "maintenance:write",
+                        "maintenance:delete",
+                        "compliance:read",
+                        "compliance:write",
+                        "fuel:read",
+                        "fuel:write",
+                        "fuel:read:self",
+                        "fuel:write:self",
+                        "tolls:read",
+                        "tolls:write",
+                        "tolls:read:self",
+                        "tolls:write:self",
+                        "hos:read",
+                        "hos:write",
+                        "hos:read:self",
+                        "scale-tickets:read",
+                        "scale-tickets:write",
+                        "scale-tickets:read:self",
+                        "scale-tickets:write:self"
+                      ]
                     }
                   }
                 },
-                "required": ["username", "password"]
+                "required": ["username", "password"],
+                "additionalProperties": false
               }
             }
           }
@@ -61,15 +149,102 @@
                         "username": {
                           "type": "string"
                         },
-                        "roles": {
+                        "scopes": {
                           "type": "array",
                           "items": {
                             "type": "string",
-                            "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                            "enum": [
+                              "system:admin",
+                              "users:read",
+                              "users:write",
+                              "me:read",
+                              "me:write",
+                              "notifications:read",
+                              "notifications:write",
+                              "devices:read",
+                              "devices:write",
+                              "events:read",
+                              "webhooks:read",
+                              "webhooks:write",
+                              "loads:read",
+                              "loads:read:self",
+                              "loads:write",
+                              "loads:delete",
+                              "loads:invoice",
+                              "loads:cancel",
+                              "rates:read",
+                              "rates:write",
+                              "customers:read",
+                              "customers:write",
+                              "pay:read",
+                              "pay:write",
+                              "revenue-settlements:read",
+                              "revenue-settlements:write",
+                              "driver-settlements:read",
+                              "driver-settlements:write",
+                              "driver-settlements:read:self",
+                              "trips:read",
+                              "trips:read:self",
+                              "trips:write",
+                              "trips:delete",
+                              "stops:read",
+                              "stops:read:self",
+                              "stops:write",
+                              "stops:write:self",
+                              "check-calls:read",
+                              "check-calls:read:self",
+                              "check-calls:write",
+                              "check-calls:write:self",
+                              "drivers:read",
+                              "drivers:write",
+                              "drivers:delete",
+                              "assets:read",
+                              "assets:write",
+                              "assets:delete",
+                              "positions:read",
+                              "positions:write",
+                              "positions:write:self",
+                              "facilities:read",
+                              "facilities:write",
+                              "facilities:delete",
+                              "terminals:read",
+                              "terminals:write",
+                              "blobs:read",
+                              "blobs:write",
+                              "blobs:delete",
+                              "blobs:read:self",
+                              "blobs:write:self",
+                              "expenses:read",
+                              "expenses:write",
+                              "expenses:review",
+                              "expenses:delete",
+                              "expenses:read:self",
+                              "expenses:write:self",
+                              "maintenance:read",
+                              "maintenance:write",
+                              "maintenance:delete",
+                              "compliance:read",
+                              "compliance:write",
+                              "fuel:read",
+                              "fuel:write",
+                              "fuel:read:self",
+                              "fuel:write:self",
+                              "tolls:read",
+                              "tolls:write",
+                              "tolls:read:self",
+                              "tolls:write:self",
+                              "hos:read",
+                              "hos:write",
+                              "hos:read:self",
+                              "scale-tickets:read",
+                              "scale-tickets:write",
+                              "scale-tickets:read:self",
+                              "scale-tickets:write:self"
+                            ]
                           }
                         }
                       },
-                      "required": ["id", "username", "roles"]
+                      "required": ["id", "username", "scopes"]
                     },
                     "scopedDown": {
                       "type": "boolean"
@@ -988,12 +1163,6 @@
                     "username": {
                       "type": "string"
                     },
-                    "roles": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
                     "scopes": {
                       "type": "array",
                       "items": {
@@ -1007,7 +1176,7 @@
                       "type": ["string", "null"]
                     }
                   },
-                  "required": ["id", "roles", "scopes", "scopedDown", "driverProfileId"]
+                  "required": ["id", "scopes", "scopedDown", "driverProfileId"]
                 }
               }
             }

@@ -23,7 +23,7 @@ beforeAll(async () => {
     roles: ["driver"],
   });
   userId = u.id;
-  // Enrolment requires a full session. A device row can still store roles.
+  // Enrolment requires a full session. A device row can still store scopes.
   headers = (await signInAs(t, "sam.driver", "correct horse battery")).headers;
 });
 afterAll(async () => {
@@ -86,10 +86,10 @@ describe("device sessions", () => {
     expect(deviceSecret).toHaveLength(64);
   });
 
-  it("unlocks with the PIN and keeps the roles stored on the device", async () => {
+  it("unlocks with the PIN and keeps the scopes stored on the device", async () => {
     await t.db
       .update(deviceSessions)
-      .set({ roles: ["driver"] })
+      .set({ scopes: ["trips:read:self"] })
       .where(eq(deviceSessions.id, deviceSessionId));
     const res = await unlock(deviceSessionId, deviceSecret, "4821");
     expect(res.status).toBe(200);
@@ -97,7 +97,7 @@ describe("device sessions", () => {
     const me = await (
       await t.app.request("/v1/me", { headers: { authorization: `Bearer ${body.token}` } })
     ).json();
-    expect(me).toMatchObject({ roles: ["driver"], scopedDown: true });
+    expect(me).toMatchObject({ scopes: ["trips:read:self"], scopedDown: true });
   });
 
   it("locks after five wrong PINs", async () => {

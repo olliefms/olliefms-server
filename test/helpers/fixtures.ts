@@ -16,13 +16,13 @@ export async function createUser(
   });
 }
 
-export async function signInAs(t: TestApp, username: string, password: string, roles?: Role[]) {
+export async function signInAs(t: TestApp, username: string, password: string, scopes?: Scope[]) {
   const res = await t.app.request(
     "/v1/auth/sign-in",
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username, password, roles }),
+      body: JSON.stringify({ username, password, scopes }),
     },
     from("127.0.0.1"),
   );

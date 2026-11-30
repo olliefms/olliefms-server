@@ -1,7 +1,7 @@
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
-import { hasScope, isScope, type Scope } from "../core/auth/scopes.js";
+import { covers, hasScope, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import {
   apikey as apikeyTable,
@@ -10,9 +10,10 @@ import {
   user as userTable,
 } from "../db/schema/index.js";
 import { forbidden, unauthorized } from "../http/problems.js";
-import { effectiveScopes, type Role, scopesEqual } from "./roles.js";
+import { coveredScopes, entitledScopes, scopesEqual } from "./roles.js";
 
-type Base = { userId: string; roles: Role[]; scopes: Scope[]; driverProfileId?: string };
+// scopes is what the caller holds now. A principal with none is still signed in.
+type Base = { userId: string; scopes: Scope[]; driverProfileId?: string };
 export type Principal =
   | (Base & { kind: "user"; sessionId: string; scopedDown: boolean })
   | (Base & { kind: "apikey"; apiKeyId: string; scopedDown: boolean })
@@ -28,22 +29,26 @@ type UserRow = {
   extraScopes: string[] | null;
   status: string;
 };
-type SessionRow = { id: string; roles: string[] | null };
+// scopes is the list a narrowed sign-in asked for, or null for a session that
+// was not narrowed.
+type SessionRow = { id: string; scopes: string[] | null };
 
 export function principalFromUser(
   user: UserRow,
   session: SessionRow,
   driverProfileId: string | null,
-): Principal {
-  const roles = (session.roles ? session.roles.filter((r) => user.roles.includes(r)) : user.roles) as Role[];
-  if (roles.length === 0) return { kind: "anonymous" };
+): Principal & { kind: "user" } {
+  const entitled = entitledScopes(user.roles, user.extraScopes ?? []);
   return {
     kind: "user",
     userId: user.id,
     sessionId: session.id,
-    roles,
-    scopes: effectiveScopes(roles, user.extraScopes ?? []),
-    scopedDown: session.roles !== null,
+    // Recomputed on every resolve, so a demotion reaches a narrowed session too.
+    // An empty list is a narrowed session with nothing, not an unrestricted one.
+    scopes: session.scopes === null ? entitled : coveredScopes(entitled, session.scopes),
+    // From the column, never from comparing sets: a session narrowed to the whole
+    // entitlement stays narrowed.
+    scopedDown: session.scopes !== null,
     ...(driverProfileId ? { driverProfileId } : {}),
   };
 }
@@ -54,21 +59,22 @@ export function principalFromApiKey(
   narrowed: string[] | null,
   driverProfileId: string | null,
 ): Principal & { kind: "apikey" } {
-  const roles = user.roles as Role[];
-  const ownerScopes = effectiveScopes(roles, user.extraScopes ?? []);
+  const ownerScopes = entitledScopes(user.roles, user.extraScopes ?? []);
   // A stored wildcard or unknown name grants nothing, whatever the owner holds.
-  const scopes = narrowed
-    ? narrowed.filter((s): s is Scope => isScope(s) && hasScope(ownerScopes, s))
-    : ownerScopes;
+  const scopes = narrowed ? coveredScopes(ownerScopes, narrowed) : ownerScopes;
   return {
     kind: "apikey",
     userId: user.id,
     apiKeyId: keyId,
-    roles,
     scopes,
     scopedDown: narrowed !== null && !scopesEqual(scopes, ownerScopes),
     ...(driverProfileId ? { driverProfileId } : {}),
   };
+}
+
+// The scope list in an API key's metadata, or null for a key that names none.
+function keyScopes(metadata: unknown): string[] | null {
+  return (metadata as { scopes?: string[] } | null)?.scopes ?? null;
 }
 
 // The device row, not a cached session. A revoke that has committed is visible
@@ -99,48 +105,92 @@ export async function sessionDeviceRevoked(db: Db, sessionId: string): Promise<b
   return !row.deviceId || row.revokedAt !== null;
 }
 
+// The scopes an open stream's session holds now, or null when it is not live: a
+// missing or expired session, a revoked device, or a user who is not active.
+async function currentSessionScopes(db: Db, sessionId: string): Promise<Scope[] | null> {
+  const [row] = await db
+    .select({
+      userId: userTable.id,
+      roles: userTable.roles,
+      extraScopes: userTable.extraScopes,
+      status: userTable.status,
+      scopes: sessionTable.scopes,
+    })
+    .from(sessionTable)
+    .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
+    .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
+    .where(
+      and(
+        eq(sessionTable.id, sessionId),
+        eq(userTable.status, "active"),
+        gt(sessionTable.expiresAt, new Date()),
+        or(
+          isNull(sessionTable.deviceSessionId),
+          and(isNotNull(deviceSessions.id), isNull(deviceSessions.revokedAt)),
+        ),
+      ),
+    )
+    .limit(1);
+  if (!row) return null;
+  return principalFromUser(
+    { id: row.userId, roles: row.roles, extraScopes: row.extraScopes, status: row.status },
+    { id: sessionId, scopes: row.scopes },
+    null,
+  ).scopes;
+}
+
+// The column holds the metadata as JSON text. Older better-auth versions encoded
+// it twice, which verifyApiKey still reads. Text that does not parse throws, and
+// the caller treats that as not live.
+function storedMetadata(text: string | null): unknown {
+  if (text === null) return null;
+  const value: unknown = JSON.parse(text);
+  return typeof value === "string" ? JSON.parse(value) : value;
+}
+
+// The same for an API key: null for a missing, disabled or expired key, or an
+// owner who is not active.
+async function currentApiKeyScopes(db: Db, keyId: string): Promise<Scope[] | null> {
+  const [row] = await db
+    .select({
+      userId: userTable.id,
+      roles: userTable.roles,
+      extraScopes: userTable.extraScopes,
+      status: userTable.status,
+      metadata: apikeyTable.metadata,
+    })
+    .from(apikeyTable)
+    .innerJoin(userTable, sql`${userTable.id} = ${apikeyTable.referenceId}::uuid`)
+    .where(
+      and(
+        eq(apikeyTable.id, keyId),
+        eq(userTable.status, "active"),
+        or(isNull(apikeyTable.enabled), eq(apikeyTable.enabled, true)),
+        or(isNull(apikeyTable.expiresAt), gt(apikeyTable.expiresAt, new Date())),
+      ),
+    )
+    .limit(1);
+  if (!row) return null;
+  return principalFromApiKey(
+    { id: row.userId, roles: row.roles, extraScopes: row.extraScopes, status: row.status },
+    keyId,
+    keyScopes(storedMetadata(row.metadata)),
+    null,
+  ).scopes;
+}
+
 // One indexed read for an open SSE stream. Session id and API-key id are
-// primary keys; the user and device joins are primary keys too. A missing
-// session, a revoked device, a deleted key, or a user who is not active all
-// come back as not live. Callers check this on the heartbeat, not per event.
+// primary keys; the user and device joins are primary keys too. A stream stays
+// open only while its credential is live and still holds every scope the stream
+// opened with, because events are filtered with that first principal. Callers
+// check this on the heartbeat, not per event.
 export async function streamPrincipalLive(db: Db, principal: Principal): Promise<boolean> {
-  if (principal.kind === "user") {
-    const [row] = await db
-      .select({ id: sessionTable.id })
-      .from(sessionTable)
-      .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
-      .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
-      .where(
-        and(
-          eq(sessionTable.id, principal.sessionId),
-          eq(userTable.status, "active"),
-          gt(sessionTable.expiresAt, new Date()),
-          or(
-            isNull(sessionTable.deviceSessionId),
-            and(isNotNull(deviceSessions.id), isNull(deviceSessions.revokedAt)),
-          ),
-        ),
-      )
-      .limit(1);
-    return row !== undefined;
-  }
-  if (principal.kind === "apikey") {
-    const [row] = await db
-      .select({ id: apikeyTable.id })
-      .from(apikeyTable)
-      .innerJoin(userTable, sql`${userTable.id} = ${apikeyTable.referenceId}::uuid`)
-      .where(
-        and(
-          eq(apikeyTable.id, principal.apiKeyId),
-          eq(userTable.status, "active"),
-          or(isNull(apikeyTable.enabled), eq(apikeyTable.enabled, true)),
-          or(isNull(apikeyTable.expiresAt), gt(apikeyTable.expiresAt, new Date())),
-        ),
-      )
-      .limit(1);
-    return row !== undefined;
-  }
-  return false;
+  if (principal.kind !== "user" && principal.kind !== "apikey") return false;
+  const current =
+    principal.kind === "user"
+      ? await currentSessionScopes(db, principal.sessionId)
+      : await currentApiKeyScopes(db, principal.apiKeyId);
+  return current !== null && principal.scopes.every((scope) => hasScope(current, scope));
 }
 
 // get-session reads better-auth's user payload and would otherwise return a
@@ -168,7 +218,7 @@ export function resolvePrincipal(deps: AppDeps) {
           });
           if (row?.status === "active") {
             const userRow = row as unknown as UserRow;
-            const narrowed = (verified.key.metadata as { scopes?: string[] } | null)?.scopes ?? null;
+            const narrowed = keyScopes(verified.key.metadata);
             username = (row as unknown as { username?: string }).username;
             principal = principalFromApiKey(
               userRow,
@@ -183,7 +233,7 @@ export function resolvePrincipal(deps: AppDeps) {
         if (s && (s.user as UserRow).status === "active") {
           const [row] = await deps.db
             .select({
-              roles: sessionTable.roles,
+              scopes: sessionTable.scopes,
               deviceSessionId: sessionTable.deviceSessionId,
               deviceId: deviceSessions.id,
               revokedAt: deviceSessions.revokedAt,
@@ -197,7 +247,8 @@ export function resolvePrincipal(deps: AppDeps) {
             username = (s.user as unknown as { username?: string }).username;
             principal = principalFromUser(
               userRow,
-              { id: s.session.id, roles: (row.roles as string[] | null) ?? null },
+              // Read from the row, not from the session better-auth returned.
+              { id: s.session.id, scopes: row.scopes },
               await deps.driverProfileIdFor(userRow.id),
             );
           }
@@ -225,6 +276,6 @@ export const requireScope = (scope: Scope) =>
   createMiddleware<PrincipalEnv>(async (c, next) => {
     const p = c.get("principal");
     if (p.kind === "anonymous" || p.kind === "device") throw unauthorized("Sign in required");
-    if (!hasScope(p.scopes, scope)) throw forbidden(`Requires scope ${scope}`);
+    if (!covers(p.scopes, scope)) throw forbidden(`Requires scope ${scope}`);
     return next();
   });

@@ -203,13 +203,13 @@ describe("api keys: owner minting a key for another user", () => {
 });
 
 describe("api keys: a scoped-down session cannot mint a key", () => {
-  it("refuses a session scoped to a subset of the user's roles", async () => {
+  it("refuses a session scoped to a subset of the user's scopes", async () => {
     const multiRole = await createUser(t, {
       username: "multi.role",
       password: "correct horse battery",
       roles: ["owner", "driver"],
     });
-    const scopedHeaders = (await signInAs(t, "multi.role", "correct horse battery", ["driver"])).headers;
+    const scopedHeaders = (await signInAs(t, "multi.role", "correct horse battery", ["users:write"])).headers;
     const before = (await t.db.select({ id: apikeyTable.id }).from(apikeyTable)).map((row) => row.id).sort();
     const res = await t.app.request(`/v1/users/${multiRole.id}/api-keys`, {
       method: "POST",

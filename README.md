@@ -24,6 +24,13 @@ names. Any other value must match `^[a-z0-9][a-z0-9._-]*:$`, or the server
 does not start. No route reads it yet. The scopes are listed in
 `docs/scopes.md`.
 
+Authorization reads scopes. `POST /v1/auth/sign-in` takes an optional `scopes`
+list that narrows the session, and `GET /v1/events` and `/v1/events/stream`
+need `events:read`. Upgrading from a version that narrowed sessions by role
+deletes those sessions and revokes narrowed devices, so those clients sign in
+or enrol again. API keys keep their stored scope list: a driver's key that
+lists plain scopes such as `trips:read` loses them and has to be recreated.
+
 ## Self-hosting
 
 `docker compose up` starts Postgres, the API, and a Caddy proxy. The proxy

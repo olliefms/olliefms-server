@@ -1,4 +1,5 @@
-import { index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { user } from "./auth.js";
 
@@ -18,7 +19,8 @@ export const deviceSessions = pgTable(
     pinFailures: integer("pin_failures").notNull().default(0),
     lockedUntil: timestamp("locked_until", { withTimezone: true }),
     passkeyId: text("passkey_id"),
-    roles: text("roles").array(),
+    // Copied onto each session this device unlocks. NULL is not narrowed.
+    scopes: text("scopes").array(),
     lastUnlockAt: timestamp("last_unlock_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -26,5 +28,11 @@ export const deviceSessions = pgTable(
     // The device session that minted this one. No foreign key: devices are revoked, not deleted.
     mintedByDeviceSessionId: uuid("minted_by_device_session_id"),
   },
-  (table) => [index("device_sessions_mintedByDeviceSessionId_idx").on(table.mintedByDeviceSessionId)],
+  (table) => [
+    index("device_sessions_mintedByDeviceSessionId_idx").on(table.mintedByDeviceSessionId),
+    check(
+      "device_sessions_scopes_not_empty",
+      sql`${table.scopes} IS NULL OR cardinality(${table.scopes}) > 0`,
+    ),
+  ],
 );

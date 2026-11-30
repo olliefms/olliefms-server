@@ -1,5 +1,5 @@
-import { relations } from "drizzle-orm";
-import { boolean, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { relations, sql } from "drizzle-orm";
+import { boolean, check, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 
 export const user = pgTable("user", {
@@ -39,7 +39,9 @@ export const session = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    roles: text("roles").array(),
+    // The scopes a narrowed session asked for. NULL is not narrowed. No default:
+    // a default would narrow every session that does not name scopes.
+    scopes: text("scopes").array(),
     // The device session that unlocked this session. There is no foreign key.
     // Device sessions are revoked and never deleted, and identity.ts imports this file.
     deviceSessionId: uuid("device_session_id"),
@@ -47,6 +49,7 @@ export const session = pgTable(
   (table) => [
     index("session_userId_idx").on(table.userId),
     index("session_deviceSessionId_idx").on(table.deviceSessionId),
+    check("session_scopes_not_empty", sql`${table.scopes} IS NULL OR cardinality(${table.scopes}) > 0`),
   ],
 );
 

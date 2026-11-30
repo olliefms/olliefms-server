@@ -2,6 +2,7 @@ import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
 import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
+import { ALL_SCOPES, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import { account, deviceSessions, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized, validation } from "../http/problems.js";
@@ -17,20 +18,25 @@ import {
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { signInDeviceCandidate } from "./provenance.js";
-import { narrowRoles, ROLES, type Role } from "./roles.js";
+import { entitledScopes, narrowScopes } from "./roles.js";
 
 // The username plugin tests this on the raw value and rejects before lookup.
 // A value that fails it is a 401 or 422, and it must not name an account key.
 const LOOKED_UP_USERNAME = new RegExp(`^[a-z0-9._-]{3,${USERNAME_KEY_MAX}}$`);
 
-const Body = z.object({
-  username: z.string().min(3).max(64),
-  password: z.string().min(1),
-  roles: z.array(z.enum(ROLES)).optional(),
-});
+const ScopeName = z.enum(ALL_SCOPES as [Scope, ...Scope[]]);
+// Strict, because leaving scopes out means an unnarrowed session. A body that
+// asks for less under another name must be refused, not ignored.
+const Body = z
+  .object({
+    username: z.string().min(3).max(64),
+    password: z.string().min(1),
+    scopes: z.array(ScopeName).optional(),
+  })
+  .strict();
 const Reply = z.object({
   token: z.string(),
-  user: z.object({ id: z.string(), username: z.string(), roles: z.array(z.enum(ROLES)) }),
+  user: z.object({ id: z.string(), username: z.string(), scopes: z.array(ScopeName) }),
   scopedDown: z.boolean(),
 });
 
@@ -274,7 +280,7 @@ function invalidForwardedCredentials(field: "username" | "email"): Response {
 export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, PrincipalEnv> {
   return async (c) => {
     if (!deps.config.authLocalSignIn) throw localSignInDisabled();
-    const { username, password, roles } = c.req.valid("json");
+    const { username, password, scopes } = c.req.valid("json");
     if (!LOOKED_UP_USERNAME.test(username)) throw unauthorized("Invalid username or password");
     const [user] = await deps.db.select().from(userTable).where(eq(userTable.username, username)).limit(1);
     const key = signInFailureKey("username", username);
@@ -301,17 +307,17 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
     // Same verify, same 401, and the charge stays. A disabled account must not
     // look faster than a wrong password or clear the limiter row.
     if (user.status !== "active") throw unauthorized("Invalid username or password");
-    const narrowed = narrowRoles(user.roles as Role[], roles);
-    if ("deny" in narrowed) {
+    const granted = narrowScopes(entitledScopes(user.roles, user.extraScopes ?? []), scopes);
+    if ("deny" in granted) {
       await undoCharge(deps.db, key, charge);
-      throw forbidden("Requested roles are not held by this user");
+      throw forbidden("Requested scopes are not held by this user");
     }
-    // Narrowed roles go on the INSERT. A follow-up UPDATE could fail after the
-    // row committed and leave a full-role session behind.
+    // Narrowed scopes go on the INSERT. A follow-up UPDATE could fail after the
+    // row committed and leave an unnarrowed session behind.
     const session = await ctx.internalAdapter.createSession(
       user.id,
       false,
-      roles !== undefined ? { roles: narrowed } : undefined,
+      scopes !== undefined ? { scopes: granted } : undefined,
     );
     if (!session?.token) {
       await undoCharge(deps.db, key, charge);
@@ -320,8 +326,8 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
     await resetFailures(deps.db, key);
     return c.json({
       token: session.token,
-      user: { id: user.id, username, roles: narrowed },
-      scopedDown: roles !== undefined,
+      user: { id: user.id, username, scopes: granted },
+      scopedDown: scopes !== undefined,
     });
   };
 }

@@ -48,16 +48,18 @@ Invariants, enforced at each use, not at the transition:
 - Passkey authentication deletes the minted session and answers 401 (`refuseInactivePasskeyAuthentication`, `src/app.ts`).
 - Open SSE streams end at the next heartbeat (`streamPrincipalLive`).
 
+A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/auth/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. Role names are read only in `src/auth/`; policies, route guards and field masks read scopes. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled.
+
 ## 2. Session
 
-Implicit. A `session` row plus its `roles`, `device_session_id`, `expires_at`, and the owner's status. Created by better-auth (password sign-in, forwarded sign-in, passkey authentication) or by unlock (`createSessionIssuer`, device path).
+Implicit. A `session` row plus its `scopes`, `device_session_id`, `expires_at`, and the owner's status. Created by better-auth (password sign-in, forwarded sign-in, passkey authentication) or by unlock (`createSessionIssuer`, device path). `scopes` is NULL for a session that was not narrowed, otherwise the non-empty list the narrowing asked for (a check constraint refuses an empty array; the column has no default).
 
 States:
 
 | State | Row | Resolves to |
 | --- | --- | --- |
-| Full | `roles IS NULL`, `device_session_id IS NULL` | user principal with all of the user's current roles |
-| Scoped | `roles` is a non-empty subset | user principal with `roles ∩ user.roles`, `scopedDown = true` |
+| Full | `scopes IS NULL`, `device_session_id IS NULL` | user principal with the user's whole current entitlement (section 1) |
+| Scoped | `scopes IS NOT NULL` | user principal with the listed scopes the current entitlement covers, possibly none, `scopedDown = true` |
 | Device-bound | `device_session_id` set, device not revoked | user principal; credential routes refused |
 | Orphaned | `device_session_id` set, device revoked or missing | anonymous |
 | Dormant | owner inactive | anonymous |
@@ -66,27 +68,31 @@ States:
 
 | From | Event | Guard | To |
 | --- | --- | --- | --- |
-| (none) | `POST /v1/auth/sign-in` | password ok, active, roles ⊆ held | Full or Scoped |
+| (none) | `POST /v1/auth/sign-in` | password ok, active; `scopes` absent, or non-empty with every one covered by the entitlement | Full (absent) or Scoped. An empty or uncovered list is a 403 that undoes the limiter charge and writes no row; any other body field, `roles` included, is a 400 |
 | (none) | forwarded `sign-in/username` / `sign-in/email` | password ok, active | Full |
 | (none) | `passkey/verify-authentication` | active | Full |
-| (none) | `POST /v1/auth/unlock` | PIN ok, device not revoked, active | Device-bound (roles = device roles) |
+| (none) | `POST /v1/auth/unlock` | PIN ok, device not revoked, active | Device-bound (scopes = device scopes, NULL included) |
 | any of the above | sign-in under a device-unlocked caller | signing-in user owns the device | Device-bound (ownership stamp, `databaseHooks.session.create.before`) |
 | Device-bound | device or an ancestor revoked | | Deleted (the cascade deletes the row) |
 | any | `sign-out` | | Deleted |
 | Full, Scoped | owner made inactive | | Dormant |
-| Scoped | user loses every role in `roles` | | anonymous at resolution (`principalFromUser` returns anonymous on an empty intersection) |
+| Scoped | the entitlement stops covering a listed scope | | Scoped, without that scope at resolution; the row is unchanged, and the scope returns if the entitlement does |
+| any with a narrowed row | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL` | Deleted |
 | any live | time passes `expires_at` | | Expired |
 
 Invariants:
 
-- **S1.** A session never resolves to more roles than the user currently holds: effective roles are `session.roles ∩ user.roles`, computed per request.
-- **S2.** A session row never carries more roles than its sign-in requested. The narrowed roles are written on the INSERT. Before #16 (F7) they were written by a follow-up UPDATE.
+- **S1.** A session never resolves to more than the user is currently entitled to: effective scopes are the entitlement, or for a Scoped session the entries of `session.scopes` the entitlement covers, computed per request. `covers` (`src/core/auth/scopes.ts`) lets a held `X` cover `X:self`, never the reverse.
+- **S2.** A session row never carries more scopes than its sign-in requested. The narrowed scopes are written on the INSERT. Before #16 (F7) the narrowing was written by a follow-up UPDATE.
 - **S3.** A device-bound session never outlives its device: the session is inserted while holding the device row lock and after re-checking `revoked_at` (unlock), and revoke deletes sessions in the same transaction that sets `revoked_at`.
 - **S4.** Credential management (enrol, API-key create and delete, passkey routes, credential delete) needs a Full session: not scoped, not device-bound, not an API key (`canManageCredentials`, `src/policy/credentials.ts`).
+- **S5.** `scopedDown` is read from the column (`scopes IS NOT NULL`), never inferred from the effective set. A session narrowed to the whole entitlement stays Scoped.
 
 ## 3. Device session
 
 Explicit columns, implicit state: `device_sessions.revoked_at`, `pin_failures`, `locked_until`, plus the limiter row `dev:<id>` (section 5). Code: `src/auth/deviceSessions.ts`.
+
+`device_sessions.scopes` is set at enrolment and not changed afterwards: NULL (not narrowed) or a non-empty list, held by a check constraint. Unlock copies it onto the session it creates. Enrolment writes NULL for a Full session, which is the only session the credential guard admits (S4); a narrowed enroller with no scopes is refused rather than written as NULL.
 
 Constants: lock for 15 minutes after failures 5, 10, and 15. Revoke at 20 failures.
 
@@ -116,10 +122,11 @@ Unlock runs as: pre-check without locks → prune limiter → transaction 1 (loc
 | Active(n) | unlock, charged, correct PIN | not revoked, owner active (re-checked under lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
 | any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
 | any | an ancestor device revoked | | Revoked | cascade |
+| any non-revoked with `roles IS NOT NULL` | migration `0014` | | Revoked | its sessions are deleted. The cascade does not run: no child device, API key, or passkey is touched (see D1) |
 
 Invariants:
 
-- **D1.** Revoked is terminal and every transition into it runs the cascade in the same transaction.
+- **D1.** Revoked is terminal and every transition into it at run time runs the cascade in the same transaction. Migration `0014` is the exception: it revokes narrowed devices and deletes their sessions only. A device-bound session is refused every credential route (S4) in each release that records provenance, so such a device has minted nothing for the cascade to remove.
 - **D2.** A failure is charged before the PIN compare, so a crash after the charge keeps the failure, and a burst loses the admit check before anyone hashes.
 - **D3.** A correct PIN also charges first, then resets. A correct PIN that lands on failure 5, 10, or 15 sets the lock and clears it in transaction 3.
 - **D4.** A new session commits only while transaction 3 holds the device row lock and sees `revoked_at IS NULL`.
@@ -137,7 +144,7 @@ Implicit tree. Device sessions, sessions, API keys, and passkeys record the devi
 
 Invariants:
 
-- **P1.** After a revoke commits, no session, API key, or passkey minted by any device in the subtree exists.
+- **P1.** After a run-time revoke commits, no session, API key, or passkey minted by any device in the subtree exists (D1 covers the one migration).
 - **P2.** Enrol locks the parent row and refuses a revoked parent, so a child cannot be committed under a parent whose revoke has already locked it.
 - **P3.** Locks are taken in id order, and unlock takes the device lock before the cascade does, so unlock and revoke do not deadlock (`test/integration/auth.revoke-during-unlock.test.ts`).
 
@@ -183,7 +190,7 @@ Implicit: `apikey` row (`enabled`, `expires_at`, `metadata.scopes`) plus the own
 
 | From | Event | Guard | To |
 | --- | --- | --- | --- |
-| (none) | `POST /v1/users/{id}/api-keys` | Full session; owner active; requested scopes ⊆ owner scopes ∩ caller scopes | Usable |
+| (none) | `POST /v1/users/{id}/api-keys` | Full session; owner active; every requested scope covered by both the owner's entitlement and the caller's scopes. With none requested, the owner scopes the caller covers | Usable |
 | any | `DELETE /v1/users/{id}/api-keys/{keyId}` | | Deleted |
 | any | minting device revoked | | Deleted (cascade) |
 | Usable | time passes `expires_at` | | Expired |
@@ -191,10 +198,10 @@ Implicit: `apikey` row (`enabled`, `expires_at`, `metadata.scopes`) plus the own
 
 Invariants:
 
-- **K1.** A key's scopes at use are `metadata.scopes ∩ owner's current scopes` (`principalFromApiKey`).
+- **K1.** A key's scopes at use are the entries of `metadata.scopes` that the owner's current entitlement covers (`principalFromApiKey`).
 - **K2.** A key cannot mint or delete credentials (S4).
 
-Known and tracked: a key's roles are the owner's current roles, not bounded by its minter. Role-based field masks can show it more than its minter could see (ADV-5, #13).
+ADV-5 (#13) was that a key carried its owner's roles, so role-based field masks could show it more than its minter could see. A principal no longer carries roles and field masks read scopes, which creation bounds by the minter.
 
 ## 7. Idempotency key
 
@@ -301,6 +308,8 @@ Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, p
 | Live | rows are written as the bus delivers them; a heartbeat re-checks the principal every 25 s |
 | Ended | unsubscribed, timer cleared; *terminal* |
 
+Opening a stream needs `events:read` (401 anonymous, 403 without it), as does `GET /v1/events`. Events are filtered with the principal the stream opened with, so the re-check also re-resolves that credential's current scopes (the user's roles and extra scopes with `session.scopes`, or the key's metadata with its owner) and ends the stream if any opening scope is no longer held by that exact name. Gained scopes are not picked up until the client reconnects.
+
 | From | Event | To |
 | --- | --- | --- |
 | (none) | request (not HEAD) | Subscribed → Replaying (when a cursor is given) or Draining |
@@ -309,7 +318,8 @@ Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, p
 | Replaying | full page of hidden rows | Replaying (next page) |
 | Draining | buffer written | Live |
 | any | client abort | Ended |
-| any | heartbeat or between-page check: principal not live (session gone or expired, device revoked, key gone, user inactive) | Ended |
+| any | heartbeat or between-page check: principal not live (session gone or expired, device revoked, key gone, disabled or expired, user inactive) | Ended |
+| any | heartbeat or between-page check: a scope the stream opened with is no longer held, or the key's metadata does not parse | Ended |
 | any | bus gap (since #15) | Ended (client resumes with `Last-Event-ID`) |
 
 Invariants:
@@ -317,7 +327,7 @@ Invariants:
 - **T1.** No live frame is written after the buffer overflowed, so `Last-Event-ID` never moves past a row the stream dropped.
 - **T2.** Each event id is written at most once per stream.
 - **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. A stream opened without a cursor that has not written a frame gives its client nothing to resume from, so it still loses the gap's events (#19).
-- **T4.** A stream ends within one heartbeat of its principal losing access through a credential or user status. Losing a role is not rechecked (#7).
+- **T4.** A stream ends within one heartbeat of its principal losing access: through a credential, user status, or any scope it opened with. No query is added per event.
 
 Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
 
@@ -364,7 +374,7 @@ Each finding was confirmed by a test that failed before its fix and passes after
 | F4 | `src/events/listener.ts` reconnect path; `src/events/bus.ts` `catch` that only logs | same file: "ends an open stream once the listener is back…" (stream stayed open, event never delivered) |
 | F5 | `src/db/migrate.ts`; drizzle `PgDialect.migrate` takes no lock | `test/integration/boot.concurrent.test.ts`: "both finish migrating an empty database" (one rejected) |
 | F6 | `src/boot.ts`: `if (!getSetting) setSetting` with an upserting `setSetting` | same file: "never replaces an install_id once one is stored" (7 distinct ids from 16 seeders) |
-| F7 | `src/auth/signIn.ts` `signInHandler`: `createSession` then `update(session).set({ roles })`; the same in `createSessionIssuer` | `test/integration/auth.signin-roles-atomic.test.ts` (a `roles: null` row remained) |
+| F7 | `src/auth/signIn.ts` `signInHandler`: `createSession` then `update(session).set({ roles })`; the same in `createSessionIssuer` | `test/integration/auth.signin-roles-atomic.test.ts` (a `roles: null` row remained); since the move to scopes, `test/integration/auth.signin-scopes-atomic.test.ts` |
 | F8 | `src/events/bus.ts`: each NOTIFY's `findFirst` runs concurrently | `test/integration/events.delivery-gaps.test.ts`: "does not deliver a later event while an earlier one is still loading" (got `[4, 3]`) and "reports a failed load before delivering anything after it" (later event delivered, no gap first) |
 | F9 | `src/http/idempotency.ts` after #14: the key insert waits on the other transaction with no `lock_timeout` | `test/integration/idempotency.atomic.test.ts`: "answers 409 when the first request outlasts the key wait…" |
 
@@ -377,7 +387,6 @@ Each finding was confirmed by a test that failed before its fix and passes after
 
 ### Known and tracked elsewhere
 
-- ADV-5: API-key roles are not bounded by the minter (#13).
-- ADV-10: the sign-in limiter can lock a user out of their account; role removal is not rechecked on open streams; the live write queue is unbounded for a slow reader; event visibility is not registered in production (all on #7).
+- ADV-10: the sign-in limiter can lock a user out of their account; the live write queue is unbounded for a slow reader; event visibility is not registered in production (all on #7).
 - SSE heartbeat overlap, hidden-page cap, and the `referenceId::uuid` cast (#12).
 - The global events write lock (throughput, the unenforced write-last rule) and streams with no cursor across a gap (#19).

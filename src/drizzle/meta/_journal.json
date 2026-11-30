@@ -99,6 +99,13 @@
       "when": 1791387762961,
       "tag": "0013_black_william_stryker",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796078823183,
+      "tag": "0014_session_scopes",
+      "breakpoints": true
     }
   ]
 }

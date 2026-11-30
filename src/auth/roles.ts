@@ -1,4 +1,7 @@
-import { isScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, isScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+
+// Role names are only inputs to the session and API-key resolver in this
+// directory. Everything past principal resolution reads scopes.
 
 export const ROLES = ["owner", "fleet_manager", "dispatcher", "driver"] as const;
 export type Role = (typeof ROLES)[number];
@@ -138,31 +141,49 @@ const DISPATCHER_SCOPES: readonly Scope[] = [
 ];
 
 const DRIVER_SCOPES: readonly Scope[] = [
-  SCOPE.tripsRead,
-  SCOPE.stopsWrite,
-  SCOPE.checkCallsRead,
-  SCOPE.checkCallsWrite,
-  SCOPE.blobsRead,
-  SCOPE.blobsWrite,
-  SCOPE.expensesRead,
-  SCOPE.expensesWrite,
-  SCOPE.notificationsRead,
-  SCOPE.notificationsWrite,
   SCOPE.meRead,
   SCOPE.meWrite,
+  SCOPE.notificationsRead,
+  SCOPE.notificationsWrite,
+  SCOPE.driverSettlementsReadSelf,
+  SCOPE.tripsReadSelf,
+  SCOPE.stopsReadSelf,
+  SCOPE.stopsWriteSelf,
+  SCOPE.checkCallsReadSelf,
+  SCOPE.checkCallsWriteSelf,
+  SCOPE.positionsWriteSelf,
+  SCOPE.blobsReadSelf,
+  SCOPE.blobsWriteSelf,
+  SCOPE.expensesReadSelf,
+  SCOPE.expensesWriteSelf,
+  SCOPE.fuelReadSelf,
+  SCOPE.fuelWriteSelf,
+  SCOPE.tollsReadSelf,
+  SCOPE.tollsWriteSelf,
+  SCOPE.scaleTicketsReadSelf,
+  SCOPE.scaleTicketsWriteSelf,
 ];
 
-export function roleScopes(role: Role): Scope[] {
+// A stored role name this build does not know grants nothing.
+export function roleScopes(role: string): Scope[] {
   if (role === "owner") return [...OWNER_SCOPES];
   if (role === "fleet_manager") return [...FLEET_MANAGER_SCOPES];
   if (role === "dispatcher") return [...DISPATCHER_SCOPES];
-  return [...DRIVER_SCOPES];
+  if (role === "driver") return [...DRIVER_SCOPES];
+  return [];
 }
 
-// Extras are stored strings. A wildcard or a name outside the catalog is
-// dropped, never expanded.
-export function effectiveScopes(roles: Role[], extra: readonly string[]): Scope[] {
+// Everything a user may hold now: their role bundles plus extra scopes. Extras
+// are stored strings. A wildcard or a name outside the catalog is dropped, never
+// expanded.
+export function entitledScopes(roles: readonly string[], extra: readonly string[]): Scope[] {
   return [...new Set([...roles.flatMap(roleScopes), ...extra.filter(isScope)])];
+}
+
+// The stored or requested names that the held scopes cover, once each. A name
+// outside the catalog is dropped before it is compared.
+export function coveredScopes(held: readonly Scope[], names: readonly string[]): Scope[] {
+  return [...new Set(names.filter((name): name is Scope => isScope(name) && covers(held, name)))];
 }
 
 export function scopesEqual(a: readonly Scope[], b: readonly Scope[]): boolean {
@@ -171,9 +192,13 @@ export function scopesEqual(a: readonly Scope[], b: readonly Scope[]): boolean {
   return a.every((s) => setB.has(s));
 }
 
-export function narrowRoles(have: Role[], requested: Role[] | undefined): Role[] | Deny {
-  if (requested === undefined) return have;
-  if (requested.length === 0) return { deny: "empty_roles" };
-  if (requested.some((r) => !have.includes(r))) return { deny: "role_not_held" };
-  return requested;
+// The scopes a new session carries. A request is granted whole or not at all.
+export function narrowScopes(
+  entitled: readonly Scope[],
+  requested: readonly Scope[] | undefined,
+): Scope[] | Deny {
+  if (requested === undefined) return [...entitled];
+  if (requested.length === 0) return { deny: "empty_scopes" };
+  if (requested.some((s) => !covers(entitled, s))) return { deny: "scope_not_held" };
+  return [...new Set(requested)];
 }

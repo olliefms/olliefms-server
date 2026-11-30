@@ -115,7 +115,9 @@ function mount(state: QueryState, eventBus: Bus) {
         limit() {
           if (table === "session") {
             state.sessionQueries += 1;
-            return Promise.resolve(state.live ? [{ id: "session-1" }] : []);
+            // The user and session columns the re-check resolves scopes from.
+            const user = { userId: "user-1", roles: ["owner"], extraScopes: [], status: "active" };
+            return Promise.resolve(state.live ? [{ ...user, scopes: null }] : []);
           }
           if (table !== "events") return Promise.reject(new Error(`unexpected query table ${table}`));
           state.eventQueries += 1;
@@ -143,7 +145,6 @@ function mount(state: QueryState, eventBus: Bus) {
       kind: "user",
       userId: "user-1",
       sessionId: "session-1",
-      roles: ["owner"],
       scopes: ["events:read"],
       scopedDown: false,
     });

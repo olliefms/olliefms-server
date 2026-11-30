@@ -62,11 +62,11 @@ describe("scope catalog", () => {
     const expected: Array<[RegExp, string | undefined]> = [
       [/^system:admin$/, "P16"],
       [/^users:/, undefined],
-      [/^me:read$/, "P3"],
+      [/^me:read$/, "R25"],
       [/^me:write$/, "R25"],
       [/^notifications:/, "R25"],
       [/^devices:/, "P12"],
-      [/^events:read$/, "P3"],
+      [/^events:read$/, undefined],
       [/^webhooks:/, "post-parity"],
       [/^(loads|rates|customers):/, "R21"],
       [/^(pay|revenue-settlements|driver-settlements):/, "BACKFILL #396"],

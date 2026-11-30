@@ -3,7 +3,7 @@
 - **ADR:** `docs/adr/0001-auth.md` (§4)
 - **Chain item:** #2
 - **Needs:** none (first functional change)
-- **Compatibility:** Internal / additive (local runtime behaviour unchanged; owner = full catalog)
+- **Compatibility:** Internal / additive (local runtime behaviour unchanged; owner = 81 scopes (catalog minus hos:*, loads:read:self, positions:write); fleet_manager = owner minus system:admin)
 - **State machines doc update:** No
 
 ## Goal

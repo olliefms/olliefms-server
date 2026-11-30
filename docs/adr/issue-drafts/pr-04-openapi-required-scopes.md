@@ -13,7 +13,7 @@ Publish each operation's required scopes in the OpenAPI contract, expose the sco
 ## Scope Lock
 
 ### In scope
-- Annotate every protected OpenAPI operation with `x-required-scopes` in the wire-prefixed form (default `olliefms:`) and set top-level `x-scope-prefix` in `openapi.json`.
+- Every route declares its auth requirement in code (public, authenticated with no scope, or required scopes from the catalog). `x-required-scopes` (prefixed) and top-level `x-scope-prefix` are emitted from those declarations, and emission fails for any operation without one.
 - Extend the route-walk test from #2 to verify that every protected operation in the router and emitted `openapi.json` declares at least one catalog scope in `x-required-scopes` and that every public route is on the explicit allow-list (`health`, `version`, discovery, auth/OAuth endpoints).
 - Expose the prefixed scope catalog in `GET /v1/system/version`.
 - Implement `GET /v1/me`, accessible to **any authenticated caller** (requires authentication, no specific scope):

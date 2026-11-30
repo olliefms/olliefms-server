@@ -4,7 +4,7 @@
 - **Chain item:** #3
 - **Needs:** #2
 - **Compatibility:** **Pre-GA breaking** (sign-in narrowing accepts `scopes` instead of `roles`)
-- **State machines doc update:** No (update only if session narrowing description in `docs/STATE_MACHINES.md` needs alignment)
+- **State machines doc update:** Yes (session states: sessions carry scopes, not roles; a user who loses every role is still an authenticated principal and is no longer signed out; scoped routes answer 403)
 
 ## Goal
 
@@ -17,6 +17,7 @@ Stop authorization policies and field masks from reading role names. Expand lega
   - `rates:read` governs revenue-side rate/pricing field unmasking.
   - `pay:read` governs driver-side pay field unmasking.
 - Ensure a principal with empty `roles` (but valid scopes) is no longer treated as `anonymous` (`principalFromUser` / session resolution).
+- Removing a user's roles no longer signs them out or makes the session anonymous: the principal stays authenticated with its remaining entitlement (possibly empty, giving 403 on scoped routes).
 - Add the `:self` reach helper in `src/policy/` implementing ADR-0001 §4.3:
   - Plain scope → `all`; `:self` scope only → `own` (resolving via driver profile or truck for a device); neither → deny with 403 naming the plain scope and listing the `:self` alternative.
   - List filtering vs single-record 404 semantics for `:self`.

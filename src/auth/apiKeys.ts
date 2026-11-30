@@ -54,7 +54,7 @@ const listApiKeysRoute = classifyRoute(
       },
     },
   }),
-  { kind: "scoped", scopes: [SCOPE.usersRead], orOwnAccount: true },
+  { kind: "scoped", scopes: [SCOPE.usersRead], orOwnSession: true },
 );
 
 const deleteApiKeyRoute = classifyRoute(
@@ -71,7 +71,7 @@ const deleteApiKeyRoute = classifyRoute(
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
-  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnAccount: true },
+  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
 );
 
 export const createApiKeyRoute = classifyRoute(
@@ -91,7 +91,7 @@ export const createApiKeyRoute = classifyRoute(
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
-  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnAccount: true },
+  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
 );
 
 // When no scopes are requested, default to the owner's own scopes bounded by

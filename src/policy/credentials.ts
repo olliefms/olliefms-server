@@ -10,9 +10,11 @@ export type RouteAccess = "open" | "credential";
 export type RouteAuth =
   | { kind: "public" }
   | { kind: "authenticated" }
-  // orOwnAccount: a user may act on their own account without the scopes. They
-  // are needed for anyone else's.
-  | { kind: "scoped"; scopes: readonly Scope[]; orOwnAccount?: true };
+  // orOwnSession: only a user session acting on its own account is exempt from
+  // the scopes. An API key needs them even for its own user (canManageUserWith
+  // in users.ts). A "credential" route also refuses API keys, scoped-down
+  // sessions and device-unlocked sessions, whatever scopes they hold.
+  | { kind: "scoped"; scopes: readonly Scope[]; orOwnSession?: true };
 
 export type CredentialDecision = "open" | "guard" | "refuse" | "unknown";
 
@@ -53,7 +55,7 @@ function templatePattern(path: string): RegExp {
 function sameAuth(a: RouteAuth, b: RouteAuth): boolean {
   if (a.kind !== "scoped" || b.kind !== "scoped") return a.kind === b.kind;
   const scopes = (auth: typeof a) => [...auth.scopes].sort().join(" ");
-  return a.orOwnAccount === b.orOwnAccount && scopes(a) === scopes(b);
+  return a.orOwnSession === b.orOwnSession && scopes(a) === scopes(b);
 }
 
 // Idempotent for the same declaration so mounting the same route twice (tests)

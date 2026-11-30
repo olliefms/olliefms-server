@@ -11,6 +11,8 @@ Bundles: O owner, F fleet_manager, D dispatcher, V driver, T truck device.
 
 Status: `in use` means a route requires the scope. `reserved: X` names the change that adds the
 first such route. `backlog` means no feature is planned.
+`service accounts only` means no role bundle holds the scope: it is meant for an integration's
+client. `held by nobody` means the name is defined but deliberately left out of every bundle.
 
 | Scope | Wire name | Reach | Built-in bundles | Status | Description |
 | --- | --- | --- | --- | --- | --- |

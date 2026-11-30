@@ -211,7 +211,7 @@ const listCredentialsRoute = classifyRoute(
       },
     },
   }),
-  { kind: "scoped", scopes: [SCOPE.usersRead], orOwnAccount: true },
+  { kind: "scoped", scopes: [SCOPE.usersRead], orOwnSession: true },
 );
 
 const deleteCredentialRoute = classifyRoute(
@@ -229,7 +229,7 @@ const deleteCredentialRoute = classifyRoute(
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
-  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnAccount: true },
+  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
 );
 
 // The optional enrol field is a passkey this user already owns. Anything else

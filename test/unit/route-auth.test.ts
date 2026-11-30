@@ -44,7 +44,7 @@ const AUTHENTICATED = [
   "POST /v1/auth/passkey/verify-registration",
 ];
 
-const own = (scope: Scope): RouteAuth => ({ kind: "scoped", scopes: [scope], orOwnAccount: true });
+const own = (scope: Scope): RouteAuth => ({ kind: "scoped", scopes: [scope], orOwnSession: true });
 
 const SCOPED: Record<string, RouteAuth> = {
   "DELETE /v1/users/:id/api-keys/:keyId": own(SCOPE.usersWrite),
@@ -158,7 +158,7 @@ describe("declaring a route twice", () => {
       { kind: "public" },
       { kind: "authenticated" },
       { kind: "scoped", scopes: [SCOPE.usersRead] },
-      { ...scoped, orOwnAccount: true },
+      { ...scoped, orOwnSession: true },
     ];
     for (const auth of different) {
       expect(() => declareRoute("GET", path, "open", auth)).toThrow(/different auth requirement/);

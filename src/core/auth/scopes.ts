@@ -124,7 +124,7 @@ export type ScopeDef = {
 };
 
 // Key order is the order of ALL_SCOPES and of docs/scopes.md.
-export const SCOPE_CATALOG: Readonly<Record<Scope, ScopeDef>> = {
+const DEFINITIONS: Record<Scope, ScopeDef> = {
   // Platform and identity
   [SCOPE.systemAdmin]: {
     description: "Instance settings, key rotation, OAuth clients, owner transfer and dataset maintenance",
@@ -460,6 +460,10 @@ export const SCOPE_CATALOG: Readonly<Record<Scope, ScopeDef>> = {
     reserved: "BACKFILL #402",
   },
 };
+
+for (const def of Object.values(DEFINITIONS)) Object.freeze(def);
+
+export const SCOPE_CATALOG: Readonly<Record<Scope, Readonly<ScopeDef>>> = Object.freeze(DEFINITIONS);
 
 export const ALL_SCOPES: readonly Scope[] = Object.freeze(Object.keys(SCOPE_CATALOG) as Scope[]);
 

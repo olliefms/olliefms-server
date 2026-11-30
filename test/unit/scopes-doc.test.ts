@@ -8,6 +8,12 @@ describe("docs/scopes.md", () => {
     expect(readFileSync(new URL("../../docs/scopes.md", import.meta.url), "utf8")).toBe(renderScopesDoc());
   });
 
+  it("explains the holder statuses", () => {
+    const legend = renderScopesDoc().split("| Scope |")[0];
+    expect(legend).toContain("`service accounts only` means");
+    expect(legend).toContain("`held by nobody` means");
+  });
+
   it("has one row per catalog scope with its bundles and status", () => {
     const doc = renderScopesDoc();
     const rows = doc.split("\n").filter((line) => line.startsWith("| `"));

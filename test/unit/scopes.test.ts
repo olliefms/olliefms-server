@@ -12,6 +12,11 @@ describe("scope catalog", () => {
     expect(Object.keys(SCOPE_CATALOG)).toEqual(ALL_SCOPES);
   });
 
+  it("cannot be changed at run time, entries included", () => {
+    expect(Object.isFrozen(SCOPE_CATALOG)).toBe(true);
+    expect(ALL_SCOPES.filter((s) => !Object.isFrozen(SCOPE_CATALOG[s]))).toEqual([]);
+  });
+
   it("uses names an exact-match identity provider can register, short and prefixed", () => {
     for (const scope of ALL_SCOPES) {
       expect(scope).toMatch(NAME);

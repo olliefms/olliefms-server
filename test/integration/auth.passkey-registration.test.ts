@@ -133,7 +133,7 @@ describe("passkey registration cannot mint a full session", () => {
     expect(await sessionTokens()).toEqual(before);
     expect(await passkeyCount()).toBe(passkeys);
     const who = await (await t.app.request("/v1/me", { headers: scopedHeaders })).json();
-    expect(who).toMatchObject({ scopes: ["trips:read:self"], scopedDown: true });
+    expect(who).toMatchObject({ scopes: ["olliefms:trips:read:self"], scopedDown: true });
   });
 
   it("refuses a device-unlocked session, scoped or not", async () => {
@@ -159,7 +159,7 @@ describe("passkey registration cannot mint a full session", () => {
     expect(await sessionTokens()).toEqual(before);
     expect(await passkeyCount()).toBe(passkeys);
     const who = await (await me(scopedUnlock.token)).json();
-    expect(who).toMatchObject({ scopes: ["trips:read:self"], scopedDown: true });
+    expect(who).toMatchObject({ scopes: ["olliefms:trips:read:self"], scopedDown: true });
   });
 
   it("a full user session registers a passkey, and createSession is stripped", async () => {

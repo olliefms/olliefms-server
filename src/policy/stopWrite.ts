@@ -12,6 +12,8 @@ export type StopWriteRequest =
   // after parsing would let an unlisted field be silently dropped.
   | { op: "update"; fields: readonly string[] };
 
+// The scope is named without the wire prefix. A route that sends this deny to a
+// client names requiredScope with toWire.
 export type StopWriteDeny = Deny & { requiredScope: typeof SCOPE.stopsWrite };
 
 // Which stop writes the held scopes allow. It does not check reach: that the

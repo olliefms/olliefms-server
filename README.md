@@ -21,7 +21,11 @@ stay available.
 `OIDC_SCOPE_PREFIX` is the prefix on scope names as an identity provider or
 client sees them. Unset means `olliefms:`, and an empty value means plain
 names. Any other value must match `^[a-z0-9][a-z0-9._-]*:$`, or the server
-does not start. No route reads it yet. The scopes are listed in
+does not start. Names carry the prefix in `GET /v1/me`,
+`GET /v1/system/version`, `x-required-scopes` in `/openapi.json`, and any 403
+detail that names a missing scope. Sign-in (`scopes` and `user.scopes`), API
+key creation, `/v1/system/actions`, and the database use names without it. The
+committed `openapi.json` uses the default prefix. The scopes are listed in
 `docs/scopes.md`.
 
 Authorization reads scopes. `POST /v1/auth/sign-in` takes an optional `scopes`

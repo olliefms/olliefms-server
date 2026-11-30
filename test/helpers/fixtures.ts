@@ -1,7 +1,11 @@
 import type { Role } from "../../src/auth/roles.js";
 import { createUserAccount } from "../../src/auth/users.js";
+import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
 import type { Scope } from "../../src/core/auth/scopes.js";
 import { from, type TestApp } from "./app.js";
+
+// Scope names as a client sees them under the default prefix.
+export const onWire = (scopes: readonly Scope[]) => scopes.map((s) => toWire(s, DEFAULT_SCOPE_PREFIX));
 
 export async function createUser(
   t: TestApp,

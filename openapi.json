@@ -2,7 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "olliefms",
-    "version": "3.0.0-alpha.1"
+    "version": "3.0.0-alpha.1",
+    "description": "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. With `x-own-session-without-scope`, a user session acting on its own account needs none of them. An operation can refuse a caller for other reasons too: credential management needs a full user session."
   },
   "components": {
     "schemas": {},
@@ -347,9 +348,41 @@
                     },
                     "minSdkVersion": {
                       "type": "string"
+                    },
+                    "scopePrefix": {
+                      "type": "string",
+                      "description": "The prefix on each name in scopes"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": ["active", "reserved", "backlog"]
+                          }
+                        },
+                        "required": ["name", "description", "status"]
+                      },
+                      "description": "The scope catalog. active: a route requires the scope. reserved: no route requires it yet. backlog: no feature is planned."
                     }
                   },
-                  "required": ["version", "apiMajor", "capabilities", "deprecations", "minSdkVersion"]
+                  "required": [
+                    "version",
+                    "apiMajor",
+                    "capabilities",
+                    "deprecations",
+                    "minSdkVersion",
+                    "scopePrefix",
+                    "scopes"
+                  ]
                 }
               }
             }
@@ -421,7 +454,8 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": []
       }
     },
     "/v1/auth/device-sessions": {
@@ -530,7 +564,8 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": []
       }
     },
     "/v1/auth/unlock": {
@@ -698,7 +733,9 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": ["olliefms:users:read"],
+        "x-own-session-without-scope": true
       }
     },
     "/v1/users/{id}/credentials/{credId}": {
@@ -783,7 +820,9 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-own-session-without-scope": true
       }
     },
     "/v1/users/{id}/api-keys": {
@@ -998,7 +1037,9 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-own-session-without-scope": true
       },
       "get": {
         "tags": ["auth"],
@@ -1058,7 +1099,9 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": ["olliefms:users:read"],
+        "x-own-session-without-scope": true
       }
     },
     "/v1/users/{id}/api-keys/{keyId}": {
@@ -1143,13 +1186,16 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-own-session-without-scope": true
       }
     },
     "/v1/me": {
       "get": {
         "tags": ["auth"],
         "operationId": "me",
+        "description": "Who the caller is and what it may do, for any signed-in caller. A convenience for clients that decide what to show, never a check: the server enforces every request.",
         "responses": {
           "200": {
             "description": "The current principal",
@@ -1164,25 +1210,57 @@
                     "username": {
                       "type": "string"
                     },
+                    "displayName": {
+                      "type": "string",
+                      "description": "The username, else the name, else the id"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": ["user", "service", "device"]
+                    },
                     "scopes": {
                       "type": "array",
                       "items": {
                         "type": "string"
-                      }
+                      },
+                      "description": "The scopes the caller holds now, with the prefix, in catalog order. A scope without :self also satisfies its :self form."
+                    },
+                    "scopePrefix": {
+                      "type": "string"
                     },
                     "scopedDown": {
                       "type": "boolean"
                     },
                     "driverProfileId": {
                       "type": ["string", "null"]
+                    },
+                    "expiresAt": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "When the presented session or API key expires, or null for a key with no expiry. A session's expiry may be extended as it is used."
+                    },
+                    "issuer": {
+                      "type": ["string", "null"],
+                      "description": "The identity provider that issued the principal. Null until principals have issuers."
                     }
                   },
-                  "required": ["id", "scopes", "scopedDown", "driverProfileId"]
+                  "required": [
+                    "id",
+                    "displayName",
+                    "kind",
+                    "scopes",
+                    "scopePrefix",
+                    "scopedDown",
+                    "driverProfileId",
+                    "expiresAt",
+                    "issuer"
+                  ]
                 }
               }
             }
           }
-        }
+        },
+        "x-required-scopes": []
       }
     },
     "/v1/events": {
@@ -1257,7 +1335,8 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": ["olliefms:events:read"]
       }
     },
     "/v1/events/stream": {
@@ -1303,9 +1382,11 @@
               }
             }
           }
-        }
+        },
+        "x-required-scopes": ["olliefms:events:read"]
       }
     }
   },
-  "webhooks": {}
+  "webhooks": {},
+  "x-scope-prefix": "olliefms:"
 }

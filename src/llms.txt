@@ -4,3 +4,24 @@ olliefms is a self-hosted freight transportation management system. This server 
 the OpenAPI document is at /openapi.json and the version endpoint at /v1/system/version lists capabilities.
 
 Agents should use the olliefms MCP server (@olliefms/mcp), which is a client of this API.
+
+## Scopes
+
+Authorization is by scope. On the wire a scope name is a prefix plus the catalog name: `olliefms:trips:read` by
+default. The operator can change the prefix or make it empty, so read it from `scopePrefix` in
+/v1/system/version or /v1/me, or from `x-scope-prefix` at the root of /openapi.json. /v1/system/version lists
+every scope with its description and status: `active` (a route requires it), `reserved` (no route requires it
+yet) or `backlog` (nothing planned).
+
+Some fields still use names without the prefix: `scopes` and `user.scopes` on POST /v1/auth/sign-in, `scopes`
+when creating an API key, and `scope` in /v1/system/actions.
+
+In /openapi.json, `x-required-scopes` on an operation is any-of: one of the listed scopes is enough, and a scope
+without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without
+`x-required-scopes` is public. `x-own-session-without-scope: true` means a user session acting on its own account
+needs none of them (an API key still does). An operation can refuse a caller for other reasons too: credential
+management needs a full user session. Where a 403 `detail` names a missing scope, the name has the prefix.
+
+GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
+profile and expiry. Use it to decide what to show. It is a convenience for clients and never a check: the server
+enforces every request.

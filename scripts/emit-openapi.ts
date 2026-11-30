@@ -1,10 +1,12 @@
 import { writeFileSync } from "node:fs";
 import { buildApp } from "../src/app.js";
+import { DEFAULT_SCOPE_PREFIX } from "../src/core/auth/prefix.js";
 
 const app = buildApp({
   db: null as never,
   auth: { handler: () => new Response() } as never,
-  config: {} as never,
+  // Not read from the environment: the committed document uses the default prefix.
+  config: { scopePrefix: DEFAULT_SCOPE_PREFIX } as never,
   version: process.env.npm_package_version ?? "0.0.0",
   eventBus: { subscribe: () => () => {} } as never,
   issueSession: async () => "",

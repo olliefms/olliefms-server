@@ -97,7 +97,7 @@ describe("device sessions", () => {
     const me = await (
       await t.app.request("/v1/me", { headers: { authorization: `Bearer ${body.token}` } })
     ).json();
-    expect(me).toMatchObject({ scopes: ["trips:read:self"], scopedDown: true });
+    expect(me).toMatchObject({ scopes: ["olliefms:trips:read:self"], scopedDown: true });
   });
 
   it("locks after five wrong PINs", async () => {

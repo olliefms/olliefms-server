@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { roleScopes } from "../../src/auth/roles.js";
 import { session as sessionTable } from "../../src/db/schema/index.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
 
 type Via = { path?: string | undefined; type?: string | undefined; forwardedFor?: string };
 
@@ -43,15 +43,15 @@ describe("sign-in", () => {
     expect(body).toMatchObject({ username: "jim.phillips", scopedDown: false });
     expect(body).not.toHaveProperty("roles");
     expect([...body.scopes].sort()).toEqual(
-      [...new Set([...roleScopes("owner"), ...roleScopes("driver")])].sort(),
+      onWire([...new Set([...roleScopes("owner"), ...roleScopes("driver")])]).sort(),
     );
   });
   it("scopes a session down to a subset of scopes", async () => {
     const s = await signInAs(t, "jim.phillips", "correct horse battery", roleScopes("driver"));
     const me = await (await t.app.request("/v1/me", { headers: s.headers })).json();
     expect(me).toMatchObject({ scopedDown: true });
-    expect([...(me as { scopes: string[] }).scopes].sort()).toEqual(roleScopes("driver").sort());
-    expect((me as { scopes: string[] }).scopes).not.toContain("system:admin");
+    expect([...(me as { scopes: string[] }).scopes].sort()).toEqual(onWire(roleScopes("driver")).sort());
+    expect((me as { scopes: string[] }).scopes).not.toContain("olliefms:system:admin");
   });
   it("refuses scopes the user does not hold", async () => {
     await createUser(t, { username: "less.held", password: "correct horse battery", roles: ["dispatcher"] });

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
 import { createSessionIssuer } from "../../src/auth/betterAuth.js";
 import { roleScopes } from "../../src/auth/roles.js";
+import { DEFAULT_SCOPE_PREFIX, fromWire } from "../../src/core/auth/prefix.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import {
   apikey as apikeyTable,
@@ -88,7 +89,9 @@ const sorted = (scopes: readonly string[]) => [...scopes].sort();
 async function me(headers: Record<string, string>): Promise<Me> {
   const res = await get("/v1/me", headers);
   expect(res.status).toBe(200);
-  return (await res.json()) as Me;
+  const body = (await res.json()) as Me;
+  // Back to catalog names. A name without the prefix becomes null and matches nothing.
+  return { ...body, scopes: body.scopes.map((s) => fromWire(s, DEFAULT_SCOPE_PREFIX) as string) };
 }
 
 const newUser = (username: string, roles: Parameters<typeof createUser>[1]["roles"], extra: Scope[] = []) =>
@@ -141,7 +144,9 @@ describe("sign-in narrowing", () => {
     expect(body.scopedDown).toBe(true);
     expect(body.user.scopes).toEqual(granted);
     expect(await sessionsOf(dispatcherId)).toEqual([{ scopes: granted }]);
-    expect(await me(bearer(body.token))).toMatchObject({ scopes: granted, scopedDown: true });
+    const who = await me(bearer(body.token));
+    // /v1/me lists them in catalog order, not the order asked for.
+    expect(who).toMatchObject({ scopes: [SCOPE.tripsRead, SCOPE.stopsWriteSelf], scopedDown: true });
     expect(await me(bearer(body.token))).not.toHaveProperty("roles");
   });
 
@@ -474,7 +479,9 @@ describe("events routes need events:read", () => {
       for (const path of ["/v1/events", "/v1/events/stream"]) {
         const res = await get(path, headers);
         expect(res.status, path).toBe(403);
-        expect(await res.json()).toMatchObject({ detail: `Requires scope ${SCOPE.eventsRead}` });
+        expect(await res.json()).toMatchObject({
+          detail: `Requires scope ${DEFAULT_SCOPE_PREFIX}${SCOPE.eventsRead}`,
+        });
       }
       const head = await t.app.request("/v1/events/stream", { method: "HEAD", headers });
       expect(head.status).toBe(403);

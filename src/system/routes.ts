@@ -6,6 +6,7 @@ import { type PrincipalEnv, requireUser } from "../auth/principal.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { collectCapabilities } from "./capabilities.js";
 import { checkHealth } from "./health.js";
+import { publishedScopes, SCOPE_STATUSES } from "./scopeList.js";
 
 const llms = readFileSync(new URL("../llms.txt", import.meta.url), "utf8");
 
@@ -27,6 +28,20 @@ const versionRoute = classifyRoute(
               capabilities: z.array(z.string()),
               deprecations: z.array(z.string()),
               minSdkVersion: z.string(),
+              scopePrefix: z.string().openapi({ description: "The prefix on each name in scopes" }),
+              scopes: z
+                .array(
+                  z.object({
+                    name: z.string(),
+                    description: z.string(),
+                    status: z.enum(SCOPE_STATUSES),
+                  }),
+                )
+                .openapi({
+                  description:
+                    "The scope catalog. active: a route requires the scope. reserved: no route requires " +
+                    "it yet. backlog: no feature is planned.",
+                }),
             }),
           },
         },
@@ -76,6 +91,8 @@ const actionsRoute = classifyRoute(
 );
 
 export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  const { scopePrefix } = deps.config;
+  const scopes = publishedScopes(scopePrefix);
   app.openapi(versionRoute, (c) =>
     c.json({
       version: deps.version,
@@ -83,6 +100,8 @@ export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       capabilities: collectCapabilities(),
       deprecations: [],
       minSdkVersion: "3.0.0",
+      scopePrefix,
+      scopes,
     }),
   );
   app.openapi(healthRoute, async (c) => {

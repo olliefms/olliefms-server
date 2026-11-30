@@ -2,7 +2,9 @@ name: ci
 on: [push, pull_request]
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    # A repository can run this job elsewhere by setting the CI_RUNS_ON variable
+    # to a JSON runner label or list of labels. The runner needs Docker.
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

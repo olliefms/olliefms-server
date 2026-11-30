@@ -4,6 +4,8 @@ export const ROLES = ["owner", "fleet_manager", "dispatcher", "driver"] as const
 export type Role = (typeof ROLES)[number];
 export type Deny = { deny: string };
 
+// Every scope a person can hold, :self forms included: enrolling a truck device
+// needs the enroller to hold everything the device will.
 const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.systemAdmin,
   SCOPE.usersRead,
@@ -32,13 +34,19 @@ const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.revenueSettlementsWrite,
   SCOPE.driverSettlementsRead,
   SCOPE.driverSettlementsWrite,
+  SCOPE.driverSettlementsReadSelf,
   SCOPE.tripsRead,
+  SCOPE.tripsReadSelf,
   SCOPE.tripsWrite,
   SCOPE.tripsDelete,
   SCOPE.stopsRead,
+  SCOPE.stopsReadSelf,
   SCOPE.stopsWrite,
+  SCOPE.stopsWriteSelf,
   SCOPE.checkCallsRead,
+  SCOPE.checkCallsReadSelf,
   SCOPE.checkCallsWrite,
+  SCOPE.checkCallsWriteSelf,
   SCOPE.driversRead,
   SCOPE.driversWrite,
   SCOPE.driversDelete,
@@ -46,6 +54,7 @@ const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.assetsWrite,
   SCOPE.assetsDelete,
   SCOPE.positionsRead,
+  SCOPE.positionsWriteSelf,
   SCOPE.facilitiesRead,
   SCOPE.facilitiesWrite,
   SCOPE.facilitiesDelete,
@@ -54,10 +63,14 @@ const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.blobsRead,
   SCOPE.blobsWrite,
   SCOPE.blobsDelete,
+  SCOPE.blobsReadSelf,
+  SCOPE.blobsWriteSelf,
   SCOPE.expensesRead,
   SCOPE.expensesWrite,
   SCOPE.expensesReview,
   SCOPE.expensesDelete,
+  SCOPE.expensesReadSelf,
+  SCOPE.expensesWriteSelf,
   SCOPE.maintenanceRead,
   SCOPE.maintenanceWrite,
   SCOPE.maintenanceDelete,
@@ -65,10 +78,16 @@ const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.complianceWrite,
   SCOPE.fuelRead,
   SCOPE.fuelWrite,
+  SCOPE.fuelReadSelf,
+  SCOPE.fuelWriteSelf,
   SCOPE.tollsRead,
   SCOPE.tollsWrite,
+  SCOPE.tollsReadSelf,
+  SCOPE.tollsWriteSelf,
   SCOPE.scaleTicketsRead,
   SCOPE.scaleTicketsWrite,
+  SCOPE.scaleTicketsReadSelf,
+  SCOPE.scaleTicketsWriteSelf,
 ];
 
 const FLEET_MANAGER_SCOPES: readonly Scope[] = OWNER_SCOPES.filter((s) => s !== SCOPE.systemAdmin);

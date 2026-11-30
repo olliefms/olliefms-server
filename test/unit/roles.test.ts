@@ -81,20 +81,6 @@ const TRUCK: Scope[] = [
   "blobs:write:self",
 ];
 
-// The driver bundle still holds plain forms, so these :self scopes have no
-// holder until it moves to them. Remove this list with that change.
-const AWAITING_DRIVER_SELF: Scope[] = [
-  "driver-settlements:read:self",
-  "expenses:read:self",
-  "expenses:write:self",
-  "fuel:read:self",
-  "fuel:write:self",
-  "tolls:read:self",
-  "tolls:write:self",
-  "scale-tickets:read:self",
-  "scale-tickets:write:self",
-];
-
 const sorted = (scopes: readonly string[]) => [...scopes].sort();
 
 describe("role bundles", () => {
@@ -104,16 +90,22 @@ describe("role bundles", () => {
     expect(new Set(scopes).size).toBe(scopes.length);
   });
 
-  it("owner holds every plain scope a person can hold", () => {
-    const expected = ALL_SCOPES.filter(
-      (s) => !s.endsWith(":self") && s !== SCOPE.positionsWrite && !s.startsWith("hos:"),
-    );
-    expect(roleScopes("owner")).toHaveLength(64);
+  // A scope added to the catalog and not to the owner list fails here.
+  it("owner holds every scope a person can hold, :self forms included", () => {
+    const withheld: Scope[] = [
+      "loads:read:self",
+      "positions:write",
+      "hos:read",
+      "hos:write",
+      "hos:read:self",
+    ];
+    const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
+    expect(roleScopes("owner")).toHaveLength(81);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
 
   it("fleet_manager is owner without system:admin", () => {
-    expect(roleScopes("fleet_manager")).toHaveLength(63);
+    expect(roleScopes("fleet_manager")).toHaveLength(80);
     expect(sorted(roleScopes("fleet_manager"))).toEqual(
       sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin)),
     );
@@ -134,6 +126,11 @@ describe("role bundles", () => {
     expect(sorted(TRUCK_DEVICE_SCOPES)).toEqual(sorted(TRUCK));
   });
 
+  // Enrolling a truck device needs the enroller to hold everything the device will.
+  it.each(["owner", "fleet_manager"] as const)("%s holds the whole truck device bundle", (role) => {
+    expect(TRUCK_DEVICE_SCOPES.filter((s) => !roleScopes(role).includes(s))).toEqual([]);
+  });
+
   it("places every grantable scope in a bundle and no other scope", () => {
     const held = new Set(bundles.flatMap(([, scopes]) => [...scopes]));
     const ungrantable = ALL_SCOPES.filter((s) => {
@@ -141,9 +138,7 @@ describe("role bundles", () => {
       return def.backlog || def.heldByNone || def.serviceAccountsOnly;
     });
     expect(ungrantable.filter((s) => held.has(s))).toEqual([]);
-    expect(sorted(ALL_SCOPES.filter((s) => !held.has(s)))).toEqual(
-      sorted([...ungrantable, ...AWAITING_DRIVER_SELF]),
-    );
+    expect(sorted(ALL_SCOPES.filter((s) => !held.has(s)))).toEqual(sorted(ungrantable));
   });
 
   it("returns a copy a caller cannot widen", () => {

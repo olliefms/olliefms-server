@@ -27,9 +27,23 @@ does not start. No route reads it yet. The scopes are listed in
 Authorization reads scopes. `POST /v1/auth/sign-in` takes an optional `scopes`
 list that narrows the session, and `GET /v1/events` and `/v1/events/stream`
 need `events:read`. Upgrading from a version that narrowed sessions by role
-deletes those sessions and revokes narrowed devices, so those clients sign in
-or enrol again. API keys keep their stored scope list: a driver's key that
-lists plain scopes such as `trips:read` loses them and has to be recreated.
+deletes those sessions and revokes narrowed devices, along with any devices
+they enrolled and the API keys and passkeys they created, so those clients
+sign in or enrol again. API keys keep their stored scope list: a driver's key
+that lists plain scopes such as `trips:read` loses them and has to be
+recreated.
+
+Removing all of a user's roles no longer signs them out or blocks credential
+management. They keep only their extra scopes, and a credential they create can
+gain access if roles return. To cut access off, set the user's `status` to
+anything other than `active`, for example `disabled`. No API sets it yet, so
+change it in the database. Nothing is deleted: setting it back to `active`
+restores the credentials.
+
+A response stored under an `Idempotency-Key` is replayed only to a caller that
+holds every scope the first caller held, with the same driver link. Any other
+caller sharing the key gets 422 `idempotency-mismatch`. The full rule is in
+section 7 of `docs/STATE_MACHINES.md`.
 
 ## Self-hosting
 

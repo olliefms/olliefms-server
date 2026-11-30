@@ -60,6 +60,22 @@ describe("api keys", () => {
       expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/validation" });
     },
   );
+  // Dropped silently, a misspelled narrowing would mint the widest key.
+  it.each([{ scope: ["trips:read"] }, { scope: "trips:read" }, { Scopes: ["trips:read"] }])(
+    "rejects the unknown field in %o with 400 and mints no key",
+    async (extra) => {
+      const keys = () => t.db.select().from(apikeyTable).where(eq(apikeyTable.referenceId, userId));
+      const before = (await keys()).length;
+      const res = await t.app.request(`/v1/users/${userId}/api-keys`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ name: "typo", ...extra }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/validation" });
+      expect((await keys()).length).toBe(before);
+    },
+  );
   it("stores an unnarrowed request as a concrete list", async () => {
     const res = await t.app.request(`/v1/users/${userId}/api-keys`, {
       method: "POST",

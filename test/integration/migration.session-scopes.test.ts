@@ -35,7 +35,24 @@ const NARROWED_DEVICE = "00000000-0000-7000-8000-0000000000d1";
 const FULL_DEVICE = "00000000-0000-7000-8000-0000000000d2";
 const REVOKED_DEVICE = "00000000-0000-7000-8000-0000000000d3";
 const EMPTY_DEVICE = "00000000-0000-7000-8000-0000000000d4";
+// Minted by the narrowed device, and by that child. Neither is narrowed itself.
+const CHILD_DEVICE = "00000000-0000-7000-8000-0000000000d5";
+const GRANDCHILD_DEVICE = "00000000-0000-7000-8000-0000000000d6";
+// Minted by the unrestricted device.
+const FULL_CHILD_DEVICE = "00000000-0000-7000-8000-0000000000d7";
 const REVOKED_AT = "2026-01-02T03:04:05.000Z";
+
+// Who minted each API key and passkey, by name. null is a full session.
+const MINTED: Array<[string, string | null]> = [
+  ["narrowed", NARROWED_DEVICE],
+  ["grandchild", GRANDCHILD_DEVICE],
+  ["revoked", REVOKED_DEVICE],
+  ["empty", EMPTY_DEVICE],
+  ["full-device", FULL_DEVICE],
+  ["full-child", FULL_CHILD_DEVICE],
+  ["full-session", null],
+];
+const SURVIVORS = [{ name: "full-child" }, { name: "full-device" }, { name: "full-session" }];
 
 beforeAll(async () => {
   container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
@@ -56,16 +73,26 @@ beforeAll(async () => {
     USER,
     ["owner", "driver"],
   ]);
-  const device = (id: string, name: string, roles: string[] | null, revokedAt: string | null = null) =>
+  const device = (
+    id: string,
+    name: string,
+    roles: string[] | null,
+    revokedAt: string | null = null,
+    mintedBy: string | null = null,
+  ) =>
     pool.query(
-      `insert into device_sessions (id, user_id, device_name, platform, secret_hash, roles, revoked_at)
-       values ($1, $2, $3, 'ios', 'x', $4, $5)`,
-      [id, USER, name, roles, revokedAt],
+      `insert into device_sessions
+         (id, user_id, device_name, platform, secret_hash, roles, revoked_at, minted_by_device_session_id)
+       values ($1, $2, $3, 'ios', 'x', $4, $5, $6)`,
+      [id, USER, name, roles, revokedAt, mintedBy],
     );
   await device(NARROWED_DEVICE, "narrowed", ["driver"]);
   await device(FULL_DEVICE, "full", null);
   await device(REVOKED_DEVICE, "revoked", ["driver"], REVOKED_AT);
   await device(EMPTY_DEVICE, "empty", []);
+  await device(CHILD_DEVICE, "child", null, null, NARROWED_DEVICE);
+  await device(GRANDCHILD_DEVICE, "grandchild", null, null, CHILD_DEVICE);
+  await device(FULL_CHILD_DEVICE, "full-child", null, null, FULL_DEVICE);
   const session = (token: string, roles: string[] | null, deviceId: string | null = null) =>
     pool.query(
       `insert into session (id, user_id, token, expires_at, updated_at, roles, device_session_id)
@@ -81,6 +108,21 @@ beforeAll(async () => {
   await session("revoked-device-full", null, REVOKED_DEVICE);
   await session("empty-device-full", null, EMPTY_DEVICE);
   await session("full-device", null, FULL_DEVICE);
+  await session("grandchild-device-full", null, GRANDCHILD_DEVICE);
+  await session("full-child-device", null, FULL_CHILD_DEVICE);
+  for (const [name, mintedBy] of MINTED) {
+    await pool.query(
+      `insert into apikey (id, name, reference_id, key, created_at, updated_at, minted_by_device_session_id)
+       values (gen_random_uuid(), $1, $2, $1, now(), now(), $3)`,
+      [name, USER, mintedBy],
+    );
+    await pool.query(
+      `insert into passkey
+         (id, name, public_key, user_id, credential_id, counter, device_type, backed_up, minted_by_device_session_id)
+       values (gen_random_uuid(), $1, 'x', $2, $1, 0, 'singleDevice', false, $3)`,
+      [name, USER, mintedBy],
+    );
+  }
 
   await runMigrations(pool);
 });
@@ -91,23 +133,35 @@ afterAll(async () => {
 });
 
 describe("migrating narrowed sessions from roles to scopes", () => {
-  it("keeps only the sessions that were never narrowed, by role or by device", async () => {
+  it("keeps only the sessions that were never narrowed, by role or by device tree", async () => {
     const { rows } = await pool.query("select token, scopes from session order by token");
     expect(rows).toEqual([
       { token: "full", scopes: null },
+      { token: "full-child-device", scopes: null },
       { token: "full-device", scopes: null },
     ]);
   });
 
-  it("revokes every narrowed device session and leaves the others", async () => {
+  it("revokes every narrowed device session and the devices it minted, and leaves the others", async () => {
     const { rows } = await pool.query("select id, revoked_at, scopes from device_sessions order by id");
     expect(rows).toEqual([
       { id: NARROWED_DEVICE, revoked_at: expect.any(Date), scopes: null },
       { id: FULL_DEVICE, revoked_at: null, scopes: null },
       { id: REVOKED_DEVICE, revoked_at: new Date(REVOKED_AT), scopes: null },
       { id: EMPTY_DEVICE, revoked_at: expect.any(Date), scopes: null },
+      { id: CHILD_DEVICE, revoked_at: expect.any(Date), scopes: null },
+      { id: GRANDCHILD_DEVICE, revoked_at: expect.any(Date), scopes: null },
+      { id: FULL_CHILD_DEVICE, revoked_at: null, scopes: null },
     ]);
   });
+
+  it.each(["apikey", "passkey"])(
+    "deletes each %s a revoked device minted and keeps the others",
+    async (table) => {
+      const { rows } = await pool.query(`select name from ${table} order by name`);
+      expect(rows).toEqual(SURVIVORS);
+    },
+  );
 
   it("drops the session and device roles columns and keeps the user's", async () => {
     expect(await columns("session")).not.toContain("roles");

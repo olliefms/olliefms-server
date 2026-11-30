@@ -21,11 +21,15 @@ declareRoute("ALL", "/v1/users/:id/api-keys/*", "open");
 const API_KEY_NAME_MAX = 32;
 const API_KEY_EXPIRES_IN_DAYS_MAX = 365;
 
-const CreateBody = z.object({
-  name: z.string().min(1).max(API_KEY_NAME_MAX),
-  scopes: z.array(z.enum(ALL_SCOPES as [Scope, ...Scope[]])).optional(),
-  expiresInDays: z.number().int().min(1).max(API_KEY_EXPIRES_IN_DAYS_MAX).optional(),
-});
+// Strict: with an unknown field dropped, a misspelled "scopes" would mint the
+// widest key the caller can.
+const CreateBody = z
+  .object({
+    name: z.string().min(1).max(API_KEY_NAME_MAX),
+    scopes: z.array(z.enum(ALL_SCOPES as [Scope, ...Scope[]])).optional(),
+    expiresInDays: z.number().int().min(1).max(API_KEY_EXPIRES_IN_DAYS_MAX).optional(),
+  })
+  .strict();
 
 const UserId = z.object({ id: z.string().uuid() });
 

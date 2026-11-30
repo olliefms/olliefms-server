@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Principal } from "../auth/principal.js";
 import type { Db } from "../db/client.js";
-import { idempotencyKeys } from "../db/schema/index.js";
+import { idempotencyKeys, type PrincipalFingerprint } from "../db/schema/index.js";
 import { idempotencyInProgress, idempotencyMismatch } from "./problems.js";
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -14,6 +14,27 @@ export const principalKey = (p: Principal) =>
     : p.kind === "device"
       ? `device:${p.deviceId}`
       : "anonymous";
+
+// A truck link belongs here too once a principal can have one, and mayReplay
+// must then compare it.
+function fingerprintOf(p: Principal): PrincipalFingerprint {
+  const signedIn = p.kind === "user" || p.kind === "apikey";
+  return {
+    scopes: signedIn ? [...p.scopes].sort() : [],
+    driverProfileId: (signedIn && p.driverProfileId) || null,
+  };
+}
+
+// Several credentials share a key row, and the stored response was masked and
+// reach-checked for the one that ran the action. It goes only to a caller that
+// holds each of those scopes by name, linked to the same record.
+function mayReplay(recorded: PrincipalFingerprint | null, caller: PrincipalFingerprint): boolean {
+  if (!recorded) return false;
+  return (
+    recorded.driverProfileId === caller.driverProfileId &&
+    recorded.scopes.every((scope) => caller.scopes.includes(scope))
+  );
+}
 
 // How long a request waits for another request with the same key to finish
 // before answering 409. Each waiter holds a pool connection, so this is bounded.
@@ -35,7 +56,9 @@ const isLockTimeout = (err: unknown): boolean => {
 // with the same key waits on the insert until that transaction ends, then
 // replays the committed response or, after a rollback, runs itself. No
 // in-progress row is ever committed, so a crash cannot strand the key. A wait
-// longer than keyWaitMs answers 409 idempotency-in-progress.
+// longer than keyWaitMs answers 409 idempotency-in-progress. A caller that may
+// not see the committed response gets 422 idempotency-mismatch, and the action
+// does not run again.
 export async function replayOrRun(
   db: Db,
   key: string | undefined,
@@ -46,6 +69,7 @@ export async function replayOrRun(
 ): Promise<IdempotentResult> {
   if (!key) return db.transaction((tx) => run(tx));
   const pid = principalKey(principal);
+  const caller = fingerprintOf(principal);
   const where = and(eq(idempotencyKeys.key, key), eq(idempotencyKeys.principalId, pid));
   return db.transaction(async (tx) => {
     // Bounds only the key wait. The previous value is restored before the action runs.
@@ -77,6 +101,11 @@ export async function replayOrRun(
         // Status 0 is only committed by servers older than this change.
         if (existing.status === 0) throw idempotencyInProgress();
         if (existing.method !== method || existing.path !== path) throw idempotencyMismatch();
+        if (!mayReplay(existing.principalFingerprint, caller)) {
+          throw idempotencyMismatch(
+            "This key's response was recorded for a caller whose scopes or driver link this credential does not match. The action was not run again.",
+          );
+        }
         return { status: existing.status, body: existing.body };
       }
     } catch (err) {
@@ -88,7 +117,14 @@ export async function replayOrRun(
     const result = await run(tx);
     await tx
       .update(idempotencyKeys)
-      .set({ method, path, status: result.status, body: result.body as object, createdAt: new Date() })
+      .set({
+        method,
+        path,
+        status: result.status,
+        body: result.body as object,
+        principalFingerprint: caller,
+        createdAt: new Date(),
+      })
       .where(where);
     return result;
   });

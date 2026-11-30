@@ -912,7 +912,8 @@
                     "maximum": 365
                   }
                 },
-                "required": ["name"]
+                "required": ["name"],
+                "additionalProperties": false
               }
             }
           }

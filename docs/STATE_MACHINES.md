@@ -77,7 +77,7 @@ States:
 | any | `sign-out` | | Deleted |
 | Full, Scoped | owner made inactive | | Dormant |
 | Scoped | the entitlement stops covering a listed scope | | Scoped, without that scope at resolution; the row is unchanged, and the scope returns if the entitlement does |
-| any with a narrowed row | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL` | Deleted |
+| any | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL`, or bound to a device the migration revokes (section 3) | Deleted |
 | any live | time passes `expires_at` | | Expired |
 
 Invariants:
@@ -122,11 +122,11 @@ Unlock runs as: pre-check without locks → prune limiter → transaction 1 (loc
 | Active(n) | unlock, charged, correct PIN | not revoked, owner active (re-checked under lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
 | any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
 | any | an ancestor device revoked | | Revoked | cascade |
-| any non-revoked with `roles IS NOT NULL` | migration `0014` | | Revoked | its sessions are deleted. The cascade does not run: no child device, API key, or passkey is touched (see D1) |
+| any non-revoked | migration `0014` | `roles IS NOT NULL`, or minted by such a device at any depth | Revoked | cascade (section 4) |
 
 Invariants:
 
-- **D1.** Revoked is terminal and every transition into it at run time runs the cascade in the same transaction. Migration `0014` is the exception: it revokes narrowed devices and deletes their sessions only. A device-bound session is refused every credential route (S4) in each release that records provenance, so such a device has minted nothing for the cascade to remove.
+- **D1.** Revoked is terminal and every transition into it runs the cascade in the same transaction, migration `0014` included.
 - **D2.** A failure is charged before the PIN compare, so a crash after the charge keeps the failure, and a burst loses the admit check before anyone hashes.
 - **D3.** A correct PIN also charges first, then resets. A correct PIN that lands on failure 5, 10, or 15 sets the lock and clears it in transaction 3.
 - **D4.** A new session commits only while transaction 3 holds the device row lock and sees `revoked_at IS NULL`.
@@ -142,9 +142,11 @@ Implicit tree. Device sessions, sessions, API keys, and passkeys record the devi
 3. Re-read children of the locked set and repeat until no new child appears, so a child committed before the locks is not missed.
 4. Set `revoked_at` on all of them, then delete their sessions, API keys, and passkeys.
 
+Migration `0014` applies step 4 in SQL, with a recursive query for step 1, to every device with `roles IS NOT NULL` (already revoked ones too) and its descendants.
+
 Invariants:
 
-- **P1.** After a run-time revoke commits, no session, API key, or passkey minted by any device in the subtree exists (D1 covers the one migration).
+- **P1.** After a revoke commits, no session, API key, or passkey minted by any device in the subtree exists.
 - **P2.** Enrol locks the parent row and refuses a revoked parent, so a child cannot be committed under a parent whose revoke has already locked it.
 - **P3.** Locks are taken in id order, and unlock takes the device lock before the cascade does, so unlock and revoke do not deadlock (`test/integration/auth.revoke-during-unlock.test.ts`).
 
@@ -225,7 +227,7 @@ One transaction holds the reservation, the action, and the recorded response. A 
 | --- | --- | --- |
 | Absent | yes | no row |
 | Reserved | no | inserted in the running action's transaction |
-| Completed | yes | committed with the response status and body |
+| Completed | yes | committed with the response status, the body, and the caller's `principal_fingerprint` |
 | Stale | yes | Completed, `created_at` older than 24 h |
 | Legacy in-progress | yes | `status = 0` committed by an older server |
 
@@ -237,17 +239,19 @@ One transaction holds the reservation, the action, and the recorded response. A 
 | Reserved (another request's) | request with the same key | other ends within 5 s | waits on the insert, then reads the outcome | |
 | Reserved (another request's) | request with the same key | still running after 5 s | unchanged | 409 `idempotency-in-progress` (`lock_timeout`, so a waiter holds a pool connection for at most 5 s) |
 | (row seen on insert, gone on read) | same key | | inserts again, up to 3 times | runs the action |
-| Completed | same key, same method and path | | Completed | replays the stored response |
+| Completed | same key, same method and path | the caller may see the response (I5) | Completed | replays the stored response |
+| Completed | same key, same method and path | the caller may not (I5) | Completed, unchanged | 422 `idempotency-mismatch`; the action does not run |
 | Completed | same key, different method or path | | Completed | 422 `idempotency-mismatch` |
-| Stale | same key | | Reserved (the row is reused under lock) | runs the action |
+| Stale | same key | | Reserved (the row is reused under lock) | runs the action and records this caller |
 | Legacy in-progress | same key | not stale | unchanged | 409 `idempotency-in-progress` |
 
 Invariants:
 
 - **I1.** An action with a key commits at most once per key per 24 hours. Its writes and its stored response commit together.
 - **I2.** No committed row claims a request is running, so a crash cannot strand a key.
-- **I3.** Keys are scoped per principal kind and user (`user:<id>`, `apikey:<id>`).
+- **I3.** Keys are scoped per principal kind and user (`user:<id>`, `apikey:<id>`). All of a user's sessions share one row per key, so a retry after a token refresh does not run again. All of that user's API keys share another. A session and an API key do not share a row: each runs the action once.
 - **I4.** A request waits at most `keyWaitMs` (5 s) for another request with the same key. The timeout covers only the key row; the action runs under the session's own `lock_timeout`.
+- **I5.** A stored response was masked and reach-checked for the caller that ran the action, and a replay does neither again. `principal_fingerprint` records that caller's effective scopes (sorted) and `driverProfileId`. The response is replayed only to a caller that holds every recorded scope by that exact name and has the same `driverProfileId`, no link matching only no link. A caller that has gained scopes still gets it, as first recorded. A row with no fingerprint (written before the column, migration `0015`) is never replayed.
 
 Not implemented yet: pruning old keys (spec §14, the maintenance job). Rows stay until the same key is reused after 24 hours.
 

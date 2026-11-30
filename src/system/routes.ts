@@ -109,7 +109,7 @@ export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     if (!healthy) return c.json({ status: "degraded" as const }, 503);
     return c.json({ status: "ok" as const }, 200);
   });
-  app.openapi(actionsRoute, (c) => c.json({ actions: mcpDescriptors() }));
+  app.openapi(actionsRoute, (c) => c.json({ actions: mcpDescriptors(deps.config.scopePrefix) }));
   declareRoute("GET", "/llms.txt", "open", { kind: "public" });
   app.get("/llms.txt", (c) => c.text(llms));
 }

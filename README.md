@@ -22,11 +22,11 @@ stay available.
 client sees them. Unset means `olliefms:`, and an empty value means plain
 names. Any other value must match `^[a-z0-9][a-z0-9._-]*:$`, or the server
 does not start. Names carry the prefix in `GET /v1/me`,
-`GET /v1/system/version`, `x-required-scopes` in `/openapi.json`, and any 403
-detail that names a missing scope. Sign-in (`scopes` and `user.scopes`), API
-key creation, `/v1/system/actions`, and the database use names without it. The
-committed `openapi.json` uses the default prefix. The scopes are listed in
-`docs/scopes.md`.
+`GET /v1/system/version`, `GET /v1/system/actions`, `x-required-scopes` in
+`/openapi.json`, and any 403 detail that names a missing scope. Sign-in
+(`scopes` and `user.scopes`), API key creation, and the database use names
+without it. The committed `openapi.json` uses the default prefix. The scopes
+are listed in `docs/scopes.md`.
 
 Authorization reads scopes. `POST /v1/auth/sign-in` takes an optional `scopes`
 list that narrows the session, and `GET /v1/events` and `/v1/events/stream`

@@ -13,8 +13,8 @@ default. The operator can change the prefix or make it empty, so read it from `s
 every scope with its description and status: `active` (a route requires it), `reserved` (no route requires it
 yet) or `backlog` (nothing planned).
 
-Some fields still use names without the prefix: `scopes` and `user.scopes` on POST /v1/auth/sign-in, `scopes`
-when creating an API key, and `scope` in /v1/system/actions.
+Some fields still use names without the prefix: `scopes` and `user.scopes` on POST /v1/auth/sign-in, and
+`scopes` when creating an API key.
 
 In /openapi.json, `x-required-scopes` on an operation is any-of: one of the listed scopes is enough, and a scope
 without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without

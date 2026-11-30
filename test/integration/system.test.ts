@@ -29,7 +29,11 @@ describe("system", () => {
     await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] });
     const h = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
     const body = await (await t.app.request("/v1/system/actions", { headers: h })).json();
-    expect(body.actions[0]).toMatchObject({ name: "poke_widget", capability: "widgets.poke" });
+    expect(body.actions[0]).toMatchObject({
+      name: "poke_widget",
+      capability: "widgets.poke",
+      scope: "olliefms:maintenance:delete",
+    });
   });
   it("serves llms.txt", async () => {
     const res = await t.app.request("/llms.txt");

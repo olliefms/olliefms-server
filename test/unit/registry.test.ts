@@ -18,10 +18,11 @@ describe("action registry", () => {
     expect(() => registerWidgetActions()).toThrow(/already registered/);
   });
   it("exports MCP descriptors with aliases and an input JSON schema", () => {
-    const [d] = mcpDescriptors();
+    const [d] = mcpDescriptors("olliefms:");
     expect(d).toMatchObject({
       name: "poke_widget",
       capability: "widgets.poke",
+      scope: "olliefms:maintenance:delete",
       aliases: ["widget_poke"],
       path: "/v1/widgets/{id}/poke",
     });

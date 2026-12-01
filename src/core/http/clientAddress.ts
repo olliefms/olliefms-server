@@ -55,18 +55,47 @@ export function trustedProxySet(entries: readonly string[]): TrustedProxies {
   };
 }
 
-// An address as one canonical string: an IPv4-mapped IPv6 address is its IPv4
-// address, a zone index is dropped. Null when it is not an address.
+// An address as one canonical string, or null when it is not an address. A
+// hop may carry a port (`a.b.c.d:port`, `[v6]:port`) or brackets; a zone
+// index is dropped. IPv4 written as IPv6 (mapped `::ffff:a.b.c.d` or
+// `::ffff:cb00:7109`, or the old IPv4-compatible `::a.b.c.d`) is its IPv4
+// address, so a mapped loopback is loopback and a mapped client is keyed as
+// that client.
 export function normalizeAddress(raw: string): string | null {
   let value = raw.trim();
-  if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
+  const bracketed = /^\[([^\]]+)\](?::(\d{1,5}))?$/.exec(value);
+  if (bracketed) {
+    if (bracketed[2] !== undefined && Number(bracketed[2]) > 65535) return null;
+    value = bracketed[1] as string;
+  } else {
+    const withPort = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/.exec(value);
+    if (withPort) {
+      if (Number(withPort[2]) > 65535) return null;
+      value = withPort[1] as string;
+    }
+  }
   const zone = value.indexOf("%");
   if (zone !== -1) value = value.slice(0, zone);
-  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(value);
-  if (mapped?.[1]) value = mapped[1];
   const version = isIP(value);
   if (version === 0) return null;
-  return version === 4 ? value : expandIpv6(value).join(":");
+  if (version === 4) return value;
+  const groups = expandIpv6(value);
+  const embedded = embeddedIpv4(groups);
+  return embedded ?? groups.join(":");
+}
+
+// The IPv4 address an IPv6 address carries as IPv4-mapped (::ffff:0:0/96) or
+// IPv4-compatible (::/96 with a non-zero first octet, so :: and ::1 stay
+// IPv6), or null.
+function embeddedIpv4(groups: string[]): string | null {
+  const head = groups.slice(0, 5);
+  if (head.some((group) => group !== "0")) return null;
+  const marker = groups[5];
+  if (marker !== "0" && marker !== "ffff") return null;
+  const high = Number.parseInt(groups[6] ?? "0", 16);
+  const low = Number.parseInt(groups[7] ?? "0", 16);
+  if (marker === "0" && high >> 8 === 0) return null;
+  return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
 }
 
 function expandIpv6(address: string): string[] {
@@ -88,6 +117,32 @@ function isLoopback(address: string): boolean {
   return address.startsWith("127.") || address === "0:0:0:0:0:0:0:1";
 }
 
+// Private and link-local ranges: a peer there that sends X-Forwarded-For is
+// most likely a proxy nobody listed in TRUSTED_PROXIES.
+const PRIVATE = new BlockList();
+PRIVATE.addSubnet("10.0.0.0", 8, "ipv4");
+PRIVATE.addSubnet("172.16.0.0", 12, "ipv4");
+PRIVATE.addSubnet("192.168.0.0", 16, "ipv4");
+PRIVATE.addSubnet("100.64.0.0", 10, "ipv4");
+PRIVATE.addSubnet("169.254.0.0", 16, "ipv4");
+PRIVATE.addSubnet("fc00::", 7, "ipv6");
+PRIVATE.addSubnet("fe80::", 10, "ipv6");
+const isPrivate = (address: string) => PRIVATE.check(address, isIP(address) === 4 ? "ipv4" : "ipv6");
+
+// Proxy trust fails silently otherwise: each warning is printed once per
+// process. Tests replace the sink, which also forgets what was printed.
+let warn: (message: string) => void = (message) => console.warn(message);
+const warned = new Set<string>();
+export function setClientAddressWarner(next: ((message: string) => void) | undefined): void {
+  warn = next ?? ((message) => console.warn(message));
+  warned.clear();
+}
+function warnOnce(kind: string, message: string): void {
+  if (warned.has(kind)) return;
+  warned.add(kind);
+  warn(message);
+}
+
 // The client address for a socket peer and the X-Forwarded-For values the
 // request carried, or null when none is usable.
 export function resolveClientAddress(
@@ -98,18 +153,32 @@ export function resolveClientAddress(
   const socket = peer ? normalizeAddress(peer) : null;
   if (!socket) return null;
   let client = socket;
+  const hops = forwardedFor
+    .flatMap((header) => header.split(","))
+    .map((hop) => hop.trim())
+    .filter((hop) => hop !== "");
   if (trusted.contains(socket)) {
-    const hops = forwardedFor
-      .flatMap((header) => header.split(","))
-      .map((hop) => hop.trim())
-      .filter((hop) => hop !== "");
     for (let i = hops.length - 1; i >= 0; i--) {
       const hop = normalizeAddress(hops[i] as string);
       // Malformed: stop at the last trusted hop.
-      if (!hop) break;
+      if (!hop) {
+        warnOnce(
+          "unreadable-hop",
+          "A trusted proxy sent an X-Forwarded-For hop that is not an address; the sign-in limiter " +
+            "keys such requests on the last trusted hop. Check what the proxy writes into the header.",
+        );
+        break;
+      }
       client = hop;
       if (!trusted.contains(hop)) break;
     }
+  } else if (hops.length > 0 && !isLoopback(socket) && isPrivate(socket)) {
+    warnOnce(
+      "untrusted-private-peer",
+      "A peer on a private network that is not in TRUSTED_PROXIES sent X-Forwarded-For, which is " +
+        "ignored: the sign-in limiter keys every client behind it as that one peer. If it is your " +
+        "proxy, list its address in TRUSTED_PROXIES.",
+    );
   }
   return isLoopback(client) ? null : client;
 }

@@ -717,8 +717,15 @@ The API is bound to `127.0.0.1:13000` for that proxy. That port is not the
 public one, and it must stay on loopback. The API reads `X-Forwarded-For` only
 from a peer listed in `TRUSTED_PROXIES` (addresses and CIDR blocks; empty by
 default, and boot warns), walking it right to left to the first untrusted
-address. The compose file sets it to loopback and Docker's private ranges,
-because the API sees Caddy through Docker's port proxy. The sign-in limiter
+address. The compose file pins its network's subnet and gateway
+(`10.247.13.0/24`, `10.247.13.1`; set `OLLIEFMS_NETWORK_SUBNET` and
+`OLLIEFMS_NETWORK_GATEWAY` in `.env` if that range is taken on the host) and
+trusts loopback and that gateway only, because the API sees Caddy through
+Docker's port proxy as the gateway. Upgrading from a compose file without the
+pinned network, or changing either value, needs the network recreated:
+`docker compose down`, then `docker compose up -d` (the database volume is
+kept). The server warns once if a private-range peer it does not trust sends
+`X-Forwarded-For`, or a trusted one sends a hop it cannot read. The sign-in limiter
 keys password failures on (username, client /24 or IPv6 /56), so failures from one
 network never lock the account for another; one attempt per 2 seconds per
 username is the ceiling, and `olliefms user unlock <user>` clears the rows

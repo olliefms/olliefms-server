@@ -7,6 +7,7 @@ import {
   normalizeAddress,
   parseCidr,
   resolveClientAddress,
+  setClientAddressWarner,
   trustedProxySet,
 } from "../../src/core/http/clientAddress.js";
 import { signInKeys } from "../../src/idp/accountLimit.js";
@@ -59,6 +60,54 @@ describe("the client address", () => {
     expect(clientNetwork("2001:db8::1")).toBe("2001:db8:0:0::/56");
     expect(normalizeAddress("[2001:DB8::1]")).toBe("2001:db8:0:0:0:0:0:1");
     expect(normalizeAddress("fe80::1%eth0")).toBe("fe80:0:0:0:0:0:0:1");
+  });
+
+  it("reads hops with a port, and IPv4 written as IPv6 in any form, as the IPv4 address", () => {
+    expect(normalizeAddress("203.0.113.9:443")).toBe("203.0.113.9");
+    expect(normalizeAddress("[2001:db8::1]:8443")).toBe("2001:db8:0:0:0:0:0:1");
+    expect(normalizeAddress("::ffff:cb00:7109")).toBe("203.0.113.9");
+    expect(normalizeAddress("0:0:0:0:0:ffff:cb00:7109")).toBe("203.0.113.9");
+    expect(normalizeAddress("::cb00:7109")).toBe("203.0.113.9");
+    expect(normalizeAddress("::203.0.113.9")).toBe("203.0.113.9");
+    expect(normalizeAddress("[::ffff:203.0.113.9]:80")).toBe("203.0.113.9");
+    // ::1 and :: are IPv6 themselves, not IPv4-compatible addresses.
+    expect(normalizeAddress("::1")).toBe("0:0:0:0:0:0:0:1");
+    expect(normalizeAddress("::")).toBe("0:0:0:0:0:0:0:0");
+    for (const bad of ["203.0.113.9:", "203.0.113.9:99999", "[2001:db8::1", "2001:db8::1:80x"])
+      expect(normalizeAddress(bad), bad).toBeNull();
+    const proxy = trustedProxySet(["10.0.0.0/8"]);
+    expect(resolveClientAddress("10.0.0.1", ["198.51.100.1:5555"], proxy)).toBe("198.51.100.1");
+    expect(resolveClientAddress("10.0.0.1", ["[2001:db8::7]:5555"], proxy)).toBe("2001:db8:0:0:0:0:0:7");
+    // Hex-mapped loopback is loopback: no usable address.
+    expect(resolveClientAddress("::ffff:7f00:1", [], trustedProxySet([]))).toBeNull();
+    expect(trustedProxySet(["203.0.113.0/24"]).contains("::ffff:cb00:7109")).toBe(true);
+  });
+
+  it("warns once per process about X-Forwarded-For from an untrusted private peer, and about an unreadable hop", () => {
+    const warnings: string[] = [];
+    setClientAddressWarner((message) => warnings.push(message));
+    try {
+      const none = trustedProxySet([]);
+      const proxy = trustedProxySet(["10.0.0.0/8"]);
+      // A public peer, a loopback peer, or no header: nothing to say.
+      resolveClientAddress("203.0.113.5", ["198.51.100.1"], none);
+      resolveClientAddress("127.0.0.1", ["198.51.100.1"], none);
+      resolveClientAddress("172.18.0.1", [], none);
+      expect(warnings).toEqual([]);
+      // A private peer that is not trusted sends the header: a proxy nobody listed.
+      resolveClientAddress("172.18.0.1", ["198.51.100.1"], none);
+      resolveClientAddress("192.168.1.9", ["198.51.100.1"], none);
+      resolveClientAddress("fd00::1", ["198.51.100.1"], none);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/TRUSTED_PROXIES/);
+      // A trusted peer's hop that cannot be read.
+      resolveClientAddress("10.0.0.1", ["198.51.100.1, garbage"], proxy);
+      resolveClientAddress("10.0.0.1", ["nonsense"], proxy);
+      expect(warnings).toHaveLength(2);
+      expect(warnings[1]).toMatch(/X-Forwarded-For/);
+    } finally {
+      setClientAddressWarner(undefined);
+    }
   });
 
   it("parses TRUSTED_PROXIES entries", () => {

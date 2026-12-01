@@ -203,7 +203,7 @@ Invariants:
 - **L2.** Real and unknown identifiers share key shapes, so a key does not reveal whether an account exists.
 - **L3.** A disabled account keeps its charge and looks like a wrong password.
 - **L4.** Failures from one client network never delay an attempt from another network beyond the 2-second pace, and the pace never locks: an attempt refused by it changes no row. An attempt refused by its own network's wait never touches the pace row. An attempt that is neither a success nor a wrong password leaves no row changed, the pace included. A known network never waits for the pace.
-- **L5.** `X-Forwarded-For` is read only from a socket peer in `TRUSTED_PROXIES`; from any other peer it changes no key.
+- **L5.** `X-Forwarded-For` is read only from a socket peer in `TRUSTED_PROXIES`; from any other peer it changes no key. A hop may carry a port; IPv4 written as IPv6 (mapped or compatible, dotted or hex) is that IPv4 address. Wrong proxy trust is reported, once per process: a private-range peer that is not trusted sending the header, and a trusted peer sending a hop that is not an address.
 
 ADV-10 (#7, failed sign-ins locking a real user out): addressed by L4, the passkey path that never consults the limiter, and `user unlock`. A distributed attacker with many networks can still keep the pace row busy for networks that are not known (it slows, never locks; LIMITER.md states the budget); per-IP limiting (`docs/design/rate-limiter.md`) is not built.
 

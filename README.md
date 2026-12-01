@@ -281,7 +281,7 @@ provider's, alongside built-in sessions.
 It offers the authorization code flow with PKCE (S256 only), refresh tokens
 (issued only with `offline_access`, rotated on every use; reusing one revokes
 the client's whole grant for that user), userinfo, RFC 7009 revocation of
-refresh tokens and RP-initiated logout (`end_session_endpoint`). Every request
+refresh tokens and RP-initiated logout (`end_session_endpoint`; see below). Every request
 must name `resource=<API_RESOURCE>`: the server issues no other kind of access
 token. A token carries the scopes requested, less any the user's roles and
 extra scopes do not give and any the client may not ask for (`scope` and
@@ -292,11 +292,20 @@ The address of a user who has none is never in a token or in userinfo.
 
 The sign-in and consent pages are placeholders until the next release: until
 then a browser cannot complete a sign-in here, and only a client with a session
-made some other way can.
+made some other way can. Until then, too, a full (not narrowed) sign-in session
+from `/v1/auth` is also an IdP session: its cookie verifies under the IdP's
+cookie name, so it can authorize a client.
+
+RP-initiated logout needs an `id_token_hint`: an unexpired ID token this server
+signed, sent by the browser that holds the IdP session it names (its own
+session cookie must name the same session). Anything else is refused with a
+page and ends nothing; a sign-out confirmation page arrives with the sign-in
+pages. Logout ends the underlying session, which is the same session row a
+`/v1/auth` cookie for that sign-in uses, so that cookie stops working too.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `IDP_ISSUER` | `PUBLIC_BASE_URL` + `/idp` | The `iss` of every token it signs. An origin followed by `/idp`, no trailing slash; https, or http on a loopback host or on the server's own http origin. Set it when `PUBLIC_BASE_URL` has a path |
+| `IDP_ISSUER` | `PUBLIC_BASE_URL` + `/idp` | The `iss` of every token it signs. An origin followed by `/idp`, no trailing slash, written as a URL parser writes it (lowercase host, no default port such as `:443`, no `.` or `..` segment); https, or http on a loopback host or on the server's own http origin. Set it when `PUBLIC_BASE_URL` has a path |
 | `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
 | `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
 | `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
@@ -304,11 +313,17 @@ made some other way can.
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
 modes.
 
+**Upgrading:** when `PUBLIC_BASE_URL` has a path (a server behind a proxy at
+`https://example.com/fleet`, say), neither default works any more: set
+`API_RESOURCE` (an origin) and `IDP_ISSUER` (an origin followed by `/idp`)
+explicitly, or boot fails naming the setting.
+
 The signing key is made on first boot and stored with its private half
 encrypted by `AUTH_SECRET`. `olliefms idp key rotate` makes a new one for
 `IDP_SIGNING_ALG` and retires the others; a retired key stays published until
 every token it signed has expired, so nothing is signed out. Running servers
-see the new key within a minute. Boot refuses a key that does not match
+see the new key within a minute, and `{IDP_ISSUER}/jwks` lists it within 5
+seconds (at once on a server that has issued a token signed by it). Boot refuses a key that does not match
 `IDP_SIGNING_ALG`, or one `AUTH_SECRET` no longer decrypts (it was changed):
 run `idp key rotate`, then start the server. The command writes an
 `admin_audit` row with the key ids, never key material.
@@ -343,7 +358,10 @@ boot. A client the file names is created, or brought to what the file says; a
 client it does not name is left alone, and so is a client someone disabled. A
 confidential client's secret is read from its own file (`clientSecretFile`,
 relative to the clients file, at least 32 characters), never from this one. A
-file that does not parse fails boot and changes nothing.
+file that does not parse fails boot and changes nothing. Changing a client's
+`authMethod` or `redirectUris` ends what it holds: its users' refresh tokens,
+consents and unspent codes are deleted, and they sign in to it again. A new
+secret alone keeps them, as `idp client rotate-secret` does.
 
 ```json
 {

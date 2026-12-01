@@ -557,15 +557,16 @@ A usable key is RSA, EC or OKP, has a `kid`, has `use` absent or `sig`, and carr
 
 ## 14. Built-in authorization server
 
-Built-in mode only. `src/idp/authServer.ts`, `src/idp/grant.ts`, `src/idp/keys.ts`, `src/idp/oauthRoutes.ts`; tables in `src/db/schema/idp.ts` (migration `0023`). `@better-auth/oauth-provider` with better-auth's `jwt` plugin, pinned to the better-auth version, on a better-auth instance of its own (base path `/idp`, issuer `IDP_ISSUER`) that shares the database with the legacy instance at `/v1/auth` but none of its plugins, hooks or cookie names.
+Built-in mode only. `src/idp/authServer.ts`, `src/idp/grant.ts`, `src/idp/issuance.ts`, `src/idp/keys.ts`, `src/idp/oauthRoutes.ts`; tables in `src/db/schema/idp.ts` (migration `0023`). `@better-auth/oauth-provider` with better-auth's `jwt` plugin, pinned to the better-auth version, on a better-auth instance of its own (base path `/idp`, issuer `IDP_ISSUER`) that shares the database with the legacy instance at `/v1/auth` but none of its plugins, hooks or cookie names.
 
 ### Endpoints
 
 | Path | State |
 | --- | --- |
-| `GET /idp/.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server/idp` | Open, public. One document from the plugin's metadata, reduced to an allow-list of members and with fixed values for what this server supports: `code` with S256 only, `query` mode, `client_secret_basic`, `client_secret_post` and `none`, the configured signing algorithm, prompts `none`, `login` and `consent`, no `claims`, `request` or `request_uri` parameter. Never introspection, registration, `private_key_jwt`, DPoP or back-channel logout |
-| `GET /idp/jwks` | Open, public. The published keys (below), public members only |
-| `GET /idp/oauth2/authorize`, `POST /idp/oauth2/consent`, `POST /idp/oauth2/token`, `GET`/`POST /idp/oauth2/userinfo`, `POST /idp/oauth2/revoke`, `GET`/`POST /idp/oauth2/end-session`, `POST /idp/oauth2/end-session/confirm` | Open, forwarded to the plugin at exactly that path after the checks of the scope rule (below); no DPoP header is forwarded. `POST` bodies are capped at 64 KiB |
+| `GET /idp/.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server/idp` | Open, public. One document from the plugin's metadata, reduced to an allow-list of members and with fixed values for what this server supports: `code` with S256 only, `query` mode, `client_secret_basic`, `client_secret_post` and `none`, the configured signing algorithm, prompts `none`, `login` and `consent`, no `claims`, `request` or `request_uri` parameter. Never introspection, registration, `private_key_jwt`, DPoP or back-channel logout. `grant_types_supported` names `client_credentials` only while an enabled client has that grant and client-credentials scopes (none can yet), read per request |
+| `GET /idp/jwks` | Open, public. The published keys (below), public members only, from an in-process cache of at most 5 s that never outlives a key's publication and is dropped when this process issues a token signed by a key it does not hold |
+| `GET /idp/oauth2/authorize`, `POST /idp/oauth2/consent`, `POST /idp/oauth2/token`, `GET`/`POST /idp/oauth2/userinfo`, `POST /idp/oauth2/revoke`, `POST /idp/oauth2/end-session/confirm` | Open, forwarded to the plugin at exactly that path after the checks of the scope rule (below); no DPoP header is forwarded. `POST` bodies are capped at 64 KiB. Consent and token responses are confirmed after the plugin writes (Revocation and issuance, below) |
+| `GET`/`POST /idp/oauth2/end-session` | Open. Forwarded only with exactly one `id_token_hint` that is an unexpired ID token signed by a published key for `IDP_ISSUER` (not an access token), and the request's own IdP session cookie naming the session (`sid`) and user (`sub`) of that hint; a `POST` must be a form. Anything else is a 400 page and ends nothing (a sign-out confirmation page arrives with the sign-in pages). Ending it deletes the session row, which is the same row a legacy cookie for that sign-in uses |
 | `GET /idp/sign-in`, `GET /idp/consent` | Placeholder pages (strict CSP, nothing on them acts) until the sign-in and consent pages exist |
 | `GET /idp/denied` | The post-login page: a request signed by the plugin is answered `access_denied` at the client's registered redirect URI; anything else gets a page |
 | `GET /idp/error` | The plugin's error page for a request whose client or redirect URI cannot be trusted |
@@ -613,7 +614,7 @@ Invariants:
 
 - **K1.** A key's `alg` is `RS256` or `ES256` (a table check); the plugin's own default (EdDSA) cannot be stored.
 - **K2.** Boot fails while the key the plugin would sign with has another `alg` than `IDP_SIGNING_ALG`, or cannot be decrypted with `AUTH_SECRET` (the private key is encrypted with it). `idp key rotate` makes a key that can; nothing is rotated automatically.
-- **K3.** A token verifies only while its `kid` is published. The JWKS endpoint and the core's verifier read the same rows with the same rule; a running server sees a rotation made elsewhere within a minute, or at once on the first token naming the new `kid` (5 s throttle).
+- **K3.** A token verifies only while its `kid` is published. The JWKS endpoint and the core's verifier read the same rows with the same rule; a running server sees a rotation made elsewhere within a minute, or at once on the first token naming the new `kid` (5 s throttle). The JWKS endpoint serves a key set at most 5 s old, never past a retired key's grace, and re-reads at once after this process issues a token whose `kid` it lacks, so a client handed a token can fetch its key.
 
 ### Client
 
@@ -623,7 +624,7 @@ Explicit: `oauth_client.disabled`. States Enabled and Disabled. Code: `src/idp/c
 | --- | --- | --- | --- |
 | (none) | `olliefms idp client add` | Enabled | the client and its link to `API_RESOURCE`; a confidential client's secret printed once, its SHA-256 stored; audited |
 | (none) | `IDP_CLIENTS_FILE` names a missing client (boot) | Enabled | as above, the secret read from its own file; `idp client seed` audit row |
-| Enabled, Disabled | `IDP_CLIENTS_FILE` states other values (boot) | same | name, redirect URIs, auth method, scopes, first-party flag and secret brought to the file's; the disabled flag kept; audit row naming the fields |
+| Enabled, Disabled | `IDP_CLIENTS_FILE` states other values (boot) | same | name, redirect URIs, auth method, scopes, first-party flag and secret brought to the file's; the disabled flag kept; audit row naming the fields. A change of auth method or redirect URIs also deletes its refresh tokens, consents and unspent codes (`dropped` in the audit row); a new secret alone keeps them |
 | Enabled | `idp client disable` | Disabled | refused at authorize and token; its refresh tokens deleted |
 | Disabled | `idp client enable` | Enabled | nothing restored |
 | any | `idp client rotate-secret` [confidential] | same | the new secret's hash replaces the old; the old secret is refused at once; grants stay |
@@ -649,10 +650,25 @@ Implicit: `oauth_refresh_token` rows of one (client, user) grant. A refresh toke
 | Live | used while the account is not active, the client is disabled, or nothing of the API is covered | unchanged; `invalid_grant` |
 | Rotated | used again | every token of that client and user deleted (replay) |
 | Live | RFC 7009 revocation by its client | Revoked |
+| any | the client's authentication method or redirect URIs changed by `IDP_CLIENTS_FILE` | Deleted, with the client's consents and unspent codes, in the seed's transaction |
 | Live | time | Expired |
 | any | the user's sign-out everywhere (`user disable`, `enable`, `password set`, `passkey reset`, `sessions revoke`, principal disable), client disable or remove | Deleted, in the transaction of the change |
 
 A refused client authentication (`invalid_client`) consumes nothing. Two concurrent uses of one Live token: the plugin rotates it with a compare-and-set on `revoked`, so one wins and the other gets `invalid_grant`. After a replay the family is deleted in two statements, not atomically (the plugin's own note); a token rotated in between still meets the scope rule at its next use. Consents (`oauth_consent`) are deleted on a disable of the user or principal, and with their client.
+
+### Revocation and issuance
+
+The plugin writes on its own connection, a statement at a time: a refresh marks the old row rotated and then inserts the new one; a code exchange inserts a refresh token for the code's session; a consent is stored before its code. A revocation committing between two of those statements would not see the row still to come. So (`src/idp/issuance.ts`):
+
+| Side | What it holds |
+| --- | --- |
+| `revokeUserCredentials` (every user sign-out-everywhere above) | an update lock on the `user` row from before its first delete until commit; deletes sessions first, then access-token rows, refresh tokens, consents (on a disable) |
+| A change that ends a client's grants (disable, remove, a seed change of auth method or redirect URIs) | an update lock on the `oauth_client` row until commit; every client change moves `updated_at` |
+| Token route, after a 200 for `authorization_code` or `refresh_token` | a transaction that share-locks the user row and then the client row, and confirms: the refresh token presented still exists (refresh) or the code's session still exists (code), the account is active, the client exists, is enabled and has the `updated_at` read before the plugin ran. Otherwise the refresh token just issued (and access-token rows on it) is deleted and the response is `invalid_grant` |
+| Consent route, after the plugin answers | share-locks the user row; an account that is not active loses every consent, and the answer is `access_denied` |
+
+- **R1.** No refresh token, and no consent of a disabled account, outlives the revocation or client change meant to end it, whatever the interleaving: the confirmation runs wholly before the change (whose deletes then see the new row) or wholly after it (and finds what the grant stood on gone). A code exchange inserting for a session already being deleted waits for the revocation and fails its foreign key.
+- **R2.** An access token or ID token minted in that window is withheld with the response. One handed out before the revocation began runs out (at most `IDP_ACCESS_TOKEN_TTL`), unless the principal is disabled.
 
 ---
 

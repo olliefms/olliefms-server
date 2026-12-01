@@ -17,7 +17,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | Scope | Wire name | Reach | Built-in bundles | Status | Description |
 | --- | --- | --- | --- | --- | --- |
 | `system:admin` | `olliefms:system:admin` | instance | O | reserved: P16 | Instance settings, key rotation, OAuth clients, owner transfer, dataset maintenance, and disabling or enabling an owner |
-| `users:read` | `olliefms:users:read` | all | O F | in use | List and read principals |
+| `users:read` | `olliefms:users:read` | all | O F | in use | List and read principals and built-in IdP users |
 | `users:write` | `olliefms:users:write` | all | O F | in use | Disable and enable principals; manage built-in IdP users |
 | `me:read` | `olliefms:me:read` | own | O F D V T | reserved: R25 | Own principal details and driver profile, or a truck device's truck and roster |
 | `me:write` | `olliefms:me:write` | own | O F D V | reserved: R25 | Edit own preferences and profile fields |

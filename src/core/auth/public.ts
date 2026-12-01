@@ -6,6 +6,12 @@
 // boundary.test.ts) refuses any other import of the core from src/idp.
 
 export {
+  type AccountView,
+  assertCanChangeAccount,
+  assertNotSelf,
+  presentAccount,
+} from "../../policy/accounts.js";
+export {
   assertRoutesClassified,
   classifyRoute,
   declareRoute,

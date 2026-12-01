@@ -8,17 +8,17 @@
 
 ## Goal
 
-Complete the transition to OAuth 2.1 / OIDC JWTs and truck-bound `olldv_` credentials by deleting `/v1/auth/sign-in`, `/v1/auth/unlock`, forwarded `/v1/auth/*`, and core session-as-bearer credential resolution.
+Complete the transition to OAuth 2.1 / OIDC JWTs and truck-bound `olldv_` credentials by deleting `/v1/auth/sign-in`, forwarded `/v1/auth/*`, and core session-as-bearer credential resolution. (`/v1/auth/unlock` and the device sessions went with #12.)
 
 ## Scope Lock
 
 ### In scope
-- Delete `/v1/auth/sign-in`, `/v1/auth/unlock`, forwarded `/v1/auth/*` routes, and legacy session-as-bearer resolution from the core credential resolver (`src/core/auth/`).
+- Delete `/v1/auth/sign-in`, forwarded `/v1/auth/*` routes, and legacy session-as-bearer resolution from the core credential resolver (`src/core/auth/`).
 - Ensure core credential resolution handles strictly:
   1. `Bearer olldv_…` (truck-bound device credential)
   2. `Bearer <compact JWS>` (`IssuerVerifier` for the single configured issuer)
   3. Anything else / absent → `anonymous` (401 with `WWW-Authenticate`).
-- Remove leftover legacy sign-in / role-narrowing session code and obsolete tests; add regression tests verifying `/v1/auth/sign-in` and `/v1/auth/unlock` return 404 and legacy session tokens return 401 `invalid_token`.
+- Remove leftover legacy sign-in / role-narrowing session code and obsolete tests; add regression tests verifying `/v1/auth/sign-in` returns 404 and legacy session tokens return 401 `invalid_token`.
 - Update `docs/STATE_MACHINES.md`, `AGENTS.md` (clean up any remaining legacy sign-in/API-key phrasing), `README.md`, `src/llms.txt`, and regenerate `openapi.json`.
 
 ### Out of scope
@@ -27,7 +27,7 @@ Complete the transition to OAuth 2.1 / OIDC JWTs and truck-bound `olldv_` creden
 - Optional token introspection (#20) or backlog provisioning hook (#21).
 
 ## Acceptance Criteria
-- Legacy `/v1/auth/sign-in`, `/v1/auth/unlock`, and forwarded `/v1/auth/*` routes are removed (404); legacy session cookies/tokens sent as Bearer to `/v1/*` return 401 `invalid_token`.
+- Legacy `/v1/auth/sign-in` and forwarded `/v1/auth/*` routes are removed (404); legacy session cookies/tokens sent as Bearer to `/v1/*` return 401 `invalid_token`.
 - Core credential resolver contains zero session-table or role-expansion paths.
 - `docs/STATE_MACHINES.md`, `openapi.json`, and `src/llms.txt` updated with zero drift.
 - `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` pass.

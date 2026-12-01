@@ -35,7 +35,8 @@ A principal is who someone is. GET /v1/principals (cursor pages; filters `status
 and GET /v1/principals/{id} need `users:read`. POST /v1/principals/{id}/disable and /enable need `users:write`,
 answer 200 with the principal even when nothing changed, and accept `Idempotency-Key`. A disabled principal is
 refused from its next request. Enabling does not re-enable a disabled built-in user or an account disabled at the
-identity provider. Refusals: 409 `cannot_disable_self`, 409 `device-principal`, and with built-in accounts 403
+identity provider. Disabling a device's principal cuts the device off and deletes its bearers. Refusals: 409
+`cannot_disable_self`, 409 `device-revoked` (enabling a revoked device's principal), and with built-in accounts 403
 `insufficient_scope` naming `system:admin` for an owner, and 409 `last_owner` (the operator adds another owner with
 the server's CLI). With an external identity provider nothing protects the last administrator: confirm before
 disabling one. Principals are not created or relinked over HTTP.
@@ -43,14 +44,14 @@ disabling one. Principals are not created or relinked over HTTP.
 ## Callers
 
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
-profile and expiry. Use it to decide what to show. It is a convenience for clients and never a check: the server
+profile and expiry; a truck device also gets `truck` and `roster` (empty until rosters exist). Use it to decide what to show. It is a convenience for clients and never a check: the server
 enforces every request.
 
 ## Signing in
 
 The server runs in one of two modes, which /v1/system/version shows through its capabilities.
 
-- Built-in accounts (`auth.device-sessions` listed): sign in with POST /v1/auth/sign-in and send the session
+- Built-in accounts (`auth.oidc` not listed): sign in with POST /v1/auth/sign-in and send the session
   token as `Authorization: Bearer <token>`. There are no API keys, and no machine credential in this mode yet.
 - An external identity provider (`auth.oidc` listed): send that provider's OAuth access token (a JWT) as
   `Authorization: Bearer <token>`. Request it with `resource` set to this server's origin and the prefixed scopes
@@ -62,8 +63,8 @@ The server runs in one of two modes, which /v1/system/version shows through its 
 Errors are problem+json, with `type` ending in the names used here. No credential, or in built-in mode an
 unusable one, is 401 `unauthenticated` with a `WWW-Authenticate: Bearer` challenge. With an external provider
 the challenge carries `resource_metadata`, the URL of /.well-known/oauth-protected-resource, which names the
-resource, the provider and the scopes. A wrong password or device secret on sign-in or unlock is 401
-`unauthorized`. Browser clients on another origin work only from an origin the operator listed; send the token
+resource, the provider and the scopes. A wrong password on sign-in, or a wrong device secret on
+unlock, is 401 `unauthorized`. Browser clients on another origin work only from an origin the operator listed; send the token
 in `Authorization`, never a cookie.
 
 A bad, expired or foreign token is 401 with `WWW-Authenticate: Bearer error="invalid_token"`: get a new token.
@@ -76,3 +77,19 @@ keys, or its userinfo endpoint while registering a new account): keep the token 
 seconds. An event stream opened with an access token ends when the token expires, and opening one with a token
 at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect with a new token and
 `Last-Event-ID`.
+
+## Truck devices
+
+Listed as `auth.device-credentials`, in both modes. A device belongs to a truck, not to a person. A caller with
+`devices:write` (owner or fleet manager; never a device) enrols one with POST /v1/devices `{truckId, name}`; the
+caller must hold every scope of the truck-device bundle, and the device gets exactly that bundle. The response
+shows the device secret once, and POST /v1/devices/{id}/rotate-secret shows a new one once; neither accepts
+`Idempotency-Key` (400). GET /v1/devices (cursor pages, `truckId` filter) and GET /v1/devices/{id} need
+`devices:read` and never show a secret. POST /v1/devices/{id}/revoke (`devices:write`) is final and idempotent.
+
+The device exchanges its secret for a bearer with POST /v1/devices/{id}/unlock `{secret}`: public, no PIN, no
+lockout. It returns `{token, expiresAt}`; send `Authorization: Bearer olldv_…` and unlock again before it expires
+(60 minutes unless the operator changed it). An unknown device, a wrong secret, a revoked device and a disabled
+one all get the same 401 `unauthorized`. A bearer that no longer works is 401 `invalid_token`: revoking the
+device, rotating its secret or disabling its principal ends every bearer at once, and any stream it opened within
+a heartbeat. A device holds only `:self` scopes and `me:read`, so other routes answer it 403.

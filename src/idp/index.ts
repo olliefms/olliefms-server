@@ -3,6 +3,7 @@ import { type BuiltinAccounts, trustedProxySet } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { type AuthServer, createAuthServer } from "./authServer.js";
 import { type Auth, createAuth } from "./betterAuth.js";
+import { bootstrapOwner } from "./bootstrap.js";
 import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
@@ -48,10 +49,12 @@ export function createBuiltinAccounts(options: {
       algorithms: ["RS256", "ES256"],
       loadKeys: () => publishedKeys(db, idp),
     },
-    // At boot, after the migrations: the signing key (made on first boot), then
-    // the clients IDP_CLIENTS_FILE declares. Either failing fails boot.
+    // At boot, after the migrations: the signing key (made on first boot), the
+    // first owner IDP_BOOTSTRAP_OWNER_* names while there are no users, then
+    // the clients IDP_CLIENTS_FILE declares. Any of them failing fails boot.
     prepare: async () => {
       await checkSigningKey(authServer, config);
+      await bootstrapOwner(db, config);
       if (config.trustedProxies.length === 0) {
         console.warn(
           "TRUSTED_PROXIES is empty: X-Forwarded-For is ignored and the sign-in limiter keys on each " +

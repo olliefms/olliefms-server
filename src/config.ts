@@ -235,6 +235,8 @@ const IDP_SETTINGS = [
   "IDP_CLIENTS_FILE",
   "IDP_INSTANCE_NAME",
   "IDP_LOGO_FILE",
+  "IDP_BOOTSTRAP_OWNER_USERNAME",
+  "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE",
 ] as const;
 export const IDP_SIGNING_ALGORITHMS = ["RS256", "ES256"] as const;
 export type IdpSigningAlgorithm = (typeof IDP_SIGNING_ALGORITHMS)[number];
@@ -257,6 +259,9 @@ export type IdpConfig = {
   // A PNG, JPEG or WebP image the pages show, read once at boot (src/idp/branding.ts).
   // Null: no logo.
   logoFile: string | null;
+  // The first owner, created at boot only while the IdP has no users at all
+  // (src/idp/bootstrap.ts). The username's form is checked there. Null: none.
+  bootstrapOwner: { username: string; passwordFile: string } | null;
 };
 
 export const DEFAULT_IDP_INSTANCE_NAME = "olliefms";
@@ -346,6 +351,18 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string):
 
   const clientsFile = pathSetting(env, "IDP_CLIENTS_FILE");
   const logoFile = pathSetting(env, "IDP_LOGO_FILE");
+  const ownerName = isSet(env.IDP_BOOTSTRAP_OWNER_USERNAME)
+    ? (env.IDP_BOOTSTRAP_OWNER_USERNAME as string)
+    : null;
+  const ownerFile = pathSetting(env, "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE");
+  if (ownerName !== null && ownerFile === null) {
+    fail("IDP_BOOTSTRAP_OWNER_PASSWORD_FILE", "is needed with IDP_BOOTSTRAP_OWNER_USERNAME");
+  }
+  if (ownerName === null && ownerFile !== null) {
+    fail("IDP_BOOTSTRAP_OWNER_USERNAME", "is needed with IDP_BOOTSTRAP_OWNER_PASSWORD_FILE");
+  }
+  const bootstrapOwner =
+    ownerName !== null && ownerFile !== null ? { username: ownerName, passwordFile: ownerFile } : null;
 
   let instanceName = DEFAULT_IDP_INSTANCE_NAME;
   if (isSet(env.IDP_INSTANCE_NAME)) {
@@ -364,7 +381,7 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string):
   if (!hostWithinRpId(url.hostname, rpId)) {
     fail("IDP_ISSUER", "its host must be RP_ID or a subdomain of RP_ID, or passkey sign-in cannot work");
   }
-  return { issuer, signingAlg, accessTokenTtlSeconds, clientsFile, instanceName, logoFile };
+  return { issuer, signingAlg, accessTokenTtlSeconds, clientsFile, instanceName, logoFile, bootstrapOwner };
 }
 
 // How an unmapped (issuer, sub) is handled, external mode only. See

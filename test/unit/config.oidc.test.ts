@@ -221,7 +221,13 @@ describe("external mode", () => {
   it("refuses an OIDC_REQUIRE_AT_JWT that is not true or false", () => {
     fails({ ...external, OIDC_REQUIRE_AT_JWT: "yes" }, /OIDC_REQUIRE_AT_JWT/);
   });
-  it.each(["IDP_ISSUER", "IDP_SIGNING_ALG", "IDP_ANYTHING"])("refuses %s", (name) => {
+  it.each([
+    "IDP_ISSUER",
+    "IDP_SIGNING_ALG",
+    "IDP_ANYTHING",
+    "IDP_BOOTSTRAP_OWNER_USERNAME",
+    "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE",
+  ])("refuses %s", (name) => {
     fails({ ...external, [name]: "x" }, new RegExp(`^Invalid configuration: ${name}: `));
   });
   it("names the setting and never its value", () => {

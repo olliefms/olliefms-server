@@ -9,6 +9,7 @@ import { stripControls } from "./output.js";
 // by being added to a draft.
 const DETAIL_FIELDS = {
   "create-owner": ["username", "userId", "roles", "created"],
+  "bootstrap owner": ["username", "userId", "roles", "created"],
   "user add": ["username", "userId", "roles", "extraScopes", "emailVerified", "allowPrivileged"],
   "user disable": ["username", "userId", "reason", "previousStatus", "revoked"],
   "user enable": ["username", "userId", "previousStatus", "revoked"],

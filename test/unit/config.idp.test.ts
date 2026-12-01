@@ -21,7 +21,30 @@ describe("the built-in identity provider's settings", () => {
       clientsFile: null,
       instanceName: "olliefms",
       logoFile: null,
+      bootstrapOwner: null,
     });
+  });
+
+  it("take the bootstrap owner's username and password file together, or neither", () => {
+    expect(
+      loadConfig({
+        ...base,
+        IDP_BOOTSTRAP_OWNER_USERNAME: "ops",
+        IDP_BOOTSTRAP_OWNER_PASSWORD_FILE: "/run/secrets/owner",
+      }).idp?.bootstrapOwner,
+    ).toEqual({ username: "ops", passwordFile: "/run/secrets/owner" });
+    fails(
+      { ...base, IDP_BOOTSTRAP_OWNER_USERNAME: "ops" },
+      /^Invalid configuration: IDP_BOOTSTRAP_OWNER_PASSWORD_FILE: is needed with IDP_BOOTSTRAP_OWNER_USERNAME/,
+    );
+    fails(
+      { ...base, IDP_BOOTSTRAP_OWNER_PASSWORD_FILE: "/run/secrets/owner" },
+      /^Invalid configuration: IDP_BOOTSTRAP_OWNER_USERNAME: is needed with IDP_BOOTSTRAP_OWNER_PASSWORD_FILE/,
+    );
+    fails(
+      { ...base, IDP_BOOTSTRAP_OWNER_USERNAME: "ops", IDP_BOOTSTRAP_OWNER_PASSWORD_FILE: " /x" },
+      /IDP_BOOTSTRAP_OWNER_PASSWORD_FILE: must be a path/,
+    );
   });
 
   it("take the pages' instance name and logo path", () => {

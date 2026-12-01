@@ -21,6 +21,7 @@ export function stubBuiltinConfig(scopePrefix: string): Config {
       clientsFile: null,
       instanceName: "olliefms",
       logoFile: null,
+      bootstrapOwner: null,
     },
     trustedProxies: [],
   } as Partial<Config> as Config;

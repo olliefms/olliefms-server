@@ -345,7 +345,7 @@ Known and tracked on #12: heartbeat checks can overlap when the database is slow
 
 ## 10. Boot
 
-`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth and, in built-in mode, check the authorization server's signing key, then apply `IDP_CLIENTS_FILE` when set (section 14) → await LISTEN → build app → bind HTTP.
+`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth and, in built-in mode, check the authorization server's signing key, then create the first owner from `IDP_BOOTSTRAP_OWNER_*` when set and the IdP has no users at all, then apply `IDP_CLIENTS_FILE` when set (section 14) → await LISTEN → build app → bind HTTP.
 
 | Step | Concurrency rule |
 | --- | --- |
@@ -357,8 +357,9 @@ Invariants:
 
 - **B1.** Migrations run one instance at a time.
 - **B2.** `install_id` is written once and never replaced.
-- **B3.** Boot never contacts the identity provider. In external mode its discovery document and keys are fetched when the first token arrives (section 13). In built-in mode boot reads (and on first boot creates) the authorization server's signing key, and fails when that key cannot sign as configured (section 14, K2), then applies `IDP_CLIENTS_FILE`, failing when the file does not parse (section 14, Client).
+- **B3.** Boot never contacts the identity provider. In external mode its discovery document and keys are fetched when the first token arrives (section 13). In built-in mode boot reads (and on first boot creates) the authorization server's signing key, and fails when that key cannot sign as configured (section 14, K2), then creates the bootstrap owner (B6), then applies `IDP_CLIENTS_FILE`, failing when the file does not parse (section 14, Client).
 - **B5.** In built-in mode the module reads `IDP_LOGO_FILE` (a PNG, JPEG or WebP of at most 256 KiB, typed by its bytes) when it is created, and a bad file fails boot. Boot warns when `TRUSTED_PROXIES` is empty, and when `AUTH_LOCAL_SIGNIN=false` leaves an active owner with no passkey. Config fails boot when `IDP_ISSUER`'s host is not `RP_ID` or a subdomain of it.
+- **B6.** In built-in mode with `IDP_BOOTSTRAP_OWNER_USERNAME` and `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` set (both or neither, else config fails), boot reads whether any user exists. With one, it logs that the settings are ignored and never opens the file. With none, it reads the file (at most 4 KiB, UTF-8, one trailing newline dropped) and checks the username and the password's length, failing boot on a problem with a message that names the setting and never the value; then, in one read-committed transaction under the owner lock, it reads again and creates the owner only if there is still no user, with an `admin_audit` row `bootstrap owner` (OS user `(server)`). Two instances booting together create one owner. It logs the owner's username and id and that the file should be deleted, never the password.
 - **B4.** In external mode with `OIDC_BOOTSTRAP_SUBJECT` set, boot reads whether a user or service principal exists after seeding `install_id`, and logs that the setting is ignored when one does. It is a read; it writes nothing and never logs the subject.
 
 Migration `0018` creates the `principal` table, copies every user into it (section 12), and then adds the key from `user.id` to `principal.id`. It locks `user` against writes from the copy until it commits, and changes no user, session, device or API key. A server or CLI from before it, run against the migrated database, can no longer create a user, and its `user disable` and `user enable` write the user's status only.
@@ -399,6 +400,7 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | `IDP_CLIENTS_FILE` applied at boot | one `ok` row per client created or changed, command `idp client seed`, OS user `(server)`, `target` the client id, `detail` the client id, its name, and `created` or the list of fields `changed` (`secret` among them when it changed). Nothing for a client already as the file says |
 | `create-owner`, any `user …` or `idp …` command while `OIDC_ISSUER` is set | none: exit 4 `managed_by_idp` before the arguments are checked or the database is opened |
 | Read command, `oidc verify` and `oidc check` included | none |
+| `IDP_BOOTSTRAP_OWNER_*` creates the first owner at boot (section 10, B6) | `ok`, command `bootstrap owner`, OS user `(server)`, `target` the new user id, `detail` the username, user id, roles and `created`, in the transaction that creates the owner. Nothing when users exist |
 | The server links a principal by verified email (section 12) | `ok`, command `provisioning link`, OS user `(server)`, in the transaction of the link |
 | API disable or enable done, a call that changes nothing included | `ok`, in the transaction of the change |
 | API disable or enable refused after `users:write` was checked: not found, a revoked device's principal, self, owner without `system:admin`, last owner, relinked meanwhile, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction after any change rolled back |

@@ -41,10 +41,12 @@ async function readCapped(stream: AsyncIterable<Buffer | string>): Promise<Buffe
   return Buffer.concat(chunks);
 }
 
-async function readInput(source: { kind: "file"; path: string } | { kind: "stdin" }, io: CliIo) {
+async function readInput(source: { kind: "file"; path: string } | { kind: "stdin" }, io: CliIo | undefined) {
   let bytes: Buffer;
   try {
-    bytes = await readCapped(source.kind === "file" ? createReadStream(source.path) : io.stdin);
+    const stream = source.kind === "file" ? createReadStream(source.path) : io?.stdin;
+    if (!stream) throw failed("no input to read the password from");
+    bytes = await readCapped(stream);
   } catch (err) {
     if (err instanceof CliError) throw err;
     // The path is not repeated: it may be a password given in the wrong place.
@@ -59,6 +61,13 @@ async function readInput(source: { kind: "file"; path: string } | { kind: "stdin
   }
   // Exactly one trailing newline: the one an editor or echo adds.
   return text.replace(/\r?\n$/, "");
+}
+
+// A password file, as --password-file reads it: at most 4 KiB, UTF-8, one
+// trailing newline dropped. Failures are CliErrors that never quote the path
+// or the content.
+export function readPasswordFile(path: string): Promise<string> {
+  return readInput({ kind: "file", path }, undefined);
 }
 
 // Two entries typed in raw mode, so the terminal echoes neither.

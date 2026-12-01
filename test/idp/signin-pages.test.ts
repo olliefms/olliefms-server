@@ -369,7 +369,6 @@ describe("the code flow through the pages", () => {
     expect(set).not.toMatch(/domain=/i);
     const row = await sessionByToken(idpSessionToken(b));
     expect(row?.kind).toBe("idp");
-    expect(row?.scopes).toBeNull();
     const { res: tokenRes, body } = await exchange(queryOf(location).get("code") ?? "", s.verifier);
     expect(tokenRes.status).toBe(200);
     expect(decodeJwt(body.access_token ?? "").sub).toBe(danaId);
@@ -650,48 +649,6 @@ describe("session separation", () => {
     );
     const legacyCookie = `better-auth.session_token=${await signedCookie(token)}`;
     expect((await t.app.request("/v1/me", { headers: { cookie: legacyCookie } })).status).toBe(401);
-  });
-
-  it("refuses a code or a refresh whose session is not an IdP session", async () => {
-    const b = new Browser();
-    const s = await toSignIn(b);
-    // A code issued, then its session found not to be an IdP one.
-    const res = await password(b, s, "dana", SECRETS.first);
-    const code = queryOf(res.headers.get("location") ?? "").get("code") ?? "";
-    await t.db
-      .update(sessionTable)
-      .set({ kind: "legacy" })
-      .where(eq(sessionTable.token, idpSessionToken(b)));
-    const { res: refused, body } = await exchange(code, s.verifier);
-    expect(refused.status).toBe(400);
-    expect(body.error).toBe("invalid_grant");
-    // A refresh token from an IdP session, whose session then stops being one.
-    const c = new Browser();
-    await signedIn(c);
-    const { verifier, challenge } = pkce();
-    const again = await c.get(
-      authorizePath(firstParty, "openid offline_access olliefms:trips:read", challenge),
-    );
-    const { body: granted } = await exchange(
-      queryOf(again.headers.get("location") ?? "").get("code") ?? "",
-      verifier,
-    );
-    expect(granted.refresh_token).toBeTruthy();
-    await t.db
-      .update(sessionTable)
-      .set({ kind: "legacy" })
-      .where(eq(sessionTable.token, idpSessionToken(c)));
-    const refreshed = await t.app.request("/idp/oauth2/token", {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: granted.refresh_token ?? "",
-        client_id: firstParty,
-      }).toString(),
-    });
-    expect(refreshed.status).toBe(400);
-    expect(((await refreshed.json()) as { error: string }).error).toBe("invalid_grant");
   });
 });
 

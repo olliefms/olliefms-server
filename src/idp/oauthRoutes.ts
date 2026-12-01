@@ -729,7 +729,7 @@ async function narrowRefresh(
   });
   if (!assessed.ok || !client) return { refusal: "the authorization is no longer valid" };
   // The session the grant was made in, if it still exists, must be an IdP
-  // session: never a legacy one, narrowed or not.
+  // session (kind "idp", which the database now requires of every session).
   if (row.sessionId && (await notIdpSession(db, row.sessionId))) {
     return { refusal: "the authorization is no longer valid" };
   }
@@ -741,9 +741,9 @@ async function narrowRefresh(
 
 async function notIdpSession(db: Db, sessionId: string): Promise<boolean> {
   const [row] = await db
-    .select({ scopes: sessionTable.scopes, kind: sessionTable.kind })
+    .select({ kind: sessionTable.kind })
     .from(sessionTable)
     .where(eq(sessionTable.id, sessionId))
     .limit(1);
-  return row !== undefined && (row.scopes !== null || row.kind !== IDP_SESSION_KIND);
+  return row !== undefined && row.kind !== IDP_SESSION_KIND;
 }

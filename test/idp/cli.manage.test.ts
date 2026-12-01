@@ -184,7 +184,7 @@ describe("user enable", () => {
       token: "committed-late",
       expiresAt: new Date(Date.now() + 86_400_000),
       updatedAt: new Date(),
-      kind: "legacy",
+      kind: "idp",
     });
     // Passkeys stay.
     const own = await addPasskey(bobId, "own-passkey");

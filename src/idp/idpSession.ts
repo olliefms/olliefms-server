@@ -1,4 +1,4 @@
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { session as sessionTable } from "../db/schema/auth.js";
 import { findActiveAccount } from "./account.js";
@@ -112,7 +112,6 @@ export async function resolveIdpSession(
       userId: sessionTable.userId,
       token: sessionTable.token,
       kind: sessionTable.kind,
-      scopes: sessionTable.scopes,
       createdAt: sessionTable.createdAt,
       expiresAt: sessionTable.expiresAt,
       updatedAt: sessionTable.updatedAt,
@@ -121,7 +120,7 @@ export async function resolveIdpSession(
     .where(eq(sessionTable.id, found.session.id))
     .limit(1);
   if (!row) return { state: "none" };
-  if (row.kind !== IDP_SESSION_KIND || row.scopes !== null) return { state: "refused" };
+  if (row.kind !== IDP_SESSION_KIND) return { state: "refused" };
   const now = idpNow();
   const cap = new Date(row.createdAt.getTime() + IDP_SESSION_ABSOLUTE_SECONDS * 1000);
   if (row.expiresAt <= now || cap <= now) {
@@ -157,7 +156,6 @@ export async function resolveIdpSession(
 export const usableIdpSession = () =>
   and(
     eq(sessionTable.kind, IDP_SESSION_KIND),
-    sql`${sessionTable.scopes} is null`,
     gt(sessionTable.expiresAt, idpNow()),
     gt(sessionTable.createdAt, new Date(idpNow().getTime() - IDP_SESSION_ABSOLUTE_SECONDS * 1000)),
   );

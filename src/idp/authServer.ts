@@ -249,7 +249,6 @@ export function createAuthServer(db: Db, config: Config, options: { quiet?: bool
       // Every request reads the session row: a revocation takes effect at once.
       cookieCache: { enabled: false },
       additionalFields: {
-        scopes: { type: "string[]", required: false, input: false },
         // Every session this instance makes is an IdP session.
         kind: { type: "string", required: true, defaultValue: IDP_SESSION_KIND, input: false },
       },

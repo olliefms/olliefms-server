@@ -16,6 +16,8 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:matrix": "AUTH_MATRIX_IDPS=${AUTH_MATRIX_IDPS:-all} vitest run test/auth-matrix/idps",
+    "test:matrix:pull": "tsx scripts/pull-matrix-images.ts",
     "lint": "biome check .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "db:generate": "drizzle-kit generate",

@@ -10,7 +10,8 @@ Rules that are structural, not advisory:
 - The admin CLI (src/cli/) writes admin_audit rows, never events. Every mutating command goes through `audited` (src/cli/audit.ts): one row in the change's transaction, or its own for a refusal or not-found, with detail from a per-command allow-list. Output goes through src/cli/output.ts and errors through src/cli/errors.ts, so no secret or raw database error is printed. A change that can create the first owner or remove an active one takes `lockOwners` before any row lock.
 - Boot order: migrate, seed install_id when it is missing, create auth, await the events LISTEN, build the app, then bind HTTP in src/index.ts. There is no job runner and no recovery pass.
 - State machines, their invariants, and transition tables: docs/STATE_MACHINES.md. A change to any of them updates that file.
-- Within API major 1, only additive changes. Renames and removals go to /v2.
+- Authentication architecture: docs/adr/0001-auth.md. Module import boundary: core code (`src/core/` and everything outside `src/idp/`) must never import `src/idp/`; `src/idp/` may import from core only through `src/core/auth/public.ts`; only composition roots (`src/app.ts`, `src/cli/`) may dynamically load `src/idp/`, and only when `OIDC_ISSUER` is unset. Policies read scopes only, never role names.
+- Within API major 1, only additive changes once `/v1` reaches GA; renames and removals then go to `/v2`. While pre-release (pre-GA), breaking changes to `/v1` are permitted when backed by an ADR or plan issue.
 - The previous olliefms (v2) is a behavioural reference, not code to port.
 
 Commands: npm test · npm run typecheck · npm run lint · npm run db:generate · npm run openapi · npm run scopes

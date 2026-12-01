@@ -1,4 +1,5 @@
 import { userInfo } from "node:os";
+import { errorCodeOrName } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { adminAudit } from "../db/schema/index.js";
 import { CliError } from "./errors.js";
@@ -144,6 +145,24 @@ export async function recordAudit(
   });
 }
 
+// A refusal's own row, written after the change rolled back. When it cannot be
+// written, the refusal still answers: the failure is logged by its code only
+// (a database error's message can hold what the command was given), never in
+// the refusal's place.
+export async function recordRefusal(
+  store: Pick<Db, "insert">,
+  command: AuditedCommand,
+  draft: AuditDraft,
+  refusal: string | undefined,
+  actor?: AuditActor,
+): Promise<void> {
+  try {
+    await recordAudit(store, command, draft, { result: "refused", refusal }, actor);
+  } catch (err) {
+    console.error(`admin_audit: the refusal of ${command} was not recorded (${errorCodeOrName(err)})`);
+  }
+}
+
 // A refusal or a missing target: what is audited on its own after a rollback.
 export const isRefusal = (err: unknown): err is CliError =>
   err instanceof CliError && (err.code === "refused" || err.code === "not_found");
@@ -169,7 +188,7 @@ export async function auditedEach<T>(
   } catch (err) {
     if (isRefusal(err)) {
       for (const draft of drafts) {
-        await recordAudit(db, command, draft, { result: "refused", refusal: err.reason });
+        await recordRefusal(db, command, draft, err.reason);
       }
     }
     throw err;
@@ -197,7 +216,7 @@ export async function audited<T>(
     );
   } catch (err) {
     if (isRefusal(err)) {
-      await recordAudit(db, command, draft, { result: "refused", refusal: err.reason });
+      await recordRefusal(db, command, draft, err.reason);
     }
     throw err;
   }

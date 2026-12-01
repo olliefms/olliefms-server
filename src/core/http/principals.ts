@@ -12,7 +12,13 @@ import { classifyRoute } from "../../policy/credentials.js";
 import { assertCanSetPrincipalStatus, type Instance, presentPrincipal } from "../../policy/principals.js";
 import { assertStillHolds, currentAuthority } from "../auth/authority.js";
 import { BUILTIN_ISSUER, builtinIssuerUrl, findPrincipal } from "../auth/directory.js";
-import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../auth/principal.js";
+import {
+  errorCodeOrName,
+  type PrincipalEnv,
+  requireScope,
+  type SignedIn,
+  signInRequired,
+} from "../auth/principal.js";
 import { StatusRefused, setPrincipalStatus } from "../auth/principalStatus.js";
 import { matchableIssuers, SENTINEL_ISSUERS } from "../auth/provisioning.js";
 import { describeRevoked, NOTHING_REVOKED } from "../auth/revokeUser.js";
@@ -283,7 +289,14 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
       },
     );
   } catch (err) {
-    if (err instanceof Problem) await record(deps.db, "refused", { refusal: err.slug });
+    if (err instanceof Problem) {
+      // A refusal whose row cannot be written still answers as the refusal.
+      await record(deps.db, "refused", { refusal: err.slug }).catch((failure: unknown) => {
+        console.error(
+          `admin_audit: the refusal of ${command} was not recorded (${errorCodeOrName(failure)})`,
+        );
+      });
+    }
     throw err;
   }
 }

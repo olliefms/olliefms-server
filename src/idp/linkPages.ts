@@ -7,6 +7,7 @@ import {
 } from "@simplewebauthn/server";
 import { and, asc, eq, gt, inArray, like, lt, sql } from "drizzle-orm";
 import type { Context } from "hono";
+import { UNSAFE_NAME } from "../cli/args.js";
 import { type AuditDraft, recordAudit } from "../cli/audit.js";
 import { errorChain } from "../cli/errors.js";
 import { effectiveStatus } from "../cli/output.js";
@@ -31,6 +32,7 @@ import {
   findLink,
   LINK_SCRIPT_PATH,
   type LinkPurpose,
+  RESET_ACCOUNT_PATH,
   RESET_PAGE,
   spendLink,
   TOKEN_RE,
@@ -58,6 +60,10 @@ const FORM_TYPE = /^application\/x-www-form-urlencoded/i;
 const FORM_MAX = { reset: 8 * 1024, enrol: 24 * 1024, options: 1024 } as const;
 const PASSKEY_RESPONSE_MAX = 16 * 1024;
 const PASSKEY_NAME_MAX = 64;
+// A credential id: base64url, at most 1366 characters (1024 bytes).
+const CREDENTIAL_ID_RE = /^[A-Za-z0-9_-]{1,1366}$/;
+// The transports a passkey may record; anything else in the answer is dropped.
+const TRANSPORTS = new Set(["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"]);
 // Enrolment challenges: in the verification table under their own prefix, as
 // sign-in's (src/idp/signInPlugin.ts), bound to the link they were made for.
 export const ENROL_CHALLENGE_PREFIX = "idp-passkey-enrol:";
@@ -127,8 +133,10 @@ export function mountLinkPages(app: OpenAPIHono<PrincipalEnv>, deps: LinkPagesDe
     );
   };
 
+  // link-account: the script names the account the link is for there, as text.
   const noScript = html`<noscript><p>This page needs JavaScript.</p></noscript>
-<p id="link-missing" class="error" role="alert" hidden>This page must be opened from the link you were given.</p>`;
+<p id="link-missing" class="error" role="alert" hidden>This page must be opened from the link you were given.</p>
+<p id="link-account" hidden></p>`;
 
   // ---- Password reset -----------------------------------------------------
 
@@ -138,18 +146,38 @@ export function mountLinkPages(app: OpenAPIHono<PrincipalEnv>, deps: LinkPagesDe
       ...(options.status !== undefined ? { status: options.status } : {}),
       body: (token) => html`${noScript}
 ${options.message ? html`<p class="error" role="alert">${options.message}</p>` : ""}
-<form method="post" action="${RESET_PAGE}">
+<form method="post" action="${RESET_PAGE}" id="reset-form">
 <input type="hidden" name="csrf" value="${token}">
 <input type="hidden" name="token" value="${options.token ?? ""}">
 <label for="password">New password</label>
 <input type="password" id="password" name="password" autocomplete="new-password" required>
 <label for="confirm">Repeat the new password</label>
 <input type="password" id="confirm" name="confirm" autocomplete="new-password" required>
-<button type="submit">Set password</button>
+<button type="submit" id="reset-submit" disabled>Set password</button>
 </form>`,
     });
 
   app.get(RESET_PAGE, (c) => resetPage(c));
+
+  // Which account a live reset link is for, for the page to name it. Every
+  // other token (unknown, expired, spent, replaced, another purpose, an
+  // account that is not active) gets one answer, the one the enrolment
+  // options give, so this tells nothing the reset form's own answer does not.
+  // Nothing is spent.
+  app.post(RESET_ACCOUNT_PATH, async (c) => {
+    const refused = (status: 400 | 403) =>
+      c.json({ error: "refused" }, status, { "cache-control": "no-store" });
+    if (!originAllowed(c.req.raw.headers, issuerOrigin)) return refused(403);
+    const form = await readForm(c, FORM_MAX.options, ["csrf", "token"]);
+    if (!form) return refused(400);
+    if (!allowed(c, form)) return refused(403);
+    const found = await findLink(db, form.get("token") ?? "", "password-reset");
+    const account = found ? await findActiveAccount(db, found.userId) : undefined;
+    if (!found || !account || !config.authLocalSignIn) return refused(400);
+    return c.json({ username: account.username ?? account.displayName }, 200, {
+      "cache-control": "no-store",
+    });
+  });
 
   app.post(RESET_PAGE, async (c) => {
     if (!originAllowed(c.req.raw.headers, issuerOrigin)) return refuse("reset post: origin");
@@ -273,8 +301,10 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
     if (!found || !(await findActiveAccount(db, found.userId))) return invalid("enrol post: no live link");
     const again = (message: string) => enrolPage(c, { token, message, status: 400 });
     const name = (form.get("name") ?? "").trim();
-    if (name.length > PASSKEY_NAME_MAX || /\p{Cc}/u.test(name)) {
-      return again(`A passkey's name is at most ${PASSKEY_NAME_MAX} characters.`);
+    if (name.length > PASSKEY_NAME_MAX || UNSAFE_NAME.test(name)) {
+      return again(
+        `A passkey's name is at most ${PASSKEY_NAME_MAX} printable characters, with no bidirectional controls.`,
+      );
     }
     const response = parseRegistration(form.get("passkey_response") ?? "");
     const challenge = response ? challengeOf(response) : null;
@@ -310,6 +340,11 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
       return again("The passkey was not created. Try again.");
     }
     const credential = info.credential;
+    // The credential the authenticator made is the one the answer names, and
+    // of a size a credential id can have.
+    if (credential.id !== response.id || !CREDENTIAL_ID_RE.test(credential.id)) {
+      return again("The passkey was not created. Try again.");
+    }
     const duplicate = () =>
       again("This passkey is already registered. Use it to sign in, or create another.");
     if (await passkeyRegistered(db, credential.id)) return duplicate();
@@ -333,7 +368,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
               counter: credential.counter,
               deviceType: info.credentialDeviceType,
               backedUp: info.credentialBackedUp,
-              transports: response.response.transports?.join(",") ?? "",
+              transports: knownTransports(response.response.transports),
               createdAt: new Date(),
               aaguid: info.aaguid,
             })
@@ -430,8 +465,7 @@ function parseRegistration(raw: string): RegistrationResponseJSON | null {
     rawId?: unknown;
     response?: { clientDataJSON?: unknown; attestationObject?: unknown };
   };
-  if (typeof r.id !== "string" || r.id.length === 0 || r.id.length > 1024 || typeof r.rawId !== "string")
-    return null;
+  if (typeof r.id !== "string" || !CREDENTIAL_ID_RE.test(r.id) || typeof r.rawId !== "string") return null;
   if (
     !r.response ||
     typeof r.response.clientDataJSON !== "string" ||
@@ -440,6 +474,14 @@ function parseRegistration(raw: string): RegistrationResponseJSON | null {
     return null;
   }
   return parsed as RegistrationResponseJSON;
+}
+
+// The answer's transports that are known ones, once each, as the passkey
+// plugin stores them: comma-joined.
+function knownTransports(given: unknown): string {
+  if (!Array.isArray(given)) return "";
+  const kept = given.filter((t): t is string => typeof t === "string" && TRANSPORTS.has(t));
+  return [...new Set(kept)].join(",");
 }
 
 // The challenge the client data names, or null when it cannot be read.

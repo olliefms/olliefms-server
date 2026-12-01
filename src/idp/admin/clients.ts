@@ -1,5 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { UNSAFE_NAME } from "../../cli/args.js";
 import type { AuditDraft } from "../../cli/audit.js";
 import { refused } from "../../cli/errors.js";
 import { classifyRoute, type PrincipalEnv, requireScope, SCOPE } from "../../core/auth/public.js";
@@ -61,7 +62,7 @@ const CreateBody = z
       .trim()
       .min(1)
       .max(200)
-      .refine((v) => !/\p{Cc}/u.test(v), "must be printable"),
+      .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls"),
     redirectUris: uris.min(1),
     postLogoutRedirectUris: uris.optional(),
     authMethod: z.enum(AUTH_METHODS).optional().openapi({ description: "Default client_secret_basic" }),

@@ -241,3 +241,12 @@ describe("/v1/idp/clients", () => {
     expect(odd.rows).toMatchObject([{ result: "refused", target: null, detail: { clientId: null } }]);
   });
 });
+
+describe("client names", () => {
+  it("refuse bidirectional controls and a zero-width space", async () => {
+    for (const name of ["Fleet‮app", "Fleet​app"]) {
+      const res = await call("POST", "/v1/idp/clients", owner, { name, redirectUris: [REDIRECT] });
+      expect(res.status, JSON.stringify(name)).toBe(400);
+    }
+  });
+});

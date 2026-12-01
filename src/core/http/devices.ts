@@ -26,6 +26,7 @@ import {
   unlockDevice,
 } from "../auth/devices.js";
 import {
+  errorCodeOrName,
   isSignedIn,
   type PrincipalEnv,
   requireScope,
@@ -299,8 +300,14 @@ function auditor(c: Context<PrincipalEnv>, p: SignedIn, command: AuditCommand, t
     });
   return {
     record,
+    // A refusal whose row cannot be written still answers as the refusal.
     async refused(db: Db, err: unknown) {
-      if (err instanceof Problem) await record(db, "refused", { refusal: err.slug });
+      if (!(err instanceof Problem)) return;
+      await record(db, "refused", { refusal: err.slug }).catch((failure: unknown) => {
+        console.error(
+          `admin_audit: the refusal of ${command} was not recorded (${errorCodeOrName(failure)})`,
+        );
+      });
     },
     prefix: c.get("scopePrefix"),
   };

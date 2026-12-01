@@ -25,6 +25,7 @@ export const LINK_TTL_MAX_SECONDS = 72 * 60 * 60;
 
 // Where each purpose is redeemed, under the issuer.
 export const RESET_PAGE = "/idp/account/reset";
+export const RESET_ACCOUNT_PATH = "/idp/account/reset/account";
 export const ENROL_PAGE = "/idp/account/enrol";
 export const ENROL_OPTIONS_PATH = "/idp/account/enrol/options";
 export const DONE_PAGE = "/idp/account/done";

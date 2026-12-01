@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, like } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
+  account,
   accountLink,
   authFailure,
   authKnownNetwork,
@@ -444,6 +445,69 @@ describe("the password reset page", () => {
     expect(await linkRows()).toHaveLength(1);
     await cli(t, ["user", "sessions", "revoke", "dana"]);
   });
+
+  it("re-checks the account under its lock: one disabled after the lookup is refused", async () => {
+    const { token } = await resetLink();
+    const hashOf = async () =>
+      (await t.db.select({ password: account.password }).from(account).where(eq(account.userId, danaId)))[0]
+        ?.password;
+    const before = await hashOf();
+    // Holds the user row, so the redemption's transaction waits at its first
+    // lock after the link and the account were looked up and the password hashed.
+    const holder = await t.pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query(`select id from "user" where id = $1 for update`, [danaId]);
+      const redeeming = redeemReset(token, SECRETS.second);
+      for (let i = 0; ; i++) {
+        const { rows } = await t.pool.query<{ n: string }>(
+          "select count(*) as n from pg_locks where locktype = 'transactionid' and not granted",
+        );
+        if (Number(rows[0]?.n) > 0) break;
+        if (i > 400) throw new Error("the redemption never waited");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      // Disabled without a sign-out, so only the status re-check can refuse it.
+      await holder.query(`update "user" set status = 'disabled' where id = $1`, [danaId]);
+      await holder.query("commit");
+      await expectInvalid(await redeeming);
+      expect(await linkRows()).toHaveLength(1);
+    } finally {
+      holder.release();
+      await t.db.update(userTable).set({ status: "active" }).where(eq(userTable.id, danaId));
+    }
+    expect(await hashOf()).toBe(before);
+    expect((await redeemReset(token, SECRETS.first)).status).toBe(303);
+  });
+
+  it("names the account a live link is for, and refuses every other token alike", async () => {
+    const b = new Browser();
+    const { text, csrf } = await resetForm(b);
+    // Nothing can be submitted until the script has a token.
+    expect(text).toContain('<button type="submit" id="reset-submit" disabled>');
+    expect(text).toContain('id="link-account"');
+    const { token } = await resetLink();
+    const named = await b.post("/idp/account/reset/account", { csrf, token });
+    expect(named.status).toBe(200);
+    expect(named.headers.get("cache-control")).toBe("no-store");
+    expect(await named.json()).toEqual({ username: "dana" });
+    const refusals: Array<[string, number]> = [];
+    const enrol = await enrolLink("olive");
+    for (const other of [randomBytes(32).toString("base64url"), "short", enrol.token]) {
+      const res = await b.post("/idp/account/reset/account", { csrf, token: other });
+      refusals.push([await res.text(), res.status]);
+    }
+    expect(new Set(refusals.map((r) => JSON.stringify(r))).size).toBe(1);
+    expect(refusals[0]?.[1]).toBe(400);
+    expect(
+      (await b.post("/idp/account/reset/account", { csrf, token }, { origin: "https://evil.example" }))
+        .status,
+    ).toBe(403);
+    expect((await b.post("/idp/account/reset/account", { csrf: "x".repeat(43), token })).status).toBe(403);
+    // Not spent by naming it.
+    expect(await linkRows()).toHaveLength(1);
+    await cli(t, ["user", "sessions", "revoke", "olive"]);
+  });
 });
 
 describe("passkey enrolment links", () => {
@@ -637,6 +701,61 @@ describe("passkey enrolment links", () => {
     expect(
       await t.db.select().from(verification).where(like(verification.identifier, "idp-passkey-enrol:%")),
     ).toEqual([]);
+  });
+
+  it("stores only a credential whose id is the answer's, and only known transports", async () => {
+    const link = await enrolLink();
+    const b = new Browser();
+    const { csrf } = await enrolForm(b);
+    const submit = async (answer: Record<string, unknown>) =>
+      b.post("/idp/account/enrol", { csrf, token: link.token, passkey_response: JSON.stringify(answer) });
+    const challenge = async () =>
+      ((await (await options(b, csrf, link.token)).json()) as { challenge: string }).challenge;
+
+    // The answer names another credential than the one the authenticator made.
+    const key = createSoftwarePasskey();
+    const decoy = createSoftwarePasskey();
+    const swapped = { ...registrationResponse(key, await challenge(), { flags: 0x45 }), id: decoy.id };
+    swapped.rawId = decoy.id;
+    expect((await submit(swapped)).status).toBe(400);
+    // Longer than 1366 base64url characters (1024 bytes).
+    const long = { id: randomBytes(1025).toString("base64url"), privateKey: key.privateKey };
+    expect((await submit(registrationResponse(long, await challenge(), { flags: 0x45 }))).status).toBe(400);
+    expect(await t.db.select().from(passkeyTable).where(eq(passkeyTable.userId, danaId))).toEqual([]);
+
+    const answer = registrationResponse(key, await challenge(), { flags: 0x45 });
+    const withTransports = {
+      ...answer,
+      response: { ...answer.response, transports: ["usb", "telepathy", "hybrid", 7, "usb", "nfc"] },
+    };
+    expect((await submit(withTransports)).status).toBe(303);
+    const [row] = await t.db.select().from(passkeyTable).where(eq(passkeyTable.credentialID, key.id));
+    expect(row?.transports).toBe("usb,hybrid,nfc");
+    await t.db.delete(passkeyTable);
+  });
+
+  it("refuses a passkey name with bidirectional controls or a zero-width space, keeping joiners", async () => {
+    const link = await enrolLink();
+    for (const name of ["a\u202Eb", "a\u2066b", "a\u200Bb", "a\u200Fb"]) {
+      const { res } = await enrol(link.token, createSoftwarePasskey(), {}, name);
+      expect(res.status, JSON.stringify(name)).toBe(400);
+    }
+    expect(await t.db.select().from(passkeyTable).where(eq(passkeyTable.userId, danaId))).toEqual([]);
+    const key = createSoftwarePasskey();
+    expect((await enrol(link.token, key, {}, "lap\u200Dtop")).res.status).toBe(303);
+    const [row] = await t.db.select().from(passkeyTable).where(eq(passkeyTable.credentialID, key.id));
+    expect(row?.name).toBe("lap\u200Dtop");
+    await t.db.delete(passkeyTable);
+  });
+
+  it("puts the account's name in reach of the page: the options name the user", async () => {
+    const link = await enrolLink();
+    const b = new Browser();
+    const { text, csrf } = await enrolForm(b);
+    expect(text).toContain('id="link-account"');
+    const opts = (await (await options(b, csrf, link.token)).json()) as { user: { name: string } };
+    expect(opts.user.name).toBe("dana");
+    await cli(t, ["user", "sessions", "revoke", "dana"]);
   });
 });
 

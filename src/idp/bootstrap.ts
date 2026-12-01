@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { UUID_RE } from "../cli/args.js";
 import { type AuditDraft, recordAudit } from "../cli/audit.js";
 import { CliError } from "../cli/errors.js";
@@ -32,10 +33,33 @@ const anyUser = async (store: Db | Tx) =>
 
 export type BootstrapResult = { created: { id: string; username: string } | null };
 
+const SETTING_FILE = "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE";
+
+// The file must be a regular file (a symbolic link to one is followed): a
+// device or a pipe is refused before it is read. One its group or others may
+// read is used, with a warning.
+async function checkPasswordFile(path: string, warn: (line: string) => void): Promise<void> {
+  let info: Awaited<ReturnType<typeof stat>>;
+  try {
+    info = await stat(path);
+  } catch {
+    // Left to the read, whose message names neither the path nor the content.
+    return;
+  }
+  if (!info.isFile()) throw new BootstrapProblem(SETTING_FILE, "must be a regular file");
+  if ((info.mode & 0o044) !== 0) {
+    warn(
+      `${SETTING_FILE}: the file can be read by its group or by others; make it readable by this ` +
+        "server's user only (chmod 600), and delete it once the owner exists",
+    );
+  }
+}
+
 export async function bootstrapOwner(
   db: Db,
   config: Config,
   log: (line: string) => void = console.log,
+  warn: (line: string) => void = console.warn,
 ): Promise<BootstrapResult> {
   const seed = config.idp?.bootstrapOwner;
   if (!seed) return { created: null };
@@ -50,6 +74,7 @@ export async function bootstrapOwner(
       "must be 3 to 64 characters from a-z 0-9 . _ -, and not the form of a user id",
     );
   }
+  await checkPasswordFile(passwordFile, warn);
   let password: string;
   try {
     password = await readPasswordFile(passwordFile);

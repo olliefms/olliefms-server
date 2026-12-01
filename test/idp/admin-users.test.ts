@@ -636,3 +636,23 @@ describe("an access token", () => {
     expect(res.body.type).toBe(`${TYPE}insufficient_scope`);
   });
 });
+
+describe("display names", () => {
+  it("refuse bidirectional controls and a zero-width space, and keep joiners", async () => {
+    for (const [i, displayName] of ["Ann‮gro", "Ann⁧x", "Ann​x", "Ann؜x"].entries()) {
+      const res = await call("POST", "/v1/idp/users", as.olive ?? null, {
+        username: `bidi${i}`,
+        roles: ["driver"],
+        displayName,
+      });
+      expect(res.status, JSON.stringify(displayName)).toBe(400);
+    }
+    const joined = await call("POST", "/v1/idp/users", as.olive ?? null, {
+      username: "joiner",
+      roles: ["driver"],
+      displayName: "Ra‍j‌u",
+    });
+    expect(joined.status).toBe(201);
+    expect(joined.body.displayName).toBe("Ra‍j‌u");
+  });
+});

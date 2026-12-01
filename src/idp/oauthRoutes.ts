@@ -27,7 +27,14 @@ import {
 } from "./idpSession.js";
 import { clientVersion, confirmIssued, discardIssued } from "./issuance.js";
 import { keySetCache } from "./keys.js";
-import { DONE_PAGE, ENROL_OPTIONS_PATH, ENROL_PAGE, LINK_SCRIPT_PATH, RESET_PAGE } from "./links.js";
+import {
+  DONE_PAGE,
+  ENROL_OPTIONS_PATH,
+  ENROL_PAGE,
+  LINK_SCRIPT_PATH,
+  RESET_ACCOUNT_PATH,
+  RESET_PAGE,
+} from "./links.js";
 import { hashSecret } from "./secrets.js";
 
 // The authorization server's routes, the only way into it. Each is mounted by
@@ -88,6 +95,7 @@ export const AUTHORIZATION_SERVER_ROUTES = [
   { method: "GET", path: ENROL_PAGE },
   { method: "POST", path: ENROL_PAGE },
   { method: "POST", path: ENROL_OPTIONS_PATH },
+  { method: "POST", path: RESET_ACCOUNT_PATH },
   { method: "GET", path: DONE_PAGE },
   { method: "GET", path: LINK_SCRIPT_PATH },
 ] as const;

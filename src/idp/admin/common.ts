@@ -1,7 +1,13 @@
 import { z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { type AuditDraft, type AuditedCommand, isRefusal, recordAudit } from "../../cli/audit.js";
+import {
+  type AuditDraft,
+  type AuditedCommand,
+  isRefusal,
+  recordAudit,
+  recordRefusal,
+} from "../../cli/audit.js";
 import type { CliError } from "../../cli/errors.js";
 import { assertStillHolds, type PrincipalEnv, type Scope, withEntitlement } from "../../core/auth/public.js";
 import type { Tx } from "../../db/client.js";
@@ -108,7 +114,7 @@ export async function adminChange(
   } catch (err) {
     const problem = err instanceof Problem ? err : isRefusal(err) ? problemOf(err) : null;
     if (!problem) throw err;
-    await recordAudit(deps.db, command, draft, { result: "refused", refusal: problem.slug }, actor);
+    await recordRefusal(deps.db, command, draft, problem.slug, actor);
     throw problem;
   }
 }

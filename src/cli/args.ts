@@ -10,10 +10,16 @@ export { UUID_RE };
 
 const NAME_MAX = 200;
 
+// What a display name or a passkey's name may not hold, wherever it is set:
+// control characters, the bidirectional marks and controls that can make a
+// name read as another (ALM, LRM, RLM, the embeddings, overrides and
+// isolates), and the zero-width space. ZWJ and ZWNJ stay: scripts need them.
+export const UNSAFE_NAME = /[\p{Cc}\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+
 export function nameArg(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const name = value.trim();
-  if (!name || name.length > NAME_MAX || stripControls(name) !== name) {
+  if (!name || name.length > NAME_MAX || stripControls(name) !== name || UNSAFE_NAME.test(name)) {
     throw usage(`--name must be 1 to ${NAME_MAX} printable characters`);
   }
   return name;

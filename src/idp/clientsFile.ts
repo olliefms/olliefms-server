@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import { UNSAFE_NAME } from "../cli/args.js";
 import type { Config } from "../config.js";
 import { isScope, toWire } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
@@ -50,7 +51,12 @@ export const SECRET_MIN = 32;
 const Entry = z
   .object({
     clientId: z.string().regex(CLIENT_ID_RE),
-    name: z.string().trim().min(1).max(200),
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls"),
     authMethod: z.enum(AUTH_METHODS),
     clientSecretFile: z.string().min(1).optional(),
     redirectUris: z.array(z.string()).min(1).max(20),

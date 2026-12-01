@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -136,5 +136,40 @@ describe("IDP_BOOTSTRAP_OWNER_*", () => {
     expect(results.filter((r) => r.created !== null)).toHaveLength(1);
     expect(await t.db.select().from(userTable)).toHaveLength(1);
     expect(lines.filter((line) => line === BOOTSTRAP_IGNORED)).toHaveLength(1);
+  });
+});
+
+describe("the password file", () => {
+  it("refuses a file that is not a regular file", async () => {
+    await expect(bootstrapOwner(t.db, configWith("ops", "/dev/null"), () => {})).rejects.toThrow(
+      /IDP_BOOTSTRAP_OWNER_PASSWORD_FILE: .*regular file/,
+    );
+    expect(await t.db.select().from(userTable)).toEqual([]);
+  });
+
+  it("warns when group or others may read it, and not otherwise", async () => {
+    const open = passwordFile("readable", SECRETS.first);
+    chmodSync(open, 0o644);
+    const warnings: string[] = [];
+    await bootstrapOwner(
+      t.db,
+      configWith("ops", open),
+      () => {},
+      (line) => warnings.push(line),
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("IDP_BOOTSTRAP_OWNER_PASSWORD_FILE");
+    expect(warnings[0]).not.toContain(SECRETS.first);
+    await removeAllUsers(t);
+    const closed = passwordFile("private", SECRETS.first);
+    chmodSync(closed, 0o600);
+    const none: string[] = [];
+    await bootstrapOwner(
+      t.db,
+      configWith("ops", closed),
+      () => {},
+      (line) => none.push(line),
+    );
+    expect(none).toEqual([]);
   });
 });

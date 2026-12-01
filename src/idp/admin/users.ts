@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, arrayContains, asc, eq, gt, sql } from "drizzle-orm";
 import type { Context } from "hono";
+import { UNSAFE_NAME } from "../../cli/args.js";
 import type { AuditDraft } from "../../cli/audit.js";
 import { effectiveStatus, type UserRecord } from "../../cli/output.js";
 import {
@@ -76,7 +77,6 @@ import {
 
 const STATUSES = ["active", "disabled"] as const;
 const NAME_MAX = 200;
-const CONTROL = /\p{Cc}/u;
 
 const Account = z
   .object({
@@ -122,7 +122,7 @@ const name = z
   .trim()
   .min(1)
   .max(NAME_MAX)
-  .refine((v) => !CONTROL.test(v), "must be printable");
+  .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls");
 const scopeList = z.array(z.string().max(200)).max(100);
 
 const CreateBody = z

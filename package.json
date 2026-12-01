@@ -27,7 +27,6 @@
     "@better-auth/passkey": "1.7.29",
     "@hono/node-server": "^1.19.19",
     "@hono/zod-openapi": "^1.6.3",
-    "bcryptjs": "^3.0",
     "better-auth": "1.7.29",
     "better-call": "1.4.6",
     "drizzle-orm": "^0.45",

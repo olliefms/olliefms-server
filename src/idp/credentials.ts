@@ -90,12 +90,17 @@ export function mountUserCredentials(app: OpenAPIHono<PrincipalEnv>, deps: IdpDe
     assertCanWriteUser(p, userId, c.get("scopePrefix"));
     const removed = await deps.db.transaction(
       async (tx) => {
-        // The caller's authority now, first (src/idp/authority.ts): the owner
-        // lock, then the caller's own rows.
-        const entitled = await entitlementOf(tx, p.principalId);
-        if (entitled === null) throw principalDisabled();
-        const current = withEntitlement(p, entitled);
-        assertCanWriteUser(current, userId, c.get("scopePrefix"));
+        // A user's own session removing its own passkey needs no scope, and its
+        // session was resolved from the account's live state: no owner lock.
+        // Anyone else is judged on its authority now, first
+        // (src/idp/authority.ts): the owner lock, then the caller's own rows.
+        let current = p;
+        if (!(p.kind === "user" && p.userId === userId)) {
+          const entitled = await entitlementOf(tx, p.principalId);
+          if (entitled === null) throw principalDisabled();
+          current = withEntitlement(p, entitled);
+          assertCanWriteUser(current, userId, c.get("scopePrefix"));
+        }
         // Then the target's user row, as every writer that locks it does.
         const { owner, entitled: held } = await lockEntitlement(tx, userId);
         assertCanChangeUserCredentials(current, { userId, owner, entitled: held }, c.get("scopePrefix"));

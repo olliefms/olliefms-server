@@ -4,13 +4,16 @@ import { createBuiltinPrincipal, type Scope } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
 import { user as userTable } from "../db/schema/auth.js";
 import { createAuth } from "./betterAuth.js";
+import { hashNewPassword } from "./passwordWork.js";
 import type { Role } from "./roles.js";
 
 export const USERNAME_RE = /^[a-z0-9._-]{3,64}$/;
 
 export type CreateUserInput = {
   username: string;
-  password?: string;
+  // A password, or its hash made beforehand (hashPassword) so no lock is held
+  // while it is made.
+  password?: string | { hash: string };
   email?: string;
   emailVerified?: boolean;
   displayName?: string;
@@ -46,7 +49,8 @@ export async function createUserAccount(tx: Tx, config: Config, input: CreateUse
       userId: user.id,
       providerId: "credential",
       accountId: user.id,
-      password: await ctx.password.hash(input.password),
+      password:
+        typeof input.password === "string" ? await hashNewPassword(ctx, input.password) : input.password.hash,
     });
   }
   // From the stored row, so the principal gets the values the user got.

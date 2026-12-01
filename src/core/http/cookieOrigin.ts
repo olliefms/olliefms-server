@@ -7,7 +7,8 @@ import { bearerValue, type PrincipalEnv } from "../auth/principal.js";
 // (a sibling subdomain is the same site). So on every /v1 route, a write
 // whose credential is that cookie is refused (403) when the request says it
 // came from elsewhere: an Origin that is neither a CORS origin, nor the API's
-// own (PUBLIC_BASE_URL's origin, or the request's own Host), or Fetch Metadata
+// own (PUBLIC_BASE_URL's origin, or the request's own Host with
+// PUBLIC_BASE_URL's scheme), or Fetch Metadata
 // that says cross-site or same-site without such an Origin vouching for it.
 //
 // Unaffected: reads (GET, HEAD, OPTIONS); a bearer, which a browser never
@@ -20,12 +21,19 @@ const OTHER_SITE = new Set(["cross-site", "same-site"]);
 const REFUSED = "A write with a session cookie must come from this API's origin or a CORS origin";
 
 export function cookieOriginGuard(config: { corsOrigins: readonly string[]; publicBaseUrl: string }) {
-  const listed = new Set([...config.corsOrigins, new URL(config.publicBaseUrl).origin]);
+  const own = new URL(config.publicBaseUrl);
+  const listed = new Set([...config.corsOrigins, own.origin]);
+  // The request's own Host counts only with PUBLIC_BASE_URL's scheme.
   const allowed = (origin: string, host: string | undefined) => {
     if (listed.has(origin)) return true;
     try {
       const url = new URL(origin);
-      return host !== undefined && url.origin === origin && url.host === host.toLowerCase();
+      return (
+        host !== undefined &&
+        url.origin === origin &&
+        url.protocol === own.protocol &&
+        url.host === host.toLowerCase()
+      );
     } catch {
       return false;
     }

@@ -10,6 +10,7 @@ import { authOn, createAccount, lockUser, revocation, setAccountStatus, updateUs
 import { assertGrantable, assertUsableEmail } from "./cli/args.js";
 import { type IssuedLink, issueLink, type LinkPurpose } from "./links.js";
 import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "./ownerProtection.js";
+import { hashNewPassword } from "./passwordWork.js";
 import type { Role } from "./roles.js";
 
 // The built-in accounts' changes, shared by the CLI (src/idp/cli/user.ts) and
@@ -49,7 +50,7 @@ export async function keepAnOwner(tx: Tx, userId: string, before: Standing, afte
 
 export type NewAccount = {
   username: string;
-  password?: string;
+  password?: string | { hash: string };
   roles: Role[];
   extraScopes: Scope[];
   allowPrivileged: boolean;
@@ -159,7 +160,7 @@ export async function writePassword(
   password: string | { hash: string },
 ) {
   const ctx = await authOn(tx, config).$context;
-  const hash = typeof password === "string" ? await ctx.password.hash(password) : password.hash;
+  const hash = typeof password === "string" ? await hashNewPassword(ctx, password) : password.hash;
   // By row id: sign-in reads any credential row of the user.
   const rows = await tx
     .select({ id: accountTable.id })
@@ -178,7 +179,7 @@ export async function writePassword(
 }
 
 export async function hashPassword(db: Db, config: Config, password: string): Promise<{ hash: string }> {
-  return { hash: await (await authOn(db, config).$context).password.hash(password) };
+  return { hash: await hashNewPassword(await authOn(db, config).$context, password) };
 }
 
 // A new password, and a sign-out everywhere (consents stay). password
@@ -187,7 +188,7 @@ export async function setAccountPassword(
   tx: Tx,
   config: Config,
   ref: string,
-  password: string | undefined,
+  password: string | { hash: string } | undefined,
   draft: AuditDraft,
   guard: AccountGuard = none,
 ) {

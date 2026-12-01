@@ -771,7 +771,7 @@ cookie. CORS grants no access of its own; every request is still authorized.
 In built-in mode a session can also arrive as a cookie. A write (any method but
 `GET`, `HEAD` and `OPTIONS`) on a `/v1` route made with only that cookie is
 refused (403 `forbidden`) when its `Origin` is neither a listed origin nor the
-API's own (`PUBLIC_BASE_URL`, or the request's own host), or when
+API's own (`PUBLIC_BASE_URL`, or the request's own host with its scheme), or when
 `Sec-Fetch-Site` says `cross-site` or `same-site` without such an `Origin`, so a
 page on a sibling subdomain cannot act with a signed-in browser's cookie. The
 forwarded `/v1/auth/*` routes keep their own checks, and a client that sends

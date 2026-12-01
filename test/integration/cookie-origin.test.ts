@@ -72,6 +72,13 @@ describe("a cookie-borne session's write", () => {
     );
     expect(plain.status).toBe(403);
     expect((await post(`/v1/idp/users/${targetId}/enable`, { cookie, origin: "null" })).status).toBe(403);
+    // The request's own host, but another scheme than PUBLIC_BASE_URL's.
+    const scheme = await post(`/v1/principals/${targetId}/disable`, {
+      cookie,
+      host: "api.internal.example",
+      origin: "https://api.internal.example",
+    });
+    expect(scheme.status).toBe(403);
     expect(await statusOf(targetId)).toBe("active");
   });
 
@@ -96,11 +103,12 @@ describe("a cookie-borne session's write", () => {
       "sec-fetch-site": "cross-site",
     });
     expect(listed.status).toBe(200);
-    // The request's own host, as behind a proxy that keeps Host.
+    // The request's own host, as behind a proxy that keeps Host, with
+    // PUBLIC_BASE_URL's scheme.
     const host = await post(`/v1/principals/${targetId}/disable`, {
       cookie,
       host: "api.internal.example",
-      origin: "https://api.internal.example",
+      origin: "http://api.internal.example",
     });
     expect(host.status).toBe(200);
     expect((await post(`/v1/principals/${targetId}/enable`, { cookie })).status).toBe(200);

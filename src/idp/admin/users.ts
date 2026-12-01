@@ -41,6 +41,7 @@ import {
   changeRoles,
   disableAccount,
   enableAccount,
+  hashPassword,
   issueAccountLink,
   setAccountPassword,
 } from "../accountOps.js";
@@ -446,6 +447,18 @@ async function checkPassword(deps: IdpDeps, password: string) {
   }
 }
 
+// A new password's hash, made before the change's transaction so no lock is
+// held while it runs, and only for a password the transaction's own checks
+// will accept (they stay there, so a refusal is audited as before). The route's
+// scope guard has already admitted the caller.
+async function hashAhead(deps: IdpDeps, password: string | undefined): Promise<{ hash: string } | undefined> {
+  if (password === undefined || !deps.config.authLocalSignIn) return undefined;
+  const limits = await passwordLimits(deps.db, deps.config);
+  if (password.length < limits.minPasswordLength || password.length > limits.maxPasswordLength)
+    return undefined;
+  return hashPassword(deps.db, deps.config, password);
+}
+
 const localSignInOff = () =>
   new Problem(
     409,
@@ -553,6 +566,7 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       emailVerified: body.emailVerified ?? false,
       allowPrivileged: body.allowPrivileged ?? false,
     });
+    const hashed = await hashAhead(deps, body.password);
     const result = await adminChange(
       deps,
       c,
@@ -572,7 +586,7 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
             extraScopes,
             allowPrivileged: body.allowPrivileged ?? false,
             emailVerified: body.emailVerified ?? false,
-            ...(body.password !== undefined ? { password: body.password } : {}),
+            ...(body.password !== undefined ? { password: hashed ?? body.password } : {}),
             ...(body.displayName !== undefined ? { displayName: body.displayName } : {}),
             ...(body.email !== undefined ? { email: body.email.toLowerCase() } : {}),
           },
@@ -710,6 +724,7 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
   app.openapi(passwordRoute, async (c) => {
     const p = adminCaller(c, "user accounts");
     const { password } = c.req.valid("json");
+    const hashed = await hashAhead(deps, password);
     const result = await onUser(
       c,
       p,
@@ -720,7 +735,7 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
         // Judged in the transaction, so the refusal is audited like any other.
         if (!config.authLocalSignIn) throw localSignInOff();
         await checkPassword(deps, password);
-        const done = await setAccountPassword(tx, config, id, password, draft, guardFor(current));
+        const done = await setAccountPassword(tx, config, id, hashed ?? password, draft, guardFor(current));
         return {
           status: 200,
           body: { user: presentAccount(current, viewOf(done.user, prefix)), ...done.removed },

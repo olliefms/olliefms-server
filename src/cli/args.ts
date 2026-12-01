@@ -13,8 +13,10 @@ const NAME_MAX = 200;
 // What a display name or a passkey's name may not hold, wherever it is set:
 // control characters, the bidirectional marks and controls that can make a
 // name read as another (ALM, LRM, RLM, the embeddings, overrides and
-// isolates), and the zero-width space. ZWJ and ZWNJ stay: scripts need them.
-export const UNSAFE_NAME = /[\p{Cc}\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+// isolates), the zero-width space, the word joiner and byte order mark, and
+// the line and paragraph separators. ZWJ and ZWNJ stay: scripts need them.
+export const UNSAFE_NAME =
+  /[\p{Cc}\u061C\u200B\u200E\u200F\u2028\u2029\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/u;
 
 export function nameArg(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;

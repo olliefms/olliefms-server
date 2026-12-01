@@ -9,6 +9,7 @@ export {
   type AccountView,
   assertCanChangeAccount,
   assertCanManageServiceAccount,
+  assertCanRegisterFirstParty,
   assertNotSelf,
   presentAccount,
 } from "../../policy/accounts.js";

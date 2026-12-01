@@ -685,8 +685,10 @@ Every interactive or dynamic client uses the code grant with PKCE (`requirePKCE`
 | any | `delete` | (none); principal Disabled, Unlinked | the client removed; tokens already issued 403 `principal_not_provisioned`; a client whose principal is already gone is removed all the same |
 | client Enabled, principal Active | `principal disable` (section 12) | principal Disabled | new tokens withheld (`unauthorized_client`), old ones refused |
 | any | `disable`, `enable` with the principal unlinked or missing | same | refused (`service-principal-missing`) |
+| principal Disabled, client Disabled or gone | `principal enable` (CLI or HTTP) | same | refused (exit 4 or 409 `service-client-disabled`): `service-account enable` enables both |
+| any | over HTTP, `disable` or `delete` by the service account itself | same | refused 409 `cannot_disable_self` |
 
-A service principal is entitled (`BuiltinAccounts.entitlement`) to its client's registered scopes while the client is an enabled service account and the principal is active; otherwise to nothing (403 `principal_disabled` on an admin write).
+A principal status change on a service principal judges its caller against the client's registered scopes, except service-account-only ones (no person holds them). A service account's scopes are never `backlog`, `retired` or `heldByNone`. Over HTTP a first-party interactive client needs a caller covering every scope it may ask for (all a person can hold when unlisted). `last_used_at` is written with `FOR UPDATE SKIP LOCKED`, never waiting on a row lock. A service principal is entitled (`BuiltinAccounts.entitlement`) to its client's registered scopes while the client is an enabled service account and the principal is active; otherwise to nothing (403 `principal_disabled` on an admin write).
 
 ### Dynamic registration
 

@@ -200,7 +200,7 @@ describe("last_used_at", () => {
       // A client id no row holds updates nothing; a broken store only logs.
       await noteUsed(
         {
-          update: () => {
+          execute: () => {
             throw Object.assign(new Error("x"), { code: "57P01" });
           },
         } as never,

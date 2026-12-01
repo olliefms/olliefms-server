@@ -377,15 +377,15 @@ async function serviceActive(db: Db, token: string): Promise<boolean> {
 export async function noteUsed(db: Db, clientId: string | null): Promise<void> {
   if (clientId === null) return;
   try {
-    await db
-      .update(oauthClient)
-      .set({ lastUsedAt: sql`now()` })
-      .where(
-        and(
-          eq(oauthClient.clientId, clientId),
-          or(isNull(oauthClient.lastUsedAt), sql`${oauthClient.lastUsedAt} < now() - interval '1 minute'`),
-        ),
-      );
+    // Never waits: a row another transaction holds (an admin change) is
+    // skipped, and the use is recorded by a later token.
+    await db.execute(sql`
+      update ${oauthClient} set last_used_at = now()
+      where ${oauthClient.id} in (
+        select ${oauthClient.id} from ${oauthClient}
+        where ${oauthClient.clientId} = ${clientId}
+          and (${oauthClient.lastUsedAt} is null or ${oauthClient.lastUsedAt} < now() - interval '1 minute')
+        for update skip locked)`);
   } catch (err) {
     console.error(`idp: last use of a client not recorded (${(err as { code?: string }).code ?? "error"})`);
   }

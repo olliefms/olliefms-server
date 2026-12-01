@@ -83,20 +83,23 @@ const registeredScopes = (wire: readonly string[] | null, prefix: string): Scope
     return scope ? [scope] : [];
   });
 
-// The scopes a service principal's client was registered with, whether the
-// client or the principal is enabled or not: what a caller changing that
-// principal must cover. Null when the client is not a service account. Read
+// A service principal's client: its registered scopes (wire names), enabled
+// or not, which a caller changing that principal must cover, and whether it
+// is enabled. Null when the client is not a service account. Read
 // without a lock: a service account's scopes never change, and the caller
 // holds the owner lock, which every service-account change takes first.
-export async function serviceScopes(
+export async function serviceClient(
   store: Db | Tx,
   clientId: string,
-  prefix: string,
-): Promise<Scope[] | null> {
+): Promise<{ scopes: readonly string[]; enabled: boolean } | null> {
   const [client] = await store
-    .select({ kind: oauthClient.kind, scopes: oauthClient.clientCredentialsScopes })
+    .select({
+      kind: oauthClient.kind,
+      scopes: oauthClient.clientCredentialsScopes,
+      disabled: oauthClient.disabled,
+    })
     .from(oauthClient)
     .where(eq(oauthClient.clientId, clientId));
   if (client?.kind !== "service") return null;
-  return registeredScopes(client.scopes, prefix);
+  return { scopes: client.scopes ?? [], enabled: client.disabled !== true };
 }

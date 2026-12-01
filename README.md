@@ -423,7 +423,10 @@ row, never the secret. Disabling and enabling a client keep the consents users
 gave it; removing it deletes them.
 
 Holders of `system:admin` can do the same over HTTP with `/v1/idp/clients`
-(see [Admin API](#admin-api)). `idp client list` shows each client's kind
+(see [Admin API](#admin-api)). A first-party client skips consent, so over HTTP
+its caller must also hold every scope it may ask for (with no `scopes`, every
+scope a person can hold): `system:admin` alone, as a service account or a
+narrowed token may carry, is not enough. `idp client list` shows each client's kind
 (`interactive`, `service` or `dynamic`) and when it last got a token. A service
 account is changed only with `idp service-account` (below), since its principal
 changes with it; `idp client disable`, `enable` and `remove` are how an admin
@@ -462,6 +465,14 @@ list). The token lasts `IDP_ACCESS_TOKEN_TTL`; there is no refresh token.
 | `rotate-secret` | the old secret is refused at once | keep working until they expire |
 | `delete` | the client is gone | refused at once (403 `principal_not_provisioned`); the principal is disabled, unlinked and kept |
 | `enable` | allowed again (the principal too, even if it was disabled on its own) | work again until they expire |
+
+Revoking a leaked secret or token: `rotate-secret` stops the old secret but
+not a token already issued with it (it runs until it expires), and `disable`
+refuses such a token only while the account stays disabled (`enable` brings it
+back). Deleting the account is the only change that ends every token already
+issued for good. `principal enable` on a service account whose client is
+disabled is refused: enable both with `idp service-account enable`. A service
+account cannot disable or delete itself over HTTP.
 
 Over HTTP, `POST /v1/idp/clients` with `"kind": "service"` does the same
 (`system:admin`), and the caller must hold every scope it gives the account

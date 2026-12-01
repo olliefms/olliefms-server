@@ -30,6 +30,12 @@ export type OwnerGuard = {
   // Whether any owner is active now, the user and its principal both. The
   // caller holds the owner lock.
   activeOwnerExists(tx: Tx): Promise<boolean>;
+  // A built-in service principal's client (subject: the client id): its
+  // registered scopes as wire names, enabled or not, and whether it is
+  // enabled. Null when that client is not a service account. Read after the
+  // principal row, without a lock: the scopes never change, and every
+  // service-account change takes the owner lock first.
+  serviceClient(tx: Tx, clientId: string): Promise<{ scopes: readonly string[]; enabled: boolean } | null>;
 };
 
 // A route the module forwards to its own handler under /v1/auth/*.
@@ -58,10 +64,6 @@ export type BuiltinAccounts = {
   // is its roles' and extra scopes'; a service principal's is its enabled
   // client's registered scopes.
   entitlement(tx: Tx, principalId: string): Promise<readonly Scope[] | null>;
-  // The scopes a service principal's client (subject: the client id) was
-  // registered with, enabled or not: what a caller changing that principal's
-  // status must cover. Null when that client is not a service account.
-  serviceScopes(tx: Tx, clientId: string): Promise<readonly Scope[] | null>;
   // Before the app serves: the module's own checks (its signing key). Boot fails
   // when it rejects.
   prepare(): Promise<void>;

@@ -5,7 +5,11 @@ import type { AuditDraft } from "../../cli/audit.js";
 import { refused } from "../../cli/errors.js";
 import {
   assertCanManageServiceAccount,
+  assertCanRegisterFirstParty,
+  assertNotSelf,
+  BUILTIN_ISSUER,
   classifyRoute,
+  findPrincipalBySubject,
   fromWire,
   isScope,
   type PrincipalEnv,
@@ -399,14 +403,20 @@ export function mountIdpClients(
   // the command the change is audited as. Undefined: no such client.
   const kindOf = async (clientId: string | null) =>
     clientId === null ? undefined : (await readClient(deps.db, clientId))?.kind;
+  // An interactive or dynamic client. A service account never reaches this:
+  // kindOf chose the service-account route, and no client id ever changes
+  // kind (a service account's id is generated, the seed file makes only
+  // interactive clients and refuses another kind's id).
   const locked = async (tx: Tx, clientId: string | null, draft: AuditDraft) => {
     const client = clientId === null ? undefined : await lockClient(tx, clientId);
     if (!client) throw notFound("Client not found");
     draft.target = client.clientId;
-    if (client.kind === "service") {
-      throw refused("service-account", "This client is a service account, changed only with its principal");
-    }
     return client;
+  };
+  // A service account does not disable or delete itself.
+  const notSelf = async (tx: Tx, clientId: string, current: Parameters<typeof assertNotSelf>[0]) => {
+    const own = await findPrincipalBySubject(tx, BUILTIN_ISSUER, clientId);
+    assertNotSelf(current, own?.kind === "service" ? own.id : null);
   };
   // A service account, locked after the owner lock, and judged: the caller
   // must cover every scope it has.
@@ -543,7 +553,17 @@ export function mountIdpClients(
       c,
       p,
       { command: "idp client add", draft, path: c.req.path, idempotent: false, scope: SCOPE.systemAdmin },
-      async (tx) => {
+      async (tx, current) => {
+        if (spec.firstParty) {
+          const catalog =
+            spec.scopes === null
+              ? null
+              : spec.scopes.flatMap((name) => {
+                  const scope = fromWire(name, prefix);
+                  return scope ? [scope] : [];
+                });
+          assertCanRegisterFirstParty(current, catalog, prefix);
+        }
         const made = await registerClient(tx, config.apiResource, spec);
         draft.target = made.clientId;
         draft.detail.clientId = made.clientId;
@@ -582,6 +602,7 @@ export function mountIdpClients(
           { ...spec, command: disabled ? "idp service-account disable" : "idp service-account enable" },
           async (tx, current) => {
             await lockedService(tx, clientId, draft, current);
+            if (disabled) await notSelf(tx, clientId, current);
             const change = await setServiceAccountStatus(tx, clientId, disabled);
             Object.assign(draft.detail, {
               name: change.client.name,
@@ -687,6 +708,7 @@ export function mountIdpClients(
         { ...spec, command: "idp service-account delete" },
         async (tx, current) => {
           await lockedService(tx, clientId, draft, current);
+          await notSelf(tx, clientId, current);
           const deleted = await deleteServiceAccount(tx, clientId);
           Object.assign(draft.detail, {
             name: deleted.client.name,

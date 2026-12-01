@@ -619,3 +619,58 @@ describe("a service principal as the target of /v1/principals", () => {
     expect(rows).toHaveLength(1);
   });
 });
+
+describe("review fixes (S2, minors)", () => {
+  it("lets a person who covers the rest change a service account holding positions:write", async () => {
+    await createUser(t, { username: "fran", password: PASSWORD, roles: ["fleet_manager"] });
+    const fleet = (await signInAs(t, "fran", PASSWORD)).headers;
+    const made = await create(["--name", "Telemetry", "--scope", "positions:write", "--scope", "trips:read"]);
+    const off = await t.app.request(`/v1/principals/${made.principalId}/disable`, {
+      method: "POST",
+      headers: fleet,
+    });
+    expect(off.status).toBe(200);
+    // Its client is enabled, so enabling the principal is allowed.
+    const on = await t.app.request(`/v1/principals/${made.principalId}/enable`, {
+      method: "POST",
+      headers: fleet,
+    });
+    expect(on.status).toBe(200);
+  });
+
+  it("refuses to enable a service principal whose client is disabled (HTTP 409, CLI exit 4)", async () => {
+    const owner =
+      (await createUser(t, { username: "otto", password: PASSWORD, roles: ["owner"] })) &&
+      (await signInAs(t, "otto", PASSWORD)).headers;
+    const made = await create(["--name", "Half", "--scope", "trips:read"]);
+    await cli(t, ["idp", "service-account", "disable", made.clientId]);
+    const res = await t.app.request(`/v1/principals/${made.principalId}/enable`, {
+      method: "POST",
+      headers: owner,
+    });
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain("service-account enable");
+    const viaCli = await cli(t, ["principal", "enable", made.principalId, "--json"]);
+    expect(viaCli.code).toBe(4);
+    expect(viaCli.stdout + viaCli.stderr).toContain('"reason":"service-client-disabled"');
+    expect(await principalRow(made.principalId)).toMatchObject({ status: "disabled" });
+  });
+
+  it("never waits on a client row another transaction holds to record a last use", async () => {
+    const made = await create(["--name", "Busy", "--scope", "trips:read"]);
+    const { noteUsed } = await import("../../src/idp/oauthRoutes.js");
+    const client = await t.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select 1 from oauth_client where client_id = $1 for update", [made.clientId]);
+      const done = await Promise.race([
+        noteUsed(t.db, made.clientId).then(() => "done"),
+        new Promise((resolve) => setTimeout(() => resolve("waited"), 2000)),
+      ]);
+      expect(done).toBe("done");
+    } finally {
+      await client.query("rollback");
+      client.release();
+    }
+  });
+});

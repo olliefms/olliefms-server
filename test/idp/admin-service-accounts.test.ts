@@ -298,3 +298,86 @@ describe("GET /v1/idp/clients", () => {
     expect((await call("GET", "/v1/idp/clients?cursor=nope", owner)).status).toBe(400);
   });
 });
+
+describe("review fixes (S1, minors)", () => {
+  // A service account's own token, as an integration gets it.
+  async function serviceToken(scopes: string[]) {
+    const made = await create({ name: "Caller", scopes, allowPrivileged: true });
+    const clientId = (made.body.client as Json).clientId as string;
+    const secret = made.body.clientSecret as string;
+    const res = await t.app.request("/idp/oauth2/token", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Basic ${Buffer.from(`${clientId}:${secret}`).toString("base64")}`,
+      },
+      body: new URLSearchParams({ grant_type: "client_credentials", resource: RESOURCE }).toString(),
+    });
+    const token = ((await res.json()) as { access_token: string }).access_token;
+    return {
+      clientId,
+      principalId: made.body.principalId as string,
+      headers: { authorization: `Bearer ${token}` },
+    };
+  }
+  const firstParty = (scopes: string[] | null, headers: Record<string, string>) =>
+    call("POST", "/v1/idp/clients", headers, {
+      name: "First",
+      redirectUris: ["https://first.example.com/cb"],
+      firstParty: true,
+      scopes,
+    });
+
+  it("a first-party client needs a caller covering its scopes, every scope a person holds for none", async () => {
+    const narrowed = (await signInAs(t, "olive", SECRETS.first, [SCOPE.systemAdmin])).headers;
+    const any = await firstParty(null, narrowed);
+    expect(any.status).toBe(403);
+    expect(any.body.type).toBe(`${TYPE}insufficient_scope`);
+    const listed = await firstParty(["openid", "olliefms:trips:read"], narrowed);
+    expect(listed.status).toBe(403);
+    expect(listed.body.requiredScope).toBe("olliefms:trips:read");
+    const sa = await serviceToken(["system:admin"]);
+    expect((await firstParty(null, sa.headers)).status).toBe(403);
+    // A third-party client asks its users' consent: system:admin is enough.
+    expect(
+      (
+        await call("POST", "/v1/idp/clients", sa.headers, {
+          name: "Third",
+          redirectUris: ["https://t.example.com/cb"],
+        })
+      ).status,
+    ).toBe(201);
+    expect((await firstParty(null, owner)).status).toBe(201);
+  });
+
+  it("a service account administers through HTTP with its registration now, and not after its client is disabled", async () => {
+    const sa = await serviceToken(["system:admin", "trips:read"]);
+    const made = await create({ name: "By a service", scopes: ["trips:read"] }, sa.headers);
+    expect(made.status).toBe(201);
+    const { rows } = await auditDuring(t, () => call("GET", "/v1/idp/clients?kind=service", sa.headers));
+    expect(rows).toEqual([]);
+    await t.db.update(oauthClient).set({ disabled: true }).where(eq(oauthClient.clientId, sa.clientId));
+    const after = await create({ name: "Too late", scopes: ["trips:read"] }, sa.headers);
+    expect(after.status).toBe(403);
+    expect(after.body.type).toBe(`${TYPE}principal_disabled`);
+  });
+
+  it("a service account cannot disable or delete itself", async () => {
+    const sa = await serviceToken(["system:admin", "trips:read"]);
+    for (const [method, path] of [
+      ["POST", `/v1/idp/clients/${sa.clientId}/disable`],
+      ["DELETE", `/v1/idp/clients/${sa.clientId}`],
+    ] as const) {
+      const res = await call(method, path, sa.headers);
+      expect(res.status, path).toBe(409);
+      expect(res.body.type).toBe(`${TYPE}cannot_disable_self`);
+    }
+    expect((await row(sa.clientId))?.disabled).toBe(false);
+  });
+
+  it("refuses a scope no role or service account may hold (heldByNone)", async () => {
+    const res = await create({ name: "Nobody's", scopes: ["loads:read:self"] });
+    expect(res.status).toBe(422);
+    expect(res.body.type).toBe(`${TYPE}unavailable-scope`);
+  });
+});

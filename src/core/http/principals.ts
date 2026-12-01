@@ -205,6 +205,11 @@ function issuerIs(value: string, { externalIssuer, builtinIssuer }: Instance) {
 }
 
 const noSuchPrincipal = () => notFound("Principal not found");
+const serviceClientDisabled = () =>
+  conflict(
+    "This service account's client is disabled or gone; enable both with olliefms idp service-account enable " +
+      "or POST /v1/idp/clients/{clientId}/enable",
+  );
 
 // A person or a service. A device is refused whatever scopes it holds.
 const caller = (c: Context<PrincipalEnv>): Exclude<SignedIn, { kind: "device" }> => {
@@ -219,6 +224,7 @@ function refusalProblem(err: unknown): never {
   if (err.refusal === "not-found") throw noSuchPrincipal();
   if (err.refusal === "device-revoked") throw deviceRevoked();
   if (err.refusal === "last-owner") throw lastOwner();
+  if (err.refusal === "service-client-disabled") throw serviceClientDisabled();
   throw conflict("The principal changed while this ran; try again");
 }
 
@@ -264,9 +270,7 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
           status,
           // Built-in mode only. buildApp makes sure the module is there.
           owners: instance.externalIssuer === null ? deps.builtin?.owners : undefined,
-          ...(instance.externalIssuer === null && deps.builtin
-            ? { serviceScopes: deps.builtin.serviceScopes }
-            : {}),
+          prefix: c.get("scopePrefix"),
           locked: (before) => {
             detail.previousStatus = before.status;
           },

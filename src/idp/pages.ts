@@ -398,6 +398,7 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
 <form method="post" action="${CONSENT_PAGE}">
 <input type="hidden" name="oauth_query" value="${raw}">
 <input type="hidden" name="csrf" value="${token}">
+<input type="hidden" name="scope" value="${assessed.grant.scopes.join(" ")}">
 <div class="actions">
 <button type="submit" name="decision" value="accept">Allow</button>
 <button type="submit" name="decision" value="deny">Deny</button>
@@ -426,9 +427,29 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     const decision = form.get("decision");
     if (decision !== "accept" && decision !== "deny")
       return fail("invalid_request", "consent post: decision");
+    // What is stored is what the page showed (carried in the form) and what
+    // the rule gives now, both: a field tampered with can only shrink it, and
+    // a promotion since the page loaded adds nothing the user did not see.
+    // The plugin replaces any earlier consent row's scopes with this list.
+    let scope: string | undefined;
+    if (decision === "accept") {
+      const assessed = await assessUserGrant(db, prefix, {
+        userId: signedIn.userId,
+        sessionId: signedIn.id,
+        clientId: query.get("client_id") ?? "",
+        requested: splitScope(query.get("scope")),
+      });
+      if (!assessed.ok) return fail("access_denied", `consent post: ${assessed.refusal}`);
+      const shown = new Set(splitScope(form.get("scope")));
+      const granted = assessed.grant.scopes.filter((name) => shown.has(name));
+      if (!granted.some((name) => !isOidcScope(name))) {
+        return fail("access_denied", "consent post: no API scope shown and still held");
+      }
+      scope = granted.join(" ");
+    }
     const res = await callInstance(
       "/oauth2/consent",
-      { accept: decision === "accept", oauth_query: oauthQuery },
+      { accept: decision === "accept", oauth_query: oauthQuery, ...(scope !== undefined ? { scope } : {}) },
       headers,
       { keepSession: true },
     );

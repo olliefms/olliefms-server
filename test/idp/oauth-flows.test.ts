@@ -48,13 +48,16 @@ const issueSession = async (userId: string, scopes: string[] | null = null) => {
 async function consentVia(location: string, cookie: string, decision: "accept" | "deny") {
   const page = await t.app.request(location, { headers: { cookie } });
   expect(page.status).toBe(200);
-  const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())?.[1] ?? "";
+  const text = await page.text();
+  const csrf = /name="csrf" value="([^"]+)"/.exec(text)?.[1] ?? "";
+  const scope = /name="scope" value="([^"]*)"/.exec(text)?.[1] ?? "";
   const res = await t.app.request("/idp/consent", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: ORIGIN },
     body: new URLSearchParams({
       oauth_query: location.slice("/idp/consent?".length),
       csrf,
+      scope,
       decision,
     }).toString(),
   });

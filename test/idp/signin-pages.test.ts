@@ -11,7 +11,7 @@ import {
   user as userTable,
   verification,
 } from "../../src/db/schema/auth.js";
-import { adminAudit } from "../../src/db/schema/index.js";
+import { adminAudit, oauthConsent } from "../../src/db/schema/index.js";
 import {
   chargeSignIn,
   setLimiterClock,
@@ -380,7 +380,12 @@ describe("the code flow through the pages", () => {
     expect(text).toContain("Confirm who you are");
     expect(text).toContain("<code>olliefms:trips:read</code>");
     expect(text).toContain("List and read every trip");
-    const form = { oauth_query: field(text, "oauth_query"), csrf: field(text, "csrf") };
+    const form = {
+      oauth_query: field(text, "oauth_query"),
+      csrf: field(text, "csrf"),
+      scope: field(text, "scope"),
+    };
+    expect(form.scope).toBe("openid olliefms:trips:read");
     const no = await b.post("/idp/consent", { ...form, decision: "deny" });
     expect(no.status).toBe(303);
     expect(queryOf(no.headers.get("location") ?? "").get("error")).toBe("access_denied");
@@ -426,6 +431,89 @@ describe("the code flow through the pages", () => {
     expect(idpSessionToken(b)).not.toBe(planted);
     // The other session is not touched.
     expect((await sessionByToken(planted))?.userId).toBe(olliveId);
+  });
+});
+
+describe("consent stores only what the page showed", () => {
+  const ASKED = "openid olliefms:trips:read olliefms:devices:write";
+  const consentRows = async (userId: string) =>
+    t.db.select().from(oauthConsent).where(eq(oauthConsent.userId, userId));
+  const setRoles = (userId: string, roles: string[]) =>
+    t.db.update(userTable).set({ roles }).where(eq(userTable.id, userId));
+
+  // Signed in as username, at the consent page for a request asking for scope.
+  async function toConsent(b: Browser, username: string, scope = ASKED) {
+    const { verifier, challenge } = pkce();
+    const start = await b.get(authorizePath(thirdParty, scope, challenge, { prompt: "consent" }));
+    const page = await b.get(start.headers.get("location") ?? "");
+    const text = await page.text();
+    advanceLimiter(3);
+    const signedIn = await b.post("/idp/sign-in", {
+      oauth_query: field(text, "oauth_query"),
+      csrf: field(text, "csrf"),
+      method: "password",
+      username,
+      password: SECRETS.first,
+    });
+    const consentAt = signedIn.headers.get("location") ?? "";
+    expect(consentAt.startsWith("/idp/consent?"), consentAt).toBe(true);
+    const consent = await (await b.get(consentAt)).text();
+    return {
+      verifier,
+      consent,
+      form: {
+        oauth_query: field(consent, "oauth_query"),
+        csrf: field(consent, "csrf"),
+        scope: field(consent, "scope"),
+      },
+    };
+  }
+
+  it("a client asking more than the user holds gets consent for what was shown, and asks again after a promotion", async () => {
+    const erin = await createUser(t, { username: "erin", password: SECRETS.first, roles: ["dispatcher"] });
+    const b = new Browser();
+    const { consent, form } = await toConsent(b, "erin");
+    expect(consent).toContain("<code>olliefms:trips:read</code>");
+    expect(consent).not.toContain("olliefms:devices:write</code>");
+    const yes = await b.post("/idp/consent", { ...form, decision: "accept" });
+    expect(yes.status).toBe(303);
+    expect(queryOf(yes.headers.get("location") ?? "").get("code")).not.toBeNull();
+    const [row] = await consentRows(erin.id);
+    expect(row?.scopes.sort()).toEqual(["olliefms:trips:read", "openid"]);
+    // Promoted: the client now could get devices:write, which erin never saw.
+    await setRoles(erin.id, ["owner"]);
+    const silent = await b.get(authorizePath(thirdParty, ASKED, pkce().challenge, { prompt: "none" }));
+    expect(queryOf(silent.headers.get("location") ?? "").get("error")).toBe("consent_required");
+  });
+
+  it("a role change between the page and Allow adds no scope the page did not show", async () => {
+    const fay = await createUser(t, { username: "fay", password: SECRETS.first, roles: ["dispatcher"] });
+    const b = new Browser();
+    const { verifier, form } = await toConsent(b, "fay");
+    await setRoles(fay.id, ["owner"]);
+    const yes = await b.post("/idp/consent", { ...form, decision: "accept" });
+    const code = queryOf(yes.headers.get("location") ?? "").get("code") ?? "";
+    const { res, body } = await exchange(code, verifier, thirdParty);
+    expect(res.status).toBe(200);
+    expect(body.scope?.split(" ").sort()).toEqual(["olliefms:trips:read", "openid"]);
+    const [row] = await consentRows(fay.id);
+    expect(row?.scopes).not.toContain("olliefms:devices:write");
+  });
+
+  it("a tampered scope field can only shrink the grant", async () => {
+    const gil = await createUser(t, { username: "gil", password: SECRETS.first, roles: ["owner"] });
+    const b = new Browser();
+    const { verifier, form } = await toConsent(b, "gil", "openid olliefms:trips:read");
+    const yes = await b.post("/idp/consent", {
+      ...form,
+      scope: "openid olliefms:trips:read olliefms:devices:write",
+      decision: "accept",
+    });
+    const code = queryOf(yes.headers.get("location") ?? "").get("code") ?? "";
+    const { body } = await exchange(code, verifier, thirdParty);
+    expect(body.scope?.split(" ").sort()).toEqual(["olliefms:trips:read", "openid"]);
+    const [row] = await consentRows(gil.id);
+    expect(row?.scopes.sort()).toEqual(["olliefms:trips:read", "openid"]);
   });
 });
 
@@ -480,7 +568,12 @@ describe("CSRF and Origin", () => {
     const consentAt = (await password(b, s, "dana", SECRETS.first)).headers.get("location") ?? "";
     expect(consentAt.startsWith("/idp/consent?")).toBe(true);
     const text = await (await b.get(consentAt)).text();
-    const form = { oauth_query: field(text, "oauth_query"), csrf: field(text, "csrf"), decision: "accept" };
+    const form = {
+      oauth_query: field(text, "oauth_query"),
+      csrf: field(text, "csrf"),
+      scope: field(text, "scope"),
+      decision: "accept",
+    };
     // Another session (the same user, another browser) cannot use this token.
     const other = new Browser();
     const s2 = await toSignIn(other, thirdParty);

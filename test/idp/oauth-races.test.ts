@@ -212,7 +212,9 @@ describe("a consent racing a disable", () => {
     expect(location.startsWith("/idp/consent?")).toBe(true);
     // The consent page, answered as a browser answers it.
     const page = await t.app.request(location, { headers: { cookie: user.cookie } });
-    const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())?.[1] ?? "";
+    const text = await page.text();
+    const csrf = /name="csrf" value="([^"]+)"/.exec(text)?.[1] ?? "";
+    const scope = /name="scope" value="([^"]*)"/.exec(text)?.[1] ?? "";
     const gate = await closeGate(t.pool, CONSENT_INSERT);
     const pending = t.app.request("/idp/consent", {
       method: "POST",
@@ -220,6 +222,7 @@ describe("a consent racing a disable", () => {
       body: new URLSearchParams({
         oauth_query: location.slice("/idp/consent?".length),
         csrf,
+        scope,
         decision: "accept",
       }).toString(),
     });

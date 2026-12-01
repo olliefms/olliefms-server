@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { type PrincipalEnv, requireScope } from "../../src/auth/principal.js";
+import { type PrincipalEnv, requireScope } from "../../src/core/auth/principal.js";
 import { ALL_SCOPES, covers, SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { problemHandler } from "../../src/http/problems.js";
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Principal } from "../../src/auth/principal.js";
-import { roleScopes } from "../../src/auth/roles.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
+import type { Principal } from "../../src/core/auth/principal.js";
 import { ALL_SCOPES, SCOPE, type Scope } from "../../src/core/auth/scopes.js";
+import { roleScopes } from "../../src/idp/roles.js";
 import { fields, internal, present } from "../../src/policy/present.js";
 import { scopeMask } from "../../src/policy/scopeMask.js";
 import { assertMaskExcludesSensitive, SENSITIVE_FIELDS } from "../../src/policy/sensitive.js";

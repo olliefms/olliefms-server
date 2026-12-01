@@ -2,5 +2,68 @@
   "$schema": "https://biomejs.dev/schemas/2.5.14/schema.json",
   "formatter": { "indentStyle": "space", "lineWidth": 110 },
   "linter": { "enabled": true, "rules": { "recommended": true } },
-  "files": { "includes": ["**", "!dist", "!src/drizzle"] }
+  "files": { "includes": ["**", "!dist", "!src/drizzle"] },
+  "overrides": [
+    {
+      "includes": ["src/**", "!src/idp/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "better-auth": "The core never imports better-auth: it belongs to src/idp (docs/adr/0001-auth.md)."
+                },
+                "patterns": [
+                  {
+                    "group": ["better-auth/**", "@better-auth/**"],
+                    "message": "The core never imports better-auth: it belongs to src/idp (docs/adr/0001-auth.md)."
+                  },
+                  {
+                    "group": ["**/idp/**", "./idp/**"],
+                    "message": "The core never imports src/idp. A composition root loads it with a dynamic import in built-in mode only."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/idp/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/core/**", "!**/core/auth/public.js"],
+                    "message": "src/idp reaches the core only through src/core/auth/public.ts."
+                  },
+                  {
+                    "group": [
+                      "**/policy/**",
+                      "**/events/**",
+                      "**/system/**",
+                      "**/actions/**",
+                      "**/app.js",
+                      "**/boot.js",
+                      "**/cli/index.js",
+                      "**/cli/run.js",
+                      "**/cli/builtinCommands.js"
+                    ],
+                    "message": "src/idp reaches the core only through src/core/auth/public.ts."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

@@ -2,11 +2,12 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { getTableName } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import type { AppDeps } from "../../src/app.js";
-import type { Principal, PrincipalEnv } from "../../src/auth/principal.js";
+import type { Principal, PrincipalEnv, UserPrincipal } from "../../src/core/auth/principal.js";
 import type { EventRow } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { mountEventRoutes } from "../../src/events/stream.js";
 import { problemHandler } from "../../src/http/problems.js";
+import { sessionLive } from "../../src/idp/session.js";
 
 // One replay page. Same cap as LIVE_BUFFER_LIMIT in src/events/stream.ts.
 const PAGE = 500;
@@ -161,7 +162,9 @@ function mount(state: QueryState, eventBus: Bus, principal: Principal = SESSION)
     c.set("principal", principal);
     await next();
   });
-  mountEventRoutes(app, { db, eventBus, sseHeartbeatMs: HEARTBEAT_MS } as unknown as AppDeps);
+  // A built-in session's re-check is the built-in identity provider's, on the same stub.
+  const builtin = { sessionLive: (p: UserPrincipal) => sessionLive(db as never, p) };
+  mountEventRoutes(app, { db, eventBus, sseHeartbeatMs: HEARTBEAT_MS, builtin } as unknown as AppDeps);
   return app;
 }
 

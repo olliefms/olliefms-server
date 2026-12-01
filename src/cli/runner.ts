@@ -1,6 +1,7 @@
 import type { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { type Config, loadConfig } from "../config.js";
+import type { OwnerGuard } from "../core/auth/builtin.js";
 import { createDb, type Db } from "../db/client.js";
 import { runMigrations } from "../db/migrate.js";
 import { CliError, EXIT, failed, refused, sanitise, usage } from "./errors.js";
@@ -37,11 +38,15 @@ export type Command = {
   // The fewest and most positional arguments.
   args?: [number, number];
   // Checks the arguments, with no database. What it returns runs the command.
-  prepare(input: Input, context: { config: Config; io: CliIo }): Execute;
+  // owners is the built-in identity provider's owner protection, in built-in
+  // mode only.
+  prepare(input: Input, context: CommandContext): Execute;
   // Manages the built-in accounts, so it is refused when an external issuer is
   // trusted (OIDC_ISSUER set): accounts live at that identity provider.
   builtinOnly?: boolean;
 };
+
+export type CommandContext = { config: Config; io: CliIo; owners?: OwnerGuard };
 
 export type CommandModule = { commands: readonly Command[] };
 
@@ -83,7 +88,7 @@ const UNAVAILABLE = "(unavailable: OIDC_ISSUER is set, so accounts are managed a
 
 // Help reads the mode from the environment alone, so it works without a valid
 // configuration.
-const externalMode = (env: NodeJS.ProcessEnv) => !!env.OIDC_ISSUER;
+export const externalMode = (env: NodeJS.ProcessEnv) => !!env.OIDC_ISSUER;
 
 function helpText(commands: readonly Command[], external: boolean): string {
   const [only] = commands;
@@ -173,7 +178,12 @@ async function ensureSchema(pool: Parameters<typeof schemaState>[0], migrate: bo
 
 // Runs one command and returns its exit code. It starts no listener, seeds
 // nothing, and closes its own pool. Nothing is thrown to the caller.
-export async function runCli(argv: string[], io: CliIo, modules: readonly CommandModule[]): Promise<number> {
+export async function runCli(
+  argv: string[],
+  io: CliIo,
+  modules: readonly CommandModule[],
+  owners?: OwnerGuard,
+): Promise<number> {
   const commands = modules.flatMap((m) => m.commands);
   const out = presenter(io, argv.includes("--json"));
   let close = async () => {};
@@ -205,7 +215,7 @@ export async function runCli(argv: string[], io: CliIo, modules: readonly Comman
     }
     const input = parse(command, rest);
     const settings = config(io.env);
-    const execute = command.prepare(input, { config: settings, io });
+    const execute = command.prepare(input, { config: settings, io, ...(owners ? { owners } : {}) });
 
     const { db, pool } = createDb(settings.databaseUrl, { max: 2, connectionTimeoutMillis: 10_000 });
     // A dropped connection fails the query that is using it. Without a listener

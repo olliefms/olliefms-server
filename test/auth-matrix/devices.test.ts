@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type AppDeps, buildApp } from "../../src/app.js";
+import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
@@ -19,21 +19,11 @@ let t: TestApp;
 let local: LocalIssuer;
 let ext: ReturnType<typeof buildApp>;
 
-const untouchable = new Proxy(
-  {},
-  {
-    get(_target, name) {
-      throw new Error(`better-auth was consulted: ${String(name)}`);
-    },
-  },
-) as AppDeps["auth"];
-
 beforeAll(async () => {
   t = await testApp();
   local = await LocalIssuer.start(RESOURCE);
   ext = buildApp({
     db: t.db,
-    auth: untouchable,
     config: loadConfig({
       DATABASE_URL: t.url,
       AUTH_SECRET: "t".repeat(40),

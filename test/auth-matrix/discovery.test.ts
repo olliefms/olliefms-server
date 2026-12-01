@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
 import { type AppDeps, buildApp } from "../../src/app.js";
-import { isSignedIn, requireScope } from "../../src/auth/principal.js";
 import { loadConfig } from "../../src/config.js";
 import { setStatus } from "../../src/core/auth/directory.js";
+import { isSignedIn, requireScope } from "../../src/core/auth/principal.js";
 import { SCOPE, SCOPE_CATALOG } from "../../src/core/auth/scopes.js";
 import { createDb } from "../../src/db/client.js";
 import { principal as principalTable } from "../../src/db/schema/index.js";
@@ -53,7 +53,6 @@ function externalApp(
   });
   return buildApp({
     db: t.db,
-    auth: { handler: () => new Response() } as never,
     config,
     version: "test",
     driverProfileIdFor: async () => null,

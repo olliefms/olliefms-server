@@ -1,9 +1,9 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resetRegistry } from "../../src/actions/registry.js";
-import type { Role } from "../../src/auth/roles.js";
 import type { Scope } from "../../src/core/auth/scopes.js";
 import { idempotencyKeys, user as userTable } from "../../src/db/schema/index.js";
+import type { Role } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 import { registerWidgetActions, seedWidget, widgets } from "../helpers/widgets.js";

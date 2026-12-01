@@ -2,9 +2,6 @@ import { asc, eq } from "drizzle-orm";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { createSessionIssuer } from "../../src/auth/betterAuth.js";
-import { OWNER_LOCK } from "../../src/auth/ownerProtection.js";
-import type { Role } from "../../src/auth/roles.js";
 import { loadConfig } from "../../src/config.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { createDb } from "../../src/db/client.js";
@@ -18,6 +15,10 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
+import { createSessionIssuer } from "../../src/idp/betterAuth.js";
+import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { OWNER_LOCK } from "../../src/idp/ownerProtection.js";
+import type { Role } from "../../src/idp/roles.js";
 import { uuidv7 } from "../../src/ids.js";
 import { LocalIssuer } from "../auth-matrix/localIssuer.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
@@ -82,7 +83,6 @@ function externalApp(): App {
   });
   return buildApp({
     db: t.db,
-    auth: t.auth,
     config,
     version: "test",
     driverProfileIdFor: async () => null,
@@ -697,7 +697,7 @@ describe("owners in built-in mode", () => {
       });
       const app = buildApp({
         db,
-        auth: t.auth,
+        builtin: createBuiltinAccounts({ db, config: t.config, auth: t.auth }),
         config: t.config,
         version: "test",
         driverProfileIdFor: async () => null,

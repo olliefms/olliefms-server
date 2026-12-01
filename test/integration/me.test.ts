@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { roleScopes } from "../../src/auth/roles.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 import {
@@ -8,6 +7,7 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
+import { roleScopes } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser, onWire, signInAs } from "../helpers/fixtures.js";

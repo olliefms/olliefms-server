@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
-import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
 import { DEFAULT_SCOPE_PREFIX, fromWire, toWire } from "../../src/core/auth/prefix.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
+import { FORWARDED_AUTH_ROUTES } from "../../src/idp/routes.js";
 import {
   AUTH_DISPATCHER_PATH,
   declareRoute,

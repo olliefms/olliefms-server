@@ -1,12 +1,12 @@
 import { betterAuth } from "better-auth";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
 import {
   account as accountTable,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
+import { FORWARDED_AUTH_ROUTES } from "../../src/idp/routes.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 import { createSoftwarePasskey, passkeyChallengeCookie, registrationResponse } from "../helpers/webauthn.js";

@@ -1,0 +1,432 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Context } from "hono";
+import { createMiddleware } from "hono/factory";
+import type { Db } from "../../db/client.js";
+import { adminAudit } from "../../db/schema/index.js";
+import { replayOrRun } from "../../http/idempotency.js";
+import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
+import { payloadTooLargeResponse } from "../../http/problemResponses.js";
+import { credentialsRejected, deviceRevoked, notFound, Problem } from "../../http/problems.js";
+import { UUID_RE } from "../../ids.js";
+import { classifyRoute } from "../../policy/credentials.js";
+import {
+  assertCanManageDevices,
+  type DeviceView,
+  enrolmentScopes,
+  presentDevice,
+} from "../../policy/devices.js";
+import {
+  type DeviceWithStatus,
+  enrolDevice,
+  findDevice,
+  listDevices,
+  revokeDevice,
+  rotateDeviceSecret,
+  unlockDevice,
+} from "../auth/devices.js";
+import {
+  isSignedIn,
+  type PrincipalEnv,
+  requireScope,
+  type SignedIn,
+  signInRequired,
+} from "../auth/principal.js";
+import { SCOPE } from "../auth/scopes.js";
+import type { AppDeps } from "./deps.js";
+
+// Truck-bound device credentials over HTTP, in either mode. Enrol, rotate and
+// revoke need devices:write and a person or service; reading needs
+// devices:read; unlock is public and takes the device secret alone. No PIN, no
+// lockout: the secret is 256 random bits. A secret is shown once, in the enrol
+// or rotate response, and is never stored, logged, audited or replayed.
+
+const NO_CONTROL = /^[^\p{Cc}]+$/u;
+
+const Device = z
+  .object({
+    id: z.string(),
+    truckId: z.string(),
+    name: z.string(),
+    status: z.enum(["active", "disabled", "revoked"]).openapi({
+      description:
+        "revoked is terminal. disabled: the device's principal is disabled, and it can be enabled again.",
+    }),
+    scopes: z.array(z.string()).openapi({ description: "The scopes stored at enrolment, with the prefix" }),
+    enrolledBy: z.string().openapi({ description: "The principal that enrolled the device" }),
+    createdAt: z.string().datetime(),
+    secretRotatedAt: z.string().datetime().nullable(),
+    lastUnlockAt: z.string().datetime().nullable(),
+    revokedAt: z.string().datetime().nullable(),
+  })
+  .openapi("Device");
+
+const WithSecret = z.object({
+  device: Device,
+  secret: z.string().openapi({
+    description: "The device secret. Shown in this response only; the server keeps a hash of it.",
+  }),
+});
+
+const EnrolBody = z
+  .object({
+    truckId: z
+      .string()
+      .regex(UUID_RE, "must be a uuid")
+      .openapi({ description: "The truck the device belongs to" }),
+    name: z.string().trim().min(1).max(80).regex(NO_CONTROL),
+  })
+  .strict();
+
+const UnlockBody = z.object({ secret: z.string().min(1).max(512) }).strict();
+
+const DeviceId = z.object({ id: z.string() });
+
+const ListQuery = listParamsSchema.extend({
+  truckId: z.string().regex(UUID_RE, "must be a uuid").optional(),
+});
+
+const problemResponse = (description: string) => ({
+  description,
+  content: {
+    "application/problem+json": {
+      schema: z.object({
+        type: z.string(),
+        title: z.string(),
+        status: z.number().int(),
+        detail: z.string().optional(),
+      }),
+    },
+  },
+});
+
+const NO_STORE = { "cache-control": "no-store" } as const;
+const NO_IDEMPOTENCY =
+  "An Idempotency-Key is refused with 400: the response holds a secret, which is never stored for a replay.";
+
+// A secret-bearing response is never recorded, so a retry can never replay it.
+const refuseIdempotencyKey = () =>
+  createMiddleware<PrincipalEnv>(async (c, next) => {
+    if (c.req.header("idempotency-key") !== undefined) {
+      throw new Problem(400, "validation", "Validation Failed", NO_IDEMPOTENCY);
+    }
+    return next();
+  });
+
+const read = { kind: "scoped", scopes: [SCOPE.devicesRead] } as const;
+const write = { kind: "scoped", scopes: [SCOPE.devicesWrite] } as const;
+
+const enrolRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "post",
+    path: "/v1/devices",
+    tags: ["devices"],
+    operationId: "devices.enrol",
+    summary: "Enrol a device for a truck",
+    description:
+      "Creates the device and its principal. The device holds the truck-device scopes, each of which the " +
+      `caller must hold (a plain scope covers its :self form). A device cannot enrol another. ${NO_IDEMPOTENCY}`,
+    middleware: [requireScope(SCOPE.devicesWrite), refuseIdempotencyKey()],
+    request: { body: { content: { "application/json": { schema: EnrolBody } }, required: true } },
+    responses: {
+      201: { description: "Enrolled", content: { "application/json": { schema: WithSecret } } },
+      400: problemResponse("A bad body, or an Idempotency-Key (validation)"),
+      403: problemResponse("insufficient_scope naming the first scope missing, or a device (forbidden)"),
+      413: payloadTooLargeResponse("1 MiB"),
+    },
+  }),
+  write,
+);
+
+const listRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/devices",
+    tags: ["devices"],
+    operationId: "devices.list",
+    summary: "List devices, ordered by id",
+    middleware: [requireScope(SCOPE.devicesRead)],
+    request: { query: ListQuery },
+    responses: {
+      200: {
+        description: "Devices",
+        content: {
+          "application/json": {
+            schema: z.object({ items: z.array(Device), nextCursor: z.string().nullable() }),
+          },
+        },
+      },
+      400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+    },
+  }),
+  read,
+);
+
+const getRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "get",
+    path: "/v1/devices/{id}",
+    tags: ["devices"],
+    operationId: "devices.get",
+    summary: "Read one device",
+    middleware: [requireScope(SCOPE.devicesRead)],
+    request: { params: DeviceId },
+    responses: {
+      200: { description: "The device", content: { "application/json": { schema: Device } } },
+      404: problemResponse("No such device (not-found)"),
+    },
+  }),
+  read,
+);
+
+const rotateRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "post",
+    path: "/v1/devices/{id}/rotate-secret",
+    tags: ["devices"],
+    operationId: "devices.rotateSecret",
+    summary: "Give a device a new secret",
+    description: `The old secret stops unlocking and every bearer the device holds stops working. ${NO_IDEMPOTENCY}`,
+    middleware: [requireScope(SCOPE.devicesWrite), refuseIdempotencyKey()],
+    request: { params: DeviceId },
+    responses: {
+      200: { description: "The new secret", content: { "application/json": { schema: WithSecret } } },
+      400: problemResponse("An Idempotency-Key (validation)"),
+      403: problemResponse("A device (forbidden)"),
+      404: problemResponse("No such device (not-found)"),
+      409: problemResponse("The device is revoked (device-revoked)"),
+      413: payloadTooLargeResponse("1 MiB"),
+    },
+  }),
+  write,
+);
+
+const revokeRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "post",
+    path: "/v1/devices/{id}/revoke",
+    tags: ["devices"],
+    operationId: "devices.revoke",
+    summary: "Revoke a device",
+    description:
+      "Terminal: every bearer stops working at once, open streams end within a heartbeat, the secret stops " +
+      "unlocking, and the device's principal is disabled and cannot be enabled again. Revoking a revoked " +
+      "device changes nothing. Accepts Idempotency-Key.",
+    middleware: [requireScope(SCOPE.devicesWrite)],
+    request: { params: DeviceId },
+    responses: {
+      200: { description: "The device as it is now", content: { "application/json": { schema: Device } } },
+      403: problemResponse("A device (forbidden)"),
+      404: problemResponse("No such device (not-found)"),
+      409: problemResponse("idempotency-in-progress"),
+      413: payloadTooLargeResponse("1 MiB"),
+      422: problemResponse("The Idempotency-Key was used for another request (idempotency-mismatch)"),
+    },
+  }),
+  write,
+);
+
+const unlockRoute = classifyRoute(
+  "open",
+  createRoute({
+    method: "post",
+    path: "/v1/devices/{id}/unlock",
+    tags: ["devices"],
+    operationId: "devices.unlock",
+    summary: "Exchange a device secret for a bearer",
+    description:
+      "Public: the secret is the credential, and any Authorization header is ignored. There is no PIN and no " +
+      "lockout. An unknown device, a wrong secret, a revoked device and a disabled one all get the same 401. " +
+      "The bearer (olldv_…) lasts DEVICE_CREDENTIAL_MINUTES; unlock again before it expires.",
+    request: {
+      params: DeviceId,
+      body: { content: { "application/json": { schema: UnlockBody } }, required: true },
+    },
+    responses: {
+      200: {
+        description: "Unlocked",
+        content: {
+          "application/json": {
+            schema: z.object({
+              token: z.string().openapi({ description: "Send as Authorization: Bearer" }),
+              expiresAt: z.string().datetime(),
+            }),
+          },
+        },
+      },
+      400: problemResponse("A bad body (validation)"),
+      401: problemResponse(
+        "Unknown device, wrong secret, or the device is revoked or disabled (unauthorized)",
+      ),
+      413: payloadTooLargeResponse("64 KiB"),
+    },
+  }),
+  { kind: "public" },
+);
+
+const caller = (c: Context<PrincipalEnv>): SignedIn => {
+  const p = c.get("principal");
+  if (!isSignedIn(p)) throw signInRequired(c);
+  return p;
+};
+
+const noSuchDevice = () => notFound("Device not found");
+const unlockRefused = () => credentialsRejected("Unknown device, or the secret is wrong");
+
+type AuditCommand = "device enrol" | "device rotate-secret" | "device revoke";
+
+// One admin_audit row per management call: in the transaction of the change,
+// or on its own once a refusal has rolled that back. No event. The row holds
+// ids, counts, the credential kind and the problem type only, never a secret.
+function auditor(c: Context<PrincipalEnv>, p: SignedIn, command: AuditCommand, target: string | null) {
+  const detail: Record<string, unknown> = {
+    ...(target === null ? {} : { deviceId: target }),
+    credentialKind: p.kind,
+  };
+  const record = (store: Pick<Db, "insert">, result: "ok" | "refused", extra: Record<string, unknown> = {}) =>
+    store.insert(adminAudit).values({
+      command,
+      target: (extra.deviceId as string | undefined) ?? target,
+      osUser: "(api)",
+      actorPrincipalId: p.principalId,
+      result,
+      detail: { ...detail, ...extra },
+    });
+  return {
+    record,
+    async refused(db: Db, err: unknown) {
+      if (err instanceof Problem) await record(db, "refused", { refusal: err.slug });
+    },
+    prefix: c.get("scopePrefix"),
+  };
+}
+
+const idOf = (given: string) => (UUID_RE.test(given) ? given.toLowerCase() : null);
+
+export function mountDevices(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  const view = (p: SignedIn, row: DeviceWithStatus, prefix: string) =>
+    presentDevice(p, row, prefix) as DeviceView;
+
+  app.openapi(enrolRoute, async (c) => {
+    const p = caller(c);
+    const body = c.req.valid("json");
+    const audit = auditor(c, p, "device enrol", null);
+    try {
+      const scopes = enrolmentScopes(p, audit.prefix);
+      const enrolled = await deps.db.transaction(async (tx) => {
+        const made = await enrolDevice(tx, {
+          truckId: body.truckId.toLowerCase(),
+          name: body.name,
+          scopes,
+          enrolledBy: p.principalId,
+        });
+        await audit.record(tx, "ok", { deviceId: made.device.id, truckId: made.device.truckId });
+        return made;
+      });
+      return c.json(
+        { device: view(p, enrolled.device, audit.prefix), secret: enrolled.secret },
+        201,
+        NO_STORE,
+      );
+    } catch (err) {
+      await audit.refused(deps.db, err);
+      throw err;
+    }
+  });
+
+  app.openapi(listRoute, async (c) => {
+    const p = caller(c);
+    const { limit, cursor, truckId } = c.req.valid("query");
+    const rows = await listDevices(deps.db, {
+      truckId: truckId?.toLowerCase(),
+      after: cursor ? decodeIdCursor(cursor).id : undefined,
+      limit: limit + 1,
+    });
+    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    const prefix = c.get("scopePrefix");
+    return c.json({ items: items.map((row) => view(p, row, prefix)), nextCursor }, 200);
+  });
+
+  app.openapi(getRoute, async (c) => {
+    const p = caller(c);
+    const row = await findDevice(deps.db, c.req.valid("param").id);
+    if (!row) throw noSuchDevice();
+    return c.json(view(p, row, c.get("scopePrefix")), 200);
+  });
+
+  app.openapi(rotateRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const audit = auditor(c, p, "device rotate-secret", id);
+    try {
+      assertCanManageDevices(p);
+      const rotated = await deps.db.transaction(
+        async (tx) => {
+          const done = id === null ? undefined : await rotateDeviceSecret(tx, id);
+          if (!done) throw noSuchDevice();
+          if (done.kind === "revoked") throw deviceRevoked();
+          await audit.record(tx, "ok", {
+            truckId: done.device.truckId,
+            credentialsDeleted: done.credentialsDeleted,
+          });
+          return done;
+        },
+        { isolationLevel: "read committed" },
+      );
+      return c.json({ device: view(p, rotated.device, audit.prefix), secret: rotated.secret }, 200, NO_STORE);
+    } catch (err) {
+      await audit.refused(deps.db, err);
+      throw err;
+    }
+  });
+
+  app.openapi(revokeRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const audit = auditor(c, p, "device revoke", id);
+    // What an Idempotency-Key is matched on: one spelling for each device.
+    const path = id === null ? c.req.path : `/v1/devices/${id}/revoke`;
+    try {
+      assertCanManageDevices(p);
+      const { body } = await replayOrRun(
+        deps.db,
+        c.req.header("idempotency-key"),
+        p,
+        "POST",
+        path,
+        async (tx) => {
+          const done = id === null ? undefined : await revokeDevice(tx, id);
+          if (!done) throw noSuchDevice();
+          await audit.record(tx, "ok", {
+            truckId: done.device.truckId,
+            changed: done.changed,
+            credentialsDeleted: done.credentialsDeleted,
+          });
+          return { status: 200, body: view(p, done.device, audit.prefix) };
+        },
+        { isolationLevel: "read committed" },
+      );
+      return c.json(body as DeviceView, 200);
+    } catch (err) {
+      await audit.refused(deps.db, err);
+      throw err;
+    }
+  });
+
+  // The principal is ignored: the secret in the body is the credential.
+  app.openapi(unlockRoute, async (c) => {
+    const { secret } = c.req.valid("json");
+    const unlocked = await unlockDevice(
+      deps.db,
+      c.req.valid("param").id,
+      secret,
+      deps.config.deviceCredentialMinutes,
+    );
+    if (!unlocked) throw unlockRefused();
+    return c.json({ token: unlocked.token, expiresAt: unlocked.expiresAt.toISOString() }, 200, NO_STORE);
+  });
+}

@@ -1,7 +1,7 @@
-import type { SignedIn } from "../auth/principal.js";
 import { TRUCK_DEVICE_SCOPES } from "../core/auth/deviceScopes.js";
 import type { DeviceWithStatus } from "../core/auth/devices.js";
 import { toWire } from "../core/auth/prefix.js";
+import type { SignedIn } from "../core/auth/principal.js";
 import { covers, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { forbidden, insufficientScope } from "../http/problems.js";
 import { fields, internal, present } from "./present.js";

@@ -1,4 +1,4 @@
-import type { user } from "../db/schema/index.js";
+import type { user } from "../db/schema/auth.js";
 
 type RowKeys<T extends { $inferSelect: object }> = (keyof T["$inferSelect"] & string)[];
 

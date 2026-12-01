@@ -1,13 +1,13 @@
 import { eq } from "drizzle-orm";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { OWNER_LOCK } from "../../src/auth/ownerProtection.js";
 import {
   account,
   adminAudit,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
+import { OWNER_LOCK } from "../../src/idp/ownerProtection.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, HASH_SHAPE, removeAllUsers, SECRETS } from "../helpers/cli.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";

@@ -1,0 +1,38 @@
+// The only core module the built-in identity provider (src/idp) imports. It
+// names exactly what the module needs from the core: the principal directory
+// for built-in accounts, the read-only scope catalog, the route and caller
+// guards, the credential policies, and signing a built-in account out. Nothing
+// here exposes a role: the core has none. The boundary test (test/unit/
+// boundary.test.ts) refuses any other import of the core from src/idp.
+
+export {
+  assertRoutesClassified,
+  classifyRoute,
+  declareRoute,
+  PASSKEY_MANAGEMENT_SUBPATHS,
+  UNLISTED_AUTH_METHOD,
+} from "../../policy/credentials.js";
+export {
+  assertCanChangeUserCredentials,
+  assertCanReadUser,
+  assertCanWriteUser,
+} from "../../policy/users.js";
+export type { BuiltinAccounts, ForwardedRoute, OwnerGuard } from "./builtin.js";
+export { revokeUserCredentials } from "./builtinAccount.js";
+export {
+  BUILTIN_ISSUER,
+  builtinPrincipalOf,
+  createBuiltinPrincipal,
+  findPrincipalBySubject,
+  setStatus,
+} from "./directory.js";
+export { isReservedEmail } from "./email.js";
+export {
+  type Caller,
+  type PrincipalEnv,
+  requireCaller,
+  requireScope,
+  type UserPrincipal,
+} from "./principal.js";
+export { describeRevoked, NOTHING_REVOKED, type RevokedCounts } from "./revokeUser.js";
+export { ALL_SCOPES, covers, hasScope, isScope, SCOPE, SCOPE_CATALOG, type Scope } from "./scopes.js";

@@ -1,7 +1,7 @@
 import type { z } from "zod";
-import type { AppDeps } from "../app.js";
-import type { Principal } from "../auth/principal.js";
+import type { Principal } from "../core/auth/principal.js";
 import type { Scope } from "../core/auth/scopes.js";
+import type { AppDeps } from "../core/http/deps.js";
 import type { Db } from "../db/client.js";
 import type { Internal } from "../policy/present.js";
 import type { Policy } from "../policy/types.js";

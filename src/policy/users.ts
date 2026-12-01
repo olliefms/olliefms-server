@@ -1,4 +1,4 @@
-import type { Principal, SignedIn } from "../auth/principal.js";
+import type { Principal, SignedIn } from "../core/auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { forbidden, insufficientScope, unauthenticated } from "../http/problems.js";
 

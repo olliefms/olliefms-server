@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import type { Principal } from "../auth/principal.js";
+import type { Principal } from "../core/auth/principal.js";
 import type { Db } from "../db/client.js";
 import { events } from "../db/schema/index.js";
 

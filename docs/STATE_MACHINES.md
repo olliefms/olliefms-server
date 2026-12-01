@@ -29,14 +29,14 @@ Notation: `→` is a transition, `[guard]` is a condition checked before it, and
 
 ## 1. User status
 
-Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). It is set at creation (`src/auth/users.ts`), by the admin CLI (`src/cli/commands/user.ts`, section 11), or directly in the database. No HTTP API changes it.
+Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). It is set at creation (`src/idp/users.ts`), by the admin CLI (`src/idp/cli/user.ts`, section 11), or directly in the database. No HTTP API changes it.
 
 | State | Meaning |
 | --- | --- |
 | Active | `status = 'active'` |
 | Inactive | any other value; the CLI writes `disabled` |
 
-A user is one half of a built-in **account**; the other half is its principal (section 12), which has its own status. The account is **active** only when both are active (`src/auth/account.ts`). Every credential below needs an active account, so either status alone cuts it off. The CLI shows an account as active or not, and shows both statuses when the two values differ.
+A user is one half of a built-in **account**; the other half is its principal (section 12), which has its own status. The account is **active** only when both are active (`src/idp/account.ts`). Every credential below needs an active account, so either status alone cuts it off. The CLI shows an account as active or not, and shows both statuses when the two values differ.
 
 | From (user, principal) | Event | To | Effect |
 | --- | --- | --- | --- |
@@ -53,23 +53,23 @@ Migration `0018` gave every existing user a principal that is active only when t
 
 Invariants, enforced at each use, not at the transition:
 
-- An account that is not active resolves to the anonymous principal for sessions (`resolvePrincipal`, `src/auth/principal.ts`).
+- An account that is not active resolves to the anonymous principal for sessions (`resolvePrincipal`, `src/core/auth/principal.ts`, which asks `resolveSession` in `src/idp/session.ts`).
 - Password sign-in verifies the password, keeps the charge, and answers 401 (`signInHandler`; `throttleForwardedSignIn` deletes the forwarded session).
 - Passkey authentication deletes the minted session and answers 401 (`refuseInactivePasskeyAuthentication`, `src/app.ts`).
 - Open SSE streams end at the next heartbeat (`streamPrincipalLive`).
 
 A truck device (section 3) is not a credential of the account that enrolled it. Disabling that account, or any change to it, leaves the device working.
 
-A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/auth/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. In the server, role names are read only in `src/auth/`; policies, route guards and field masks read scopes. The admin CLI also takes them as input and stores them. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled. The admin CLI does both (section 11).
+A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/idp/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. In the server, role names are read only in `src/idp/`; policies, route guards and field masks read scopes. The admin CLI also takes them as input and stores them. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled. The admin CLI does both (section 11).
 
-Owner protection (`src/auth/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner also has an active account, both statuses. An owner whose principal alone is disabled is not active, so it does not cover for another owner.
+Owner protection (`src/idp/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner also has an active account, both statuses. An owner whose principal alone is disabled is not active, so it does not cover for another owner.
 
 - **U1.** No CLI command or API route takes away the last active owner in built-in mode. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove`, `user role add` when it names `owner`, and in built-in mode the `principal` commands and the principal disable and enable routes (section 12) take the transaction lock `OWNER_LOCK` before any user row. `user disable`, `user role set|remove`, `principal relink|unlink|disable` and the disable route refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
 - **U2.** `create-owner` creates a user only when no user, active or not, holds `owner`, checked under `OWNER_LOCK`. Concurrent runs create one.
 - **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. A `role add … owner` and a `create-owner` run one after the other: a `create-owner` that comes second creates nothing, and a `role add` that comes second adds another owner. `user enable` does not take the lock, as it neither grants nor removes the role.
 - **U4.** Over HTTP, deleting the passkey of a user who holds `owner`, active or not, needs `system:admin`, held by that name, as well as `users:write`, unless the caller is a user session on its own account (`assertCanChangeUserCredentials`, `src/policy/users.ts`). The refusal is 403 `insufficient_scope` naming `system:admin`, whether or not the credential named exists. Reads need only what they did. The delete route reads the role from the user row in the transaction of the delete, read committed, with the row locked `for share`, so a grant or removal of the role in progress is waited for.
 - Every transaction that takes the lock runs at read committed, whatever the database's default, so what it reads after the lock is current.
-- A change made directly in the database is not guarded, and neither is `setStatus`: it knows nothing about roles. A caller that can disable an owner through it has to take `OWNER_LOCK` and check first. `user disable` does (U1) before it writes either status, and `setPrincipalStatus` (`src/auth/principalStatus.ts`) does for principals.
+- A change made directly in the database is not guarded, and neither is `setStatus`: it knows nothing about roles. A caller that can disable an owner through it has to take `OWNER_LOCK` and check first. `user disable` does (U1) before it writes either status, and `setPrincipalStatus` (`src/core/auth/principalStatus.ts`) does for principals.
 
 ## 2. Session
 
@@ -111,7 +111,7 @@ Known gap: a revocation does not stop a request already past its checks. A passw
 
 ## 3. Device
 
-Explicit: `device.revoked_at`, plus the status of the device's principal (section 12). Code: `src/core/auth/devices.ts`, routes in `src/auth/devices.ts`, CLI in `src/cli/commands/device.ts`. Rows are never deleted.
+Explicit: `device.revoked_at`, plus the status of the device's principal (section 12). Code: `src/core/auth/devices.ts`, routes in `src/core/http/devices.ts`, CLI in `src/core/cli/device.ts`. Rows are never deleted.
 
 A device belongs to one truck (`truck_id`, a plain id until trucks exist), not to a person. Its principal has the device's id, kind `device`, issuer `device`, subject the id as text, and the device's name as its display name; both rows are written in one transaction. `scopes` is the concrete truck-device bundle (`TRUCK_DEVICE_SCOPES`) stored at enrolment, never re-derived and never changed; a check constraint refuses an empty list. `secret_hash` is the SHA-256 of a 256-bit secret, shown once in the enrol or rotate response and never stored, logged, audited or replayed. There is no PIN, no failure counter and no lockout.
 
@@ -171,7 +171,7 @@ Invariants:
 
 ## 5. Sign-in failure limiter
 
-Explicit row per key in `auth_failure`: `name:<username>` or `mail:<email>` (`src/auth/accountLimit.ts`). Device unlock writes no row: its secret is 256 random bits. Migration `0021` deleted the `dev:<device session id>` rows of the removed PIN limiter. After `n` failures the next attempt waits `min(900, 2^(n-1))` seconds.
+Explicit row per key in `auth_failure`: `name:<username>` or `mail:<email>` (`src/idp/accountLimit.ts`). Device unlock writes no row: its secret is 256 random bits. Migration `0021` deleted the `dev:<device session id>` rows of the removed PIN limiter. After `n` failures the next attempt waits `min(900, 2^(n-1))` seconds.
 
 | State | Condition |
 | --- | --- |
@@ -199,7 +199,7 @@ Known and tracked: ADV-10, failed sign-ins letting someone lock a real user out 
 
 ## 6. Idempotency key
 
-Explicit row in `idempotency_keys`, primary key `(key, principal_id)`. Code: `src/http/idempotency.ts`, used by every registered action (`src/actions/registry.ts`) and by principal disable and enable (`src/auth/principalAdmin.ts`, section 12), which run theirs at read committed.
+Explicit row in `idempotency_keys`, primary key `(key, principal_id)`. Code: `src/http/idempotency.ts`, used by every registered action (`src/actions/registry.ts`) and by principal disable and enable (`src/core/http/principals.ts`, section 12), which run theirs at read committed.
 
 ### Before #14 (c4cc30c)
 
@@ -442,9 +442,9 @@ The CLI shows the built-in issuer as its URL (`PUBLIC_BASE_URL` + `/idp`) and ne
 
 There is no deleted state.
 
-**Changing the status** (`setPrincipalStatus`, `src/auth/principalStatus.ts`, for the CLI and the API) runs in one read committed transaction and locks, in this order: `OWNER_LOCK` (built-in mode), the user row of a built-in principal, the principal row, then a device principal's device row. An owner, for this, is a built-in principal whose user holds the `owner` role, active or not, read from the locked row; only built-in mode knows one. A principal relinked between the first read and its lock is not changed (409 `conflict`; the CLI asks to run it again).
+**Changing the status** (`setPrincipalStatus`, `src/core/auth/principalStatus.ts`, for the CLI and the API) runs in one read committed transaction and locks, in this order: `OWNER_LOCK` (built-in mode), the user row of a built-in principal, the principal row, then a device principal's device row. An owner, for this, is a built-in principal whose user holds the `owner` role, active or not, read from the locked row; only built-in mode knows one. The owner lock and the owner and last-active-owner answers come from the built-in identity provider (`OwnerGuard`, `src/idp/ownerProtection.ts`); the user-row lock and the sign-out are the core's own (`src/core/auth/builtinAccount.ts`), so they happen in either mode. A principal relinked between the first read and its lock is not changed (409 `conflict`; the CLI asks to run it again).
 
-The API (`src/auth/principalAdmin.ts`) needs `users:write` and a person or service (a device is 403 `forbidden` whatever it holds) and answers in this order: 404 `not-found`; 409 `cannot_disable_self`; 403 `insufficient_scope` naming `system:admin` for an owner the caller may not change; 409 `device-revoked`; 409 `last_owner`. With an external issuer there is no owner guard: the server cannot know who holds `system:admin`. A change that changes nothing is 200. It accepts `Idempotency-Key` (section 6), matched on the path with the principal id in lower case, so a retry that changes the id's case replays. It writes no event.
+The API (`src/core/http/principals.ts`) needs `users:write` and a person or service (a device is 403 `forbidden` whatever it holds) and answers in this order: 404 `not-found`; 409 `cannot_disable_self`; 403 `insufficient_scope` naming `system:admin` for an owner the caller may not change; 409 `device-revoked`; 409 `last_owner`. With an external issuer there is no owner guard: the server cannot know who holds `system:admin`. A change that changes nothing is 200. It accepts `Idempotency-Key` (section 6), matched on the path with the principal id in lower case, so a retry that changes the id's case replays. It writes no event.
 
 **Resolving an unmapped subject** (`Provisioner`, `src/core/auth/provisioning.ts`), external mode only, for a token that passed every verifier check, on a route that is declared and not public:
 
@@ -475,7 +475,7 @@ Invariants:
 
 ## 13. Credential resolution
 
-`resolvePrincipal` (`src/auth/principal.ts`) turns a request into one principal. Its `kind` is the credential presented; `principalId` is who it is, and is what events (section 7), idempotency keys (section 6), `/v1/me` and the driver profile lookup use. `userId` is the account, for the routes about that account; an access token and a device have none.
+`resolvePrincipal` (`src/core/auth/principal.ts`) turns a request into one principal. Its `kind` is the credential presented; `principalId` is who it is, and is what events (section 7), idempotency keys (section 6), `/v1/me` and the driver profile lookup use. `userId` is the account, for the routes about that account; an access token and a device have none.
 
 In either mode, `Authorization: Bearer olldv_…` is a device's bearer and is resolved first, before the JWS branch: it is hashed, looked up with its device and principal (section 4), and becomes a `device` principal (`principalId` and `deviceId` the device's id, `truckId`, the stored scopes, the credential's id and `expiresAt`). Anything that does not resolve is 401 `invalid_token` (`error_description="invalid token"`) on a route that needs a caller; it never reaches better-auth or the issuer's verifier. A device passes `requireScope` by its stored scopes, so every scope outside the truck bundle is 403 `insufficient_scope`; routes about accounts, credentials and principals, and the forwarded `/v1/auth/*` routes, refuse it with 403 `forbidden` whatever it holds. `/v1/me` answers it with kind `device`, issuer null, driver profile null, `truck: {id}` and `roster: []` (no roster exists yet).
 
@@ -491,7 +491,7 @@ The server runs in exactly one mode, fixed at boot by `OIDC_ISSUER` (`src/config
 | any other session bearer or cookie | a live session (section 2) and an active account | `user` principal |
 | none, or anything that fails, including an error while resolving | | `anonymous`: protected routes answer 401 `unauthenticated`, `WWW-Authenticate: Bearer` |
 
-An **active account** is the user's `status = 'active'` and the status `active` on the principal found by `(builtin, user id)` (`src/auth/account.ts`). The same condition guards the three password sign-in routes, passkey authentication, `get-session` and the passkey routes, and the SSE re-check (section 9). A disabled principal answers as an inactive user does: 401, or 403 on the credential routes that tell a signed-in but inactive user so.
+An **active account** is the user's `status = 'active'` and the status `active` on the principal found by `(builtin, user id)` (`src/idp/account.ts`). The same condition guards the three password sign-in routes, passkey authentication, `get-session` and the passkey routes, and the SSE re-check (section 9). A disabled principal answers as an inactive user does: 401, or 403 on the credential routes that tell a signed-in but inactive user so.
 
 ### Challenges
 
@@ -572,7 +572,7 @@ Each finding was confirmed by a test that failed before its fix and passes after
 | F4 | `src/events/listener.ts` reconnect path; `src/events/bus.ts` `catch` that only logs | same file: "ends an open stream once the listener is back…" (stream stayed open, event never delivered) |
 | F5 | `src/db/migrate.ts`; drizzle `PgDialect.migrate` takes no lock | `test/integration/boot.concurrent.test.ts`: "both finish migrating an empty database" (one rejected) |
 | F6 | `src/boot.ts`: `if (!getSetting) setSetting` with an upserting `setSetting` | same file: "never replaces an install_id once one is stored" (7 distinct ids from 16 seeders) |
-| F7 | `src/auth/signIn.ts` `signInHandler`: `createSession` then `update(session).set({ roles })`; the same in `createSessionIssuer` | `test/integration/auth.signin-roles-atomic.test.ts` (a `roles: null` row remained); since the move to scopes, `test/integration/auth.signin-scopes-atomic.test.ts` |
+| F7 | `src/idp/signIn.ts` `signInHandler`: `createSession` then `update(session).set({ roles })`; the same in `createSessionIssuer` | `test/integration/auth.signin-roles-atomic.test.ts` (a `roles: null` row remained); since the move to scopes, `test/integration/auth.signin-scopes-atomic.test.ts` |
 | F8 | `src/events/bus.ts`: each NOTIFY's `findFirst` runs concurrently | `test/integration/events.delivery-gaps.test.ts`: "does not deliver a later event while an earlier one is still loading" (got `[4, 3]`) and "reports a failed load before delivering anything after it" (later event delivered, no gap first) |
 | F9 | `src/http/idempotency.ts` after #14: the key insert waits on the other transaction with no `lock_timeout` | `test/integration/idempotency.atomic.test.ts`: "answers 409 when the first request outlasts the key wait…" |
 

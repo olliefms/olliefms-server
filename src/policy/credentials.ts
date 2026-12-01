@@ -1,4 +1,4 @@
-import type { Principal } from "../auth/principal.js";
+import type { Principal } from "../core/auth/principal.js";
 import type { Scope } from "../core/auth/scopes.js";
 import { ALLOW, type Allow, type Deny, deny } from "./types.js";
 

@@ -23,16 +23,6 @@ const REFUSED_DETAIL =
 let t: TestApp;
 let local: LocalIssuer;
 
-// better-auth must never be consulted in external mode: any use throws.
-const untouchable = new Proxy(
-  {},
-  {
-    get(_target, name) {
-      throw new Error(`better-auth was consulted: ${String(name)}`);
-    },
-  },
-) as AppDeps["auth"];
-
 type App = ReturnType<typeof buildApp>;
 
 function appWith(env: Record<string, string>, options: Partial<Pick<AppDeps, "userinfo">> = {}): App {
@@ -47,7 +37,6 @@ function appWith(env: Record<string, string>, options: Partial<Pick<AppDeps, "us
   });
   return buildApp({
     db: t.db,
-    auth: untouchable,
     config,
     version: "test",
     driverProfileIdFor: async () => null,

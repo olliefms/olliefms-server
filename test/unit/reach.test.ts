@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { mountActions, registerAction, resetRegistry } from "../../src/actions/registry.js";
 import type { AppDeps } from "../../src/app.js";
-import type { Principal, PrincipalEnv } from "../../src/auth/principal.js";
+import type { Principal, PrincipalEnv } from "../../src/core/auth/principal.js";
 import { inReach, type PlainScope, type Reach, reachFilter, reachOf } from "../../src/core/auth/reach.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { problemHandler } from "../../src/http/problems.js";

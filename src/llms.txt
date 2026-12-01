@@ -34,11 +34,15 @@ The server runs in one of two modes, which /v1/system/version shows through its 
   send the session token or API key as `Authorization: Bearer <token>`.
 - An external identity provider: send that provider's OAuth access token (a JWT) as `Authorization: Bearer
   <token>`. Request it with `resource` set to this server's origin and the prefixed scopes you need. Sessions,
-  API keys and the /v1/auth routes do not exist in this mode, and an account must already be registered here.
+  API keys and the /v1/auth routes do not exist in this mode. Your account must be registered here, unless the
+  operator lets the server register it on first use.
 
 A bad, expired or foreign token is 401 with `WWW-Authenticate: Bearer error="invalid_token"`: get a new token.
-A good token whose account is not registered here is 403 `principal_not_provisioned`, and a disabled one 403
-`principal_disabled`. 503 `dependency_unavailable` means the server could not reach the identity provider's
-keys: keep the token and retry after `Retry-After` seconds. An event stream opened with an access token ends
-when the token expires, and opening one with a token at or past its `exp` is 401 `invalid_token`, with no
-clock leeway; reconnect with a new token and `Last-Event-ID`.
+A good token whose account is not registered here is 403 `principal_not_provisioned` (the operator may let the
+server register accounts on first use; the token then needs at least one scope with the prefix), 403
+`principal_ambiguous` when it could not tell which existing account is yours, and a disabled one 403
+`principal_disabled`. 503 `dependency_unavailable` means the server could not reach the identity provider (its
+keys, or its userinfo endpoint while registering a new account): keep the token and retry after `Retry-After`
+seconds. An event stream opened with an access token ends when the token expires, and opening one with a token
+at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect with a new token and
+`Last-Event-ID`.

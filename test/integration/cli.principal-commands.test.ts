@@ -123,6 +123,7 @@ describe("principal list and show", () => {
     ]) {
       const res = await cli(t, argv);
       expect(res.code).toBe(2);
+      expect(res.stderr).toContain("markers, not issuers");
     }
     expect(await t.db.select().from(principalTable)).toHaveLength(2);
   });

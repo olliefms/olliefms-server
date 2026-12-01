@@ -3,8 +3,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type AppDeps, buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { BUILTIN_ISSUER } from "../../src/core/auth/directory.js";
+import { BOOTSTRAP_LOCK } from "../../src/core/auth/provisioning.js";
 import { RemoteUserinfo } from "../../src/core/auth/userinfo.js";
 import { adminAudit, events, principal as principalTable } from "../../src/db/schema/index.js";
+import { uuidv7 } from "../../src/ids.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { removeAllUsers } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -191,6 +193,28 @@ describe("bootstrap subject", () => {
     const answers = await Promise.all(Array.from({ length: 12 }, () => me(app, token)));
     expect(answers.map((r) => r.status)).toEqual(Array(12).fill(200));
     expect(await allPrincipals()).toHaveLength(1);
+  });
+
+  it("counts again under the lock, so a principal committed while it waited ends bootstrap", async () => {
+    const client = await t.pool.connect();
+    try {
+      await client.query("begin");
+      // What any other provisioning write holds while it inserts.
+      await client.query("select pg_advisory_xact_lock_shared($1::bigint)", [BOOTSTRAP_LOCK]);
+      await client.query(
+        "insert into principal (id, kind, issuer, subject, display_name) values ($1, 'user', $2, 'first', 'first')",
+        [uuidv7(), OLD_ISSUER],
+      );
+      const pending = me(boot(), await sign("owner-sub"));
+      // Past the unlocked pre-check, which cannot see the uncommitted row, and
+      // waiting for the lock.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await client.query("commit");
+      await expectProblem(await pending, 403, "principal_not_provisioned");
+    } finally {
+      client.release();
+    }
+    expect(await bySubject("owner-sub")).toEqual([]);
   });
 
   it("creates only the bootstrap subject while another subject is created at the same time", async () => {

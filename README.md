@@ -68,7 +68,10 @@ principal is disabled too. Upgrading creates a principal for every existing
 user, active only if the user was, so re-enable a user who was already inactive
 with `olliefms user enable`, not in the database. Adding principals takes
 nothing from active users: their sessions, devices, passwords, passkeys and API
-keys keep working.
+keys keep working. `olliefms principal disable` and `principal enable` write
+the principal's status alone and leave the user's: a built-in user is usable
+only when `user enable` and `principal enable` both apply, and `user enable`
+writes both (see [Principals](#principals)).
 
 A response stored under an `Idempotency-Key` is replayed only to a caller that
 holds every scope the first caller held, with the same driver link. Any other
@@ -132,6 +135,39 @@ Scopes are the names in `docs/scopes.md`, alone or with the configured
 `users:write` needs `--allow-privileged`. Scopes marked backlog, held by
 nobody, or for service accounts only cannot be granted.
 
+### Principals
+
+A principal is who someone is: one row per (issuer, `sub`), named by events
+and records. These commands work in either mode. `<principal>` is a principal
+id.
+
+| Command | What it does |
+| --- | --- |
+| `principal list [--issuer I] [--orphaned] [--status active\|disabled] [--kind user\|service]` | List principals with their labels (`preferred_username`, else `name`, else `sub`). `--orphaned` lists those whose issuer is not the configured one, unlinked ones included: they match no token. |
+| `principal show <principal>` | One principal. |
+| `principal add --issuer I --subject S [--name N]` | Register a person or service, active, so that provisioning `off` admits them. A service account's subject is its client id. Refused (4) when that issuer and subject exist. |
+| `principal relink <principal> --issuer I --subject S` | Point a principal at another issuer and subject, keeping its id and history. Refused (4) when another principal holds them. |
+| `principal relink --map FILE [--issuer I]` | The same for many: FILE (`-` reads stdin) is a JSON list of `{"principal": "<id>", "subject": "<sub>"}`; `--issuer` defaults to the configured one. All or nothing. |
+| `principal unlink <principal>` | Detach a principal from its subject: it matches no token and is never linked by email again. |
+| `principal disable <principal>`, `principal enable <principal>` | The local kill switch: the principal's credentials are refused from the next request and its streams end. Only the principal's status is written. |
+| `oidc verify <token-file\|->` | External mode. Run an access token through the real verifier: each check, the claims, the effective scopes, and the principal it maps to, or what provisioning would do. Nothing is written. Exit 4 when the token is refused. |
+| `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
+
+`--issuer` takes the configured `OIDC_ISSUER`, or the built-in issuer's URL
+(`PUBLIC_BASE_URL` followed by `/idp`), or any other https issuer (http on a
+loopback host), with a warning that its principals match no token until it is
+configured. The stored markers `builtin`, `device` and `unlinked` are refused.
+Device principals cannot be added, relinked or unlinked.
+
+In built-in mode `principal disable`, `relink` and `unlink` refuse (4) a change
+that leaves no active owner. In external mode roles live at the provider, so
+there is no such guard: the command warns, and `principal enable` or `relink`
+undoes a mistake. Relinking or unlinking a built-in account's principal leaves
+that account unable to sign in until a principal is linked to it again.
+
+A token is never accepted as an argument: `oidc verify` reads it from a file
+or stdin, and an argument that looks like one is a usage error.
+
 Every command takes `--json` for machine output, errors included, and
 `--migrate` to apply pending database migrations first.
 
@@ -141,7 +177,7 @@ Every command takes `--json` for machine output, errors included, and
 | 1 | Error |
 | 2 | Usage error |
 | 3 | Not found |
-| 4 | Refused (owner protection, a scope that cannot be granted, a duplicate or reserved username or email) |
+| 4 | Refused (owner protection, a scope that cannot be granted, a duplicate or reserved username or email, a principal or subject that exists, a refused token in `oidc verify`) |
 | 5 | Migrations are pending, or the database is newer than this build |
 
 ### Account compromise
@@ -177,7 +213,8 @@ By default the server keeps its own accounts (the built-in mode above). Set
 `OIDC_ISSUER` to trust one external OpenID Connect provider instead. The
 server then accepts only that provider's JWT access tokens, as a resource
 server: it never signs anyone in, never sees a password, and never calls the
-provider's token or userinfo endpoints. Exactly one provider is trusted, and
+provider's token endpoint. It calls the userinfo endpoint only as
+[provisioning](#provisioning) describes. Exactly one provider is trusted, and
 never both modes at once.
 
 | Variable | Default | Meaning |
@@ -192,6 +229,9 @@ never both modes at once.
 | `OIDC_REQUIRE_AT_JWT` | `false` | Require the header `typ: at+jwt` (RFC 9068). Many providers send `JWT` |
 | `OIDC_SCOPE_CLAIM` | unset | One more claim to read scopes from, besides `scope` and `scp` (for example `permissions`) |
 | `OIDC_SCOPE_PREFIX` | `olliefms:` | The prefix on every scope name a provider or client sees, in both modes |
+| `OIDC_PROVISIONING` | `off` | What a valid token with no principal gets: `off`, `create` or `link-verified-email` (see [Provisioning](#provisioning)) |
+| `OIDC_BOOTSTRAP_SUBJECT` | unset | The `sub` that may create the first principal (see [Bootstrap](#bootstrap)) |
+| `OIDC_USERINFO` | `auto` | `auto` calls the userinfo endpoint only when provisioning needs an email or a display name; `off` never calls it |
 
 Boot fails on any other `OIDC_*` name, on an `OIDC_*` value without
 `OIDC_ISSUER` (except `OIDC_SCOPE_PREFIX`), and on any `IDP_*` value with it.
@@ -217,12 +257,85 @@ What to configure at the provider:
   client id, and the server labels it `service` in audit records.
 
 Each person or service needs a principal here, found by (`OIDC_ISSUER`,
-`sub`). A valid token with no principal is answered 403
-`principal_not_provisioned`. Disabling a principal here answers 403
+`sub`). Disabling a principal here answers 403
 `principal_disabled` from the next request, whatever the token's expiry. In
 external mode `olliefms create-owner` and the `olliefms user` commands exit 4
 (`managed_by_idp`): accounts are managed at the provider. The sign-in,
 session, passkey, device-session and API-key routes do not exist in this mode.
+
+### Bootstrap
+
+The first principal comes from `olliefms principal add --issuer <OIDC_ISSUER>
+--subject <sub>`, or from `OIDC_BOOTSTRAP_SUBJECT=<sub>`: the first valid token
+with exactly that `sub` creates its principal, active, in any provisioning
+mode and whatever scopes it holds, but only while no user or service
+principal exists at all (built-in accounts and disabled principals count;
+devices do not). Once one exists the setting is ignored, and boot logs that it
+is, so remove it. Whoever the provider grants `system:admin` is the owner: the
+principal itself grants nothing.
+
+### Provisioning
+
+`OIDC_PROVISIONING` decides what a valid token with no principal gets. It is
+applied only after the token passed every check, and only on a route that
+needs a caller: a public route never creates or links anything.
+
+| Mode | A token with no principal |
+| --- | --- |
+| `off` (default) | 403 `principal_not_provisioned`. Register people and services first with `principal add`. |
+| `create` | A token with at least one catalog scope creates a principal: `service` when `sub` equals the client id, else `user`. Without a catalog scope, 403 `principal_not_provisioned`. |
+| `link-verified-email` | As `create`, except that a person's token whose verified email matches exactly one existing principal is linked to it instead (below). More than one match is 403 `principal_ambiguous` and nothing is written: link it with `principal relink`. |
+
+The label (`preferred_username`, else `name`, else `sub`) and the name and
+email are copied when a principal is created or linked, from the token, else
+from userinfo, and never synced afterwards. Two different subjects with the
+same email are two principals.
+
+Linking takes the token's `email` when its `email_verified` is exactly `true`.
+Otherwise, unless `OIDC_USERINFO=off`, it asks the userinfo endpoint (the
+token as the credential, no redirects followed, 10 seconds, 16 KiB, JSON only,
+its `sub` must be the token's), whose `email_verified` must be exactly `true`
+too. The address is trimmed and lowercased and nothing else; addresses in the
+`.invalid` domain never link. It links only a principal of kind `user` whose
+own email is verified and equal, whose issuer is not the configured one, and
+which is not unlinked. A client-credentials token is never linked. Linking
+keeps the principal's id and status (a disabled principal stays disabled),
+replaces its issuer and subject, and writes an `admin_audit` row
+(`provisioning link`, OS user `(server)`) and no event. If userinfo is needed
+and does not answer, or answers 5xx, the request is 503
+`dependency_unavailable` and nothing is written; any other userinfo failure
+counts as no email, and the token gets a new principal.
+
+**What a wrong link costs.** Linking trusts the provider's `email_verified`.
+A provider that marks an address verified without proving it, or lets a user
+change it, lets that person take over the matching principal: its history,
+its events and its driver profile link. It never grants scopes, which come
+only from the token. Use `link-verified-email` only with a provider that
+verifies addresses, keep it off otherwise, and prefer `principal relink` or a
+`sub`-keyed map when you can.
+
+userinfo is never read for permissions: its roles, scope and every other
+member are ignored. It is called only for a subject with no principal: under
+`link-verified-email` for the email, and under `create` or
+`link-verified-email` (bootstrap included) to fill a missing label, when a
+failure is ignored. It is never called under `off`.
+
+### Switching providers
+
+There is only ever one trusted issuer, so a switch is deliberate:
+
+1. Stop the server, change `OIDC_ISSUER` (or unset it to return to built-in
+   accounts), and start it.
+2. `olliefms principal list --orphaned` lists the principals that now match
+   no token.
+3. Point each at its subject at the new issuer with
+   `olliefms principal relink <principal> --issuer <new> --subject <sub>`, or
+   all at once with `principal relink --map FILE`. Each keeps its id, so its
+   history and links are untouched.
+
+Instead of step 3, `OIDC_PROVISIONING=link-verified-email` links each person
+on first sight by verified email, with the risk above. `principal unlink`
+retires a principal so nothing links it.
 
 ## Self-hosting
 

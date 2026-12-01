@@ -461,6 +461,12 @@ describe("review fixes (D3)", () => {
       expect(res.body.error).toBe("invalid_client_metadata");
       messages.add(res.body.error_description);
     }
+    // Invisible characters are refused in any name, not only a look-alike.
+    for (const escaped of ["Field\\u00ADNotes", "Field\\u3164Notes", "Field\\u2061Notes"]) {
+      const res = await register({ redirect_uris: [REDIRECT], client_name: JSON.parse(`"${escaped}"`) });
+      expect(res.status, escaped).toBe(400);
+      messages.add(res.body.error_description);
+    }
     const tooLong = await register({ redirect_uris: [REDIRECT], client_name: "x".repeat(101) });
     messages.add(tooLong.body.error_description);
     expect(messages.size).toBe(1);

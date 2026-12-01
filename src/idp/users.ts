@@ -1,9 +1,8 @@
 import { eq } from "drizzle-orm";
 import type { Config } from "../config.js";
-import { createBuiltinPrincipal } from "../core/auth/directory.js";
-import type { Scope } from "../core/auth/scopes.js";
+import { createBuiltinPrincipal, type Scope } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
-import { user as userTable } from "../db/schema/index.js";
+import { user as userTable } from "../db/schema/auth.js";
 import { createAuth } from "./betterAuth.js";
 import type { Role } from "./roles.js";
 

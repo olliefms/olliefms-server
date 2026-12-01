@@ -1,7 +1,8 @@
 import { and, eq } from "drizzle-orm";
-import { builtinPrincipalOf } from "../core/auth/directory.js";
+import { builtinPrincipalOf } from "../core/auth/public.js";
 import type { Db, Tx } from "../db/client.js";
-import { principal as principalTable, user as userTable } from "../db/schema/index.js";
+import { user as userTable } from "../db/schema/auth.js";
+import { principal as principalTable } from "../db/schema/index.js";
 
 // A built-in account is a user and its principal, and each has a status. A
 // session, device unlock or sign-in needs both to be active. Every such

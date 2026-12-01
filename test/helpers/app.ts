@@ -3,6 +3,7 @@ import { loadConfig } from "../../src/config.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { createAuth } from "../../src/idp/betterAuth.js";
+import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { startTestDb, type TestDb } from "./db.js";
 
 export type TestApp = TestDb & {
@@ -35,9 +36,11 @@ export async function testApp(
   });
   const auth = createAuth(t.db, config);
   const eventBus = await createEventBus(t.db, t.pool);
+  // Built-in mode has the built-in identity provider; external mode never does.
+  const builtin = config.oidc ? undefined : createBuiltinAccounts({ db: t.db, config, auth });
   const app = buildApp({
     db: t.db,
-    auth,
+    ...(builtin ? { builtin } : {}),
     config,
     version: "test",
     driverProfileIdFor: options.driverProfileIdFor ?? (async () => null),

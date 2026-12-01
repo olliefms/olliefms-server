@@ -1,12 +1,9 @@
 import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
 import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import type { AppDeps } from "../app.js";
-import type { PrincipalEnv } from "../core/auth/principal.js";
-import { ALL_SCOPES, type Scope } from "../core/auth/scopes.js";
-import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
+import { ALL_SCOPES, classifyRoute, type PrincipalEnv, type Scope } from "../core/auth/public.js";
+import { account, session as sessionTable, user as userTable } from "../db/schema/auth.js";
 import { credentialsRejected, forbidden, Problem, tooManyRequests, validation } from "../http/problems.js";
-import { classifyRoute } from "../policy/credentials.js";
 import { findActiveAccount } from "./account.js";
 import {
   chargeFailure,
@@ -16,6 +13,7 @@ import {
   USERNAME_KEY_MAX,
   undoCharge,
 } from "./accountLimit.js";
+import type { IdpDeps } from "./deps.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import { entitledScopes, narrowScopes } from "./roles.js";
 
@@ -152,7 +150,7 @@ function overlongEmailProblem(email: string): Problem | undefined {
 // The username plugin returns 401 without hashing when the account has no
 // password. Unknown names hash once and a wrong password verifies once.
 async function hashWhenUsernameHasNoPassword(
-  deps: AppDeps,
+  deps: IdpDeps,
   username: string,
   password: string,
 ): Promise<void> {
@@ -174,7 +172,7 @@ async function hashWhenUsernameHasNoPassword(
 
 export async function throttleForwardedSignIn(
   c: Context<PrincipalEnv>,
-  deps: AppDeps,
+  deps: IdpDeps,
   sub: string,
   forward: () => Promise<Response>,
 ) {
@@ -212,7 +210,7 @@ export async function throttleForwardedSignIn(
 }
 
 async function identifierInactive(
-  deps: AppDeps,
+  deps: IdpDeps,
   field: "username" | "email",
   normalized: string,
 ): Promise<boolean> {
@@ -224,7 +222,7 @@ async function identifierInactive(
   return user !== undefined && !(await findActiveAccount(deps.db, user.id));
 }
 
-async function deleteForwardedSession(deps: AppDeps, res: Response): Promise<void> {
+async function deleteForwardedSession(deps: IdpDeps, res: Response): Promise<void> {
   const body = (await res
     .clone()
     .json()
@@ -244,7 +242,7 @@ function invalidForwardedCredentials(field: "username" | "email"): Response {
   });
 }
 
-export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, PrincipalEnv> {
+export function signInHandler(deps: IdpDeps): RouteHandler<typeof signInRoute, PrincipalEnv> {
   return async (c) => {
     if (!deps.config.authLocalSignIn) throw localSignInDisabled();
     const { username, password, scopes } = c.req.valid("json");

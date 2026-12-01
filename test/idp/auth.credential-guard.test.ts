@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
 import { passkey as passkeyTable } from "../../src/db/schema/index.js";
+import { FORWARDED_AUTH_ROUTES } from "../../src/idp/routes.js";
 import {
   AUTH_DISPATCHER_PATH,
   assertRoutesClassified,

@@ -16,6 +16,7 @@ import {
   user as userTable,
 } from "../../src/db/schema/index.js";
 import { createSessionIssuer } from "../../src/idp/betterAuth.js";
+import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { OWNER_LOCK } from "../../src/idp/ownerProtection.js";
 import type { Role } from "../../src/idp/roles.js";
 import { uuidv7 } from "../../src/ids.js";
@@ -82,7 +83,6 @@ function externalApp(): App {
   });
   return buildApp({
     db: t.db,
-    auth: t.auth,
     config,
     version: "test",
     driverProfileIdFor: async () => null,
@@ -697,7 +697,7 @@ describe("owners in built-in mode", () => {
       });
       const app = buildApp({
         db,
-        auth: t.auth,
+        builtin: createBuiltinAccounts({ db, config: t.config, auth: t.auth }),
         config: t.config,
         version: "test",
         driverProfileIdFor: async () => null,

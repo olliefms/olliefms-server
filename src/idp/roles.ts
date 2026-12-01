@@ -1,4 +1,4 @@
-import { covers, isScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, isScope, SCOPE, type Scope } from "../core/auth/public.js";
 
 // Role names are only inputs to the session resolver in this
 // directory. Everything past principal resolution reads scopes.

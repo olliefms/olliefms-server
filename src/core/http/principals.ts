@@ -1,7 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, asc, eq, gt, inArray, notInArray, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import type { AppDeps } from "../../app.js";
 import type { Db } from "../../db/client.js";
 import { adminAudit, type PrincipalStatus, principal as principalTable } from "../../db/schema/index.js";
 import { replayOrRun } from "../../http/idempotency.js";
@@ -17,6 +16,7 @@ import { StatusRefused, setPrincipalStatus } from "../auth/principalStatus.js";
 import { matchableIssuers, SENTINEL_ISSUERS } from "../auth/provisioning.js";
 import { describeRevoked, NOTHING_REVOKED } from "../auth/revokeUser.js";
 import { SCOPE } from "../auth/scopes.js";
+import type { AppDeps } from "./deps.js";
 
 // The principal directory over HTTP, in either mode: list, read, disable and
 // enable. Creating and relinking principals is the host CLI's.
@@ -255,7 +255,8 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
         const change = await setPrincipalStatus(tx, {
           principalId: id,
           status,
-          builtinMode: instance.externalIssuer === null,
+          // Built-in mode only. buildApp makes sure the module is there.
+          owners: instance.externalIssuer === null ? deps.builtin?.owners : undefined,
           locked: (before) => {
             detail.previousStatus = before.status;
           },

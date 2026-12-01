@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stripCreateSession } from "../../src/app.js";
+import { stripCreateSession } from "../../src/idp/routes.js";
 
 describe("stripCreateSession", () => {
   it("removes createSession so verify-registration cannot mint a session", async () => {

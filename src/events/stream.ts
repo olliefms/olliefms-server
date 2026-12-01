@@ -1,7 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, eq, gt, type SQL } from "drizzle-orm";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
-import type { AppDeps } from "../app.js";
 import {
   errorCodeOrName,
   type PrincipalEnv,
@@ -9,6 +8,7 @@ import {
   streamPrincipalLive,
 } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
+import type { AppDeps } from "../core/http/deps.js";
 import { events } from "../db/schema/index.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
 import { invalidToken, Problem } from "../http/problems.js";
@@ -245,7 +245,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       const principalStillLive = async (): Promise<boolean> => {
         if (stop || expired()) return false;
         try {
-          return await streamPrincipalLive(deps.db, principal);
+          return await streamPrincipalLive(deps, principal);
         } catch (err) {
           // The code only: a query error carries its parameters, a token's subject among them.
           if (!stop && !poolAlreadyEnded(err)) {

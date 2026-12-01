@@ -11,6 +11,7 @@ import { createDb, type Db } from "../../src/db/client.js";
 import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { createAuth } from "../../src/idp/betterAuth.js";
+import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { cliEnv } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
 
@@ -120,7 +121,7 @@ beforeAll(async () => {
   bus = await createEventBus(db, pool);
   app = buildApp({
     db,
-    auth,
+    builtin: createBuiltinAccounts({ db, config, auth }),
     config,
     version: "test",
     driverProfileIdFor: async () => null,

@@ -4,16 +4,13 @@ import { nameArg, UUID_RE } from "../../cli/args.js";
 import { type AuditDraft, audited, auditedEach } from "../../cli/audit.js";
 import { errorChain, failed, notFound, refused, usage } from "../../cli/errors.js";
 import { table } from "../../cli/output.js";
+import { revocation, revocationLines } from "../../cli/revocation.js";
 import type { Command } from "../../cli/runner.js";
 import type { Config } from "../../config.js";
 import type { Tx } from "../../db/client.js";
-import {
-  type PrincipalStatus,
-  principal as principalTable,
-  user as userTable,
-} from "../../db/schema/index.js";
-import { revocation, revocationLines } from "../../idp/cli/accounts.js";
-import { activeOwnerExists, lockOwners } from "../../idp/ownerProtection.js";
+import { type PrincipalStatus, principal as principalTable } from "../../db/schema/index.js";
+import type { OwnerGuard } from "../auth/builtin.js";
+import { builtinUserExists, lockBuiltinUsers } from "../auth/builtinAccount.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, type PrincipalRecord } from "../auth/directory.js";
 import { isDevicePrincipal, StatusRefused, setPrincipalStatus } from "../auth/principalStatus.js";
 import { lockBootstrapShared, matchableIssuers, UNLINKED_ISSUER } from "../auth/provisioning.js";
@@ -210,8 +207,8 @@ const add: Command = {
       });
       const warnings = [...issuer.warnings];
       if (issuer.stored === BUILTIN_ISSUER) {
-        const [user] = await db.select({ id: userTable.id }).from(userTable).where(eq(userTable.id, subject));
-        if (!user) warnings.push("no user has this id, so the principal matches no sign-in");
+        if (!(await builtinUserExists(db, subject)))
+          warnings.push("no user has this id, so the principal matches no sign-in");
       }
       return {
         data: { principal: present(row, config) },
@@ -229,32 +226,27 @@ const add: Command = {
 // at the provider and there is no guard.
 async function changePrincipals<T>(
   tx: Tx,
-  config: Config,
+  { config, owners }: { config: Config; owners: OwnerGuard | undefined },
   ids: readonly string[],
   // Built-in subjects the change links principals to.
   linksTo: readonly string[],
   change: (rows: Map<string, PrincipalRecord>) => Promise<T>,
 ): Promise<T> {
-  const builtinMode = config.oidc === null;
+  // The IdP's owner protection, in built-in mode only.
+  const guard = config.oidc === null ? owners : undefined;
+  if (config.oidc === null && !guard) throw failed("built-in mode needs the built-in identity provider");
   const seen = await tx
     .select()
     .from(principalTable)
     .where(inArray(principalTable.id, [...ids]));
   if (seen.length !== new Set(ids).size) throw noSuchPrincipal();
-  if (builtinMode) await lockOwners(tx);
+  if (guard) await guard.lockOwners(tx);
   const userIds = [
     ...new Set([...seen.filter((p) => p.issuer === BUILTIN_ISSUER).map((p) => p.subject), ...linksTo]),
   ]
     .filter((id) => UUID_RE.test(id))
     .sort();
-  if (userIds.length) {
-    await tx
-      .select({ id: userTable.id })
-      .from(userTable)
-      .where(inArray(userTable.id, userIds))
-      .orderBy(asc(userTable.id))
-      .for("no key update");
-  }
+  await lockBuiltinUsers(tx, userIds);
   const locked = await tx
     .select()
     .from(principalTable)
@@ -269,9 +261,9 @@ async function changePrincipals<T>(
       throw changedMeanwhile();
     }
   }
-  const ownersBefore = builtinMode && (await activeOwnerExists(tx));
+  const ownersBefore = guard !== undefined && (await guard.activeOwnerExists(tx));
   const result = await change(rows);
-  if (ownersBefore && !(await activeOwnerExists(tx))) {
+  if (ownersBefore && !(await guard.activeOwnerExists(tx))) {
     throw lastOwnerRefusal();
   }
   return result;
@@ -369,7 +361,7 @@ const relink: Command = {
     "with --issuer defaulting to the configured one. Refuses a subject another principal holds.",
   options: { issuer: { type: "string" }, subject: { type: "string" }, map: { type: "string" } },
   args: [0, 1],
-  prepare(input, { config, io }) {
+  prepare(input, { config, io, owners }) {
     const mapPath = input.string("map");
     if (mapPath !== undefined) {
       if (input.positionals.length || input.string("subject") !== undefined) {
@@ -396,7 +388,7 @@ const relink: Command = {
         const relinked = await auditedEach(db, "principal relink", drafts, (tx) =>
           changePrincipals(
             tx,
-            config,
+            { config, owners },
             entries.map((e) => e.principal),
             linksTo,
             async (rows) => {
@@ -434,7 +426,7 @@ const relink: Command = {
       const warnings = [...issuer.warnings];
       const linksTo = issuer.stored === BUILTIN_ISSUER ? [subject] : [];
       const result = await audited(db, "principal relink", draft, (tx) =>
-        changePrincipals(tx, config, [id], linksTo, async (rows) => {
+        changePrincipals(tx, { config, owners }, [id], linksTo, async (rows) => {
           const row = rows.get(id);
           if (!row) throw noSuchPrincipal();
           Object.assign(draft.detail, { fromIssuer: row.issuer, fromSubject: row.subject });
@@ -461,13 +453,13 @@ const unlink: Command = {
     "Detach a principal from its subject so it matches no token. It keeps its id and history, and is " +
     "never linked again by email; relink it to use it again.",
   args: [1, 1],
-  prepare(input, { config }) {
+  prepare(input, { config, owners }) {
     const id = principalRef(input.positionals[0]);
     return async ({ db }) => {
       const draft: AuditDraft = { target: id, detail: { principalId: id } };
       const warnings: string[] = [];
       const result = await audited(db, "principal unlink", draft, (tx) =>
-        changePrincipals(tx, config, [id], [], async (rows) => {
+        changePrincipals(tx, { config, owners }, [id], [], async (rows) => {
           const row = rows.get(id);
           if (!row) throw noSuchPrincipal();
           Object.assign(draft.detail, { fromIssuer: row.issuer, fromSubject: row.subject });
@@ -499,7 +491,7 @@ function statusCommand(status: PrincipalStatus): Command {
         : "Set a principal active again, signing a disabled built-in account out first. The user's own " +
           "status is left alone (`olliefms user enable`), and so is any account at an identity provider.",
     args: [1, 1],
-    prepare(input, { config }) {
+    prepare(input, { config, owners }) {
       const id = principalRef(input.positionals[0]);
       return async ({ db }) => {
         const draft: AuditDraft = { target: id, detail: { principalId: id } };
@@ -507,7 +499,7 @@ function statusCommand(status: PrincipalStatus): Command {
           const change = await setPrincipalStatus(tx, {
             principalId: id,
             status,
-            builtinMode: config.oidc === null,
+            owners: config.oidc === null ? owners : undefined,
             locked: (before) => {
               draft.detail.previousStatus = before.status;
             },

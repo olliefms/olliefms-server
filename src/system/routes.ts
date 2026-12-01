@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { mcpDescriptors } from "../actions/registry.js";
-import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireCaller } from "../core/auth/principal.js";
+import type { AppDeps } from "../core/http/deps.js";
 import { RESOURCE_METADATA_PATH } from "../http/challenges.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { collectCapabilities } from "./capabilities.js";
@@ -91,14 +91,20 @@ const actionsRoute = classifyRoute(
   { kind: "authenticated" },
 );
 
-export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, external = false) {
+// builtinCapabilities are the built-in identity provider's, in built-in mode.
+export function mountSystemRoutes(
+  app: OpenAPIHono<PrincipalEnv>,
+  deps: AppDeps,
+  external = false,
+  builtinCapabilities: readonly string[] = [],
+) {
   const { scopePrefix } = deps.config;
   const scopes = publishedScopes(scopePrefix);
   app.openapi(versionRoute, (c) =>
     c.json({
       version: deps.version,
       apiMajor: 1,
-      capabilities: collectCapabilities(external),
+      capabilities: collectCapabilities(external, builtinCapabilities),
       deprecations: [],
       minSdkVersion: "3.0.0",
       scopePrefix,

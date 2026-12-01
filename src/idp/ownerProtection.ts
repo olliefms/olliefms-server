@@ -1,7 +1,8 @@
 import { and, arrayContains, eq, ne, sql } from "drizzle-orm";
-import { builtinPrincipalOf } from "../core/auth/directory.js";
+import { builtinPrincipalOf, type OwnerGuard } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
-import { principal as principalTable, user as userTable } from "../db/schema/index.js";
+import { user as userTable } from "../db/schema/auth.js";
+import { principal as principalTable } from "../db/schema/index.js";
 import { accountActive } from "./account.js";
 import type { Role } from "./roles.js";
 
@@ -80,3 +81,27 @@ export async function activeOwnerExists(tx: Tx): Promise<boolean> {
     .limit(1);
   return rows.length > 0;
 }
+
+// How the core's principal status change asks about owners. The caller holds the
+// owner lock, the user row and the principal row. The roles are read from the
+// locked user row: active or not, a holder of the role is an owner. Only a
+// disable can remove the last active owner.
+export async function ownerStanding(
+  tx: Tx,
+  user: { id: string; status: string },
+  principalStatus: string,
+  next: string,
+): Promise<{ owner: boolean; lastActiveOwner: boolean }> {
+  const [row] = await tx.select({ roles: userTable.roles }).from(userTable).where(eq(userTable.id, user.id));
+  const owner = row !== undefined && holdsOwnerRole(row.roles);
+  if (!row || !owner || next !== "disabled") return { owner, lastActiveOwner: false };
+  const active = user.status === "active" && principalStatus === "active";
+  const before = { roles: row.roles, status: active ? "active" : "disabled" };
+  const lastActiveOwner = await removesLastActiveOwner(tx, user.id, before, {
+    roles: row.roles,
+    status: next,
+  });
+  return { owner, lastActiveOwner };
+}
+
+export const ownerGuard: OwnerGuard = { lockOwners, standing: ownerStanding, activeOwnerExists };

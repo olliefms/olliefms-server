@@ -53,7 +53,6 @@ function externalApp(
   });
   return buildApp({
     db: t.db,
-    auth: { handler: () => new Response() } as never,
     config,
     version: "test",
     driverProfileIdFor: async () => null,

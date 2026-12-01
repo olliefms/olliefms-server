@@ -53,7 +53,7 @@ Migration `0018` gave every existing user a principal that is active only when t
 
 Invariants, enforced at each use, not at the transition:
 
-- An account that is not active resolves to the anonymous principal for sessions (`resolvePrincipal`, `src/core/auth/principal.ts`).
+- An account that is not active resolves to the anonymous principal for sessions (`resolvePrincipal`, `src/core/auth/principal.ts`, which asks `resolveSession` in `src/idp/session.ts`).
 - Password sign-in verifies the password, keeps the charge, and answers 401 (`signInHandler`; `throttleForwardedSignIn` deletes the forwarded session).
 - Passkey authentication deletes the minted session and answers 401 (`refuseInactivePasskeyAuthentication`, `src/app.ts`).
 - Open SSE streams end at the next heartbeat (`streamPrincipalLive`).
@@ -442,7 +442,7 @@ The CLI shows the built-in issuer as its URL (`PUBLIC_BASE_URL` + `/idp`) and ne
 
 There is no deleted state.
 
-**Changing the status** (`setPrincipalStatus`, `src/core/auth/principalStatus.ts`, for the CLI and the API) runs in one read committed transaction and locks, in this order: `OWNER_LOCK` (built-in mode), the user row of a built-in principal, the principal row, then a device principal's device row. An owner, for this, is a built-in principal whose user holds the `owner` role, active or not, read from the locked row; only built-in mode knows one. A principal relinked between the first read and its lock is not changed (409 `conflict`; the CLI asks to run it again).
+**Changing the status** (`setPrincipalStatus`, `src/core/auth/principalStatus.ts`, for the CLI and the API) runs in one read committed transaction and locks, in this order: `OWNER_LOCK` (built-in mode), the user row of a built-in principal, the principal row, then a device principal's device row. An owner, for this, is a built-in principal whose user holds the `owner` role, active or not, read from the locked row; only built-in mode knows one. The owner lock and the owner and last-active-owner answers come from the built-in identity provider (`OwnerGuard`, `src/idp/ownerProtection.ts`); the user-row lock and the sign-out are the core's own (`src/core/auth/builtinAccount.ts`), so they happen in either mode. A principal relinked between the first read and its lock is not changed (409 `conflict`; the CLI asks to run it again).
 
 The API (`src/core/http/principals.ts`) needs `users:write` and a person or service (a device is 403 `forbidden` whatever it holds) and answers in this order: 404 `not-found`; 409 `cannot_disable_self`; 403 `insufficient_scope` naming `system:admin` for an owner the caller may not change; 409 `device-revoked`; 409 `last_owner`. With an external issuer there is no owner guard: the server cannot know who holds `system:admin`. A change that changes nothing is 200. It accepts `Idempotency-Key` (section 6), matched on the path with the principal id in lower case, so a retry that changes the id's case replays. It writes no event.
 

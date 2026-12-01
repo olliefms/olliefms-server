@@ -1,15 +1,19 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, eq } from "drizzle-orm";
-import type { AppDeps } from "../app.js";
-import type { PrincipalEnv } from "../core/auth/principal.js";
-import { requireCaller } from "../core/auth/principal.js";
-import { SCOPE } from "../core/auth/scopes.js";
-import { passkey as passkeyTable } from "../db/schema/index.js";
+import {
+  assertCanChangeUserCredentials,
+  assertCanReadUser,
+  assertCanWriteUser,
+  classifyRoute,
+  type PrincipalEnv,
+  requireCaller,
+  SCOPE,
+} from "../core/auth/public.js";
+import { passkey as passkeyTable } from "../db/schema/auth.js";
 import { payloadTooLargeResponse, userCredentialForbiddenResponse } from "../http/problemResponses.js";
 import { notFound } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
-import { classifyRoute } from "../policy/credentials.js";
-import { assertCanChangeUserCredentials, assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
+import type { IdpDeps } from "./deps.js";
 import { lockHoldsOwnerRole } from "./ownerProtection.js";
 
 // A built-in account's credentials, built-in mode only. Passkeys are the only
@@ -23,7 +27,7 @@ const CredentialItem = z.object({
   lastUsedAt: z.date().nullable(),
 });
 
-const listCredentialsRoute = classifyRoute(
+export const listCredentialsRoute = classifyRoute(
   "open",
   createRoute({
     method: "get",
@@ -42,7 +46,7 @@ const listCredentialsRoute = classifyRoute(
   { kind: "scoped", scopes: [SCOPE.usersRead], orOwnSession: true },
 );
 
-const deleteCredentialRoute = classifyRoute(
+export const deleteCredentialRoute = classifyRoute(
   "credential",
   createRoute({
     method: "delete",
@@ -60,7 +64,7 @@ const deleteCredentialRoute = classifyRoute(
   { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
 );
 
-export function mountUserCredentials(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+export function mountUserCredentials(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
   app.openapi(listCredentialsRoute, async (c) => {
     const p = c.get("principal");
     const userId = canonicalUserId(c.req.valid("param").id);

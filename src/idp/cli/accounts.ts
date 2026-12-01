@@ -5,10 +5,10 @@ import type { AuditDraft } from "../../cli/audit.js";
 import { errorChain, failed, notFound, refused } from "../../cli/errors.js";
 import type { UserRecord } from "../../cli/output.js";
 import type { Config } from "../../config.js";
-import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../core/auth/directory.js";
-import { describeRevoked, type RevokedCounts } from "../../core/auth/revokeUser.js";
+import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
-import { type PrincipalStatus, user as userTable } from "../../db/schema/index.js";
+import { user as userTable } from "../../db/schema/auth.js";
+import type { PrincipalStatus } from "../../db/schema/index.js";
 import { createAuth } from "../betterAuth.js";
 import { type CreateUserInput, createUserAccount } from "../users.js";
 
@@ -136,12 +136,4 @@ export const signInWarnings = (config: Config): string[] =>
     ? []
     : ["AUTH_LOCAL_SIGNIN is false: the password is stored but cannot be used to sign in"];
 
-export type Revocation = { revoked: RevokedCounts };
-
-// What a sign-out-everywhere, or cutting a device off, removed.
-export const revocation = (counts: RevokedCounts): Revocation => ({ revoked: describeRevoked(counts) });
-
-export const revocationLines = ({ revoked }: Revocation) =>
-  "sessions" in revoked
-    ? [`sessions removed: ${revoked.sessions}`]
-    : [`device credentials removed: ${revoked.deviceCredentials}`];
+export { type Revocation, revocation, revocationLines } from "../../cli/revocation.js";

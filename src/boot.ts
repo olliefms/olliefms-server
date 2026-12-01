@@ -1,11 +1,11 @@
 import { buildApp } from "./app.js";
 import type { Config } from "./config.js";
+import type { BuiltinAccounts } from "./core/auth/builtin.js";
 import { bootstrapIgnored } from "./core/auth/provisioning.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
 import { createEventBus } from "./events/bus.js";
-import { createAuth } from "./idp/betterAuth.js";
 import { uuidv7 } from "./ids.js";
 
 // Set once. Insert-if-absent, so instances booting together agree on one id
@@ -17,6 +17,16 @@ export async function ensureInstallId(db: Db): Promise<string> {
   return id;
 }
 
+// The built-in identity provider, in built-in mode (OIDC_ISSUER unset) only. The
+// module is imported here and nowhere else in the server, so in external mode
+// neither it nor better-auth is ever loaded. A failed import fails boot.
+export async function loadBuiltinAccounts(db: Db, config: Config): Promise<BuiltinAccounts | undefined> {
+  if (config.oidc) return undefined;
+  // biome-ignore lint/style/noRestrictedImports: a composition root, built-in mode only
+  const { createBuiltinAccounts } = await import("./idp/index.js");
+  return createBuiltinAccounts({ db, config });
+}
+
 export async function boot(config: Config, version: string) {
   const { db, pool } = createDb(config.databaseUrl);
   await runMigrations(pool);
@@ -25,11 +35,11 @@ export async function boot(config: Config, version: string) {
   if (await bootstrapIgnored(db, config.provisioning)) {
     console.log("OIDC_BOOTSTRAP_SUBJECT is ignored: a user or service principal already exists");
   }
-  const auth = createAuth(db, config);
+  const builtin = await loadBuiltinAccounts(db, config);
   const eventBus = await createEventBus(db, pool);
   const app = buildApp({
     db,
-    auth,
+    ...(builtin ? { builtin } : {}),
     config,
     version,
     eventBus,

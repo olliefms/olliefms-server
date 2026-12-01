@@ -44,16 +44,6 @@ let ext: App;
 let extLocal: App;
 const touched: string[] = [];
 
-// better-auth must never be consulted in external mode: any use throws.
-const untouchable = new Proxy(
-  {},
-  {
-    get(_target, name) {
-      throw new Error(`better-auth was consulted: ${String(name)}`);
-    },
-  },
-) as AppDeps["auth"];
-
 function externalApp(
   issuer: string,
   options: Partial<Pick<AppDeps, "db" | "driverProfileIdFor" | "sseHeartbeatMs">> = {},
@@ -68,7 +58,6 @@ function externalApp(
   });
   return buildApp({
     db: t.db,
-    auth: untouchable,
     config,
     version: "test",
     driverProfileIdFor: async () => null,

@@ -1,30 +1,24 @@
 import { and, arrayContains, asc, eq, sql } from "drizzle-orm";
-import {
-  assertGrantable,
-  assertUsableEmail,
-  emailArg,
-  nameArg,
-  roleArg,
-  roleArgs,
-  scopeArgs,
-  UUID_RE,
-  usernameArg,
-} from "../../cli/args.js";
+import { nameArg, scopeArgs, UUID_RE } from "../../cli/args.js";
 import { type AuditedCommand, audited } from "../../cli/audit.js";
 import { failed, notFound, refused, usage } from "../../cli/errors.js";
 import { effectiveStatus, list, presentUser, table, type UserRecord } from "../../cli/output.js";
 import type { Command, Input } from "../../cli/runner.js";
-import { builtinPrincipalOf } from "../../core/auth/directory.js";
-import { NOTHING_REVOKED, revokeUserCredentials } from "../../core/auth/revokeUser.js";
-import { covers, isScope } from "../../core/auth/scopes.js";
+import {
+  builtinPrincipalOf,
+  covers,
+  isScope,
+  NOTHING_REVOKED,
+  revokeUserCredentials,
+} from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
 import {
   account as accountTable,
   passkey as passkeyTable,
-  principal as principalTable,
   session as sessionTable,
   user as userTable,
-} from "../../db/schema/index.js";
+} from "../../db/schema/auth.js";
+import { principal as principalTable } from "../../db/schema/index.js";
 import { accountActive } from "../account.js";
 import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "../ownerProtection.js";
 import { entitledScopes, type Role, roleScopes } from "../roles.js";
@@ -43,6 +37,7 @@ import {
   updateUser,
   userDraft,
 } from "./accounts.js";
+import { assertGrantable, assertUsableEmail, emailArg, roleArg, roleArgs, usernameArg } from "./args.js";
 import { passwordSource, readPassword } from "./password.js";
 
 // The first positional. The runner has checked it is there.

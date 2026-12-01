@@ -56,7 +56,6 @@ function externalStub(issuer: string, env: Record<string, string> = {}) {
   });
   return buildApp({
     db: null as never,
-    auth: { handler: () => new Response() } as never,
     config,
     version: "test",
     eventBus: { subscribe: () => () => {} } as never,

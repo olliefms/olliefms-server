@@ -13,6 +13,7 @@ import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { createAuth } from "../../src/idp/betterAuth.js";
+import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { from } from "../helpers/app.js";
 import { cliEnv, json } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
@@ -181,7 +182,7 @@ beforeAll(async () => {
   bus = await createEventBus(db, pool);
   app = buildApp({
     db,
-    auth,
+    builtin: createBuiltinAccounts({ db, config, auth }),
     config,
     version: "test",
     driverProfileIdFor: async () => null,

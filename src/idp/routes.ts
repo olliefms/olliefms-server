@@ -10,7 +10,7 @@ import { session as sessionTable } from "../db/schema/auth.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { findActiveAccount } from "./account.js";
 import type { IdpDeps } from "./deps.js";
-import { sessionUserInactive } from "./session.js";
+import { offersForeignSession, sessionUserInactive } from "./session.js";
 import { throttleForwardedSignIn } from "./signIn.js";
 
 // better-auth exposes many sub-routes under its own handler (sign-up among
@@ -134,6 +134,16 @@ export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDep
       // listed method, so it is not forwarded. The same for POST on a GET sub.
       if (FORWARDED_AUTH_ROUTES.some((route) => route.sub === sub)) throw forbidden(UNLISTED_AUTH_METHOD);
       return notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c);
+    }
+    // An IdP session is not the legacy instance's: get-session shows nothing
+    // and every other route that reads the caller's session refuses, before
+    // the legacy instance can read, extend or delete its row.
+    if (
+      (CALLER_SESSION_SUBPATHS.has(sub) || sub === "sign-out") &&
+      (await offersForeignSession(bound.db, c.req.raw.headers))
+    ) {
+      if (sub === "get-session") return c.json(null);
+      throw forbidden("This session belongs to the authorization server");
     }
     if (CALLER_SESSION_SUBPATHS.has(sub)) {
       const session = await bound.auth.api.getSession({ headers: c.req.raw.headers });

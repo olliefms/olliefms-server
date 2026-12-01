@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, inArray, ne } from "drizzle-orm";
 import {
   builtinPrincipalOf,
   type Caller,
@@ -108,6 +108,51 @@ export async function sessionUserInactive(db: Db, sessionId: string): Promise<bo
   return row === undefined;
 }
 
+// The session tokens a request offers the legacy instance: a bearer (raw, or
+// token.signature as the bearer plugin accepts it) and any legacy session
+// cookie (token.signature). Unverified: they are only looked up, to refuse.
+function offeredTokens(headers: Headers): string[] {
+  const tokens: string[] = [];
+  const authorization = headers.get("authorization") ?? "";
+  if (authorization.slice(0, 7).toLowerCase() === "bearer ") {
+    tokens.push(authorization.slice(7).trim());
+  }
+  for (const part of (headers.get("cookie") ?? "").split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    if (!part.slice(0, eq).trim().endsWith("better-auth.session_token")) continue;
+    tokens.push(part.slice(eq + 1).trim());
+  }
+  return [
+    ...new Set(
+      tokens
+        .map((raw) => {
+          let value = raw;
+          try {
+            value = decodeURIComponent(raw);
+          } catch {}
+          return value.split(".")[0] ?? "";
+        })
+        .filter((token) => token !== "" && token.length <= 256),
+    ),
+  ];
+}
+
+// Whether the request offers the token of a session the legacy instance did
+// not make (an IdP session). Checked before the legacy instance reads the
+// session at all, so it neither returns, extends nor deletes that row: the
+// two instances share AUTH_SECRET, so the token's signature would verify.
+export async function offersForeignSession(db: Db, headers: Headers): Promise<boolean> {
+  const tokens = offeredTokens(headers);
+  if (tokens.length === 0) return false;
+  const [row] = await db
+    .select({ id: sessionTable.id })
+    .from(sessionTable)
+    .where(and(inArray(sessionTable.token, tokens), ne(sessionTable.kind, LEGACY_SESSION_KIND)))
+    .limit(1);
+  return row !== undefined;
+}
+
 // The session a request carries, as a user principal. Null unless the session,
 // its user and the user's principal are all live and active. Errors propagate:
 // the core's resolver logs the code and fails closed.
@@ -117,6 +162,7 @@ export async function resolveSession(
   headers: Headers,
   driverProfileIdFor: (principalId: string) => Promise<string | null>,
 ): Promise<{ principal: UserPrincipal; caller: Caller } | null> {
+  if (await offersForeignSession(db, headers)) return null;
   const s = await auth.api.getSession({ headers });
   if (!s) return null;
   // No row unless the user and its principal are both active.
@@ -148,6 +194,7 @@ export async function resolveSession(
 // A credential route reached with no usable credential: whether the request
 // carries a session whose account is not active.
 export async function inactiveSession(db: Db, auth: Auth, headers: Headers): Promise<boolean> {
+  if (await offersForeignSession(db, headers)) return false;
   const session = await auth.api.getSession({ headers });
   if (!session) return false;
   return sessionUserInactive(db, session.session.id);

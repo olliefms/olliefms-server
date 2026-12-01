@@ -653,6 +653,32 @@ describe("session separation", () => {
     expect((await t.app.request("/v1/me", { headers: { cookie: legacyCookie } })).status).toBe(401);
   });
 
+  it("gives an IdP session nothing at legacy get-session and sign-out, and leaves its row alone", async () => {
+    const b = new Browser();
+    await signedIn(b);
+    const token = idpSessionToken(b);
+    // Old enough that the legacy instance would extend it if it read it.
+    const expiresAt = new Date(Date.now() + 28 * 24 * 60 * 60 * 1000);
+    await t.db.update(sessionTable).set({ expiresAt }).where(eq(sessionTable.token, token));
+    const before = await sessionByToken(token);
+    const carriers: Array<[string, Record<string, string>]> = [
+      ["bearer", { authorization: `Bearer ${token}` }],
+      ["legacy cookie", { cookie: `better-auth.session_token=${await signedCookie(token)}` }],
+    ];
+    for (const [what, headers] of carriers) {
+      const got = await t.app.request("/v1/auth/get-session", { headers });
+      expect(got.status, what).toBe(200);
+      expect(await got.json(), what).toBeNull();
+      const out = await t.app.request("/v1/auth/sign-out", {
+        method: "POST",
+        headers: { ...headers, origin: ORIGIN, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(out.status, what).toBe(403);
+      expect(await sessionByToken(token), what).toEqual(before);
+    }
+  });
+
   it("refuses a code or a refresh whose session is not an IdP session", async () => {
     const b = new Browser();
     const s = await toSignIn(b);

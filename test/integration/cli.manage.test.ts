@@ -198,6 +198,60 @@ describe("user enable", () => {
     expect((await me(held.apiKey)).status).toBe(200);
   });
 
+  // A request in flight during `user disable` can commit a credential after it.
+  it("removes a session and a device session a disabled user holds, and reports them", async () => {
+    await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, bobId));
+    const [device] = await t.db
+      .insert(deviceSessions)
+      .values({ userId: bobId, deviceName: "late", platform: "ios", secretHash: "00" })
+      .returning({ id: deviceSessions.id });
+    await t.db.insert(sessionTable).values({
+      userId: bobId,
+      token: "committed-late",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      updatedAt: new Date(),
+    });
+    // The device's own credentials go with it. A key no device made stays.
+    await addPasskey(bobId, "late-passkey", device?.id);
+    for (const mintedByDeviceSessionId of [device?.id, null]) {
+      await t.db.insert(apikeyTable).values({
+        referenceId: bobId,
+        key: `digest-${mintedByDeviceSessionId}`,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        mintedByDeviceSessionId,
+      });
+    }
+    const { result, rows } = await auditDuring(t, () => cli(t, ["user", "enable", "bob", "--json"]));
+    expect(result.code).toBe(0);
+    const report = {
+      revoked: { sessions: 1, deviceSessions: 1, passkeys: 1, apiKeys: 1 },
+      apiKeysRemaining: 1,
+    };
+    expect(result.json()).toMatchObject({ ok: true, user: { id: bobId, status: "active" }, ...report });
+    expect(await sessionsOf(bobId)).toEqual([]);
+    expect(await devicesOf(bobId)).toMatchObject([{ revokedAt: expect.any(Date) }]);
+    expect(await passkeysOf(bobId)).toEqual([]);
+    expect((await me("committed-late")).status).toBe(401);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      command: "user enable",
+      target: bobId,
+      result: "ok",
+      detail: { username: "bob", userId: bobId, previousStatus: "disabled", ...report },
+    });
+  });
+
+  it("says in plain output what it removed and that the API keys work again", async () => {
+    await credentials(bobId, "bob");
+    await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, bobId));
+    const res = await cli(t, ["user", "enable", "bob"]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toMatch(/sessions removed: 2/);
+    expect(res.stdout).toMatch(/device sessions revoked: 1/);
+    expect(res.stdout).toMatch(/API keys remaining: 1 \(still usable\)/);
+  });
+
   it("re-enables the only owner (break-glass)", async () => {
     await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, ownerId));
     expect((await cli(t, ["user", "enable", "ops"])).code).toBe(0);
@@ -495,6 +549,28 @@ describe("user passkey", () => {
     expect(res.json().warnings).toEqual([expect.stringContaining("no password")]);
     expect(res.stderr).toContain("no password");
   });
+
+  const SIGN_IN_OFF = "local sign-in is off, the user may be unable to sign in";
+  const resetWithSignInOff = () =>
+    cli(t, ["user", "passkey", "reset", "bob", "--json"], { env: { AUTH_LOCAL_SIGNIN: "false" } });
+
+  it("warns when local sign-in is off, though the user has a password", async () => {
+    await addPasskey(bobId, "only");
+    const res = await resetWithSignInOff();
+    expect(res.code).toBe(0);
+    expect(res.json().warnings).toEqual([expect.stringContaining(SIGN_IN_OFF)]);
+    expect(res.stderr).toContain(SIGN_IN_OFF);
+  });
+
+  it("gives both warnings when local sign-in is off and the user has no password", async () => {
+    await t.db.delete(account).where(eq(account.userId, bobId));
+    const res = await resetWithSignInOff();
+    expect(res.code).toBe(0);
+    expect(res.json().warnings).toEqual([
+      expect.stringContaining(SIGN_IN_OFF),
+      expect.stringContaining("no password"),
+    ]);
+  });
 });
 
 describe("user sessions revoke", () => {
@@ -578,14 +654,27 @@ describe("a mutating command on a user that does not exist", () => {
     expect(result.code).toBe(3);
     expect(result.json()).toMatchObject({ error: { code: "not_found" } });
     expect(rows).toMatchObject([
-      { command, target: "nobody", result: "refused", detail: { refusal: "user-not-found" } },
+      { command, target: null, result: "refused", detail: { refusal: "user-not-found" } },
     ]);
   });
 
-  it("does not store an unusable reference as the target", async () => {
-    const { rows } = await auditDuring(t, () => cli(t, ["user", "disable", "someone@example.com"]));
-    expect(rows).toMatchObject([{ target: null, result: "refused" }]);
+  it.each(commands)("%s records a typed id as the target", async (command, rest) => {
+    const id = "0190A000-0000-7000-8000-000000000000";
+    const argv = [...command.split(" "), id, ...rest];
+    if (command === "user password set") argv.push("--password-file", "/nonexistent/password");
+    const { rows } = await auditDuring(t, () => cli(t, argv));
+    expect(rows).toMatchObject([{ command, target: id, result: "refused" }]);
   });
+
+  // A secret typed where the user belongs can look like a username.
+  it.each(["someone@example.com", "hunter2-mistyped-secret", "Not A Username"])(
+    "does not store %j anywhere in the row",
+    async (typed) => {
+      const { rows } = await auditDuring(t, () => cli(t, ["user", "disable", typed]));
+      expect(rows).toMatchObject([{ target: null, result: "refused" }]);
+      expect(JSON.stringify(rows)).not.toContain(typed);
+    },
+  );
 
   it.each([
     ["scope", "list"],

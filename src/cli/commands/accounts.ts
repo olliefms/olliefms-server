@@ -2,7 +2,7 @@ import { APIError } from "better-auth";
 import { eq, sql } from "drizzle-orm";
 import { createAuth } from "../../auth/betterAuth.js";
 import type { RevokedCounts } from "../../auth/deviceSessions.js";
-import { type CreateUserInput, createUserAccount, USERNAME_RE } from "../../auth/users.js";
+import { type CreateUserInput, createUserAccount } from "../../auth/users.js";
 import type { Config } from "../../config.js";
 import type { Db, Tx } from "../../db/client.js";
 import { apikey as apikeyTable, user as userTable } from "../../db/schema/index.js";
@@ -54,11 +54,10 @@ export async function requireUser(db: Db, ref: string): Promise<UserRecord> {
   return user;
 }
 
-// A typed reference worth recording when no user matches it. Anything that is
-// neither a username nor an id is left out.
+// The typed reference is recorded for a missing user only if it is an id.
+// Anything else may be a secret typed in the wrong place.
 export function userDraft(ref: string, detail: Record<string, unknown> = {}): AuditDraft {
-  const usable = UUID_RE.test(ref) || USERNAME_RE.test(ref);
-  return { target: usable ? ref : null, detail };
+  return { target: UUID_RE.test(ref) ? ref : null, detail };
 }
 
 // The user a mutating command changes, locked, and recorded on its audit draft.

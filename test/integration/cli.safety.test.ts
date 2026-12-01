@@ -159,6 +159,7 @@ describe("the owner lock", () => {
       ["user", "add", "--username", "new", "--role", "owner", "--password-file", "-"],
     ],
     ["user disable", ["user", "disable", "bob"]],
+    ["user role add owner", ["user", "role", "add", "bob", "driver", "owner"]],
     ["user role set", ["user", "role", "set", "bob", "driver"]],
     ["user role remove", ["user", "role", "remove", "bob", "dispatcher"]],
   ])("is taken by %s", async (_name, argv) => {
@@ -167,6 +168,48 @@ describe("the owner lock", () => {
     const { waited, result } = await blockedByOwnerLock(argv);
     expect(waited).toBe(true);
     expect(result.code).toBe(0);
+  });
+
+  it("is not needed to add other roles", async () => {
+    await createUser(t, { username: "bob", password: SECRETS.first, roles: [] });
+    const { waited, result } = await blockedByOwnerLock(["user", "role", "add", "bob", "driver"]);
+    expect(waited).toBe(false);
+    expect(result.code).toBe(0);
+  });
+});
+
+// `role add` is held just before its commit, with the owner role written and not
+// yet visible. A create-owner that did not wait for it would see no owner.
+describe("create-owner while role add is granting the first owner", () => {
+  const PAUSE = 4_242;
+
+  it("waits, then creates no second owner", async () => {
+    await createUser(t, { username: "bob", password: SECRETS.first, roles: [] });
+    await t.pool.query(`
+      create function cli_pause() returns trigger language plpgsql as $$
+      begin perform pg_advisory_xact_lock(${PAUSE}); return new; end $$;
+      create trigger pause_role_add before insert on admin_audit for each row
+        when (new.command = 'user role add') execute function cli_pause();
+    `);
+    const client = await t.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select pg_advisory_xact_lock($1::bigint)", [PAUSE]);
+      const adding = cli(t, ["user", "role", "add", "bob", "owner"]);
+      await waitingFor(client, "advisory", 1);
+      let settled = false;
+      const creating = createIfNone("first").finally(() => {
+        settled = true;
+      });
+      await waitingFor(client, "advisory", 2, () => settled);
+      await client.query("commit");
+      expect((await Promise.all([adding, creating])).map((r) => r.code)).toEqual([0, 0]);
+    } finally {
+      await client.query("rollback");
+      client.release();
+      await t.pool.query("drop function cli_pause() cascade");
+    }
+    expect((await owners()).map((u) => u.username)).toEqual(["bob"]);
   });
 });
 
@@ -204,6 +247,7 @@ describe("a revocation that meets an unlock", () => {
   it.each([
     ["disable", ["user", "disable", "bob"]],
     ["sessions revoke", ["user", "sessions", "revoke", "bob"]],
+    ["enable", ["user", "enable", "bob"]],
   ])("does not deadlock %s, and removes the session the unlock committed", async (_name, argv) => {
     const bob = await createUser(t, { username: "bob", password: SECRETS.first, roles: ["driver"] });
     const [device] = await t.db
@@ -373,6 +417,7 @@ describe("a database failure", () => {
     await failing("fail_audit", "before insert on admin_audit", "NEW.command", async () => {
       for (const argv of [
         ["user", "disable", "bob"],
+        ["user", "enable", "bob"],
         ["user", "password", "set", "bob", "--password-file", "-"],
         ["user", "sessions", "revoke", "bob"],
         ["user", "role", "set", "bob", "owner"],

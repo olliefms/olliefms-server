@@ -39,7 +39,7 @@ Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.
 | --- | --- | --- | --- |
 | (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active | |
 | Active, Inactive | CLI `user disable` [not the last active owner] | Inactive (`disabled`) | In one transaction: every session deleted and every device session revoked with its cascade (section 4). API keys stay and stop resolving. |
-| Active, Inactive | CLI `user enable` | Active | Restores nothing that was deleted or revoked. API keys that stayed work again. |
+| Active, Inactive | CLI `user enable` | Active | In one transaction: every session deleted and every device session revoked with its cascade (section 4), as for `user disable`, so a session or device session committed after the disable is removed. Restores nothing. API keys, and passkeys no device created, stay and work again. |
 | Active | status changed in the database | Inactive | Nothing is deleted. Every credential below stops resolving. |
 | Inactive | status changed back in the database | Active | Every credential that was not deleted or revoked works again. |
 
@@ -55,9 +55,9 @@ A user's **entitlement** is the scopes of their role bundles plus the catalog na
 
 Owner protection (`src/auth/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner is also Active.
 
-- **U1.** No CLI command takes away the last active owner. `create-owner`, `user add --role owner`, `user disable` and `user role set|remove` take the transaction lock `OWNER_LOCK` before any user row. `user disable` and `user role set|remove` refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
+- **U1.** No CLI command takes away the last active owner. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove` and `user role add` when it names `owner` take the transaction lock `OWNER_LOCK` before any user row. `user disable` and `user role set|remove` refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
 - **U2.** `create-owner` creates a user only when no user, active or not, holds `owner`, checked under `OWNER_LOCK`. Concurrent runs create one.
-- **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. `user role add` and `user enable` do not take the lock, so a `role add … owner` that runs at the same moment as `create-owner` can leave two owners.
+- **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. A `role add … owner` and a `create-owner` run one after the other: a `create-owner` that comes second creates nothing, and a `role add` that comes second adds another owner. `user enable` does not take the lock, as it neither grants nor removes the role.
 - Every transaction that takes the lock runs at read committed, whatever the database's default, so what it reads after the lock is current.
 - A change made directly in the database is not guarded.
 
@@ -86,7 +86,7 @@ States:
 | any of the above | sign-in under a device-unlocked caller | signing-in user owns the device | Device-bound (ownership stamp, `databaseHooks.session.create.before`) |
 | Device-bound | device or an ancestor revoked | | Deleted (the cascade deletes the row) |
 | any | `sign-out` | | Deleted |
-| any | CLI `user disable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Deleted (every session of the user) |
+| any | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Deleted (every session of the user) |
 | Full, Scoped | owner made inactive | | Dormant |
 | Scoped | the entitlement stops covering a listed scope | | Scoped, without that scope at resolution; the row is unchanged, and the scope returns if the entitlement does |
 | any | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL`, or bound to a device the migration revokes (section 3) | Deleted |
@@ -100,7 +100,7 @@ Invariants:
 - **S4.** Credential management (enrol, API-key create and delete, passkey routes, credential delete) needs a Full session: not scoped, not device-bound, not an API key (`canManageCredentials`, `src/policy/credentials.ts`).
 - **S5.** `scopedDown` is read from the column (`scopes IS NOT NULL`), never inferred from the effective set. A session narrowed to the whole entitlement stays Scoped.
 
-Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable` leaves a Dormant session, which `user enable` would wake. A full session's request that overlapped a revocation can likewise enrol a device or create an API key afterwards. Running `user sessions revoke` again removes the sessions and devices.
+Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable` leaves a Dormant session, which `user enable` deletes. A full session's request that overlapped a revocation can likewise enrol a device, register a passkey or create an API key afterwards. `user sessions revoke` or `user enable` run later removes the sessions and devices, with what those devices created. A passkey no device created stays until `user passkey reset`, and such an API key until it is deleted over HTTP. A request still running when `user enable` commits is not covered.
 
 ## 3. Device session
 
@@ -136,7 +136,7 @@ Unlock runs as: pre-check without locks → prune limiter → transaction 1 (loc
 | Active(n) | unlock, charged, correct PIN | not revoked, owner active (re-checked under lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
 | any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
 | any | an ancestor device revoked | | Revoked | cascade |
-| any non-revoked | CLI `user disable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Revoked | cascade, for every device of the user (`revokeUserCredentials`, `src/auth/revokeUser.ts`) |
+| any non-revoked | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Revoked | cascade, for every device of the user (`revokeUserCredentials`, `src/auth/revokeUser.ts`) |
 | any non-revoked | migration `0014` | `roles IS NOT NULL`, or minted by such a device at any depth | Revoked | cascade (section 4) |
 
 Invariants:
@@ -375,7 +375,7 @@ The admin CLI does not boot: it seeds nothing and starts no listener. Before any
 
 `olliefms` (`src/cli/`) changes users and their credentials from the host. Whoever can run it is the actor: there is no sign-in. `admin_audit` (`src/db/schema/adminAudit.ts`) records each mutating command: command, target, the OS user the process ran as, `ok` or `refused`, and a detail object.
 
-Per row: Uncommitted → Committed (*terminal*), or Uncommitted → rolled back.
+Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommitted → rolled back.
 
 | Command outcome | Row |
 | --- | --- |
@@ -386,9 +386,10 @@ Per row: Uncommitted → Committed (*terminal*), or Uncommitted → rolled back.
 
 Invariants:
 
-- **A1.** Committed rows never change: triggers reject UPDATE, DELETE, and TRUNCATE (migration `0017`).
+- **A1.** Triggers refuse UPDATE, DELETE, and TRUNCATE from ordinary use (migration `0017`). The table owner (the role that ran the migrations) or a superuser can still disable or drop them, so the table is not tamper-proof.
 - **A2.** A change and its row commit together or not at all.
 - **A3.** `detail` holds only the fields listed per command in `src/cli/audit.ts`. No password, hash, token or email address is recorded; a word containing `@` in free text such as `--reason` is replaced. Free text is otherwise stored as typed, up to 500 characters.
+- **A4.** `target` is the user id. For a user that was not found it is the typed reference only if that is a UUID, otherwise null, so a secret typed in the wrong place is not stored. A refused `create-owner` or `user add` records the requested username.
 
 ---
 

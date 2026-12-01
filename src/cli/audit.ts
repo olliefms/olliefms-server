@@ -11,7 +11,7 @@ const DETAIL_FIELDS = {
   "create-owner": ["username", "userId", "roles", "created"],
   "user add": ["username", "userId", "roles", "extraScopes", "emailVerified", "allowPrivileged"],
   "user disable": ["username", "userId", "reason", "previousStatus", "revoked", "apiKeysRemaining"],
-  "user enable": ["username", "userId", "previousStatus", "apiKeysRemaining"],
+  "user enable": ["username", "userId", "previousStatus", "revoked", "apiKeysRemaining"],
   "user role set": ["username", "userId", "roles", "before", "after"],
   "user role add": ["username", "userId", "roles", "before", "after"],
   "user role remove": ["username", "userId", "roles", "before", "after"],

@@ -56,8 +56,9 @@ management. They keep only their extra scopes, and a credential they create can
 gain access if roles return. To cut access off, set the user's `status` to
 anything other than `active`. `olliefms user disable <user>` does that, and
 also deletes their sessions and revokes their devices; API keys stay and are
-refused until `olliefms user enable <user>`. Changing `status` in the database
-instead deletes nothing, so setting it back to `active` restores every
+refused until `olliefms user enable <user>`, which signs the user out
+everywhere again before making them active. Changing `status` in the database
+instead deletes nothing, so setting it back to `active` there restores every
 credential. No HTTP API sets it yet.
 
 A response stored under an `Idempotency-Key` is replayed only to a caller that
@@ -91,7 +92,7 @@ the person on the host.
 | `user list [--status active\|disabled] [--role R]` | List users. `disabled` matches every status other than `active`. |
 | `user show <user>` | One user, with counts of their credentials. |
 | `user disable <user> [--reason T]` | Disable and sign out everywhere. The reason goes in the audit row, so put no secrets in it. |
-| `user enable <user>` | Set the user active. Restores nothing that was revoked. |
+| `user enable <user>` | Sign out everywhere and set the user active. API keys that stayed work again. |
 | `user role set\|add\|remove <user> <role>...` | Change roles. Applies to the user's next request. |
 | `user scope grant <user> <scope>... [--allow-privileged]` | Add extra scopes. |
 | `user scope revoke <user> <scope>...` | Remove stored extra scopes, including invalid ones. Quote `'*'`. |
@@ -108,8 +109,8 @@ password is stored, with a warning that it cannot be used to sign in.
 "Sign out everywhere" deletes the user's sessions and revokes their device
 sessions. Revoking a device also deletes the passkeys and API keys that device
 created. Other API keys are left alone, and the command prints how many remain.
-A sign-in already in progress can still finish after the command; run
-`user sessions revoke` again if that matters.
+A request already in progress can still finish after the command and leave a
+new credential behind; see [Account compromise](#account-compromise).
 
 No command takes away the last active owner.
 
@@ -129,6 +130,33 @@ Every command takes `--json` for machine output, errors included, and
 | 3 | Not found |
 | 4 | Refused (owner protection, a scope that cannot be granted, a duplicate or reserved username or email) |
 | 5 | Migrations are pending, or the database is newer than this build |
+
+### Account compromise
+
+When someone else may hold a user's password, passkey or session, run these in
+this order. The last active owner cannot be disabled, so for that user first
+give another account the `owner` role (`user add --role owner` or
+`user role add <user> owner`).
+
+1. `olliefms user disable <user>`. The user is signed out everywhere, and from
+   here their credentials are refused and new requests cannot create more.
+2. `olliefms user password set <user>`, `olliefms user passkey reset <user>`,
+   or both, for whatever may be known to someone else. An intruder who was
+   signed in may have added a passkey, so reset passkeys then too. Doing this
+   while the user is disabled means the old password or passkey is never usable
+   again.
+3. Check the user's API keys: the CLI keeps them, and they work again once the
+   user is active. `user show` counts them. Delete any you cannot account for
+   with `DELETE /v1/users/{id}/api-keys/{keyId}`
+   (`GET /v1/users/{id}/api-keys` lists them).
+4. `olliefms user enable <user>`.
+
+The order matters because a request already in flight when credentials are
+revoked can still commit one: a session, a device session, a passkey or an API
+key. `user enable` signs the user out everywhere once more, which removes a
+late session or device session, with anything that device created. A late
+passkey goes only with `passkey reset`, and a late API key only when deleted,
+which is why steps 2 and 3 come after `disable`.
 
 ## Self-hosting
 

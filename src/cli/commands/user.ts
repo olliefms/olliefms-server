@@ -18,7 +18,6 @@ import { passwordSource, readPassword } from "../password.js";
 import type { Command, Input } from "../runner.js";
 import {
   apiKeyCount,
-  apiKeyLine,
   authOn,
   createAccount,
   findUser,
@@ -228,10 +227,13 @@ const disable: Command = {
   },
 };
 
+// A request in flight during `user disable` can commit a credential after it.
+// Nothing legitimate is created while a user is disabled, so enable signs them
+// out again before they become usable.
 const enable: Command = {
   name: "user enable",
   synopsis: "<user>",
-  summary: "Set a user active. Nothing that was revoked comes back.",
+  summary: "Sign a user out everywhere and set them active. API keys stay and work again.",
   args: [1, 1],
   prepare(input) {
     const ref = userRef(input);
@@ -240,13 +242,13 @@ const enable: Command = {
       const done = await audited(db, "user enable", draft, async (tx) => {
         const user = await lockUser(tx, ref, draft);
         const updated = await updateUser(tx, user.id, { status: "active" });
-        const apiKeysRemaining = await apiKeyCount(tx, user.id);
-        Object.assign(draft.detail, { previousStatus: user.status, apiKeysRemaining });
-        return { user: updated, apiKeysRemaining };
+        const removed = await revocation(tx, user.id, await revokeUserCredentials(tx, user.id));
+        Object.assign(draft.detail, { previousStatus: user.status, ...removed });
+        return { user: updated, removed };
       });
       return {
-        data: { user: presentUser(done.user), apiKeysRemaining: done.apiKeysRemaining },
-        text: [`enabled ${done.user.username}`, apiKeyLine(done.apiKeysRemaining, "active")],
+        data: { user: presentUser(done.user), ...done.removed },
+        text: [`enabled ${done.user.username}`, ...revocationLines(done.removed, "active")],
       };
     };
   },
@@ -258,8 +260,9 @@ function roleCommand(
   verb: "set" | "add" | "remove",
   summary: string,
   change: RoleChange,
-  // Whether the change can take the owner role away, so it needs the owner lock.
-  canDemote: boolean,
+  // Whether this change can take the owner role away or create the first owner,
+  // so it needs the owner lock.
+  needsOwnerLock: (named: Role[]) => boolean,
 ): Command {
   const name: AuditedCommand = `user role ${verb}`;
   return {
@@ -273,7 +276,7 @@ function roleCommand(
       return async ({ db }) => {
         const draft = userDraft(ref, { roles });
         const user = await audited(db, name, draft, async (tx) => {
-          if (canDemote) await lockOwners(tx);
+          if (needsOwnerLock(roles)) await lockOwners(tx);
           const held = await lockUser(tx, ref, draft);
           const after = change(held.roles, roles);
           await keepAnOwner(tx, held.id, held, { roles: after, status: held.status });
@@ -289,18 +292,19 @@ function roleCommand(
   };
 }
 
-const roleSet = roleCommand("set", "Replace a user's roles.", (_held, named) => named, true);
+const always = () => true;
+const roleSet = roleCommand("set", "Replace a user's roles.", (_held, named) => named, always);
 const roleAdd = roleCommand(
   "add",
   "Add roles to a user.",
   (held, named) => [...new Set([...held, ...named])],
-  false,
+  (named) => named.includes(OWNER_ROLE),
 );
 const roleRemove = roleCommand(
   "remove",
   "Remove roles from a user.",
   (held, named) => held.filter((r) => !(named as string[]).includes(r)),
-  true,
+  always,
 );
 
 const scopeGrant: Command = {
@@ -498,7 +502,7 @@ const passkeyReset: Command = {
   summary: "Delete one or all of a user's passkeys and sign them out everywhere.",
   options: { credential: { type: "string" } },
   args: [1, 1],
-  prepare(input) {
+  prepare(input, { config }) {
     const ref = userRef(input);
     const credential = input.string("credential");
     return async ({ db }) => {
@@ -537,9 +541,14 @@ const passkeyReset: Command = {
           `passkeys deleted for ${done.user.username}: ${done.passkeysDeleted}`,
           ...revocationLines(done.removed, done.user.status),
         ],
-        warnings: done.password
-          ? []
-          : ["this user has no password; set one with `olliefms user password set` so they can sign in"],
+        warnings: [
+          ...(config.authLocalSignIn
+            ? []
+            : ["AUTH_LOCAL_SIGNIN is false: local sign-in is off, the user may be unable to sign in"]),
+          ...(done.password
+            ? []
+            : ["this user has no password; set one with `olliefms user password set` so they can sign in"]),
+        ],
       };
     };
   },

@@ -13,7 +13,8 @@ export const adminAudit = pgTable(
       .$defaultFn(() => uuidv7()),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
     command: text("command").notNull(),
-    // The user id, or the reference typed for a user that was not found.
+    // The user id. For a user that was not found, the typed reference if it is an
+    // id, else null. For a refused create, the requested username.
     target: text("target"),
     osUser: text("os_user").notNull(),
     result: text("result", { enum: ["ok", "refused"] }).notNull(),

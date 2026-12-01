@@ -293,7 +293,8 @@ describe("unlocking a device", () => {
     const cases: Array<[string, string]> = [
       [uuidv7(), good.secret],
       [good.device.id, "wrong"],
-      [good.device.id, `${good.secret.slice(0, -1)}A`],
+      // One character off: never the secret itself, whatever its last character.
+      [good.device.id, `${good.secret.slice(0, -1)}${good.secret.endsWith("A") ? "B" : "A"}`],
       [good.device.id, good.secret.toUpperCase()],
       [revoked.device.id, revoked.secret],
       [disabled.device.id, disabled.secret],

@@ -27,11 +27,13 @@ import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { cli, SECRETS } from "../helpers/cli.js";
-import { createUser } from "../helpers/fixtures.js";
+import { createUser, signInAs } from "../helpers/fixtures.js";
 import {
   type AssertionOptions,
   authenticationResponse,
   createSoftwarePasskey,
+  passkeyChallengeCookie,
+  registrationResponse,
   type SoftwarePasskey,
   storedPublicKey,
 } from "../helpers/webauthn.js";
@@ -776,6 +778,7 @@ describe("the IdP session's lifetime", () => {
     for (const command of [
       ["user", "sessions", "revoke", "dana"],
       ["user", "password", "set", "dana", "--password-file", "-"],
+      ["user", "disable", "dana"],
     ]) {
       const b = new Browser();
       await signedIn(b);
@@ -784,6 +787,7 @@ describe("the IdP session's lifetime", () => {
       expect(await sessionByToken(idpSessionToken(b))).toBeUndefined();
       expect(((await authorizeWith(b)).headers.get("location") ?? "").startsWith("/idp/sign-in?")).toBe(true);
     }
+    expect((await cli(t, ["user", "enable", "dana"])).code).toBe(0);
   });
 });
 
@@ -1087,6 +1091,151 @@ describe("a network the identifier signed in from with a password", () => {
     expect(await knownKeys()).toEqual(["name:dana net:203.0.113.0/24"]);
     expect((await cli(t, ["user", "sessions", "revoke", "dana"])).code).toBe(0);
     expect(await knownKeys()).toEqual([]);
+  });
+});
+
+describe("the forwarded legacy password routes, from client networks", () => {
+  it("key the wait on (identifier, network) on both routes", async () => {
+    await createUser(t, {
+      username: "joan",
+      email: "joan@example.test",
+      password: SECRETS.first,
+      roles: ["dispatcher"],
+    });
+    for (const [sub, wrong, right] of [
+      [
+        "username",
+        { username: "joan", password: SECRETS.second },
+        { username: "joan", password: SECRETS.first },
+      ],
+      [
+        "email",
+        { email: "joan@example.test", password: SECRETS.second },
+        { email: "Joan@Example.test", password: SECRETS.first },
+      ],
+    ] as const) {
+      for (let i = 0; i < 12; i++) {
+        expect((await forwarded(sub, wrong, NET_A)).status, sub).toBe(401);
+        advanceLimiter(901);
+      }
+      advanceLimiter(-900);
+      expect((await forwarded(sub, right, NET_A)).status, sub).toBe(429);
+      advanceLimiter(3);
+      expect((await forwarded(sub, right, NET_B)).status, sub).toBe(200);
+    }
+    const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((r) => r.key).sort();
+    expect(keys).toEqual(["mail:joan@example.test net:203.0.113.0/24", "name:joan net:203.0.113.0/24"]);
+  });
+
+  it("answer an unknown, a wrong and a disabled identifier alike, with one password operation each", async () => {
+    const ctx = await t.auth.$context;
+    const hash = vi.spyOn(ctx.password, "hash");
+    const verify = vi.spyOn(ctx.password, "verify");
+    await createUser(t, {
+      username: "kit",
+      email: "kit@example.test",
+      password: SECRETS.first,
+      roles: ["driver"],
+    });
+    const off = await createUser(t, {
+      username: "lee",
+      email: "lee@example.test",
+      password: SECRETS.first,
+      roles: ["driver"],
+    });
+    await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, off.id));
+    try {
+      let n = 20;
+      for (const [sub, bodies] of [
+        [
+          "username",
+          [
+            { username: "nobody", password: SECRETS.first },
+            { username: "kit", password: SECRETS.second },
+            { username: "lee", password: SECRETS.first },
+          ],
+        ],
+        [
+          "email",
+          [
+            { email: "nobody@example.test", password: SECRETS.first },
+            { email: "kit@example.test", password: SECRETS.second },
+            { email: "lee@example.test", password: SECRETS.first },
+          ],
+        ],
+      ] as const) {
+        const answers = new Set<string>();
+        for (const body of bodies) {
+          hash.mockClear();
+          verify.mockClear();
+          const res = await forwarded(sub, body, `192.0.2.${n++}`);
+          expect(res.status, JSON.stringify(body)).toBe(401);
+          expect(hash.mock.calls.length + verify.mock.calls.length, JSON.stringify(body)).toBe(1);
+          expect(res.headers.get("set-cookie"), JSON.stringify(body)).toBeNull();
+          answers.add(await res.text());
+        }
+        expect(answers.size, sub).toBe(1);
+      }
+      // Each was counted on its own network.
+      const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((r) => r.key);
+      expect(keys.filter((key) => key.includes(" net:192.0.2.0/24"))).toHaveLength(6);
+    } finally {
+      hash.mockRestore();
+      verify.mockRestore();
+    }
+  });
+});
+
+describe("smaller review fixes", () => {
+  it("accepts a username in any case at the IdP page, keyed and looked up in lower case", async () => {
+    const b = new Browser();
+    const s = await toSignIn(b);
+    const wrong = await password(b, s, "DaNa", SECRETS.second);
+    expect(wrong.status).toBe(401);
+    const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((r) => r.key).sort();
+    expect(keys).toEqual(["name:dana net:203.0.113.0/24", "pace:name:dana"]);
+    advanceLimiter(10);
+    const right = await password(b, s, "Dana", SECRETS.first);
+    expect(right.status).toBe(303);
+    expect((await sessionByToken(idpSessionToken(b)))?.userId).toBe(danaId);
+  });
+
+  it("gives the IdP session cookie a life up to the 90-day cap", async () => {
+    const b = new Browser();
+    const s = await toSignIn(b);
+    const res = await password(b, s, "dana", SECRETS.first);
+    const set = res.headers.getSetCookie().find((line) => line.startsWith("olliefms-idp.session_token="));
+    expect(set).toMatch(/; Max-Age=7776000;/);
+  });
+
+  it("refuses a passkey credential id that is already registered, cleanly", async () => {
+    await createUser(t, { username: "moss", password: SECRETS.first, roles: ["dispatcher"] });
+    await createUser(t, { username: "nia", password: SECRETS.first, roles: ["dispatcher"] });
+    const key = createSoftwarePasskey();
+    const register = async (username: string) => {
+      const { headers } = await signInAs(t, username, SECRETS.first);
+      const options = await t.app.request("/v1/auth/passkey/generate-register-options", { headers });
+      const challenge = ((await options.json()) as { challenge: string }).challenge;
+      return t.app.request("/v1/auth/passkey/verify-registration", {
+        method: "POST",
+        headers: {
+          ...headers,
+          cookie: passkeyChallengeCookie(options),
+          origin: ORIGIN,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ name: "key", response: registrationResponse(key, challenge) }),
+      });
+    };
+    expect((await register("moss")).status).toBe(200);
+    for (const username of ["nia", "moss"]) {
+      const again = await register(username);
+      expect(again.status, username).toBe(400);
+      expect(((await again.json()) as { code?: string }).code, username).toBe("PASSKEY_ALREADY_REGISTERED");
+    }
+    expect(await t.db.select().from(passkeyTable).where(eq(passkeyTable.credentialID, key.id))).toHaveLength(
+      1,
+    );
   });
 });
 

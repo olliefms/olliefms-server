@@ -19,7 +19,7 @@ import {
 } from "../db/schema/auth.js";
 import { findActiveAccount } from "./account.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
-import { idpNow } from "./idpSession.js";
+import { IDP_SESSION_ABSOLUTE_SECONDS, idpNow } from "./idpSession.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 
 // The authorization server's own sign-in: a better-auth plugin on the IdP
@@ -77,7 +77,10 @@ export function idpSignIn(settings: SignInPluginSettings) {
     if (!session?.token) throw new APIError("INTERNAL_SERVER_ERROR", { message: "No session was made" });
     const user = await ctx.context.internalAdapter.findUserById(userId);
     if (!user) throw new APIError("INTERNAL_SERVER_ERROR", { message: "No session was made" });
-    await setSessionCookie(ctx, { session, user });
+    // The cookie lasts to the 90-day cap, so it outlives the idle extensions
+    // the row gets as the session is used; the row still enforces 30 days idle
+    // and 90 absolute (src/idp/idpSession.ts).
+    await setSessionCookie(ctx, { session, user }, false, { maxAge: IDP_SESSION_ABSOLUTE_SECONDS });
     return { signedIn: true };
   };
 
@@ -98,7 +101,9 @@ export function idpSignIn(settings: SignInPluginSettings) {
           }),
         },
         async (ctx) => {
-          const { username, password } = ctx.body;
+          const { password } = ctx.body;
+          // Lowercased as the username plugin normalises it (the page has already).
+          const username = ctx.body.username.toLowerCase();
           if (!LOOKED_UP_USERNAME.test(username)) throw invalidCredentials();
           const [row] = await db
             .select({ id: userTable.id, hash: accountTable.password })

@@ -732,9 +732,14 @@ pinned network, or changing either value, needs the network recreated:
 kept). The server warns once if a private-range peer it does not trust sends
 `X-Forwarded-For`, or a trusted one sends a hop it cannot read. The sign-in limiter
 keys password failures on (username, client /24 or IPv6 /56), so failures from one
-network never lock the account for another; one attempt per 2 seconds per
-username is the ceiling, and `olliefms user unlock <user>` clears the rows
-(`src/idp/LIMITER.md`). There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
+network never lock the account for another. The ceiling is one attempt per 2
+seconds per identifier, from every network together: the username and the
+email address each have their own. So a retry within 2 seconds of any other
+attempt on that identifier, from a network it has not signed in from with a
+password in the last 90 days, gets 429; wait and retry. A network that has
+seen a password sign-in skips that ceiling, passkeys never meet it, and
+`olliefms user unlock <user>` clears the rows (`src/idp/LIMITER.md`, which
+states the guess budget). There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
 value is ignored. Host networking is Linux-only. Docker Desktop on macOS or
 Windows will not show the proxy the real client address.
 

@@ -9,6 +9,7 @@ import {
 import { session as sessionTable } from "../db/schema/auth.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { findActiveAccount } from "./account.js";
+import { PASSKEY_ALREADY_REGISTERED, passkeyRegistered } from "./betterAuth.js";
 import type { IdpDeps } from "./deps.js";
 import { offersForeignSession, sessionUserInactive } from "./session.js";
 import { throttleForwardedSignIn } from "./signIn.js";
@@ -115,6 +116,22 @@ async function refuseInactivePasskeyAuthentication(deps: IdpDeps, res: Response)
   return authenticationFailed();
 }
 
+// A registration that raced past the plugin's check into the unique index is
+// a 500 from the library: answered as the check answers it.
+async function refuseDuplicatePasskey(deps: IdpDeps, request: Request, res: Response): Promise<Response> {
+  if (res.status !== 500) return res;
+  const body = (await request
+    .clone()
+    .json()
+    .catch(() => null)) as { response?: { id?: unknown } } | null;
+  const id = body?.response?.id;
+  if (typeof id !== "string" || id === "" || !(await passkeyRegistered(deps.db, id))) return res;
+  return new Response(
+    JSON.stringify({ code: PASSKEY_ALREADY_REGISTERED, message: "This passkey is already registered" }),
+    { status: 400, headers: { "content-type": "application/json" } },
+  );
+}
+
 // The better-auth routes on the allowlist, built-in mode only.
 export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDeps) {
   app.on(["GET", "POST"], "/v1/auth/*", async (c) => {
@@ -156,6 +173,7 @@ export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDep
     const request = sub === "passkey/verify-registration" ? await stripCreateSession(c.req.raw) : c.req.raw;
     const res = await throttleForwardedSignIn(c, bound, sub, request, (req) => bound.auth.handler(req));
     if (sub === "passkey/verify-authentication") return refuseInactivePasskeyAuthentication(bound, res);
+    if (sub === "passkey/verify-registration") return refuseDuplicatePasskey(bound, request, res);
     return res;
   });
 }

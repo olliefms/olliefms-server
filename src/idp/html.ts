@@ -60,7 +60,10 @@ export function formActionSource(url: string): string | null {
     return null;
   }
   if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-    return /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/i.test(parsed.origin) ? parsed.origin : null;
+    // A host name, an IPv4 address, or a bracketed IPv6 address.
+    return /^https?:\/\/([a-z0-9.-]+|\[[0-9a-f:.]+\])(:\d{1,5})?$/i.test(parsed.origin)
+      ? parsed.origin
+      : null;
   }
   return /^[a-z][a-z0-9+.-]*:$/i.test(parsed.protocol) ? parsed.protocol : null;
 }

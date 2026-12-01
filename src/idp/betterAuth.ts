@@ -1,9 +1,12 @@
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError } from "better-auth/api";
 import { bearer, username } from "better-auth/plugins";
+import { eq } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
+import { passkey as passkeyTable } from "../db/schema/auth.js";
 import * as schema from "../db/schema/index.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
 import { LEGACY_SESSION_KIND } from "./idpSession.js";
@@ -53,6 +56,16 @@ export function createAuth(db: Db, config: Config, options: { quiet?: boolean } 
         rpID: config.rpId,
         rpName: "olliefms",
         origin: config.rpOrigin,
+        // A credential id is one passkey (a unique index since migration
+        // 0025): one already registered, to anyone, is refused before the
+        // insert. A registration racing past this meets the index, and
+        // src/idp/routes.ts answers it the same way.
+        registration: {
+          afterVerification: async ({ verification }) => {
+            const id = verification.registrationInfo?.credential.id;
+            if (id && (await passkeyRegistered(db, id))) throw passkeyAlreadyRegistered();
+          },
+        },
       }),
       bearer(),
     ],
@@ -60,6 +73,22 @@ export function createAuth(db: Db, config: Config, options: { quiet?: boolean } 
   });
 }
 export type Auth = ReturnType<typeof createAuth>;
+
+export const PASSKEY_ALREADY_REGISTERED = "PASSKEY_ALREADY_REGISTERED";
+export const passkeyAlreadyRegistered = () =>
+  new APIError("BAD_REQUEST", {
+    code: PASSKEY_ALREADY_REGISTERED,
+    message: "This passkey is already registered",
+  });
+
+export async function passkeyRegistered(db: Db, credentialId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: passkeyTable.id })
+    .from(passkeyTable)
+    .where(eq(passkeyTable.credentialID, credentialId))
+    .limit(1);
+  return row !== undefined;
+}
 
 // better-auth's internal createSession signature is
 // (userId, dontRememberMe?, override?, overrideAll?, storageOptions?).

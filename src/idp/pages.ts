@@ -286,17 +286,20 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     if (method === "password") {
       // Before any limiter write or hash, and the same whatever was sent.
       if (!config.authLocalSignIn) return again("Password sign-in is turned off. Use a passkey.", 403);
-      const username = form.get("username") ?? "";
+      const typed = form.get("username") ?? "";
       const password = form.get("password") ?? "";
-      if (username === "" || password === "") {
-        return again("Enter your username and password.", 400, username);
+      if (typed === "" || password === "") {
+        return again("Enter your username and password.", 400, typed);
       }
-      const wrong = () => again("The username or password is not correct.", 401, username);
+      // Lowercased as the username plugin normalises it, before the limiter
+      // key and the lookup: "Dana" is dana. The form shows what was typed.
+      const username = typed.toLowerCase();
+      const wrong = () => again("The username or password is not correct.", 401, typed);
       // A name no account can have: refused with the same answer, no row, no hash.
       if (!LOOKED_UP_USERNAME.test(username) || password.length > 1024) return wrong();
       const keys = signInKeys(signInFailureKey("username", username), requestClientNetwork(c, proxies));
       const charge = await chargeSignIn(db, keys);
-      if (!charge.ok) return again("Too many sign-in attempts. Wait a moment and try again.", 429, username);
+      if (!charge.ok) return again("Too many sign-in attempts. Wait a moment and try again.", 429, typed);
       // Only a success or a wrong password (the instance's 401) settles the
       // charge. Any other answer, or an error, puts every row back, the pace
       // included, so it delays no other network.

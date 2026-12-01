@@ -367,6 +367,8 @@ Migration `0020` drops the `apikey` table, its rows and indexes. Every API key s
 
 Migration `0024` adds `session.kind` (section 2): every existing row becomes `legacy`, then the default is dropped, so a session written without a kind fails; two checks allow only `legacy` and `idp`, and never a narrowed `idp` session. A server from before it cannot write a session against the migrated database (its insert names no kind), so stop it first. An IdP browser session made by #14's test path (a legacy session under the IdP cookie) is no longer accepted at `/idp`: the browser signs in again.
 
+Migration `0025` adds `auth_known_network` (section 5) and makes `passkey.credential_id` unique: it first deletes every later row of a duplicated credential id, keeping the oldest (by `created_at`, a missing one counting as newest, then `id`). A legacy passkey registration of a credential id already registered, to anyone, is refused 400 `PASSKEY_ALREADY_REGISTERED` (the plugin's `afterVerification` check, or the index for a registration racing past it).
+
 Migration `0023` adds the authorization server's empty tables (section 14): `oauth_client`, `oauth_resource`, `oauth_client_resource`, `oauth_refresh_token`, `oauth_access_token`, `oauth_consent`, `oauth_client_assertion` and `jwks`. It changes no existing row.
 
 Migration `0021` removes device sessions. Under an exclusive lock on `device_sessions`, `session`, `passkey` and `auth_failure`, so a server still running cannot commit a device-bound row in between, it deletes every session a device session unlocked, every passkey one registered and every `dev:` limiter row, then drops `session.device_session_id`, `passkey.minted_by_device_session_id` and the `device_sessions` table. No credential a device session made survives it. Migration `0022` adds the empty `device` and `device_credential` tables. A server from before them, run against the migrated database, can no longer sign in or resolve a session (its queries name the dropped columns), so stop it first.
@@ -688,7 +690,7 @@ The plugin writes on its own connection, a statement at a time: a refresh marks 
 
 ### IdP session
 
-A `session` row with `kind = 'idp'` (section 2), made only by the sign-in page through the instance's sign-in endpoints (`src/idp/signInPlugin.ts`), carried in the IdP cookie: `__Host-olliefms-idp.session_token` on HTTPS (`Secure`, `Path=/`, no `Domain`, `HttpOnly`, `SameSite=Lax`), `olliefms-idp.session_token` on plain http. better-auth's own refresh and cookie cache are off on this instance; `src/idp/idpSession.ts` judges and extends it.
+A `session` row with `kind = 'idp'` (section 2), made only by the sign-in page through the instance's sign-in endpoints (`src/idp/signInPlugin.ts`), carried in the IdP cookie: `__Host-olliefms-idp.session_token` on HTTPS (`Secure`, `Path=/`, no `Domain`, `HttpOnly`, `SameSite=Lax`), `olliefms-idp.session_token` on plain http. The cookie's `Max-Age` is the 90-day cap from sign-in, so it outlives the row's idle extensions; the row enforces 30 days idle and 90 absolute. A username typed at the page is lowercased before the limiter key and the lookup. better-auth's own refresh and cookie cache are off on this instance; `src/idp/idpSession.ts` judges and extends it.
 
 | State | Condition |
 | --- | --- |

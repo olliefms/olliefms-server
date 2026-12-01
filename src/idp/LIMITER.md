@@ -6,6 +6,8 @@ The same limit covers the IdP sign-in page's password form (`POST /idp/sign-in`)
 
 Device unlock (`POST /v1/devices/{id}/unlock`) has no row here, no counter and no lockout. Its secret is 256 random bits, so guessing it is not a threat, and a wrong one is answered like an unknown device. It sits behind the proxy's per-IP limit like any other route. Disable or revoke a device to cut it off. The PIN limiter's `dev:` rows were deleted by migration `0021` with the device sessions they counted for.
 
+The IdP page lowercases the username before the limiter key and the lookup, as the username plugin normalises it (`Dana` is `dana`). The legacy routes are unchanged: the plugin's validator refuses a username that is not lowercase before any lookup, and that body is not charged.
+
 ## Row
 
 Table `auth_failure`.

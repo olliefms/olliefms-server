@@ -139,6 +139,9 @@ describe("the html tag", () => {
   it("writes only plain origins and schemes into form-action", () => {
     expect(formActionSource("https://app.example.com/cb?x=1")).toBe("https://app.example.com");
     expect(formActionSource("http://127.0.0.1:8123/cb")).toBe("http://127.0.0.1:8123");
+    expect(formActionSource("http://[::1]:8123/cb")).toBe("http://[::1]:8123");
+    expect(formActionSource("http://[::1]/cb")).toBe("http://[::1]");
+    expect(formActionSource("https://[2001:db8::1]:8443/cb")).toBe("https://[2001:db8::1]:8443");
     expect(formActionSource("com.example.app:/callback")).toBe("com.example.app:");
     expect(formActionSource("not a url")).toBeNull();
     expect(contentSecurityPolicy(["https://app.example.com"])).toBe(

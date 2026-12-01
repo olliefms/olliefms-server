@@ -3,6 +3,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Db, Tx } from "../../db/client.js";
 import { type PrincipalStatus, principal } from "../../db/schema/index.js";
 import { isRealEmail } from "./email.js";
+import { UNLINKED_ISSUER } from "./provisioning.js";
 
 // The principal directory. A principal is identified by (issuer, subject). Rows
 // are never deleted.
@@ -81,6 +82,52 @@ export async function createBuiltinPrincipal(tx: Tx, account: BuiltinAccount): P
     .returning();
   if (!row) throw new Error("the new principal is missing");
   return row;
+}
+
+// A service account's principal at the built-in issuer, in the transaction that
+// registers its client: (builtin, client id), kind service, an id of its own.
+// A client id is never a UUID, so it is never taken for a user's subject. A
+// pair already held is an error, which rolls the client back.
+export async function createServicePrincipal(
+  tx: Tx,
+  service: { clientId: string; name: string },
+): Promise<PrincipalRecord> {
+  const [row] = await tx
+    .insert(principal)
+    .values({
+      kind: "service",
+      issuer: BUILTIN_ISSUER,
+      subject: service.clientId,
+      status: "active",
+      displayName: service.name,
+      name: service.name,
+      username: null,
+      email: null,
+      emailVerified: false,
+    })
+    .returning();
+  if (!row) throw new Error("the new principal is missing");
+  return row;
+}
+
+// A deleted service account's principal: disabled and unlinked (subject = its
+// own id), kept for history. Unlinked, a token its client was issued resolves
+// to nobody, and enabling the principal again cannot bring one back; relinking
+// to the built-in issuer is refused. Locked first. Undefined when (builtin,
+// client id) is not a service principal.
+export async function retireServicePrincipal(
+  tx: Tx,
+  clientId: string,
+): Promise<{ before: PrincipalRecord; after: PrincipalRecord } | undefined> {
+  const before = await findPrincipalBySubject(tx, BUILTIN_ISSUER, clientId, { lock: true });
+  if (!before || before.kind !== "service") return undefined;
+  const [after] = await tx
+    .update(principal)
+    .set({ status: "disabled", issuer: UNLINKED_ISSUER, subject: before.id, updatedAt: new Date() })
+    .where(eq(principal.id, before.id))
+    .returning();
+  if (!after) throw new Error("the retired principal is missing");
+  return { before, after };
 }
 
 // The local kill switch. It deletes no credential: each stops resolving while the

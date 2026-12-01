@@ -36,7 +36,10 @@ export {
   BUILTIN_ISSUER,
   builtinPrincipalOf,
   createBuiltinPrincipal,
+  createServicePrincipal,
   findPrincipalBySubject,
+  type PrincipalRecord,
+  retireServicePrincipal,
   setStatus,
 } from "./directory.js";
 export { isReservedEmail } from "./email.js";

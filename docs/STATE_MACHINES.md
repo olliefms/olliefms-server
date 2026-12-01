@@ -442,6 +442,7 @@ A principal has two independent parts: its **status** and its **link**, the `(is
 | Link | Condition | Matches |
 | --- | --- | --- |
 | Built-in | `issuer = 'builtin'`, `subject` a user id | that user's sessions, in built-in mode |
+| Built-in service | `issuer = 'builtin'`, `subject` a client id (never a UUID), kind `service` | that service account's `client_credentials` tokens, in built-in mode |
 | Current | `issuer` = `OIDC_ISSUER` | that issuer's tokens with that `sub`, in external mode |
 | Orphaned | any other issuer URL, or `builtin` in external mode | nothing |
 | Unlinked | `issuer = 'unlinked'`, `subject` = the principal's id | nothing, and never linked by email |
@@ -455,6 +456,8 @@ The CLI shows the built-in issuer as its URL (`PUBLIC_BASE_URL` + `/idp`) and ne
 | (none) | migration `0018`, any other user status | Disabled, Built-in | |
 | (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active, Built-in | in the transaction that creates the user |
 | (none) | `POST /v1/devices` (section 3) | Active, Device | kind `device`, in the transaction that creates the device |
+| (none) | `idp service-account create`, or `POST /v1/idp/clients` with `kind: "service"` (section 14) | Active, Built-in service | kind `service`, `subject` the client id, an id of its own, in the transaction that registers the client (`createServicePrincipal`) |
+| Built-in service | `idp service-account delete`, or `DELETE /v1/idp/clients/{id}` of a service account | Disabled, Unlinked | in the transaction that removes the client (`retireServicePrincipal`); its tokens resolve to nobody (401) and `principal enable` cannot revive them |
 | Device | device revoke (section 3) | Disabled | with `revoked_at` and the credentials deleted |
 | (none) | CLI `principal add --issuer I --subject S` | Active, the link named | refused (4) when the pair exists. Holds the bootstrap lock shared |
 | (none) | bootstrap: a verified token, `sub` = `OIDC_BOOTSTRAP_SUBJECT` exactly, [no user or service principal exists] | Active, Current | any mode, no scope needed. Count and insert under the exclusive bootstrap lock, in one transaction. Kind `service` when `sub` = client id, else `user` |

@@ -346,7 +346,7 @@ async function resolveIssuerToken(
 // What may be logged about a failed resolution: the database's error code, else
 // the error's name. A query error's message, parameters and detail can hold the
 // token's sub.
-function errorCodeOrName(err: unknown): string {
+export function errorCodeOrName(err: unknown): string {
   if (!(err instanceof Error)) return "unknown error";
   // A query error wraps the driver's, which carries the code.
   const source = err.cause instanceof Error ? err.cause : err;
@@ -432,7 +432,8 @@ export function resolvePrincipal(deps: AppDeps, verifier: IssuerVerifier | null)
         }
       }
     } catch (err) {
-      console.error(err);
+      // The code only: a query error carries its parameters.
+      console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
       principal = { kind: "anonymous" };
       caller = undefined;
     }

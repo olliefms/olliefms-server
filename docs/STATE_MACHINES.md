@@ -19,7 +19,8 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 9. [Events listener connection](#9-events-listener-connection)
 10. [SSE stream](#10-sse-stream)
 11. [Boot](#11-boot)
-12. [Findings](#12-findings)
+12. [Admin CLI and its audit](#12-admin-cli-and-its-audit)
+13. [Findings](#13-findings)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -27,18 +28,20 @@ Notation: `→` is a transition, `[guard]` is a condition checked before it, and
 
 ## 1. User status
 
-Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). No API changes it yet; it is set at creation (`src/auth/users.ts`) or directly in the database.
+Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). It is set at creation (`src/auth/users.ts`), by the admin CLI (`src/cli/commands/user.ts`, section 12), or directly in the database. No HTTP API changes it.
 
 | State | Meaning |
 | --- | --- |
 | Active | `status = 'active'` |
-| Inactive | any other value |
+| Inactive | any other value; the CLI writes `disabled` |
 
 | From | Event | To | Effect |
 | --- | --- | --- | --- |
-| (none) | `createUserAccount` | Active | |
+| (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active | |
+| Active, Inactive | CLI `user disable` [not the last active owner] | Inactive (`disabled`) | In one transaction: every session deleted and every device session revoked with its cascade (section 4). API keys stay and stop resolving. |
+| Active, Inactive | CLI `user enable` | Active | Restores nothing that was deleted or revoked. API keys that stayed work again. |
 | Active | status changed in the database | Inactive | Nothing is deleted. Every credential below stops resolving. |
-| Inactive | status changed back | Active | Every credential that was not deleted or revoked works again. |
+| Inactive | status changed back in the database | Active | Every credential that was not deleted or revoked works again. |
 
 Invariants, enforced at each use, not at the transition:
 
@@ -48,7 +51,15 @@ Invariants, enforced at each use, not at the transition:
 - Passkey authentication deletes the minted session and answers 401 (`refuseInactivePasskeyAuthentication`, `src/app.ts`).
 - Open SSE streams end at the next heartbeat (`streamPrincipalLive`).
 
-A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/auth/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. Role names are read only in `src/auth/`; policies, route guards and field masks read scopes. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled.
+A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/auth/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. In the server, role names are read only in `src/auth/`; policies, route guards and field masks read scopes. The admin CLI also takes them as input and stores them. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled. The admin CLI does both (section 12).
+
+Owner protection (`src/auth/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner is also Active.
+
+- **U1.** No CLI command takes away the last active owner. `create-owner`, `user add --role owner`, `user disable` and `user role set|remove` take the transaction lock `OWNER_LOCK` before any user row. `user disable` and `user role set|remove` refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
+- **U2.** `create-owner` creates a user only when no user, active or not, holds `owner`, checked under `OWNER_LOCK`. Concurrent runs create one.
+- **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. `user role add` and `user enable` do not take the lock, so a `role add … owner` that runs at the same moment as `create-owner` can leave two owners.
+- Every transaction that takes the lock runs at read committed, whatever the database's default, so what it reads after the lock is current.
+- A change made directly in the database is not guarded.
 
 ## 2. Session
 
@@ -75,6 +86,7 @@ States:
 | any of the above | sign-in under a device-unlocked caller | signing-in user owns the device | Device-bound (ownership stamp, `databaseHooks.session.create.before`) |
 | Device-bound | device or an ancestor revoked | | Deleted (the cascade deletes the row) |
 | any | `sign-out` | | Deleted |
+| any | CLI `user disable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Deleted (every session of the user) |
 | Full, Scoped | owner made inactive | | Dormant |
 | Scoped | the entitlement stops covering a listed scope | | Scoped, without that scope at resolution; the row is unchanged, and the scope returns if the entitlement does |
 | any | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL`, or bound to a device the migration revokes (section 3) | Deleted |
@@ -87,6 +99,8 @@ Invariants:
 - **S3.** A device-bound session never outlives its device: the session is inserted while holding the device row lock and after re-checking `revoked_at` (unlock), and revoke deletes sessions in the same transaction that sets `revoked_at`.
 - **S4.** Credential management (enrol, API-key create and delete, passkey routes, credential delete) needs a Full session: not scoped, not device-bound, not an API key (`canManageCredentials`, `src/policy/credentials.ts`).
 - **S5.** `scopedDown` is read from the column (`scopes IS NOT NULL`), never inferred from the effective set. A session narrowed to the whole entitlement stays Scoped.
+
+Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable` leaves a Dormant session, which `user enable` would wake. A full session's request that overlapped a revocation can likewise enrol a device or create an API key afterwards. Running `user sessions revoke` again removes the sessions and devices.
 
 ## 3. Device session
 
@@ -122,6 +136,7 @@ Unlock runs as: pre-check without locks → prune limiter → transaction 1 (loc
 | Active(n) | unlock, charged, correct PIN | not revoked, owner active (re-checked under lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
 | any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
 | any | an ancestor device revoked | | Revoked | cascade |
+| any non-revoked | CLI `user disable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Revoked | cascade, for every device of the user (`revokeUserCredentials`, `src/auth/revokeUser.ts`) |
 | any non-revoked | migration `0014` | `roles IS NOT NULL`, or minted by such a device at any depth | Revoked | cascade (section 4) |
 
 Invariants:
@@ -141,6 +156,8 @@ Implicit tree. Device sessions, sessions, API keys, and passkeys record the devi
 2. Lock every collected device row in id order.
 3. Re-read children of the locked set and repeat until no new child appears, so a child committed before the locks is not missed.
 4. Set `revoked_at` on all of them, then delete their sessions, API keys, and passkeys.
+
+The admin CLI revokes every device of a user through `revokeUserCredentials`: it locks the user's row (`for no key update`, so an unlock can still insert its session), locks the live device rows in id order, runs the cascade on each, repeats until no live device is left, then deletes the user's remaining sessions. It reports how many devices, sessions, API keys and passkeys that removed. `user passkey reset` also deletes the named passkey, or all of the user's, after taking the device locks. API keys and passkeys that no device created are otherwise left alone.
 
 Migration `0014` applies step 4 in SQL, with a recursive query for step 1, to every device with `roles IS NOT NULL` (already revoked ones too) and its descendants.
 
@@ -194,7 +211,7 @@ Implicit: `apikey` row (`enabled`, `expires_at`, `metadata.scopes`) plus the own
 | --- | --- | --- | --- |
 | (none) | `POST /v1/users/{id}/api-keys` | Full session; owner active; every requested scope covered by both the owner's entitlement and the caller's scopes. With none requested, the owner scopes the caller covers | Usable |
 | any | `DELETE /v1/users/{id}/api-keys/{keyId}` | | Deleted |
-| any | minting device revoked | | Deleted (cascade) |
+| any | minting device revoked, including by the admin CLI | | Deleted (cascade) |
 | Usable | time passes `expires_at` | | Expired |
 | Usable | owner made inactive | | Dormant |
 
@@ -268,7 +285,7 @@ Invariants:
   - Before #15, a bigserial drawn at insert let two writers commit out of id order (F3).
   - Since #15, `writeEvent` takes `pg_advisory_xact_lock(EVENTS_WRITE_LOCK)` before the insert. Event-writing transactions therefore commit in id order.
   - Cost: event-writing transactions serialize from their first `writeEvent` until commit, so write the event last in an action. Throughput, the unenforced write-last rule, and a lock-free alternative are on #19.
-- **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, unlock, credential revoke, and API-key create and delete write no events.
+- **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, unlock, credential revoke, API-key create and delete, and the admin CLI write no events.
 - **E4.** An event's visibility is decided per entity kind (`registerEventVisibility`). An unregistered kind is visible to no one. Production registers none yet (tracked on #7).
 
 ## 9. Events listener connection
@@ -350,9 +367,32 @@ Invariants:
 - **B1.** Migrations run one instance at a time.
 - **B2.** `install_id` is written once and never replaced.
 
+The admin CLI does not boot: it seeds nothing and starts no listener. Before any command it compares the migration journal with `drizzle.__drizzle_migrations` (`src/cli/migrations.ts`) and exits 5 when a migration is pending, or when the database records one newer than the build. `--migrate` applies pending ones with `runMigrations`, under the same lock (B1).
+
 ---
 
-## 12. Findings
+## 12. Admin CLI and its audit
+
+`olliefms` (`src/cli/`) changes users and their credentials from the host. Whoever can run it is the actor: there is no sign-in. `admin_audit` (`src/db/schema/adminAudit.ts`) records each mutating command: command, target, the OS user the process ran as, `ok` or `refused`, and a detail object.
+
+Per row: Uncommitted → Committed (*terminal*), or Uncommitted → rolled back.
+
+| Command outcome | Row |
+| --- | --- |
+| Change made, or nothing needed changing (`create-owner --if-none`) | `ok`, in the same transaction as the change |
+| Refused, or the target not found | `refused` with `detail.refusal`, in its own transaction after the change rolled back |
+| Usage error, or any other failure | none, and nothing changed |
+| Read command | none |
+
+Invariants:
+
+- **A1.** Committed rows never change: triggers reject UPDATE, DELETE, and TRUNCATE (migration `0017`).
+- **A2.** A change and its row commit together or not at all.
+- **A3.** `detail` holds only the fields listed per command in `src/cli/audit.ts`. No password, hash, token or email address is recorded; a word containing `@` in free text such as `--reason` is replaced. Free text is otherwise stored as typed, up to 500 characters.
+
+---
+
+## 13. Findings
 
 Each finding was confirmed by a test that failed before its fix and passes after: F1–F8 on c4cc30c, F9 on #14's first version. Ranked by impact once Phase 1b registers actions; current production reachability is given separately.
 

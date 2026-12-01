@@ -275,7 +275,7 @@ Invariants:
 
 - **I1.** An action with a key commits at most once per key per 24 hours. Its writes and its stored response commit together.
 - **I2.** No committed row claims a request is running, so a crash cannot strand a key.
-- **I3.** Keys are scoped per credential kind and principal (`user:<principal id>`, `apikey:<principal id>`). A built-in principal has its user's id, so rows written before principals existed still match. All of a principal's sessions share one row per key, so a retry after a token refresh does not run again. All of its API keys share another. A session and an API key do not share a row: each runs the action once.
+- **I3.** Keys are scoped per principal (`principal:<principal id>`), whatever credential it presents: its sessions, its API keys and its access tokens share one row per key, so a retry after a token refresh does not run again, and I5 decides whether another credential of the same principal may see the recorded response. A device is `device:<id>`. Before the external issuer verifier the scope was per credential kind (`user:<principal id>`, `apikey:<principal id>`). Rows written then no longer match: a retry of such a request within its 24 hours runs again.
 - **I4.** A request waits at most `keyWaitMs` (5 s) for another request with the same key. The timeout covers only the key row; the action runs under the session's own `lock_timeout`.
 - **I5.** A stored response was masked and reach-checked for the caller that ran the action, and a replay does neither again. `principal_fingerprint` records that caller's effective scopes (sorted) and `driverProfileId`. The response is replayed only to a caller that holds every recorded scope by that exact name and has the same `driverProfileId`, no link matching only no link. A caller that has gained scopes still gets it, as first recorded. A row with no fingerprint (written before the column, migration `0015`) is never replayed.
 
@@ -296,7 +296,7 @@ Invariants:
   - Cost: event-writing transactions serialize from their first `writeEvent` until commit, so write the event last in an action. Throughput, the unenforced write-last rule, and a lock-free alternative are on #19.
 - **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, unlock, credential revoke, API-key create and delete, and the admin CLI write no events.
 - **E4.** An event's visibility is decided per entity kind (`registerEventVisibility`). An unregistered kind is visible to no one. Production registers none yet (tracked on #7).
-- **E5.** For a session, `actor_id` is the principal id (`actor_kind = 'user'`). For an API key, `actor_id` is the key id and `on_behalf_of_user_id` is the principal id; the column keeps its name within API major 1. Neither has a foreign key. A built-in principal has its user's id, so older rows name the same principal.
+- **E5.** For a session, `actor_id` is the principal id (`actor_kind = 'user'`). For an API key, `actor_id` is the key id and `on_behalf_of_user_id` is the principal id; the column keeps its name within API major 1. For an access token (external mode), `actor_id` is the principal id, `actor_kind` is its label for that request (`service` when `sub` equals the client id, otherwise `user`), and `on_behalf_of_user_id` is null. None has a foreign key. A built-in principal has its user's id, so older rows name the same principal.
 
 ## 9. Events listener connection
 
@@ -341,6 +341,8 @@ Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, p
 
 Opening a stream needs `events:read` (401 anonymous, 403 without it), as does `GET /v1/events`. Events are filtered with the principal the stream opened with, so the re-check also re-resolves that credential's current scopes (the user's roles and extra scopes with `session.scopes`, or the key's metadata with its owner), requiring the owner's user and principal both active, and ends the stream if any opening scope is no longer held by that exact name. Gained scopes are not picked up until the client reconnects.
 
+On an access token (external mode, section 14) the stream also ends at the token's `exp`, with no leeway. One timer runs at a time: the next heartbeat, or `exp` when that comes first, never a delay over 2³¹−1 ms; the next timer is armed before a check runs, so a slow check delays neither. The heartbeat re-checks only that the principal row is still the one the token mapped to, `active`, and not a device; the token's scopes cannot change, so they are not re-read. The between-page check of a replay also stops at `exp`, and a live event that arrives after `exp` is not written, so `Last-Event-ID` stays before it and a reconnect with a new token replays it.
+
 | From | Event | To |
 | --- | --- | --- |
 | (none) | request (not HEAD) | Subscribed → Replaying (when a cursor is given) or Draining |
@@ -350,6 +352,7 @@ Opening a stream needs `events:read` (401 anonymous, 403 without it), as does `G
 | Draining | buffer written | Live |
 | any | client abort | Ended |
 | any | heartbeat or between-page check: principal not live (session gone or expired, device revoked, key gone, disabled or expired, user or principal not active) | Ended |
+| any | an access token's `exp` passes (its own timer, no leeway) | Ended |
 | any | heartbeat or between-page check: a scope the stream opened with is no longer held, or the key's metadata does not parse | Ended |
 | any | bus gap (since #15) | Ended (client resumes with `Last-Event-ID`) |
 
@@ -359,6 +362,7 @@ Invariants:
 - **T2.** Each event id is written at most once per stream.
 - **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. A stream opened without a cursor that has not written a frame gives its client nothing to resume from, so it still loses the gap's events (#19).
 - **T4.** A stream ends within one heartbeat of its principal losing access: through a credential, user status, principal status, or any scope it opened with. No query is added per event.
+- **T5.** A stream opened with an access token never writes a frame after the token's `exp`.
 
 Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
 
@@ -376,6 +380,7 @@ Invariants:
 
 - **B1.** Migrations run one instance at a time.
 - **B2.** `install_id` is written once and never replaced.
+- **B3.** Boot never contacts the identity provider. In external mode its discovery document and keys are fetched when the first token arrives (section 14).
 
 Migration `0018` creates the `principal` table, copies every user into it (section 13), and then adds the key from `user.id` to `principal.id`. It locks `user` against writes from the copy until it commits, and changes no user, session, device or API key. A server or CLI from before it, run against the migrated database, can no longer create a user, and its `user disable` and `user enable` write the user's status only.
 
@@ -396,6 +401,7 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | Change made, or nothing needed changing (`create-owner --if-none`) | `ok`, in the same transaction as the change |
 | Refused, or the target not found | `refused` with `detail.refusal`, in its own transaction after the change rolled back |
 | Usage error, or any other failure | none, and nothing changed |
+| `create-owner` or any `user …` command while `OIDC_ISSUER` is set | none: exit 4 `managed_by_idp` before the arguments are checked or the database is opened |
 | Read command | none |
 
 Invariants:
@@ -444,15 +450,60 @@ Invariants:
 
 ## 14. Credential resolution
 
-`resolvePrincipal` (`src/auth/principal.ts`) turns a request into one principal. Its `kind` is the credential presented; `principalId` is who it is, and is what events (section 8), idempotency keys (section 7), `/v1/me` and the driver profile lookup use. `userId` is the account, for the routes about that account.
+`resolvePrincipal` (`src/auth/principal.ts`) turns a request into one principal. Its `kind` is the credential presented; `principalId` is who it is, and is what events (section 8), idempotency keys (section 7), `/v1/me` and the driver profile lookup use. `userId` is the account, for the routes about that account; an access token has none.
+
+The server runs in exactly one mode, fixed at boot by `OIDC_ISSUER` (`src/config.ts`).
+
+### Built-in mode (`OIDC_ISSUER` unset)
 
 | Presented | Needs | Resolves to |
 | --- | --- | --- |
+| `Authorization: Bearer` with a compact JWS (three dot-separated parts) | | refused: 401 `invalid_token` (`error_description="wrong issuer"`) on any route that needs a caller, the `/v1/auth/*` routes included. It is never handed to better-auth, whose own bearer values (a session token, or a token and its signature) never have three parts. Public routes ignore it |
 | `Authorization: Bearer olld_…` | a usable key (section 6) and an active account | `apikey` principal |
 | any other session bearer or cookie | a live session (section 2), its device not revoked, and an active account | `user` principal |
 | none, or anything that fails, including an error while resolving | | `anonymous`: protected routes answer 401 |
 
 An **active account** is the user's `status = 'active'` and the status `active` on the principal found by `(builtin, user id)` (`src/auth/account.ts`). The same condition guards device unlock, the three password sign-in routes, passkey authentication, `get-session` and the passkey routes, API-key creation for an owner, and the SSE re-check (section 10). A disabled principal answers as an inactive user does: 401, or 403 on the credential routes that tell a signed-in but inactive user so.
+
+### External mode (`OIDC_ISSUER` set)
+
+Only an access token from that one issuer authenticates. better-auth may be constructed but is never consulted: no session, cookie or API key is read, and the sign-in, `/v1/auth/*`, device-session, credential and API-key routes are not mounted (404, also for a credential route's declared path). The `auth.api-keys` and `auth.device-sessions` capabilities are not listed.
+
+| Presented | Resolves to | A route that needs a caller answers |
+| --- | --- | --- |
+| no `Authorization` header (a cookie is ignored) | `anonymous` | 401 `unauthorized` |
+| a header that is not `Bearer <value>`, or a value the verifier refuses | `anonymous` with a refusal | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", error_description="<fixed reason>"` |
+| a token judged while no usable key set exists | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After` |
+| a good token, no principal `(OIDC_ISSUER, sub)`, or that row is a device | `anonymous` with a refusal | 403 `principal_not_provisioned`, no challenge |
+| a good token, principal `disabled` | `anonymous` with a refusal | 403 `principal_disabled` |
+| a good token, principal `active` | `token` principal | |
+| any error while resolving | `anonymous` with a refusal | 500 |
+
+A public route (`/v1/system/*`, `/openapi.json`, `/llms.txt`) answers as it would anonymously, whatever was presented. The refusal never quotes the token.
+
+The `token` principal carries the principal id, the issuer and subject, the client id (`client_id`, else `azp`), the display name from the row, the token's effective scopes, and its `exp`. Its `label` is `service` when `sub` equals the client id, otherwise `user`, computed per request: the row's `kind` is not rewritten and `last_seen_at` is not written. There is no principal cache, so a disable is seen on the next request.
+
+**The verifier** (`IssuerVerifier`, `src/core/auth/issuer.ts`), in order: a bearer over 8 KiB; not three base64url parts; `iss` (read unverified) not exactly `OIDC_ISSUER`; `alg` outside `OIDC_ALGORITHMS`; no `kid` (string, at most 256 characters). None of these fetches anything. Then the key, the signature and the claims (`jose` `jwtVerify` with explicit algorithms, issuer, audiences, required `exp`, `sub`, `aud`, `iss`, and the clock tolerance for `exp` and `nbf`; an `iat` further ahead than the tolerance is refused too); `typ` (`id+jwt` and `logout+jwt` always refused; `at+jwt` required with `OIDC_REQUIRE_AT_JWT`); `sub` a non-empty string; the client (`client_id`, else `azp`; neither, or both differing, is refused); at least one well-formed scope claim (`scope` string, `scp` string or array of strings, or `OIDC_SCOPE_CLAIM` in either shape); the client allow-list. Effective scopes are the union of those claims, split on spaces, keeping only names with the prefix, stripped once, and only catalog names. Any unexpected error is a refusal.
+
+**Issuer keys** (`RemoteJwks`), per process, in memory:
+
+| State | Condition |
+| --- | --- |
+| Empty | nothing fetched yet (boot fetches nothing) |
+| Fresh | the set was fetched under 5 minutes ago |
+| Stale | 5 to 10 minutes old: a lookup refetches, and keeps using it when the refetch fails |
+| Expired | 10 minutes old or more: unusable |
+| Backing off | a fetch failed under 10 s ago: no new fetch is tried |
+
+| From | Event | To |
+| --- | --- | --- |
+| Empty, Stale, Expired | a token reaches the key lookup, not backing off | one fetch for everyone waiting (discovery first, unless `OIDC_JWKS_URI` is set or it was already found) |
+| (fetch) | succeeds with at least one usable key | Fresh |
+| (fetch) | fails: not 200, a redirect (never followed), over 10 s, over 256 KiB, not JSON, over 100 keys, no usable key, or discovery's `issuer` or `jwks_uri` wrong | Backing off; the last set stays until Expired; a discovered `jwks_uri` is forgotten |
+| Fresh, Stale | a `kid` the set does not hold | one refetch, at most once every 30 s across all kids; otherwise 401 |
+| any | a lookup finds no usable set | 503 `dependency_unavailable` |
+
+A usable key is RSA, EC or OKP, has a `kid`, has `use` absent or `sig`, and carries no private member. A token's key must match its `kid` and fit its `alg` (and the key's own `alg`, when it names one). Header `jwk`, `jku`, `x5u` and `x5c` are never used.
 
 ## 15. Findings
 

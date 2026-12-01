@@ -13,6 +13,7 @@ Rules that are structural, not advisory:
 - Boot order: migrate, seed install_id when it is missing, create auth, await the events LISTEN, build the app, then bind HTTP in src/index.ts. There is no job runner and no recovery pass.
 - State machines, their invariants, and transition tables: docs/STATE_MACHINES.md. A change to any of them updates that file.
 - Authentication architecture: docs/adr/0001-auth.md. Module import boundary: core code (`src/core/` and everything outside `src/idp/`) must never import `src/idp/`; `src/idp/` may import from core only through `src/core/auth/public.ts`; only composition roots (`src/app.ts`, `src/cli/`) may dynamically load `src/idp/`, and only when `OIDC_ISSUER` is unset. Policies read scopes only, never role names.
+- One identity provider per instance, fixed by `OIDC_ISSUER`. When it is set (external mode), only that issuer's access tokens authenticate, through `IssuerVerifier` (src/core/auth/issuer.ts): better-auth is never consulted, and the sign-in, session, device-session and API-key routes are not mounted. Built-in mode refuses a compact JWS bearer and never hands one to better-auth. A refused credential answers through `signInRequired` (src/auth/principal.ts) on every route that needs a caller; public routes ignore it.
 - Within API major 1, only additive changes once `/v1` reaches GA; renames and removals then go to `/v2`. While pre-release (pre-GA), breaking changes to `/v1` are permitted when backed by an ADR or plan issue.
 - The previous olliefms (v2) is a behavioural reference, not code to port.
 

@@ -25,3 +25,20 @@ management needs a full user session. Where a 403 `detail` names a missing scope
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
 profile and expiry. Use it to decide what to show. It is a convenience for clients and never a check: the server
 enforces every request.
+
+## Signing in
+
+The server runs in one of two modes, which /v1/system/version shows through its capabilities.
+
+- Built-in accounts (`auth.api-keys` and `auth.device-sessions` listed): sign in with POST /v1/auth/sign-in and
+  send the session token or API key as `Authorization: Bearer <token>`.
+- An external identity provider: send that provider's OAuth access token (a JWT) as `Authorization: Bearer
+  <token>`. Request it with `resource` set to this server's origin and the prefixed scopes you need. Sessions,
+  API keys and the /v1/auth routes do not exist in this mode, and an account must already be registered here.
+
+A bad, expired or foreign token is 401 with `WWW-Authenticate: Bearer error="invalid_token"`: get a new token.
+A good token whose account is not registered here is 403 `principal_not_provisioned`, and a disabled one 403
+`principal_disabled`. 503 `dependency_unavailable` means the server could not reach the identity provider's
+keys: keep the token and retry after `Retry-After` seconds. An event stream opened with an access token ends
+when the token expires, and opening one with a token at or past its `exp` is 401 `invalid_token`, with no
+clock leeway; reconnect with a new token and `Last-Event-ID`.

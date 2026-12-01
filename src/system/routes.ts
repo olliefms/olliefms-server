@@ -90,14 +90,14 @@ const actionsRoute = classifyRoute(
   { kind: "authenticated" },
 );
 
-export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, external = false) {
   const { scopePrefix } = deps.config;
   const scopes = publishedScopes(scopePrefix);
   app.openapi(versionRoute, (c) =>
     c.json({
       version: deps.version,
       apiMajor: 1,
-      capabilities: collectCapabilities(),
+      capabilities: collectCapabilities(external),
       deprecations: [],
       minSdkVersion: "3.0.0",
       scopePrefix,

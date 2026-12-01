@@ -77,7 +77,7 @@ describe("idempotency", () => {
     const stale = new Date(Date.now() - 25 * 60 * 60 * 1000);
     await t.db.insert(idempotencyKeys).values({
       key: "stale-key",
-      principalId: `user:${ownerId}`,
+      principalId: `principal:${ownerId}`,
       method: "POST",
       path: "/v1/widgets/w4/poke",
       status: 200,

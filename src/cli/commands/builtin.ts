@@ -2,5 +2,8 @@ import type { CommandModule } from "../runner.js";
 import { createOwner } from "./owner.js";
 import { userCommands } from "./user.js";
 
-// The commands that manage the built-in accounts.
-export const builtinUserCommands: CommandModule = { commands: [createOwner, ...userCommands] };
+// The commands that manage the built-in accounts. Each is refused in external
+// mode, where the identity provider holds the accounts.
+export const builtinUserCommands: CommandModule = {
+  commands: [createOwner, ...userCommands].map((command) => ({ ...command, builtinOnly: true })),
+};

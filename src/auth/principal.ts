@@ -1,7 +1,8 @@
-import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
-import { builtinPrincipalOf } from "../core/auth/directory.js";
+import { builtinPrincipalOf, findPrincipalBySubject } from "../core/auth/directory.js";
+import { type IssuerVerifier, looksLikeJws } from "../core/auth/issuer.js";
 import { toWire } from "../core/auth/prefix.js";
 import { covers, hasScope, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
@@ -12,7 +13,16 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../db/schema/index.js";
-import { forbidden, unauthorized } from "../http/problems.js";
+import {
+  dependencyUnavailable,
+  forbidden,
+  internalError,
+  invalidToken,
+  type Problem,
+  principalDisabled,
+  principalNotProvisioned,
+  unauthorized,
+} from "../http/problems.js";
 import { accountActive, findActiveAccount } from "./account.js";
 import { coveredScopes, entitledScopes, scopesEqual } from "./roles.js";
 
@@ -29,9 +39,26 @@ type Base = {
   scopes: Scope[];
   driverProfileId?: string;
 };
+// An access token from the one trusted issuer. principalId is the directory row
+// found by (issuer, subject). label is service when sub equals the client id
+// (client credentials), otherwise user, and is computed per request. There is
+// no account behind it, so no userId: routes about an account do not apply.
+export type TokenPrincipal = {
+  kind: "token";
+  principalId: string;
+  label: "user" | "service";
+  issuer: string;
+  subject: string;
+  clientId: string;
+  displayName: string;
+  scopes: Scope[];
+  driverProfileId?: string;
+  expiresAt: Date;
+};
 export type Principal =
   | (Base & { kind: "user"; sessionId: string; scopedDown: boolean })
   | (Base & { kind: "apikey"; apiKeyId: string; scopedDown: boolean })
+  | TokenPrincipal
   // Reserved for the signed-device phase (RFC 9421 signed requests).
   | { kind: "device"; deviceId: string; assetId?: string }
   | { kind: "anonymous" };
@@ -40,8 +67,18 @@ export type Principal =
 // that of the session or API key presented, and null for a key that does not expire.
 export type Caller = { username: string | null; expiresAt: Date | null };
 
-// resolvePrincipal sets all three. caller is absent for an anonymous request.
-export type PrincipalEnv = { Variables: { principal: Principal; caller?: Caller; scopePrefix: string } };
+// Every kind that is signed in and holds scopes.
+export type SignedIn = Exclude<Principal, { kind: "device" } | { kind: "anonymous" }>;
+export const isSignedIn = (p: Principal): p is SignedIn => p.kind !== "device" && p.kind !== "anonymous";
+
+// resolvePrincipal sets principal and scopePrefix. caller is absent for an
+// anonymous request. authError is set when a credential was presented and
+// refused: the principal is then anonymous, and every route that needs a
+// caller answers with authError instead of the generic 401. A public route
+// ignores it.
+export type PrincipalEnv = {
+  Variables: { principal: Principal; caller?: Caller; scopePrefix: string; authError?: Problem };
+};
 
 // An active account: the user, and the principal it resolves to.
 type AccountRow = {
@@ -206,12 +243,34 @@ async function currentApiKeyScopes(db: Db, keyId: string): Promise<Scope[] | nul
 // opened with, because events are filtered with that first principal. Callers
 // check this on the heartbeat, not per event.
 export async function streamPrincipalLive(db: Db, principal: Principal): Promise<boolean> {
+  if (principal.kind === "token") return tokenPrincipalLive(db, principal);
   if (principal.kind !== "user" && principal.kind !== "apikey") return false;
   const current =
     principal.kind === "user"
       ? await currentSessionScopes(db, principal.sessionId)
       : await currentApiKeyScopes(db, principal.apiKeyId);
   return current !== null && principal.scopes.every((scope) => hasScope(current, scope));
+}
+
+// A token principal stays live until its token expires, with no leeway, while
+// its directory row is still the one the token mapped to and is active. Its
+// scopes come from the token, which cannot change, so they are not re-read.
+export async function tokenPrincipalLive(db: Db, p: TokenPrincipal, now = Date.now()): Promise<boolean> {
+  if (now >= p.expiresAt.getTime()) return false;
+  const [row] = await db
+    .select({ id: principalTable.id })
+    .from(principalTable)
+    .where(
+      and(
+        eq(principalTable.id, p.principalId),
+        eq(principalTable.issuer, p.issuer),
+        eq(principalTable.subject, p.subject),
+        eq(principalTable.status, "active"),
+        ne(principalTable.kind, "device"),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
 }
 
 // get-session reads better-auth's user payload and would otherwise return a
@@ -226,11 +285,104 @@ export async function sessionUserInactive(db: Db, sessionId: string): Promise<bo
   return row === undefined;
 }
 
-export function resolvePrincipal(deps: AppDeps) {
+// The value of a Bearer authorization header, matched the way better-auth's
+// bearer plugin matches it, or null when the header is not one.
+export function bearerValue(header: string | undefined): string | null {
+  if (header === undefined || header.slice(0, 7).toLowerCase() !== "bearer ") return null;
+  return header.slice(7).trim();
+}
+
+type Resolved = { principal: Principal; caller?: Caller; authError?: Problem };
+
+// External mode. Only an access token from the configured issuer authenticates:
+// cookies, session tokens and API keys are never consulted. No header is
+// anonymous. Any header that does not resolve to an active principal is a
+// refusal, kept in authError.
+async function resolveIssuerToken(
+  deps: AppDeps,
+  verifier: IssuerVerifier,
+  header: string | undefined,
+): Promise<Resolved> {
+  const anonymous = { kind: "anonymous" } as const;
+  if (header === undefined) return { principal: anonymous };
+  const bearer = bearerValue(header);
+  if (!bearer) return { principal: anonymous, authError: invalidToken("malformed token") };
+  const result = await verifier.verify(bearer);
+  if (!result.ok) {
+    return {
+      principal: anonymous,
+      authError:
+        result.error === "unavailable"
+          ? dependencyUnavailable(result.retryAfterSeconds)
+          : invalidToken(result.reason),
+    };
+  }
+  const { token } = result;
+  // By the configured issuer, which is a URL, so never the builtin sentinel or
+  // a device issuer. A device row is refused even so.
+  const row = await findPrincipalBySubject(deps.db, verifier.issuer, token.subject);
+  if (!row || row.kind === "device" || row.issuer !== verifier.issuer) {
+    return { principal: anonymous, authError: principalNotProvisioned() };
+  }
+  if (row.status !== "active") return { principal: anonymous, authError: principalDisabled() };
+  const driverProfileId = await deps.driverProfileIdFor(row.id);
+  return {
+    principal: {
+      kind: "token",
+      principalId: row.id,
+      label: token.subject === token.clientId ? "service" : "user",
+      issuer: token.issuer,
+      subject: token.subject,
+      clientId: token.clientId,
+      displayName: row.displayName,
+      scopes: token.scopes,
+      ...(driverProfileId ? { driverProfileId } : {}),
+      expiresAt: token.expiresAt,
+    },
+    caller: { username: row.username, expiresAt: token.expiresAt },
+  };
+}
+
+// What may be logged about a failed resolution: the database's error code, else
+// the error's name. A query error's message, parameters and detail can hold the
+// token's sub.
+export function errorCodeOrName(err: unknown): string {
+  if (!(err instanceof Error)) return "unknown error";
+  // A query error wraps the driver's, which carries the code.
+  const source = err.cause instanceof Error ? err.cause : err;
+  const { code } = source as { code?: unknown };
+  return typeof code === "string" ? code : source.name;
+}
+
+// verifier is set in external mode, and null in built-in mode.
+export function resolvePrincipal(deps: AppDeps, verifier: IssuerVerifier | null) {
   return createMiddleware<PrincipalEnv>(async (c, next) => {
+    c.set("scopePrefix", deps.config.scopePrefix);
+    if (verifier) {
+      let resolved: Resolved;
+      try {
+        resolved = await resolveIssuerToken(deps, verifier, c.req.header("authorization"));
+      } catch (err) {
+        // Fails closed: a route that needs a caller answers 500, never anonymous.
+        console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
+        resolved = { principal: { kind: "anonymous" }, authError: internalError() };
+      }
+      c.set("principal", resolved.principal);
+      if (resolved.caller) c.set("caller", resolved.caller);
+      if (resolved.authError) c.set("authError", resolved.authError);
+      return next();
+    }
     const header = c.req.header("authorization") ?? "";
     let principal: Principal = { kind: "anonymous" };
     let caller: Caller | undefined;
+    // Built-in mode trusts no issuer yet. A JWS is refused here and never reaches
+    // better-auth, whose own bearer values are never three-part.
+    const bearer = bearerValue(header);
+    if (bearer !== null && looksLikeJws(bearer)) {
+      c.set("principal", principal);
+      c.set("authError", invalidToken("wrong issuer"));
+      return next();
+    }
     try {
       if (header.startsWith("Bearer olld_")) {
         const verified = await deps.auth.api.verifyApiKey({ body: { key: header.slice(7) } });
@@ -280,28 +432,34 @@ export function resolvePrincipal(deps: AppDeps) {
         }
       }
     } catch (err) {
-      console.error(err);
+      // The code only: a query error carries its parameters.
+      console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
       principal = { kind: "anonymous" };
       caller = undefined;
     }
     c.set("principal", principal);
-    c.set("scopePrefix", deps.config.scopePrefix);
     if (caller) c.set("caller", caller);
     return next();
   });
 }
 
+// What a route that needs a caller answers when there is none: the refusal of
+// the credential presented, or 401 when none was.
+export function signInRequired(c: { get(key: "authError"): Problem | undefined }): Problem {
+  return c.get("authError") ?? unauthorized("Sign in required");
+}
+
 export const requireUser = () =>
   createMiddleware<PrincipalEnv>(async (c, next) => {
     const p = c.get("principal");
-    if (p.kind === "anonymous" || p.kind === "device") throw unauthorized("Sign in required");
+    if (p.kind === "anonymous" || p.kind === "device") throw signInRequired(c);
     return next();
   });
 
 export const requireScope = (scope: Scope) =>
   createMiddleware<PrincipalEnv>(async (c, next) => {
     const p = c.get("principal");
-    if (p.kind === "anonymous" || p.kind === "device") throw unauthorized("Sign in required");
+    if (p.kind === "anonymous" || p.kind === "device") throw signInRequired(c);
     if (!covers(p.scopes, scope)) {
       throw forbidden(`Requires scope ${toWire(scope, c.get("scopePrefix"))}`);
     }

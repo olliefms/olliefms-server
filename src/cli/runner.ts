@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { type Config, loadConfig } from "../config.js";
 import { createDb, type Db } from "../db/client.js";
 import { runMigrations } from "../db/migrate.js";
-import { CliError, EXIT, failed, sanitise, usage } from "./errors.js";
+import { CliError, EXIT, failed, refused, sanitise, usage } from "./errors.js";
 import { schemaState } from "./migrations.js";
 import { type CommandResult, presenter, table } from "./output.js";
 
@@ -38,6 +38,9 @@ export type Command = {
   args?: [number, number];
   // Checks the arguments, with no database. What it returns runs the command.
   prepare(input: Input, context: { config: Config; io: CliIo }): Execute;
+  // Manages the built-in accounts, so it is refused when an external issuer is
+  // trusted (OIDC_ISSUER set): accounts live at that identity provider.
+  builtinOnly?: boolean;
 };
 
 export type CommandModule = { commands: readonly Command[] };
@@ -76,16 +79,23 @@ function select(argv: string[], commands: readonly Command[]) {
 
 const synopsis = (c: Command) => `olliefms ${c.name}${c.synopsis ? ` ${c.synopsis}` : ""}`;
 
-function helpText(commands: readonly Command[]): string {
+const UNAVAILABLE = "(unavailable: OIDC_ISSUER is set, so accounts are managed at the identity provider)";
+
+// Help reads the mode from the environment alone, so it works without a valid
+// configuration.
+const externalMode = (env: NodeJS.ProcessEnv) => !!env.OIDC_ISSUER;
+
+function helpText(commands: readonly Command[], external: boolean): string {
   const [only] = commands;
+  const summary = (c: Command) => (external && c.builtinOnly ? `${c.summary} ${UNAVAILABLE}` : c.summary);
   const body =
     commands.length === 1 && only
-      ? [`Usage: ${synopsis(only)}`, "", only.summary]
+      ? [`Usage: ${synopsis(only)}`, "", summary(only)]
       : [
           "Usage: olliefms <command> [options]",
           "",
           "Commands:",
-          ...commands.flatMap((c) => [`  ${synopsis(c)}`, `      ${c.summary}`]),
+          ...commands.flatMap((c) => [`  ${synopsis(c)}`, `      ${summary(c)}`]),
         ];
   return [
     ...body,
@@ -179,10 +189,20 @@ export async function runCli(argv: string[], io: CliIo, modules: readonly Comman
     if (group.length) selected = group;
     if (argv.includes("--help") || argv.includes("-h")) {
       if (!group.length) throw usage("unknown command");
-      out.help(helpText(group));
+      out.help(helpText(group, externalMode(io.env)));
       return 0;
     }
     if (!command) throw usage(argv.length ? "unknown command" : "no command given");
+    // Before the arguments are checked: no form of the command is available.
+    if (command.builtinOnly && externalMode(io.env)) {
+      const { oidc } = config(io.env);
+      if (oidc) {
+        throw refused(
+          "managed_by_idp",
+          `managed_by_idp: this instance trusts ${oidc.issuer}; manage accounts there`,
+        );
+      }
+    }
     const input = parse(command, rest);
     const settings = config(io.env);
     const execute = command.prepare(input, { config: settings, io });
@@ -198,7 +218,7 @@ export async function runCli(argv: string[], io: CliIo, modules: readonly Comman
     return 0;
   } catch (err) {
     const error = sanitise(err);
-    out.failure(error, error.code === "usage" ? helpText(selected) : undefined);
+    out.failure(error, error.code === "usage" ? helpText(selected, externalMode(io.env)) : undefined);
     return EXIT[error.code];
   } finally {
     await close().catch(() => {});

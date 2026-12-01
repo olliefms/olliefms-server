@@ -75,6 +75,10 @@ holds every scope the first caller held, with the same driver link. Any other
 caller sharing the key gets 422 `idempotency-mismatch`. The full rule is in
 section 7 of `docs/STATE_MACHINES.md`.
 
+Upgrading: idempotency keys recorded before keys were scoped to the principal
+(whatever credential it presents) are not matched, so a retry of such a request
+within its 24 hours runs again.
+
 ## Admin CLI
 
 `olliefms` manages users from the host. It ships in the server image, reads the
@@ -166,6 +170,59 @@ key. `user enable` signs the user out everywhere once more, which removes a
 late session or device session, with anything that device created. A late
 passkey goes only with `passkey reset`, and a late API key only when deleted,
 which is why steps 2 and 3 come after `disable`.
+
+## External identity provider
+
+By default the server keeps its own accounts (the built-in mode above). Set
+`OIDC_ISSUER` to trust one external OpenID Connect provider instead. The
+server then accepts only that provider's JWT access tokens, as a resource
+server: it never signs anyone in, never sees a password, and never calls the
+provider's token or userinfo endpoints. Exactly one provider is trusted, and
+never both modes at once.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OIDC_ISSUER` | unset | The provider's exact `iss`, compared character for character (a trailing slash matters). https, or http on a loopback host, written with a lowercase `https://` or `http://` and no whitespace or control characters. Setting it turns external mode on |
+| `API_RESOURCE` | `PUBLIC_BASE_URL` | This API's resource identifier: an origin, with no path and no trailing slash |
+| `OIDC_AUDIENCE` | `API_RESOURCE` | Comma list. A token's `aud` must contain one. For a provider that sets `aud` to the client id, set the client id here |
+| `OIDC_CLIENT_IDS` | any | Comma list of accepted `client_id` (or `azp`) values. `*` means any, and is refused when `OIDC_AUDIENCE` is set to anything but `API_RESOURCE` |
+| `OIDC_ALGORITHMS` | `RS256,ES256,PS256,EdDSA` | Accepted signing algorithms, from RS, PS and ES 256/384/512 and EdDSA. `none` and `HS*` are refused at boot |
+| `OIDC_JWKS_URI` | from discovery | The key set URL, when it is not the one `{issuer}/.well-known/openid-configuration` names. Written like `OIDC_ISSUER`. This and a discovered `jwks_uri` must be https when the issuer is |
+| `OIDC_CLOCK_TOLERANCE_SECONDS` | `60` | Leeway on `exp` and `nbf`, and on an `iat` in the future |
+| `OIDC_REQUIRE_AT_JWT` | `false` | Require the header `typ: at+jwt` (RFC 9068). Many providers send `JWT` |
+| `OIDC_SCOPE_CLAIM` | unset | One more claim to read scopes from, besides `scope` and `scp` (for example `permissions`) |
+| `OIDC_SCOPE_PREFIX` | `olliefms:` | The prefix on every scope name a provider or client sees, in both modes |
+
+Boot fails on any other `OIDC_*` name, on an `OIDC_*` value without
+`OIDC_ISSUER` (except `OIDC_SCOPE_PREFIX`), and on any `IDP_*` value with it.
+Boot never contacts the provider: its discovery document and keys are fetched
+when the first token arrives and are fresh for five minutes. Older keys are
+refetched in the background and stay in use until they are ten minutes old, so a
+provider that is slow or unreachable delays no request they can judge. After
+that, requests that need a token answer 503 `dependency_unavailable` until it is
+back.
+
+What to configure at the provider:
+
+- Register the API with `API_RESOURCE` as its identifier, and have clients
+  send `resource=<API_RESOURCE>` on every token request. Without it, many
+  providers issue a token with no audience, which is refused.
+- Issue JWT access tokens (opaque tokens are not supported) carrying `sub`,
+  `exp`, `client_id` or `azp`, and the scopes in `scope` or `scp`.
+- Name the scopes with the prefix: `olliefms:trips:read`. The catalog is in
+  `docs/scopes.md`. Scopes without the prefix, unknown names and wildcards
+  are ignored. Roles and groups are never read: give each role its scopes at
+  the provider.
+- Machine access is a client-credentials client. Its token's `sub` equals its
+  client id, and the server labels it `service` in audit records.
+
+Each person or service needs a principal here, found by (`OIDC_ISSUER`,
+`sub`). A valid token with no principal is answered 403
+`principal_not_provisioned`. Disabling a principal here answers 403
+`principal_disabled` from the next request, whatever the token's expiry. In
+external mode `olliefms create-owner` and the `olliefms user` commands exit 4
+(`managed_by_idp`): accounts are managed at the provider. The sign-in,
+session, passkey, device-session and API-key routes do not exist in this mode.
 
 ## Self-hosting
 

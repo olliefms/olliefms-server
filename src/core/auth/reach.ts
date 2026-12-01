@@ -16,7 +16,7 @@ export type PlainScope = Exclude<Scope, `${string}:self`>;
 
 // The part of a principal that reach reads. Core does not know how one is resolved.
 export type ReachPrincipal =
-  | { kind: "user" | "apikey"; scopes: readonly string[]; driverProfileId?: string }
+  | { kind: "user" | "apikey" | "token"; scopes: readonly string[]; driverProfileId?: string }
   | { kind: "device" | "anonymous" };
 
 export type Reach =
@@ -27,7 +27,7 @@ export type Reach =
 export function reachOf(principal: ReachPrincipal, plain: PlainScope): Reach {
   // A :self name passed as the plain one would answer "all" to a :self holder.
   if (plain.endsWith(":self")) throw new Error(`reachOf takes the plain scope, not ${plain}`);
-  if (principal.kind !== "user" && principal.kind !== "apikey") return { kind: "none" };
+  if (!("scopes" in principal)) return { kind: "none" };
   if (hasScope(principal.scopes, plain)) return { kind: "all" };
   const self = `${plain}:self`;
   if (!isScope(self) || !hasScope(principal.scopes, self)) return { kind: "none" };

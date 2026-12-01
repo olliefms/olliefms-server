@@ -105,7 +105,7 @@ describe("what is recorded about a principal", () => {
       actorId: principalId,
       onBehalfOfUserId: null,
     });
-    expect(await keyRows("mark-by-session")).toEqual([{ id: `user:${principalId}` }]);
+    expect(await keyRows("mark-by-session")).toEqual([{ id: `principal:${principalId}` }]);
   });
 
   it("names the principal behind an API key", async () => {
@@ -115,7 +115,7 @@ describe("what is recorded about a principal", () => {
       actorId: key.id,
       onBehalfOfUserId: principalId,
     });
-    expect(await keyRows("mark-by-key")).toEqual([{ id: `apikey:${principalId}` }]);
+    expect(await keyRows("mark-by-key")).toEqual([{ id: `principal:${principalId}` }]);
   });
 
   it("looks the driver profile up by principal", async () => {

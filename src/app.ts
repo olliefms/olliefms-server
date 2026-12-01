@@ -14,10 +14,13 @@ import {
   sessionDeviceId,
   sessionDeviceRevoked,
   sessionUserInactive,
+  signInRequired,
 } from "./auth/principal.js";
 import { withMintedBy, withSignInDevice } from "./auth/provenance.js";
 import { isOwnershipSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
+import { shownIssuer } from "./core/auth/directory.js";
+import { type IssuerVerifier, remoteIssuerVerifier } from "./core/auth/issuer.js";
 import { toWire } from "./core/auth/prefix.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import type { Db } from "./db/client.js";
@@ -183,6 +186,9 @@ export type AppDeps = {
   eventBus: EventBus;
   // SSE keepalive and the principal re-check. Defaults to 25s inside the stream.
   sseHeartbeatMs?: number;
+  // External mode only. Defaults to a verifier that fetches the configured
+  // issuer's keys. Tests pass one with their own clock.
+  issuerVerifier?: IssuerVerifier;
 };
 
 const Me = z.object({
@@ -206,8 +212,8 @@ const Me = z.object({
     .nullable()
     .openapi({
       description:
-        "When the presented session or API key expires, or null for a key with no expiry. A session's " +
-        "expiry may be extended as it is used.",
+        "When the presented credential expires: an access token's exp, or a session's or API key's " +
+        "expiry, or null for a key with no expiry. A session's expiry may be extended as it is used.",
     }),
   issuer: z.string().nullable().openapi({
     description: "The identity provider that issued the principal. Null for a built-in account.",
@@ -235,8 +241,24 @@ const meRoute = classifyRoute(
   { kind: "authenticated" },
 );
 
+// The verifier for external mode, or null in built-in mode. Built when the app
+// is: it fetches nothing until a token arrives, so boot never needs the issuer.
+function issuerVerifierFor(deps: AppDeps): IssuerVerifier | null {
+  const { oidc, scopePrefix } = deps.config;
+  if (!oidc) {
+    if (deps.issuerVerifier) throw new Error("an issuer verifier was given but OIDC_ISSUER is not set");
+    return null;
+  }
+  return deps.issuerVerifier ?? remoteIssuerVerifier(oidc, { scopePrefix });
+}
+
 export function buildApp(deps: AppDeps) {
   const bound = deps;
+  const verifier = issuerVerifierFor(deps);
+  // External mode: only the issuer's tokens authenticate, and the built-in
+  // account routes (sign-in, sessions, passkeys, API keys, device sessions)
+  // are not mounted. better-auth may exist but is never consulted.
+  const external = verifier !== null;
   const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
       if (!result.success) return validation(result.error.issues).respond(c);
@@ -248,7 +270,7 @@ export function buildApp(deps: AppDeps) {
   // reaches the wider limit that covers the authenticated routes.
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
-  app.use("/v1/*", resolvePrincipal(bound));
+  app.use("/v1/*", resolvePrincipal(bound, verifier));
   // A device-unlocked session stamps provenance on inserts this request
   // reaches. The credential guard below refuses those routes; the stamp is
   // there for a handler that runs anyway. Passkeys and API keys still take
@@ -269,14 +291,22 @@ export function buildApp(deps: AppDeps) {
   // requires a signed-in caller and then falls through to 404 or 405.
   app.use("/v1/*", async (c, next) => {
     const decision = credentialDecision(c.req.method, c.req.path);
+    // No credential route is mounted in external mode, and none is consulted.
+    if (external && (decision === "refuse" || decision === "guard")) {
+      throw notFound(`No route for ${c.req.method} ${c.req.path}`);
+    }
     if (decision === "refuse") throw forbidden(UNLISTED_AUTH_METHOD);
     if (decision === "unknown") {
       const p = c.get("principal");
-      if (p.kind === "anonymous" || p.kind === "device") throw unauthorized("Sign in required");
+      if (p.kind === "anonymous" || p.kind === "device") throw signInRequired(c);
       return next();
     }
     if (decision === "guard") {
       const p = c.get("principal");
+      // A refused credential (a JWS in built-in mode) is answered as such and
+      // never handed to better-auth below.
+      const authError = c.get("authError");
+      if (authError) throw authError;
       const deviceBound = p.kind === "user" && (await sessionDeviceBound(bound.db, p.sessionId));
       const verdict = canManageCredentials(p, deviceBound);
       if (isDeny(verdict)) {
@@ -294,11 +324,52 @@ export function buildApp(deps: AppDeps) {
     return next();
   });
   // After the principal resolver and the device stamp. Body limits stay first.
-  app.openapi(signInRoute, signInHandler(bound));
-  mountSystemRoutes(app, bound);
-  mountDeviceSessions(app, bound);
-  mountApiKeys(app, bound);
+  if (!external) app.openapi(signInRoute, signInHandler(bound));
+  mountSystemRoutes(app, bound, external);
+  if (!external) {
+    mountDeviceSessions(app, bound);
+    mountApiKeys(app, bound);
+    mountForwardedAuth(app, bound);
+  }
+  app.openapi(meRoute, (c) => {
+    const p = c.get("principal");
+    const caller = c.get("caller");
+    if (p.kind === "anonymous" || p.kind === "device" || !caller) throw unauthorized();
+    const { scopePrefix } = bound.config;
+    return c.json({
+      id: p.principalId,
+      ...(caller.username ? { username: caller.username } : {}),
+      displayName: p.displayName,
+      // Sessions and API keys both act as the user.
+      kind: p.label,
+      scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
+      scopePrefix,
+      scopedDown: p.kind === "token" ? false : p.scopedDown,
+      driverProfileId: p.driverProfileId ?? null,
+      expiresAt: caller.expiresAt?.toISOString() ?? null,
+      issuer: p.kind === "token" ? shownIssuer(p.issuer) : null,
+    });
+  });
+  mountActions(app, bound);
+  mountEventRoutes(app, bound);
+  // After every app.openapi call: the document is built once, from what is mounted.
+  const openApiDocument = annotateScopes(
+    app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
+    routeAuthOf,
+    bound.config.scopePrefix,
+  );
+  declareRoute("GET", "/openapi.json", "open", { kind: "public" });
+  app.get("/openapi.json", (c) => c.json(openApiDocument));
+  assertRoutesClassified(app.routes, external ? [] : FORWARDED_AUTH_ROUTES);
+  return app;
+}
+
+// The better-auth routes on the allowlist, built-in mode only.
+function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: AppDeps) {
   app.on(["GET", "POST"], "/v1/auth/*", async (c) => {
+    // A refused credential (a JWS) never reaches better-auth.
+    const authError = c.get("authError");
+    if (authError) throw authError;
     const sub = c.req.path.slice("/v1/auth/".length);
     const method = c.req.method.toUpperCase();
     const listed = FORWARDED_AUTH_ROUTES.find((route) => route.sub === sub && route.method === method);
@@ -325,35 +396,4 @@ export function buildApp(deps: AppDeps) {
     if (sub === "passkey/verify-authentication") return refuseInactivePasskeyAuthentication(bound, res);
     return res;
   });
-  app.openapi(meRoute, (c) => {
-    const p = c.get("principal");
-    const caller = c.get("caller");
-    if ((p.kind !== "user" && p.kind !== "apikey") || !caller) throw unauthorized();
-    const { scopePrefix } = bound.config;
-    return c.json({
-      id: p.principalId,
-      ...(caller.username ? { username: caller.username } : {}),
-      displayName: p.displayName,
-      // Sessions and API keys both act as the user.
-      kind: p.label,
-      scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
-      scopePrefix,
-      scopedDown: p.scopedDown,
-      driverProfileId: p.driverProfileId ?? null,
-      expiresAt: caller.expiresAt?.toISOString() ?? null,
-      issuer: null,
-    });
-  });
-  mountActions(app, bound);
-  mountEventRoutes(app, bound);
-  // After every app.openapi call: the document is built once, from what is mounted.
-  const openApiDocument = annotateScopes(
-    app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
-    routeAuthOf,
-    bound.config.scopePrefix,
-  );
-  declareRoute("GET", "/openapi.json", "open", { kind: "public" });
-  app.get("/openapi.json", (c) => c.json(openApiDocument));
-  assertRoutesClassified(app.routes, FORWARDED_AUTH_ROUTES);
-  return app;
 }

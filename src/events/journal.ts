@@ -24,6 +24,10 @@ function actorColumns(actor: NewEvent["actor"]) {
   if (actor.kind === "device")
     return { actorKind: "device", actorId: actor.deviceId, onBehalfOfUserId: null };
   if (actor.kind === "user") return { actorKind: "user", actorId: actor.principalId, onBehalfOfUserId: null };
+  // An access token records its audit label: user, or service for client credentials.
+  if (actor.kind === "token") {
+    return { actorKind: actor.label, actorId: actor.principalId, onBehalfOfUserId: null };
+  }
   // The column keeps its name within API major 1. It holds a principal id.
   return { actorKind: "apikey", actorId: actor.apiKeyId, onBehalfOfUserId: actor.principalId };
 }

@@ -76,14 +76,23 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
     summary: "Set a user's password and sign them out everywhere.",
   },
   {
+    name: "user password reset-link",
+    synopsis: "<user> [--ttl D]",
+    summary:
+      "Print a one-time link where the user chooses a new password (there is no mailer). It replaces any " +
+      "earlier one, expires after --ttl (default 1h, 5m to 72h), and dies when the user is signed out.",
+  },
+  {
     name: "user passkey list",
     synopsis: "<user>",
     summary: "List a user's passkeys: id, name and date.",
   },
   {
     name: "user passkey reset",
-    synopsis: "<user> [--credential ID]",
-    summary: "Delete one or all of a user's passkeys and sign them out everywhere.",
+    synopsis: "<user> [--credential ID] [--link [--ttl D]]",
+    summary:
+      "Delete one or all of a user's passkeys and sign them out everywhere. --link also prints a one-time " +
+      "link where the user enrols a new passkey (default 1h, 5m to 72h).",
   },
   {
     name: "user sessions revoke",

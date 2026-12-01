@@ -98,12 +98,15 @@ export type Branding = { instanceName: string; hasLogo: boolean };
 
 // The page frame: the instance's name and logo, one stylesheet, and at most
 // one script, all from /idp/assets. No inline script, style or handler.
+// script: true for the sign-in page's passkey script, or the path of another
+// script under /idp/assets.
 export function layout(
   branding: Branding,
   title: string,
   body: Html,
-  options: { script?: boolean } = {},
+  options: { script?: boolean | `/idp/assets/${string}.js` } = {},
 ): Html {
+  const script = options.script === true ? "/idp/assets/passkey.js" : options.script || null;
   return html`<!doctype html>
 <html lang="en">
 <head>
@@ -111,7 +114,7 @@ export function layout(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} · ${branding.instanceName}</title>
 <link rel="stylesheet" href="/idp/assets/idp.css">
-${options.script ? html`<script src="/idp/assets/passkey.js" defer></script>` : ""}
+${script ? html`<script src="${script}" defer></script>` : ""}
 </head>
 <body>
 <main>

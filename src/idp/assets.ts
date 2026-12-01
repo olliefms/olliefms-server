@@ -94,3 +94,103 @@ ul.scopes { padding-left: 1.2rem; }
 ul.scopes code { font-size: 0.85rem; }
 .actions { display: flex; gap: 0.75rem; }
 `;
+
+// The one-time link pages' script (src/idp/linkPages.ts). The link's token is
+// in the URL's fragment, which the browser never sends: this moves it into
+// the page's hidden token fields and takes it out of the address bar and the
+// history entry. On the enrolment page it then asks the server for
+// registration options (with the page's CSRF token and the link's token), lets
+// the authenticator create a passkey, and submits the answer in the page's own
+// form. Without script, or without a token, nothing can be submitted.
+export const LINK_SCRIPT = `"use strict";
+(function () {
+  var token = window.location.hash.slice(1);
+  if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+  var missing = document.getElementById("link-missing");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    if (missing) missing.hidden = false;
+    return;
+  }
+  var fields = document.querySelectorAll('input[name="token"]');
+  for (var i = 0; i < fields.length; i++) fields[i].value = token;
+  var ready = document.getElementById("link-ready");
+  if (ready) ready.hidden = false;
+  var form = document.getElementById("enrol-form");
+  var button = document.getElementById("enrol-button");
+  var status = document.getElementById("enrol-status");
+  if (!form || !button || !status) return;
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    status.textContent = "This browser cannot create a passkey.";
+    return;
+  }
+  button.hidden = false;
+  function fromB64u(text) {
+    var b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    var raw = atob(b64);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function toB64u(buffer) {
+    var bytes = new Uint8Array(buffer);
+    var raw = "";
+    for (var i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+    return btoa(raw).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+  }
+  button.addEventListener("click", function () {
+    button.disabled = true;
+    status.textContent = "";
+    var body = new URLSearchParams();
+    body.set("csrf", form.elements.namedItem("csrf").value);
+    body.set("token", token);
+    fetch("/idp/account/enrol/options", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("options");
+        return res.json();
+      })
+      .then(function (o) {
+        return navigator.credentials.create({
+          publicKey: {
+            challenge: fromB64u(o.challenge),
+            rp: o.rp,
+            user: { id: fromB64u(o.user.id), name: o.user.name, displayName: o.user.displayName },
+            pubKeyCredParams: o.pubKeyCredParams,
+            timeout: o.timeout,
+            attestation: o.attestation,
+            authenticatorSelection: o.authenticatorSelection,
+            excludeCredentials: (o.excludeCredentials || []).map(function (c) {
+              return { id: fromB64u(c.id), type: c.type, transports: c.transports };
+            }),
+          },
+        });
+      })
+      .then(function (credential) {
+        var r = credential.response;
+        var answer = {
+          id: credential.id,
+          rawId: toB64u(credential.rawId),
+          type: credential.type,
+          clientExtensionResults: credential.getClientExtensionResults ? credential.getClientExtensionResults() : {},
+          response: {
+            clientDataJSON: toB64u(r.clientDataJSON),
+            attestationObject: toB64u(r.attestationObject),
+            transports: r.getTransports ? r.getTransports() : [],
+          },
+        };
+        if (credential.authenticatorAttachment) answer.authenticatorAttachment = credential.authenticatorAttachment;
+        form.elements.namedItem("passkey_response").value = JSON.stringify(answer);
+        form.submit();
+      })
+      .catch(function () {
+        button.disabled = false;
+        status.textContent = "The passkey was not created. Try again.";
+      });
+  });
+})();
+`;

@@ -625,6 +625,9 @@ describe("--json output", () => {
       ["user", "passkey", "list", "bob"],
       ["user", "passkey", "reset", "bob"],
       ["user", "password", "set", "bob", ...password],
+      // Prints a link by design, as a client command prints a secret; its token
+      // is checked in test/idp/account-links.test.ts.
+      ["user", "password", "reset-link", "bob"],
       ["user", "sessions", "revoke", "bob"],
       ["user", "unlock", "bob"],
       ["user", "disable", "bob"],

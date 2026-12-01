@@ -4,10 +4,11 @@ import { failed, refused } from "../cli/errors.js";
 import { effectiveStatus, type UserRecord } from "../cli/output.js";
 import type { Config } from "../config.js";
 import { NOTHING_REVOKED, revokeUserCredentials, type Scope } from "../core/auth/public.js";
-import type { Tx } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { account as accountTable } from "../db/schema/auth.js";
 import { authOn, createAccount, lockUser, revocation, setAccountStatus, updateUser } from "./cli/accounts.js";
 import { assertGrantable, assertUsableEmail } from "./cli/args.js";
+import { type IssuedLink, issueLink, type LinkPurpose } from "./links.js";
 import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "./ownerProtection.js";
 import type { Role } from "./roles.js";
 
@@ -149,9 +150,16 @@ export async function changeExtraScopes(
 
 // The user's password, hashed as better-auth hashes it, on every credential
 // row of the user (sign-in reads any), or on a new one. True when it made one.
-export async function writePassword(tx: Tx, config: Config, userId: string, password: string) {
+// given: a hash made before the transaction (hashPassword), so a redemption
+// holds no lock while it hashes.
+export async function writePassword(
+  tx: Tx,
+  config: Config,
+  userId: string,
+  password: string | { hash: string },
+) {
   const ctx = await authOn(tx, config).$context;
-  const hash = await ctx.password.hash(password);
+  const hash = typeof password === "string" ? await ctx.password.hash(password) : password.hash;
   // By row id: sign-in reads any credential row of the user.
   const rows = await tx
     .select({ id: accountTable.id })
@@ -167,6 +175,10 @@ export async function writePassword(tx: Tx, config: Config, userId: string, pass
     });
   }
   return !rows.length;
+}
+
+export async function hashPassword(db: Db, config: Config, password: string): Promise<{ hash: string }> {
+  return { hash: await (await authOn(db, config).$context).password.hash(password) };
 }
 
 // A new password, and a sign-out everywhere (consents stay). password
@@ -186,4 +198,22 @@ export async function setAccountPassword(
   const removed = revocation(await revokeUserCredentials(tx, user.id));
   Object.assign(draft.detail, { credentialCreated, ...removed });
   return { user, removed };
+}
+
+// A one-time link for a user the caller has locked (lockUser), recorded on the
+// draft by its id, purpose and expiry: never its token or URL.
+export async function issueAccountLink(
+  tx: Tx,
+  config: Config,
+  user: UserRecord,
+  link: { purpose: LinkPurpose; ttlSeconds: number; createdBy: string | null },
+  draft: AuditDraft,
+): Promise<IssuedLink> {
+  const issued = await issueLink(tx, config, { user, ...link });
+  Object.assign(draft.detail, {
+    purpose: issued.purpose,
+    linkId: issued.linkId,
+    expiresAt: issued.expiresAt.toISOString(),
+  });
+  return issued;
 }

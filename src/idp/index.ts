@@ -9,6 +9,7 @@ import { builtinUserCommands } from "./cli/builtin.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
 import { checkSigningKey, publishedKeys } from "./keys.js";
+import { mountLinkPages } from "./linkPages.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
 import { ownerGuard, ownersWithoutPasskey } from "./ownerProtection.js";
 import { mountIdpPages } from "./pages.js";
@@ -93,6 +94,7 @@ export function createBuiltinAccounts(options: {
     mountAuthorizationServer: (app) => {
       mountAuthorizationServer(app, { db, config, authServer, branding });
       mountIdpPages(app, { db, config, authServer, proxies, branding, logo });
+      mountLinkPages(app, { db, config, branding });
     },
     corsPaths: IDP_CORS_PATHS,
     forwardedRoutes: FORWARDED_AUTH_ROUTES,

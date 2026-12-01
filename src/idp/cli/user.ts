@@ -27,8 +27,10 @@ import {
   changeRoles,
   disableAccount,
   enableAccount,
+  issueAccountLink,
   setAccountPassword,
 } from "../accountOps.js";
+import { type IssuedLink, LINK_TTL_DEFAULT_SECONDS, parseTtl } from "../links.js";
 import { OWNER_ROLE } from "../ownerProtection.js";
 import { entitledScopes, type Role, roleScopes } from "../roles.js";
 import {
@@ -450,15 +452,70 @@ const passkeyList: Command = {
   },
 };
 
+// --ttl: how long a link lives, 5m to 72h; 1h when left out.
+function ttlArg(value: string | undefined): number {
+  if (value === undefined) return LINK_TTL_DEFAULT_SECONDS;
+  const seconds = parseTtl(value);
+  if (seconds === null) throw usage("--ttl must be minutes, hours or days (30m, 1h, 3d), from 5m to 72h");
+  return seconds;
+}
+
+const linkLines = (link: IssuedLink) => [
+  link.url,
+  `the link is shown once, works once, and expires at ${link.expiresAt.toISOString()}`,
+];
+
+const passwordResetLink: Command = {
+  name: "user password reset-link",
+  synopsis: "<user> [--ttl D]",
+  summary:
+    "Print a one-time link where the user chooses a new password (there is no mailer). It replaces any " +
+    "earlier one, expires after --ttl (default 1h, 5m to 72h), and dies when the user is signed out.",
+  options: { ttl: { type: "string" } },
+  args: [1, 1],
+  prepare(input, { config }) {
+    const ref = userRef(input);
+    const ttlSeconds = ttlArg(input.string("ttl"));
+    return async ({ db }) => {
+      const draft = userDraft(ref);
+      const done = await audited(db, "user password reset-link", draft, async (tx) => {
+        const user = await lockUser(tx, ref, draft);
+        const link = await issueAccountLink(
+          tx,
+          config,
+          user,
+          { purpose: "password-reset", ttlSeconds, createdBy: null },
+          draft,
+        );
+        return { user, link };
+      });
+      return {
+        data: {
+          user: presentUser(done.user),
+          url: done.link.url,
+          purpose: done.link.purpose,
+          expiresAt: done.link.expiresAt,
+        },
+        text: linkLines(done.link),
+      };
+    };
+  },
+};
+
 const passkeyReset: Command = {
   name: "user passkey reset",
-  synopsis: "<user> [--credential ID]",
-  summary: "Delete one or all of a user's passkeys and sign them out everywhere.",
-  options: { credential: { type: "string" } },
+  synopsis: "<user> [--credential ID] [--link [--ttl D]]",
+  summary:
+    "Delete one or all of a user's passkeys and sign them out everywhere. --link also prints a one-time " +
+    "link where the user enrols a new passkey (default 1h, 5m to 72h).",
+  options: { credential: { type: "string" }, link: { type: "boolean" }, ttl: { type: "string" } },
   args: [1, 1],
   prepare(input, { config }) {
     const ref = userRef(input);
     const credential = input.string("credential");
+    const withLink = input.flag("link");
+    if (!withLink && input.string("ttl") !== undefined) throw usage("--ttl needs --link");
+    const ttlSeconds = ttlArg(input.string("ttl"));
     return async ({ db }) => {
       // Recorded only in the form of an id.
       const draft = userDraft(ref, {
@@ -478,26 +535,43 @@ const passkeyReset: Command = {
           )
           .returning({ id: passkeyTable.id });
         if (credential !== undefined && !deleted.length) throw missing();
+        // Signed out first: that ends any earlier link, and the new one is issued after.
         const removed = revocation(await revokeUserCredentials(tx, user.id));
         Object.assign(draft.detail, { passkeysDeleted: deleted.length, ...removed });
+        const link = withLink
+          ? await issueAccountLink(
+              tx,
+              config,
+              user,
+              { purpose: "passkey-enrol", ttlSeconds, createdBy: null },
+              draft,
+            )
+          : null;
         return {
           user,
           removed,
+          link,
           passkeysDeleted: deleted.length,
           password: await hasPassword(tx, user.id),
         };
       });
       return {
-        data: { user: presentUser(done.user), passkeysDeleted: done.passkeysDeleted, ...done.removed },
+        data: {
+          user: presentUser(done.user),
+          passkeysDeleted: done.passkeysDeleted,
+          ...done.removed,
+          ...(done.link ? { url: done.link.url, expiresAt: done.link.expiresAt } : {}),
+        },
         text: [
           `passkeys deleted for ${done.user.username}: ${done.passkeysDeleted}`,
           ...revocationLines(done.removed),
+          ...(done.link ? linkLines(done.link) : []),
         ],
         warnings: [
-          ...(config.authLocalSignIn
+          ...(config.authLocalSignIn || done.link
             ? []
             : ["AUTH_LOCAL_SIGNIN is false: local sign-in is off, the user may be unable to sign in"]),
-          ...(done.password
+          ...(done.password || done.link
             ? []
             : ["this user has no password; set one with `olliefms user password set` so they can sign in"]),
         ],
@@ -571,6 +645,7 @@ export const userCommands: readonly Command[] = [
   scopeRevoke,
   scopeList,
   passwordSet,
+  passwordResetLink,
   passkeyList,
   passkeyReset,
   sessionsRevoke,

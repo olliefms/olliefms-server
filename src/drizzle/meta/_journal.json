@@ -190,6 +190,13 @@
       "when": 1796136228166,
       "tag": "0026_known_network_identifier_change",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796139412812,
+      "tag": "0027_account_links",
+      "breakpoints": true
     }
   ]
 }

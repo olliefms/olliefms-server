@@ -18,7 +18,7 @@ afterAll(async () => {
   await t.stop();
 });
 
-describe("a JWS bearer in built-in mode", () => {
+describe("a JWS bearer in built-in mode that the built-in issuer did not sign", () => {
   it("is 401 invalid_token and never reaches better-auth", async () => {
     const getSession = vi.spyOn(t.auth.api, "getSession");
     const handler = vi.spyOn(t.auth, "handler");
@@ -40,7 +40,8 @@ describe("a JWS bearer in built-in mode", () => {
           });
           expect(res.status, `${method} ${path}`).toBe(401);
           expect(res.headers.get("www-authenticate")).toBe(
-            'Bearer error="invalid_token", error_description="wrong issuer"',
+            'Bearer error="invalid_token", error_description="wrong issuer", ' +
+              'resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
           );
           expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/invalid_token" });
         }

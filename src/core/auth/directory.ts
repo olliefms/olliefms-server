@@ -17,8 +17,10 @@ export const BUILTIN_ISSUER = "builtin";
 // What anything showing an issuer shows. A built-in one has none to show yet.
 export const shownIssuer = (issuer: string): string | null => (issuer === BUILTIN_ISSUER ? null : issuer);
 
-// The built-in issuer's URL. A later item makes it IDP_ISSUER.
-export const builtinIssuerUrl = (publicBaseUrl: string) => `${publicBaseUrl}/idp`;
+// The built-in issuer's URL: IDP_ISSUER in built-in mode. In external mode,
+// where no IDP_* setting is allowed, its default, PUBLIC_BASE_URL + /idp.
+export const builtinIssuerUrl = (config: { publicBaseUrl: string; idp: { issuer: string } | null }) =>
+  config.idp?.issuer ?? `${config.publicBaseUrl}/idp`;
 
 export type PrincipalRecord = typeof principal.$inferSelect;
 

@@ -12,7 +12,7 @@ import { DEVICE_ISSUER, SENTINEL_ISSUERS, UNLINKED_ISSUER } from "../auth/provis
 // unlinked. A marker is never accepted as an argument, and builtin is never
 // printed: the built-in issuer's URL is shown in its place.
 
-export const builtinIssuerUrl = (config: Config) => issuerUrlOf(config.publicBaseUrl);
+export const builtinIssuerUrl = (config: Config) => issuerUrlOf(config);
 
 // The issuer a token must carry to match a principal now, as stored.
 export const configuredIssuer = (config: Config) => config.oidc?.issuer ?? BUILTIN_ISSUER;

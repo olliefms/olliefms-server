@@ -1,6 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Tx } from "../../db/client.js";
 import type { PrincipalStatus } from "../../db/schema/index.js";
+import type { IssuerAlgorithm } from "./issuerConfig.js";
 import type { Caller, PrincipalEnv, UserPrincipal } from "./principal.js";
 
 // What the core asks of the built-in identity provider (src/idp). It exists in
@@ -30,8 +31,23 @@ export type OwnerGuard = {
 // A route the module forwards to its own handler under /v1/auth/*.
 export type ForwardedRoute = { method: string; sub: string; access: string };
 
+// The built-in issuer, as the core trusts it: through IssuerVerifier like an
+// external one, with its published keys read in process instead of fetched.
+export type BuiltinIssuer = {
+  // IDP_ISSUER, which every token it signs carries as iss.
+  issuer: string;
+  algorithms: IssuerAlgorithm[];
+  // Its published public keys (JWKs). The core keeps them and reads again on an
+  // unknown kid (LocalJwks).
+  loadKeys(): Promise<unknown[]>;
+};
+
 export type BuiltinAccounts = {
   owners: OwnerGuard;
+  issuer: BuiltinIssuer;
+  // Before the app serves: the module's own checks (its signing key). Boot fails
+  // when it rejects.
+  prepare(): Promise<void>;
   // A built-in session in the request, as a user principal, or null when there
   // is none or its account is not active.
   resolveSession(
@@ -48,6 +64,11 @@ export type BuiltinAccounts = {
   // the account routes after the system routes.
   mountSignIn(app: OpenAPIHono<PrincipalEnv>): void;
   mountAccountRoutes(app: OpenAPIHono<PrincipalEnv>): void;
+  // The authorization server's routes under /idp and its RFC 8414 discovery
+  // path. Outside /v1: no body limit, resolver or credential guard applies.
+  mountAuthorizationServer(app: OpenAPIHono<PrincipalEnv>): void;
+  // Paths outside /v1 that CORS covers in built-in mode, with the same origins.
+  corsPaths: readonly string[];
   forwardedRoutes: readonly ForwardedRoute[];
   // Response headers CORS exposes in built-in mode only.
   exposeHeaders: readonly string[];

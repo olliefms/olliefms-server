@@ -626,6 +626,7 @@ describe("--json output", () => {
       ["user", "sessions", "revoke", "bob"],
       ["user", "disable", "bob"],
       ["user", "enable", "bob"],
+      ["idp", "key", "rotate"],
     ];
     const covered = new Set<string>();
     for (const argv of argvs) {
@@ -636,7 +637,10 @@ describe("--json output", () => {
       const command = builtinUserCommands.commands.find((c) => argv.join(" ").startsWith(c.name));
       covered.add(command?.name ?? "");
     }
-    expect([...covered].sort()).toEqual(builtinUserCommands.commands.map((c) => c.name).sort());
+    // The client commands print a client secret once, by design; test/idp/clients.test.ts
+    // checks their output.
+    const commands = builtinUserCommands.commands.filter((c) => !c.name.startsWith("idp client "));
+    expect([...covered].sort()).toEqual(commands.map((c) => c.name).sort());
   });
 });
 

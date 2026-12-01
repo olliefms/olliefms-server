@@ -1,9 +1,13 @@
 import type { Config } from "../config.js";
 import type { BuiltinAccounts } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
+import { type AuthServer, createAuthServer } from "./authServer.js";
 import { type Auth, createAuth } from "./betterAuth.js";
 import { builtinUserCommands } from "./cli/builtin.js";
+import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
+import { checkSigningKey, publishedKeys } from "./keys.js";
+import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
 import { ownerGuard } from "./ownerProtection.js";
 import { FORWARDED_AUTH_ROUTES, mountForwardedAuth } from "./routes.js";
 import { inactiveSession, resolveSession, sessionLive } from "./session.js";
@@ -15,14 +19,44 @@ import { signInHandler, signInRoute } from "./signIn.js";
 // passkeys, roles and their scope bundles, the sign-in limiter and the built-in
 // CLI commands.
 
-// auth defaults to a better-auth instance on db. Tests and the OpenAPI script
+// auth and authServer default to better-auth instances on db: the legacy one at
+// /v1/auth and the authorization server at /idp. Tests and the OpenAPI script
 // pass their own.
-export function createBuiltinAccounts(options: { db: Db; config: Config; auth?: Auth }): BuiltinAccounts {
+export function createBuiltinAccounts(options: {
+  db: Db;
+  config: Config;
+  auth?: Auth;
+  authServer?: AuthServer;
+}): BuiltinAccounts {
   const { db, config } = options;
+  const idp = config.idp;
+  if (!idp) throw new Error("the built-in identity provider needs built-in mode (OIDC_ISSUER unset)");
   const auth = options.auth ?? createAuth(db, config);
+  const authServer = options.authServer ?? createAuthServer(db, config);
   const deps = { db, auth, config };
   return {
     owners: ownerGuard,
+    issuer: {
+      issuer: idp.issuer,
+      // Both: a token signed before IDP_SIGNING_ALG changed verifies until it expires.
+      algorithms: ["RS256", "ES256"],
+      loadKeys: () => publishedKeys(db, idp),
+    },
+    // At boot, after the migrations: the signing key (made on first boot), then
+    // the clients IDP_CLIENTS_FILE declares. Either failing fails boot.
+    prepare: async () => {
+      await checkSigningKey(authServer, config);
+      if (idp.clientsFile) {
+        const seeded = await applyClientsFile(
+          db,
+          config,
+          readClientsFile(idp.clientsFile, config.scopePrefix),
+        );
+        console.log(
+          `IDP_CLIENTS_FILE: ${seeded.created.length} client(s) created, ${seeded.changed.length} updated`,
+        );
+      }
+    },
     resolveSession: (headers, driverProfileIdFor) => resolveSession(db, auth, headers, driverProfileIdFor),
     sessionLive: (principal) => sessionLive(db, principal),
     inactiveSession: (headers) => inactiveSession(db, auth, headers),
@@ -33,10 +67,12 @@ export function createBuiltinAccounts(options: { db: Db; config: Config; auth?: 
       mountUserCredentials(app, deps);
       mountForwardedAuth(app, deps);
     },
+    mountAuthorizationServer: (app) => mountAuthorizationServer(app, { db, config, authServer }),
+    corsPaths: IDP_CORS_PATHS,
     forwardedRoutes: FORWARDED_AUTH_ROUTES,
     // better-auth hands a new session token back in this header.
     exposeHeaders: ["set-auth-token"],
-    capabilities: [],
+    capabilities: ["idp.builtin"],
   };
 }
 

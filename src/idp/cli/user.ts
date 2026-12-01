@@ -215,7 +215,7 @@ const disable: Command = {
         const user = await lockUser(tx, ref, draft);
         await keepAnOwner(tx, user.id, standing(user), { roles: user.roles, status: "disabled" });
         const updated = await setAccountStatus(tx, user, "disabled");
-        const removed = revocation(await revokeUserCredentials(tx, user.id));
+        const removed = revocation(await revokeUserCredentials(tx, user.id, { consents: true }));
         Object.assign(draft.detail, { previousStatus: effectiveStatus(user), ...removed });
         return { user: updated, removed };
       });
@@ -558,7 +558,7 @@ const passkeyReset: Command = {
 const sessionsRevoke: Command = {
   name: "user sessions revoke",
   synopsis: "<user>",
-  summary: "Sign a user out everywhere: every session.",
+  summary: "Sign a user out everywhere: every session and refresh token.",
   args: [1, 1],
   prepare(input) {
     const ref = userRef(input);

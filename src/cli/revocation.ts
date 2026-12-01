@@ -7,5 +7,9 @@ export const revocation = (counts: RevokedCounts): Revocation => ({ revoked: des
 
 export const revocationLines = ({ revoked }: Revocation) =>
   "sessions" in revoked
-    ? [`sessions removed: ${revoked.sessions}`]
+    ? [
+        `sessions removed: ${revoked.sessions}`,
+        `refresh tokens removed: ${revoked.refreshTokens}`,
+        ...(revoked.consents !== undefined ? [`consents removed: ${revoked.consents}`] : []),
+      ]
     : [`device credentials removed: ${revoked.deviceCredentials}`];

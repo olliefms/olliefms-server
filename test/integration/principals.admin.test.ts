@@ -424,7 +424,8 @@ describe("reading principals", () => {
     for (const verb of ["disable", "enable"] as const) {
       const res = await setStatusOf(verb, bob.id, readOnly);
       expect(res.headers.get("www-authenticate")).toBe(
-        'Bearer error="insufficient_scope", scope="olliefms:users:write"',
+        'Bearer error="insufficient_scope", scope="olliefms:users:write", ' +
+          'resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
       );
       await problemOf(res, 403, "insufficient_scope");
     }
@@ -468,7 +469,7 @@ describe("disabling and enabling in built-in mode", () => {
       principalId: fleet.id,
       credentialKind: "user",
       previousStatus: "active",
-      revoked: { sessions },
+      revoked: { sessions, refreshTokens: 0, consents: 0 },
     });
 
     const back = await enable(fleet.id, ops.headers);
@@ -618,7 +619,8 @@ describe("disabling and enabling in built-in mode", () => {
 describe("owners in built-in mode", () => {
   const refusedForScope = async (res: Response) => {
     expect(res.headers.get("www-authenticate")).toBe(
-      'Bearer error="insufficient_scope", scope="olliefms:system:admin"',
+      'Bearer error="insufficient_scope", scope="olliefms:system:admin", ' +
+        'resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
     );
     const body = await problemOf(res, 403, "insufficient_scope");
     expect(body.requiredScope).toBe("olliefms:system:admin");

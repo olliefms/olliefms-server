@@ -1,5 +1,6 @@
 import { loadConfig } from "../src/config.js";
 import { createDb } from "../src/db/client.js";
+import { createAuthServer } from "../src/idp/authServer.js";
 import { createAuth } from "../src/idp/betterAuth.js";
 
 const config = loadConfig({
@@ -11,4 +12,8 @@ const config = loadConfig({
 });
 const { db } = createDb(config.databaseUrl);
 
+// The legacy instance (/v1/auth). The authorization server's tables
+// (src/db/schema/idp.ts) come from the second instance: generate with
+// `--config scripts/better-auth-cli-config.ts` and export authServer as auth.
 export const auth = createAuth(db, config);
+export const authServer = createAuthServer(db, config);

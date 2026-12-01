@@ -280,7 +280,9 @@ describe("no existing user loses access on upgrade", () => {
   it("refuses an API key issued before the upgrade, and has dropped its table", async () => {
     const res = await me(held.apiKey);
     expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toBe("Bearer");
+    expect(res.headers.get("www-authenticate")).toBe(
+      'Bearer resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
+    );
     expect((await pool.query("select to_regclass('apikey') as found")).rows).toEqual([{ found: null }]);
   });
 

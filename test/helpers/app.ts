@@ -2,6 +2,7 @@ import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
 import { createEventBus } from "../../src/events/bus.js";
+import { type AuthServer, createAuthServer } from "../../src/idp/authServer.js";
 import { createAuth } from "../../src/idp/betterAuth.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { startTestDb, type TestDb } from "./db.js";
@@ -9,6 +10,8 @@ import { startTestDb, type TestDb } from "./db.js";
 export type TestApp = TestDb & {
   app: ReturnType<typeof buildApp>;
   auth: ReturnType<typeof createAuth>;
+  // Built-in mode only: the authorization server at /idp.
+  authServer: AuthServer | null;
   config: ReturnType<typeof loadConfig>;
   eventBus: Awaited<ReturnType<typeof createEventBus>>;
 };
@@ -35,9 +38,10 @@ export async function testApp(
     ...env,
   });
   const auth = createAuth(t.db, config);
+  const authServer = config.oidc ? null : createAuthServer(t.db, config);
   const eventBus = await createEventBus(t.db, t.pool);
   // Built-in mode has the built-in identity provider; external mode never does.
-  const builtin = config.oidc ? undefined : createBuiltinAccounts({ db: t.db, config, auth });
+  const builtin = authServer ? createBuiltinAccounts({ db: t.db, config, auth, authServer }) : undefined;
   const app = buildApp({
     db: t.db,
     ...(builtin ? { builtin } : {}),
@@ -52,6 +56,7 @@ export async function testApp(
     ...t,
     app,
     auth,
+    authServer,
     config,
     eventBus,
     stop: async () => {

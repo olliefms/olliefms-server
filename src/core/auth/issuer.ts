@@ -373,6 +373,67 @@ export class RemoteJwks implements KeySource {
   }
 }
 
+// How long a set read from the built-in issuer is used before it is read again,
+// and how often a kid the set does not hold may make it be read again.
+export const LOCAL_KEYS_FRESH_MS = 60_000;
+export const LOCAL_UNKNOWN_KID_RELOAD_MS = 5_000;
+
+// The keys of an issuer in the same process (the built-in identity provider):
+// its published set, read from its own store by load, not fetched. Read when
+// first needed, again once a minute, and again when a token names a kid the set
+// does not hold (a rotation in another process), at most every 5 seconds across
+// all kids, so tokens with made-up kids cannot make every request read it. A
+// failed read keeps the last set; with none, the token is not judged (503).
+export class LocalJwks implements KeySource {
+  private set: KeySet | null = null;
+  private inflight: Promise<void> | null = null;
+  private lastUnknownReloadAt = Number.NEGATIVE_INFINITY;
+  private lastFailureAt = Number.NEGATIVE_INFINITY;
+  private readonly now: () => number;
+  private readonly log: (message: string) => void;
+
+  constructor(
+    private readonly load: () => Promise<unknown[]>,
+    options: { now?: () => number; log?: (message: string) => void } = {},
+  ) {
+    this.now = options.now ?? Date.now;
+    this.log = options.log ?? ((message) => console.error(message));
+  }
+
+  async lookup(kid: string, alg: IssuerAlgorithm): Promise<KeyLookup> {
+    if (!this.set || this.now() - this.set.fetchedAt >= LOCAL_KEYS_FRESH_MS) await this.reload();
+    const current = this.set;
+    if (!current) return { kind: "unavailable", retryAfterSeconds: 1 };
+    const found = lookupIn(current, kid, alg);
+    if (found.kind === "keys" || current.keys.some((jwk) => jwk.kid === kid)) return found;
+    if (!this.inflight) {
+      if (this.now() - this.lastUnknownReloadAt < LOCAL_UNKNOWN_KID_RELOAD_MS) return found;
+      this.lastUnknownReloadAt = this.now();
+    }
+    await this.reload();
+    return lookupIn(this.set ?? current, kid, alg);
+  }
+
+  // Never rejects.
+  private reload(): Promise<void> {
+    if (this.inflight) return this.inflight;
+    if (this.now() - this.lastFailureAt < FETCH_FAILURE_BACKOFF_MS && this.set) return Promise.resolve();
+    this.inflight = this.load()
+      .then((keys) => {
+        this.set = keySet(keys.filter(usableKey), this.now());
+      })
+      .catch(() => {
+        this.lastFailureAt = this.now();
+        this.log("built-in issuer keys could not be read");
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.inflight = null;
+      });
+    return this.inflight;
+  }
+}
+
 // --- Tokens -----------------------------------------------------------------
 
 export type IssuerVerifierOptions = {
@@ -568,4 +629,31 @@ export function remoteIssuerVerifier(
     ...(now ? { now } : {}),
   });
   return new IssuerVerifier(config, keys, { scopePrefix, ...(now ? { now } : {}) });
+}
+
+export const BUILTIN_CLOCK_TOLERANCE_SECONDS = 60;
+
+// The built-in identity provider's verifier, built-in mode only: the same rules
+// as an external issuer's, with its keys read in process. aud must name
+// API_RESOURCE, typ must be at+jwt (it always signs that), and any client it
+// registered may present a token.
+export function builtinIssuerVerifier(
+  config: { apiResource: string; scopePrefix: string },
+  issuer: { issuer: string; algorithms: IssuerAlgorithm[]; loadKeys(): Promise<unknown[]> },
+  options: { now?: () => number } = {},
+): IssuerVerifier {
+  return new IssuerVerifier(
+    {
+      issuer: issuer.issuer,
+      audiences: [config.apiResource],
+      clientIds: [],
+      algorithms: issuer.algorithms,
+      jwksUri: null,
+      clockToleranceSeconds: BUILTIN_CLOCK_TOLERANCE_SECONDS,
+      requireAtJwt: true,
+      scopeClaim: null,
+    },
+    new LocalJwks(() => issuer.loadKeys(), options.now ? { now: options.now } : {}),
+    { scopePrefix: config.scopePrefix, ...(options.now ? { now: options.now } : {}) },
+  );
 }

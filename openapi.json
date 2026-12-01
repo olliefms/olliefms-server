@@ -72,6 +72,10 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT"
+      },
+      "oidc": {
+        "type": "openIdConnect",
+        "openIdConnectUrl": "https://fleet.example.com/idp/.well-known/openid-configuration"
       }
     }
   },
@@ -599,6 +603,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": []
           }
         ],
         "x-required-scopes": []
@@ -739,6 +746,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:users:read"]
           }
         ],
         "x-required-scopes": ["olliefms:users:read"],
@@ -870,6 +880,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:users:write"]
           }
         ],
         "x-required-scopes": ["olliefms:users:write"],
@@ -1042,6 +1055,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:write"]
           }
         ],
         "x-required-scopes": ["olliefms:devices:write"]
@@ -1207,6 +1223,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:read"]
           }
         ],
         "x-required-scopes": ["olliefms:devices:read"]
@@ -1342,6 +1361,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:read"]
           }
         ],
         "x-required-scopes": ["olliefms:devices:read"]
@@ -1548,6 +1570,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:write"]
           }
         ],
         "x-required-scopes": ["olliefms:devices:write"]
@@ -1744,6 +1769,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:devices:write"]
           }
         ],
         "x-required-scopes": ["olliefms:devices:write"]
@@ -1960,7 +1988,7 @@
                     },
                     "issuer": {
                       "type": ["string", "null"],
-                      "description": "The identity provider that issued the principal. Null for a built-in account and for a device."
+                      "description": "The identity provider that issued the access token presented: the external issuer, or the built-in one (IDP_ISSUER). Null for a built-in session and for a device."
                     }
                   },
                   "required": [
@@ -2057,6 +2085,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": []
           }
         ],
         "x-required-scopes": []
@@ -2213,6 +2244,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:events:read"]
           }
         ],
         "x-required-scopes": ["olliefms:events:read"]
@@ -2340,6 +2374,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:events:read"]
           }
         ],
         "x-required-scopes": ["olliefms:events:read"]
@@ -2600,6 +2637,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:users:read"]
           }
         ],
         "x-required-scopes": ["olliefms:users:read"]
@@ -2798,6 +2838,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:users:read"]
           }
         ],
         "x-required-scopes": ["olliefms:users:read"]
@@ -3074,6 +3117,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:users:write"]
           }
         ],
         "x-required-scopes": ["olliefms:users:write"]
@@ -3350,6 +3396,9 @@
         "security": [
           {
             "bearer": []
+          },
+          {
+            "oidc": ["olliefms:users:write"]
           }
         ],
         "x-required-scopes": ["olliefms:users:write"]

@@ -186,14 +186,14 @@ const enableRoute = classifyRoute(
 
 const instanceOf = ({ config }: AppDeps): Instance => ({
   externalIssuer: config.oidc?.issuer ?? null,
-  publicBaseUrl: config.publicBaseUrl,
+  builtinIssuer: builtinIssuerUrl(config),
 });
 
 // An exact match on the issuer as shown. A stored marker is not an issuer and
 // matches nothing; in built-in mode the built-in issuer's URL means its marker.
-function issuerIs(value: string, { externalIssuer, publicBaseUrl }: Instance) {
+function issuerIs(value: string, { externalIssuer, builtinIssuer }: Instance) {
   if ((SENTINEL_ISSUERS as readonly string[]).includes(value)) return sql`false`;
-  const builtin = externalIssuer === null && value === builtinIssuerUrl(publicBaseUrl);
+  const builtin = externalIssuer === null && value === builtinIssuer;
   return eq(principalTable.issuer, builtin ? BUILTIN_ISSUER : value);
 }
 

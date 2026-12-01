@@ -2,9 +2,11 @@ import { writeFileSync } from "node:fs";
 import { buildApp } from "../src/app.js";
 import { DEFAULT_SCOPE_PREFIX } from "../src/core/auth/prefix.js";
 import { createBuiltinAccounts } from "../src/idp/index.js";
+import { stubBuiltinConfig } from "../src/idp/stubConfig.js";
 
-// Not read from the environment: the committed document uses the default prefix.
-const config = { scopePrefix: DEFAULT_SCOPE_PREFIX } as never;
+// Not read from the environment: the committed document uses the default prefix
+// and an example origin.
+const config = stubBuiltinConfig(DEFAULT_SCOPE_PREFIX);
 const app = buildApp({
   db: null as never,
   // Built-in mode, with nothing behind it: the document is built from what is mounted.
@@ -12,6 +14,7 @@ const app = buildApp({
     db: null as never,
     config,
     auth: { handler: () => new Response() } as never,
+    authServer: { handler: () => new Response() } as never,
   }),
   config,
   version: process.env.npm_package_version ?? "0.0.0",

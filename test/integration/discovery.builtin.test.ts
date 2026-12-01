@@ -6,13 +6,16 @@ import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 import { registerWidgetActions } from "../helpers/widgets.js";
 
-// The error contract, discovery and CORS in built-in mode, where no
-// protected-resource document is served yet.
+// The error contract, discovery and CORS in built-in mode, where the built-in
+// identity provider is the authorization server the protected-resource document
+// and every challenge name.
 
 const PASSWORD = "correct horse battery";
 const ORIGIN = "https://app.example.com";
 const TYPE = "https://olliefms.org/problems/";
-const insufficient = (scope: string) => `Bearer error="insufficient_scope", scope="olliefms:${scope}"`;
+const METADATA = "http://localhost:3000/.well-known/oauth-protected-resource";
+const insufficient = (scope: string) =>
+  `Bearer error="insufficient_scope", scope="olliefms:${scope}", resource_metadata="${METADATA}"`;
 
 let t: TestApp;
 let ownerId: string;
@@ -45,15 +48,27 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
   );
 
 describe("discovery in built-in mode", () => {
-  it("serves no protected-resource document", async () => {
+  it("serves the protected-resource document, naming the built-in issuer", async () => {
     const res = await t.app.request("/.well-known/oauth-protected-resource");
-    expect(res.status).toBe(404);
-    expect(await res.json()).toMatchObject({ type: `${TYPE}not-found` });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { scopes_supported: string[] };
+    expect(body).toMatchObject({
+      resource: "http://localhost:3000",
+      authorization_servers: ["http://localhost:3000/idp"],
+      bearer_methods_supported: ["header"],
+    });
+    expect(body.scopes_supported).toContain("olliefms:trips:read");
   });
 
-  it("lists neither auth.oidc nor a later capability", async () => {
+  it("lists auth.oidc and idp.builtin", async () => {
     const body = (await (await t.app.request("/v1/system/version")).json()) as { capabilities: string[] };
-    expect(body.capabilities).toEqual(["auth.device-credentials", "events.stream", "widgets.poke"]);
+    expect(body.capabilities).toEqual([
+      "auth.device-credentials",
+      "auth.oidc",
+      "events.stream",
+      "idp.builtin",
+      "widgets.poke",
+    ]);
   });
 });
 
@@ -69,18 +84,18 @@ describe("the error contract in built-in mode", () => {
     ["POST", "/v1/devices"],
     ["GET", "/v1/devices"],
   ])(
-    "%s %s with no usable credential is 401 unauthenticated and the bare challenge",
+    "%s %s with no usable credential is 401 unauthenticated and a challenge naming the metadata",
     async (method, path) => {
       for (const headers of [{}, { authorization: "Bearer nonsense" }, { authorization: "Bearer olld_no" }]) {
         const res = await t.app.request(path, { method, headers });
         expect(res.status).toBe(401);
-        expect(res.headers.get("www-authenticate")).toBe("Bearer");
+        expect(res.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${METADATA}"`);
         expect(await res.json()).toMatchObject({ type: `${TYPE}unauthenticated` });
       }
     },
   );
 
-  it("challenges a missing scope on requireScope, action and stream routes without a metadata URL", async () => {
+  it("challenges a missing scope on requireScope, action and stream routes with the metadata URL", async () => {
     const narrowed = (await signInAs(t, "olive.owner", PASSWORD, [SCOPE.meRead])).headers;
     for (const [method, path, scope] of [
       ["GET", "/v1/events", "events:read"],

@@ -19,12 +19,15 @@ export async function ensureInstallId(db: Db): Promise<string> {
 
 // The built-in identity provider, in built-in mode (OIDC_ISSUER unset) only. The
 // module is imported here and nowhere else in the server, so in external mode
-// neither it nor better-auth is ever loaded. A failed import fails boot.
+// neither it nor better-auth is ever loaded. A failed import fails boot, and so
+// does a failed check of its own (a signing key it cannot use).
 export async function loadBuiltinAccounts(db: Db, config: Config): Promise<BuiltinAccounts | undefined> {
   if (config.oidc) return undefined;
   // biome-ignore lint/style/noRestrictedImports: a composition root, built-in mode only
   const { createBuiltinAccounts } = await import("./idp/index.js");
-  return createBuiltinAccounts({ db, config });
+  const builtin = createBuiltinAccounts({ db, config });
+  await builtin.prepare();
+  return builtin;
 }
 
 export async function boot(config: Config, version: string) {

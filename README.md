@@ -157,7 +157,7 @@ id.
 | `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
 
 `--issuer` takes the configured `OIDC_ISSUER`, or the built-in issuer's URL
-(`PUBLIC_BASE_URL` followed by `/idp`), or any other https issuer (http on a
+(`IDP_ISSUER`; `PUBLIC_BASE_URL` followed by `/idp` while `OIDC_ISSUER` is set), or any other https issuer (http on a
 loopback host), with a warning that its principals match no token until it is
 configured. The stored markers `builtin`, `device` and `unlinked` are refused.
 Device principals cannot be added, relinked or unlinked.
@@ -267,6 +267,129 @@ sessions they unlocked, the passkeys they registered and their PIN limiter
 rows are deleted, and `/v1/auth/device-sessions` and `/v1/auth/unlock` are
 gone. Enrol each tablet again as a truck device. Stop servers running the
 older version before migrating.
+
+## Built-in authorization server
+
+In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
+OpenID Connect authorization server at `IDP_ISSUER`. Its discovery document is
+served at `{IDP_ISSUER}/.well-known/openid-configuration` and at
+`/.well-known/oauth-authorization-server/idp` (RFC 8414), its public keys at
+`{IDP_ISSUER}/jwks`. The API accepts the access tokens it signs (JWT,
+`typ: at+jwt`, `aud` = `API_RESOURCE`) through the same rules as an external
+provider's, alongside built-in sessions.
+
+It offers the authorization code flow with PKCE (S256 only), refresh tokens
+(issued only with `offline_access`, rotated on every use; reusing one revokes
+the client's whole grant for that user), userinfo, RFC 7009 revocation of
+refresh tokens and RP-initiated logout (`end_session_endpoint`; see below). Every request
+must name `resource=<API_RESOURCE>`: the server issues no other kind of access
+token. A token carries the scopes requested, less any the user's roles and
+extra scopes do not give and any the client may not ask for (`scope` and
+`scp`, with the prefix); a request left with no API scope is refused with
+`access_denied`, and so is a narrowed sign-in session or an account that is not
+active. A refresh re-checks all of this, so a demotion reaches the next token.
+The address of a user who has none is never in a token or in userinfo.
+
+The sign-in and consent pages are placeholders until the next release: until
+then a browser cannot complete a sign-in here, and only a client with a session
+made some other way can. Until then, too, a full (not narrowed) sign-in session
+from `/v1/auth` is also an IdP session: its cookie verifies under the IdP's
+cookie name, so it can authorize a client.
+
+RP-initiated logout needs an `id_token_hint`: an unexpired ID token this server
+signed, sent by the browser that holds the IdP session it names (its own
+session cookie must name the same session). Anything else is refused with a
+page and ends nothing; a sign-out confirmation page arrives with the sign-in
+pages. Logout ends the underlying session, which is the same session row a
+`/v1/auth` cookie for that sign-in uses, so that cookie stops working too.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `IDP_ISSUER` | `PUBLIC_BASE_URL` + `/idp` | The `iss` of every token it signs. An origin followed by `/idp`, no trailing slash, written as a URL parser writes it (lowercase host, no default port such as `:443`, no `.` or `..` segment); https, or http on a loopback host or on the server's own http origin. Set it when `PUBLIC_BASE_URL` has a path |
+| `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
+| `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
+| `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
+
+Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
+modes.
+
+**Upgrading:** when `PUBLIC_BASE_URL` has a path (a server behind a proxy at
+`https://example.com/fleet`, say), neither default works any more: set
+`API_RESOURCE` (an origin) and `IDP_ISSUER` (an origin followed by `/idp`)
+explicitly, or boot fails naming the setting.
+
+The signing key is made on first boot and stored with its private half
+encrypted by `AUTH_SECRET`. `olliefms idp key rotate` makes a new one for
+`IDP_SIGNING_ALG` and retires the others; a retired key stays published until
+every token it signed has expired, so nothing is signed out. Running servers
+see the new key within a minute, and `{IDP_ISSUER}/jwks` lists it within 5
+seconds (at once on a server that has issued a token signed by it). Boot refuses a key that does not match
+`IDP_SIGNING_ALG`, or one `AUTH_SECRET` no longer decrypts (it was changed):
+run `idp key rotate`, then start the server. The command writes an
+`admin_audit` row with the key ids, never key material.
+
+### Clients
+
+Every client uses the code flow with PKCE, is linked to `API_RESOURCE` and
+nothing else, and authenticates at the token endpoint by exactly the method it
+was registered with (`none` for a public client, `client_secret_basic` or
+`client_secret_post`); another method is `invalid_client` and spends nothing.
+Redirect URIs match exactly (a native client's http loopback address may change
+its port). Register clients with the CLI:
+
+```sh
+olliefms idp client add --name "Fleet web" --redirect-uri https://fleet.example.com/callback \
+  --post-logout-redirect-uri https://fleet.example.com/ --public --first-party
+olliefms idp client add --name Reports --redirect-uri https://reports.example.com/cb --scope trips:read
+olliefms idp client list
+olliefms idp client rotate-secret <client>
+olliefms idp client disable <client>    # also removes its refresh tokens
+olliefms idp client enable <client>
+olliefms idp client remove <client>
+```
+
+A confidential client's secret is printed once and stored only as a hash.
+`--first-party` skips the consent page; `--scope` limits what a client may ask
+for (the user's own scopes always cap it). Each change writes an `admin_audit`
+row, never the secret.
+
+Or declare them in `IDP_CLIENTS_FILE`, applied after the migrations at every
+boot. A client the file names is created, or brought to what the file says; a
+client it does not name is left alone, and so is a client someone disabled. A
+confidential client's secret is read from its own file (`clientSecretFile`,
+relative to the clients file, at least 32 characters), never from this one. A
+file that does not parse fails boot and changes nothing. Changing a client's
+`authMethod` or `redirectUris` ends what it holds: its users' refresh tokens,
+consents and unspent codes are deleted, and they sign in to it again. A new
+secret alone keeps them, as `idp client rotate-secret` does.
+
+```json
+{
+  "clients": [
+    {
+      "clientId": "fleet-web",
+      "name": "Fleet web",
+      "authMethod": "none",
+      "redirectUris": ["https://fleet.example.com/callback"],
+      "postLogoutRedirectUris": ["https://fleet.example.com/"],
+      "scopes": ["olliefms:trips:read", "openid"],
+      "firstParty": true
+    },
+    {
+      "clientId": "reports",
+      "name": "Reports",
+      "authMethod": "client_secret_basic",
+      "clientSecretFile": "reports.secret",
+      "redirectUris": ["https://reports.example.com/cb"]
+    }
+  ]
+}
+```
+
+`user disable`, `principal disable`, `user password set`, `user passkey reset`
+and `user sessions revoke` also remove the user's refresh tokens (a disable
+removes their consents too). An access token already issued stops at once when
+the principal is disabled; otherwise it runs out (at most `IDP_ACCESS_TOKEN_TTL`).
 
 ## External identity provider
 
@@ -430,8 +553,8 @@ retires a principal so nothing links it.
 
 ### Discovery
 
-In external mode `GET /.well-known/oauth-protected-resource` (RFC 9728, no
-sign-in, cacheable for 5 minutes) says where to get a token:
+`GET /.well-known/oauth-protected-resource` (RFC 9728, no sign-in, cacheable
+for 5 minutes) says where to get a token:
 
 ```json
 {
@@ -442,20 +565,21 @@ sign-in, cacheable for 5 minutes) says where to get a token:
 }
 ```
 
-`resource` is `API_RESOURCE`, `authorization_servers` is `OIDC_ISSUER`, and
-`scopes_supported` lists every scope in `GET /v1/system/version` that is not
-`backlog` (shortened here). In built-in mode the document is not served yet
-(404).
+`resource` is `API_RESOURCE`, `authorization_servers` is `OIDC_ISSUER`, or
+`IDP_ISSUER` in built-in mode, and `scopes_supported` lists every scope in
+`GET /v1/system/version` that is not `backlog` (shortened here). Every
+`WWW-Authenticate` challenge names the document in `resource_metadata`.
 
-`GET /v1/system/version` lists the capability `auth.oidc` in external mode, and
-`auth.device-credentials` in both.
+`GET /v1/system/version` lists the capabilities `auth.oidc` and
+`auth.device-credentials` in both modes, and `idp.builtin` in built-in mode.
 
 `/openapi.json` declares an HTTP `bearer` security scheme, required by every
-operation that needs a caller. In external mode the served document also
+operation that needs a caller. The served document also
 declares an `openIdConnect` scheme, `oidc`, naming the provider's discovery
-document, and lists for each operation the scopes that admit a caller, each as
-an alternative. The committed `openapi.json` is the built-in one and names no
-provider.
+document (in built-in mode, the built-in issuer's), and lists for each
+operation the scopes that admit a caller, each as an alternative. The
+committed `openapi.json` is the built-in one, with `https://fleet.example.com`
+as its example origin.
 
 ### Errors
 
@@ -499,7 +623,7 @@ stay with the CLI.
 A principal is shown as `id`, `kind`, `issuer`, `subject`, `status`,
 `displayName`, `username`, `name`, `email`, `emailVerified`, `orphaned`,
 `createdAt` and `lastSeenAt` (not recorded yet, so null). `issuer` is a URL: for
-a built-in account in built-in mode, `PUBLIC_BASE_URL` followed by `/idp`. It
+a built-in account in built-in mode, `IDP_ISSUER`. It
 is null for a device, for an unlinked principal (whose `subject` is null too),
 and for a built-in account while `OIDC_ISSUER` is set. `email` is null unless
 there is a real address. `orphaned` means what it does for

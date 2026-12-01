@@ -19,7 +19,7 @@ import {
 import { routeAuthFor } from "../../policy/credentials.js";
 import type { AppDeps } from "../http/deps.js";
 import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "./devices.js";
-import { findPrincipalBySubject } from "./directory.js";
+import { BUILTIN_ISSUER, findPrincipalBySubject } from "./directory.js";
 import { type IssuerVerifier, looksLikeJws } from "./issuer.js";
 import type { Provisioner } from "./provisioning.js";
 import { covers, type Scope } from "./scopes.js";
@@ -236,6 +236,52 @@ async function resolveIssuerToken(
   };
 }
 
+// Built-in mode: an access token from the built-in identity provider, through
+// the same verifier rules as an external issuer's. Its principal is stored
+// under the builtin marker, never under IDP_ISSUER, so the issuer it was
+// verified for maps to that marker here. Nothing is ever provisioned: every
+// built-in account already has its principal.
+async function resolveBuiltinToken(
+  deps: AppDeps,
+  verifier: IssuerVerifier,
+  bearer: string,
+): Promise<Resolved> {
+  const anonymous = { kind: "anonymous" } as const;
+  const result = await verifier.verify(bearer);
+  if (!result.ok) {
+    return {
+      principal: anonymous,
+      authError:
+        result.error === "unavailable"
+          ? dependencyUnavailable(result.retryAfterSeconds)
+          : invalidToken(result.reason),
+    };
+  }
+  const { token } = result;
+  const row = await findPrincipalBySubject(deps.db, BUILTIN_ISSUER, token.subject);
+  if (!row || row.kind === "device" || row.issuer !== BUILTIN_ISSUER || row.subject !== token.subject) {
+    return { principal: anonymous, authError: principalNotProvisioned() };
+  }
+  if (row.status !== "active") return { principal: anonymous, authError: principalDisabled() };
+  const driverProfileId = await deps.driverProfileIdFor(row.id);
+  return {
+    principal: {
+      kind: "token",
+      principalId: row.id,
+      label: token.subject === token.clientId ? "service" : "user",
+      // The stored form, which the stream re-check matches against the row.
+      issuer: BUILTIN_ISSUER,
+      subject: token.subject,
+      clientId: token.clientId,
+      displayName: row.displayName,
+      scopes: token.scopes,
+      ...(driverProfileId ? { driverProfileId } : {}),
+      expiresAt: token.expiresAt,
+    },
+    caller: { username: row.username, expiresAt: token.expiresAt },
+  };
+}
+
 // What may be logged about a failed resolution: the database's error code, else
 // the error's name. A query error's message, parameters and detail can hold the
 // token's sub.
@@ -247,14 +293,20 @@ export function errorCodeOrName(err: unknown): string {
   return typeof code === "string" ? code : source.name;
 }
 
-// issuer is set in external mode, and null in built-in mode.
-export function resolvePrincipal(deps: AppDeps, issuer: IssuerMode | null) {
-  // From the configured resource, never from the request.
-  const resourceMetadata = issuer ? resourceMetadataUrl(deps.config.apiResource) : undefined;
+// issuer is set in external mode. builtinVerifier is set in built-in mode: the
+// built-in identity provider's tokens.
+export function resolvePrincipal(
+  deps: AppDeps,
+  issuer: IssuerMode | null,
+  builtinVerifier: IssuerVerifier | null = null,
+) {
+  // From the configured resource, never from the request. Both modes now have
+  // an authorization server to name.
+  const resourceMetadata = resourceMetadataUrl(deps.config.apiResource);
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     c.set("scopePrefix", deps.config.scopePrefix);
+    c.set("resourceMetadata", resourceMetadata);
     if (issuer) {
-      c.set("resourceMetadata", resourceMetadata);
       if (routeAuthFor(c.req.method, c.req.path)?.kind === "public") {
         c.set("principal", { kind: "anonymous" });
         return next();
@@ -294,11 +346,25 @@ export function resolvePrincipal(deps: AppDeps, issuer: IssuerMode | null) {
       if (resolved.authError) c.set("authError", resolved.authError);
       return next();
     }
-    // Built-in mode trusts no issuer yet. A JWS is refused here and never reaches
-    // better-auth, whose own bearer values are never three-part.
+    // A JWS is the built-in identity provider's access token, or refused. Either
+    // way it never reaches better-auth, whose own bearer values are never
+    // three-part: the forwarded /v1/auth/* routes refuse a token principal too.
     if (bearer !== null && looksLikeJws(bearer)) {
-      c.set("principal", principal);
-      c.set("authError", invalidToken("wrong issuer"));
+      if (!builtinVerifier) {
+        c.set("principal", principal);
+        c.set("authError", invalidToken("wrong issuer"));
+        return next();
+      }
+      let resolved: Resolved;
+      try {
+        resolved = await resolveBuiltinToken(deps, builtinVerifier, bearer);
+      } catch (err) {
+        console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
+        resolved = { principal, authError: internalError() };
+      }
+      c.set("principal", resolved.principal);
+      if (resolved.caller) c.set("caller", resolved.caller);
+      if (resolved.authError) c.set("authError", resolved.authError);
       return next();
     }
     // The prefix of the removed API keys. Such a bearer is no credential: it is

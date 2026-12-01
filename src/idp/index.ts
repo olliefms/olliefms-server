@@ -3,6 +3,7 @@ import { type BuiltinAccounts, trustedProxySet } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { mountIdpClients } from "./admin/clients.js";
 import { mountIdpUsers } from "./admin/users.js";
+import { entitlementOf } from "./authority.js";
 import { type AuthServer, createAuthServer } from "./authServer.js";
 import { type Auth, createAuth } from "./betterAuth.js";
 import { bootstrapOwner } from "./bootstrap.js";
@@ -46,6 +47,7 @@ export function createBuiltinAccounts(options: {
   const branding = { instanceName: idp.instanceName, hasLogo: logo !== null };
   return {
     owners: ownerGuard,
+    entitlement: entitlementOf,
     issuer: {
       issuer: idp.issuer,
       // Both: a token signed before IDP_SIGNING_ALG changed verifies until it expires.

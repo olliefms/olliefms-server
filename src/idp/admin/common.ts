@@ -3,10 +3,19 @@ import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { type AuditDraft, type AuditedCommand, isRefusal, recordAudit } from "../../cli/audit.js";
 import type { CliError } from "../../cli/errors.js";
-import type { PrincipalEnv } from "../../core/auth/public.js";
+import { assertStillHolds, type PrincipalEnv, type Scope, withEntitlement } from "../../core/auth/public.js";
 import type { Tx } from "../../db/client.js";
 import { type IdempotentResult, replayOrRun } from "../../http/idempotency.js";
-import { conflict, forbidden, lastOwner, notFound, Problem, unauthenticated } from "../../http/problems.js";
+import {
+  conflict,
+  forbidden,
+  lastOwner,
+  notFound,
+  Problem,
+  principalDisabled,
+  unauthenticated,
+} from "../../http/problems.js";
+import { entitlementOf } from "../authority.js";
 import type { IdpDeps } from "../deps.js";
 
 // What the admin API's routes (/v1/idp/users, /v1/idp/clients) share: the
@@ -60,19 +69,25 @@ export function problemOf(err: CliError): Problem {
 // neither does a failure that is not a refusal. With idempotent false the
 // route refuses Idempotency-Key in its middleware (its answer is a secret) and
 // runs in a plain transaction.
+//
+// The caller acts with its authority now (callerNow), judged first in the
+// transaction: change is given that principal, never the one the request
+// resolved, and scope is the route's, judged again on it.
 export async function adminChange(
   deps: IdpDeps,
   c: Context<PrincipalEnv>,
   p: AdminCaller,
-  spec: { command: AuditedCommand; draft: AuditDraft; path: string; idempotent: boolean },
-  change: (tx: Tx) => Promise<IdempotentResult>,
+  spec: { command: AuditedCommand; draft: AuditDraft; path: string; idempotent: boolean; scope: Scope },
+  change: (tx: Tx, current: AdminCaller) => Promise<IdempotentResult>,
 ): Promise<IdempotentResult> {
   const { command, draft } = spec;
   // The kind of credential that acted. Never the credential itself.
   draft.detail.credentialKind = p.kind;
   const actor = { osUser: "(api)", actorPrincipalId: p.principalId };
-  const run = async (tx: Tx) => {
-    const result = await change(tx);
+  const prefix = deps.config.scopePrefix;
+  const now = (tx: Tx) => callerNow(tx, p, spec.scope, prefix);
+  const run = async (tx: Tx, current: AdminCaller) => {
+    const result = await change(tx, current);
     await recordAudit(tx, command, draft, { result: "ok" }, actor);
     return result;
   };
@@ -87,14 +102,35 @@ export async function adminChange(
           spec.path,
           run,
           isolation,
+          now,
         )
-      : await deps.db.transaction(run, isolation);
+      : await deps.db.transaction(async (tx) => run(tx, await now(tx)), isolation);
   } catch (err) {
     const problem = err instanceof Problem ? err : isRefusal(err) ? problemOf(err) : null;
     if (!problem) throw err;
     await recordAudit(deps.db, command, draft, { result: "refused", refusal: problem.slug }, actor);
     throw problem;
   }
+}
+
+// The caller's authority now: its scopes cut down to its account's current
+// entitlement, the account active, and the route's scope still held
+// (src/core/auth/authority.ts). First in the transaction: it takes the owner
+// lock, then share locks the caller's own rows.
+export async function callerNow(tx: Tx, p: AdminCaller, scope: Scope, prefix: string): Promise<AdminCaller> {
+  const entitled = await entitlementOf(tx, p.principalId);
+  if (entitled === null) throw principalDisabled();
+  const current = withEntitlement(p, entitled);
+  assertStillHolds(current, scope, prefix);
+  return current;
+}
+
+// A read the route's scope guards, judged on the caller's authority now: the
+// system:admin reads.
+export async function judgedRead(deps: IdpDeps, p: AdminCaller, scope: Scope): Promise<AdminCaller> {
+  return deps.db.transaction((tx) => callerNow(tx, p, scope, deps.config.scopePrefix), {
+    isolationLevel: "read committed",
+  });
 }
 
 const NO_IDEMPOTENCY =

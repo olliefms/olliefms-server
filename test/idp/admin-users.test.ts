@@ -310,8 +310,9 @@ describe("disable and enable", () => {
       call("POST", `/v1/idp/users/${ids.otto}/disable`, as.olive ?? null),
       call("POST", `/v1/idp/users/${ids.olive}/disable`, otto),
     ]);
-    expect([a.status, b.status].sort()).toEqual([200, 409]);
-    expect([a, b].find((r) => r.status === 409)?.body.type).toBe(`${TYPE}last_owner`);
+    // The second to run acts for an account the first has just disabled.
+    expect([a.status, b.status].sort()).toEqual([200, 403]);
+    expect([a, b].find((r) => r.status === 403)?.body.type).toBe(`${TYPE}principal_disabled`);
     const active = await t.db
       .select()
       .from(userTable)

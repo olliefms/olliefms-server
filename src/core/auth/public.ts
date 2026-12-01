@@ -29,6 +29,7 @@ export {
   type TrustedProxies,
   trustedProxySet,
 } from "../http/clientAddress.js";
+export { assertStillHolds, withEntitlement } from "./authority.js";
 export type { BuiltinAccounts, ForwardedRoute, OwnerGuard } from "./builtin.js";
 export { revokeUserCredentials } from "./builtinAccount.js";
 export {

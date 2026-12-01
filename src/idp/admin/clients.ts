@@ -21,7 +21,7 @@ import {
 } from "../clients.js";
 import { CLIENT_ID_RE, clientScope } from "../clientsFile.js";
 import type { IdpDeps } from "../deps.js";
-import { adminCaller, adminChange, problemResponse, refuseIdempotencyKey } from "./common.js";
+import { adminCaller, adminChange, judgedRead, problemResponse, refuseIdempotencyKey } from "./common.js";
 
 // The authorization server's clients over HTTP, built-in mode only, as the
 // `olliefms idp client` commands manage them: every route needs system:admin,
@@ -253,13 +253,13 @@ export function mountIdpClients(
   };
 
   app.openapi(listRoute, async (c) => {
-    adminCaller(c, what);
+    await judgedRead(deps, adminCaller(c, what), SCOPE.systemAdmin);
     const items = (await listClients(deps.db)).map((client) => wire(presentClient(client)));
     return respond(c, { status: 200, body: { items } });
   });
 
   app.openapi(getRoute, async (c) => {
-    adminCaller(c, what);
+    await judgedRead(deps, adminCaller(c, what), SCOPE.systemAdmin);
     const clientId = idOf(c.req.valid("param").clientId);
     const client =
       clientId === null ? undefined : (await listClients(deps.db)).find((x) => x.clientId === clientId);
@@ -318,7 +318,7 @@ export function mountIdpClients(
       deps,
       c,
       p,
-      { command: "idp client add", draft, path: c.req.path, idempotent: false },
+      { command: "idp client add", draft, path: c.req.path, idempotent: false, scope: SCOPE.systemAdmin },
       async (tx) => {
         const made = await registerClient(tx, config.apiResource, spec);
         draft.target = made.clientId;
@@ -352,6 +352,7 @@ export function mountIdpClients(
           draft,
           path: clientId === null ? c.req.path : `/v1/idp/clients/${clientId}/${verb}`,
           idempotent: true,
+          scope: SCOPE.systemAdmin,
         },
         async (tx) => {
           const client = await locked(tx, clientId, draft);
@@ -385,7 +386,13 @@ export function mountIdpClients(
       deps,
       c,
       p,
-      { command: "idp client rotate-secret", draft, path: c.req.path, idempotent: false },
+      {
+        command: "idp client rotate-secret",
+        draft,
+        path: c.req.path,
+        idempotent: false,
+        scope: SCOPE.systemAdmin,
+      },
       async (tx) => {
         const client = await locked(tx, clientId, draft);
         if (client.authMethod === "none") throw refused("public-client", "A public client has no secret");
@@ -409,6 +416,7 @@ export function mountIdpClients(
         draft,
         path: clientId === null ? c.req.path : `/v1/idp/clients/${clientId}`,
         idempotent: true,
+        scope: SCOPE.systemAdmin,
       },
       async (tx) => {
         const client = await locked(tx, clientId, draft);

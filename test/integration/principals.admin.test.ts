@@ -709,10 +709,12 @@ describe("owners in built-in mode", () => {
         const { result, rows } = await auditDuring(t, () =>
           behindOwnerLock([() => disable(two.id, one.headers, app), () => disable(one.id, two.headers, app)]),
         );
-        expect(result.map((r) => r.status).sort()).toEqual([200, 409]);
-        const refusal = result.find((r) => r.status === 409);
+        // The second to run acts for an account the first has just disabled:
+        // its caller's authority is judged first, in its own transaction.
+        expect(result.map((r) => r.status).sort()).toEqual([200, 403]);
+        const refusal = result.find((r) => r.status === 403);
         if (!refusal) throw new Error("no refusal");
-        await problemOf(refusal, 409, "last_owner");
+        await problemOf(refusal, 403, "principal_disabled");
         expect(await activeOwners()).toHaveLength(1);
         expect(rows.map((r) => r.result).sort()).toEqual(["ok", "refused"]);
       } finally {
@@ -731,8 +733,9 @@ describe("owners in built-in mode", () => {
       const api = async () => (await disable(two.id, one.headers)).status;
       const command = async () => (await cli(t, argv(one.id))).code;
       const results = await behindOwnerLock(cliFirst ? [command, api] : [api, command]);
-      // One is done, the other refused for the last owner.
-      expect(results).toEqual(cliFirst ? [0, 409] : [200, 4]);
+      // One is done. The other is refused: the API's caller, once the CLI has
+      // disabled it, for being disabled; the CLI, for the last owner.
+      expect(results).toEqual(cliFirst ? [0, 403] : [200, 4]);
       expect(await activeOwners()).toHaveLength(1);
       for (const id of [one.id, two.id]) expect((await cli(t, ["user", "enable", id])).code).toBe(0);
       one.headers = (await signInAs(t, "one", PASSWORD)).headers;

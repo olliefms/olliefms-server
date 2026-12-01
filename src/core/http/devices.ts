@@ -1,7 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import type { Db } from "../../db/client.js";
+import type { Db, Tx } from "../../db/client.js";
 import { adminAudit } from "../../db/schema/index.js";
 import { replayOrRun } from "../../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
@@ -15,6 +15,7 @@ import {
   enrolmentScopes,
   presentDevice,
 } from "../../policy/devices.js";
+import { assertStillHolds, currentAuthority } from "../auth/authority.js";
 import {
   type DeviceWithStatus,
   enrolDevice,
@@ -308,6 +309,14 @@ function auditor(c: Context<PrincipalEnv>, p: SignedIn, command: AuditCommand, t
 const idOf = (given: string) => (UUID_RE.test(given) ? given.toLowerCase() : null);
 
 export function mountDevices(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  // The caller's authority now, first in the change's transaction
+  // (src/core/auth/authority.ts), and devices:write still held.
+  const managerNow = async (tx: Tx, p: SignedIn, prefix: string) => {
+    const current = await currentAuthority(tx, deps.builtin, p);
+    assertStillHolds(current, SCOPE.devicesWrite, prefix);
+    return current;
+  };
+
   const view = (p: SignedIn, row: DeviceWithStatus, prefix: string) =>
     presentDevice(p, row, prefix) as DeviceView;
 
@@ -316,17 +325,23 @@ export function mountDevices(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const body = c.req.valid("json");
     const audit = auditor(c, p, "device enrol", null);
     try {
-      const scopes = enrolmentScopes(p, audit.prefix);
-      const enrolled = await deps.db.transaction(async (tx) => {
-        const made = await enrolDevice(tx, {
-          truckId: body.truckId.toLowerCase(),
-          name: body.name,
-          scopes,
-          enrolledBy: p.principalId,
-        });
-        await audit.record(tx, "ok", { deviceId: made.device.id, truckId: made.device.truckId });
-        return made;
-      });
+      enrolmentScopes(p, audit.prefix);
+      const enrolled = await deps.db.transaction(
+        async (tx) => {
+          // Judged again on the caller's authority now: a device holds what its
+          // enroller holds, never what it held when its token was minted.
+          const current = await managerNow(tx, p, audit.prefix);
+          const made = await enrolDevice(tx, {
+            truckId: body.truckId.toLowerCase(),
+            name: body.name,
+            scopes: enrolmentScopes(current, audit.prefix),
+            enrolledBy: p.principalId,
+          });
+          await audit.record(tx, "ok", { deviceId: made.device.id, truckId: made.device.truckId });
+          return made;
+        },
+        { isolationLevel: "read committed" },
+      );
       return c.json(
         { device: view(p, enrolled.device, audit.prefix), secret: enrolled.secret },
         201,
@@ -366,6 +381,7 @@ export function mountDevices(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       assertCanManageDevices(p);
       const rotated = await deps.db.transaction(
         async (tx) => {
+          await managerNow(tx, p, audit.prefix);
           const done = id === null ? undefined : await rotateDeviceSecret(tx, id);
           if (!done) throw noSuchDevice();
           if (done.kind === "revoked") throw deviceRevoked();
@@ -409,6 +425,7 @@ export function mountDevices(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           return { status: 200, body: view(p, done.device, audit.prefix) };
         },
         { isolationLevel: "read committed" },
+        (tx) => managerNow(tx, p, audit.prefix),
       );
       return c.json(body as DeviceView, 200);
     } catch (err) {

@@ -54,7 +54,13 @@ import {
 import { holdsOwnerRole } from "../ownerProtection.js";
 import { entitledScopes, ROLES } from "../roles.js";
 import { USERNAME_RE } from "../users.js";
-import { adminCaller, adminChange, problemResponse, refuseIdempotencyKey } from "./common.js";
+import {
+  type AdminCaller,
+  adminCaller,
+  adminChange,
+  problemResponse,
+  refuseIdempotencyKey,
+} from "./common.js";
 
 // The built-in accounts over HTTP, built-in mode only: list, read, create,
 // disable, enable, set roles and extra scopes, set a password, and issue a
@@ -464,7 +470,7 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
 
   // The dominance rule, judged on the locked account (src/policy/accounts.ts).
   const guardFor =
-    (p: ReturnType<typeof adminCaller>, options: { notSelf?: boolean } = {}): AccountGuard =>
+    (p: AdminCaller, options: { notSelf?: boolean } = {}): AccountGuard =>
     ({ user, after }) => {
       if (options.notSelf && user) assertNotSelf(p, user.principalId);
       const before = user ? entitledScopes(user.roles, user.extraScopes ?? []) : null;
@@ -551,8 +557,8 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       deps,
       c,
       p,
-      { command: "user add", draft, path: "/v1/idp/users", idempotent: true },
-      async (tx) => {
+      { command: "user add", draft, path: "/v1/idp/users", idempotent: true, scope: SCOPE.usersWrite },
+      async (tx, current) => {
         if (body.password !== undefined) {
           if (!config.authLocalSignIn) throw localSignInOff();
           await checkPassword(deps, body.password);
@@ -571,9 +577,9 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
             ...(body.email !== undefined ? { email: body.email.toLowerCase() } : {}),
           },
           draft,
-          guardFor(p),
+          guardFor(current),
         );
-        return { status: 201, body: presentAccount(p, viewOf(created, prefix)) };
+        return { status: 201, body: presentAccount(current, viewOf(created, prefix)) };
       },
     );
     return respond(c, result);
@@ -583,11 +589,16 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
   // a missing or malformed id as a refusal (audited without a target).
   const onUser = async (
     c: Context<PrincipalEnv>,
-    p: ReturnType<typeof adminCaller>,
+    p: AdminCaller,
     given: string,
     spec: { command: Parameters<typeof adminChange>[3]["command"]; suffix: string; idempotent?: boolean },
     detail: Record<string, unknown>,
-    change: (tx: Tx, id: string, draft: AuditDraft) => Promise<{ status: number; body: unknown }>,
+    change: (
+      tx: Tx,
+      id: string,
+      draft: AuditDraft,
+      current: AdminCaller,
+    ) => Promise<{ status: number; body: unknown }>,
   ) => {
     const id = idOf(given);
     const draft = draftFor(id, detail);
@@ -596,10 +607,16 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       deps,
       c,
       p,
-      { command: spec.command, draft, path, idempotent: spec.idempotent ?? true },
-      async (tx) => {
+      {
+        command: spec.command,
+        draft,
+        path,
+        idempotent: spec.idempotent ?? true,
+        scope: SCOPE.usersWrite,
+      },
+      async (tx, current) => {
         if (id === null) throw noSuchUser();
-        return change(tx, id, draft);
+        return change(tx, id, draft, current);
       },
     );
   };
@@ -616,9 +633,12 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       c.req.valid("param").id,
       { command: "user disable", suffix: "/disable" },
       { reason: body?.reason },
-      async (tx, id, draft) => {
-        const done = await disableAccount(tx, id, draft, guardFor(p, { notSelf: true }));
-        return { status: 200, body: { user: presentAccount(p, viewOf(done.user, prefix)), ...done.removed } };
+      async (tx, id, draft, current) => {
+        const done = await disableAccount(tx, id, draft, guardFor(current, { notSelf: true }));
+        return {
+          status: 200,
+          body: { user: presentAccount(current, viewOf(done.user, prefix)), ...done.removed },
+        };
       },
     );
     return respond(c, result);
@@ -632,9 +652,12 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       c.req.valid("param").id,
       { command: "user enable", suffix: "/enable" },
       {},
-      async (tx, id, draft) => {
-        const done = await enableAccount(tx, id, draft, guardFor(p));
-        return { status: 200, body: { user: presentAccount(p, viewOf(done.user, prefix)), ...done.removed } };
+      async (tx, id, draft, current) => {
+        const done = await enableAccount(tx, id, draft, guardFor(current));
+        return {
+          status: 200,
+          body: { user: presentAccount(current, viewOf(done.user, prefix)), ...done.removed },
+        };
       },
     );
     return respond(c, result);
@@ -649,10 +672,10 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       c.req.valid("param").id,
       { command: "user role set", suffix: "/roles" },
       { roles },
-      async (tx, id, draft) => {
+      async (tx, id, draft, current) => {
         // The owner lock first: this can take the owner role away or give it.
-        const user = await changeRoles(tx, id, draft, () => roles, true, guardFor(p));
-        return { status: 200, body: presentAccount(p, viewOf(user, prefix)) };
+        const user = await changeRoles(tx, id, draft, () => roles, true, guardFor(current));
+        return { status: 200, body: presentAccount(current, viewOf(user, prefix)) };
       },
     );
     return respond(c, result);
@@ -669,16 +692,16 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       c.req.valid("param").id,
       { command: "user scope set", suffix: "/scopes" },
       { scopes, allowPrivileged },
-      async (tx, id, draft) => {
+      async (tx, id, draft, current) => {
         const user = await changeExtraScopes(
           tx,
           id,
           draft,
           () => scopes,
           { scopes, allowPrivileged },
-          guardFor(p),
+          guardFor(current),
         );
-        return { status: 200, body: presentAccount(p, viewOf(user, prefix)) };
+        return { status: 200, body: presentAccount(current, viewOf(user, prefix)) };
       },
     );
     return respond(c, result);
@@ -693,12 +716,15 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       c.req.valid("param").id,
       { command: "user password set", suffix: "/password" },
       {},
-      async (tx, id, draft) => {
+      async (tx, id, draft, current) => {
         // Judged in the transaction, so the refusal is audited like any other.
         if (!config.authLocalSignIn) throw localSignInOff();
         await checkPassword(deps, password);
-        const done = await setAccountPassword(tx, config, id, password, draft, guardFor(p));
-        return { status: 200, body: { user: presentAccount(p, viewOf(done.user, prefix)), ...done.removed } };
+        const done = await setAccountPassword(tx, config, id, password, draft, guardFor(current));
+        return {
+          status: 200,
+          body: { user: presentAccount(current, viewOf(done.user, prefix)), ...done.removed },
+        };
       },
     );
     return respond(c, result);
@@ -715,9 +741,9 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       c.req.valid("param").id,
       { command, suffix: "/links", idempotent: false },
       { resetPasskeys: body.resetPasskeys ?? false },
-      async (tx, id, draft) => {
+      async (tx, id, draft, current) => {
         const user = await lockUser(tx, id, draft);
-        guardFor(p)({ user, after: { roles: user.roles, extraScopes: user.extraScopes ?? [] } });
+        guardFor(current)({ user, after: { roles: user.roles, extraScopes: user.extraScopes ?? [] } });
         if (body.resetPasskeys) {
           const deleted = await tx
             .delete(passkeyTable)

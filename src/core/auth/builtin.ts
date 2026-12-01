@@ -3,6 +3,7 @@ import type { Tx } from "../../db/client.js";
 import type { PrincipalStatus } from "../../db/schema/index.js";
 import type { IssuerAlgorithm } from "./issuerConfig.js";
 import type { Caller, PrincipalEnv, UserPrincipal } from "./principal.js";
+import type { Scope } from "./scopes.js";
 
 // What the core asks of the built-in identity provider (src/idp). It exists in
 // built-in mode only (OIDC_ISSUER unset), where a composition root loads the
@@ -45,6 +46,15 @@ export type BuiltinIssuer = {
 export type BuiltinAccounts = {
   owners: OwnerGuard;
   issuer: BuiltinIssuer;
+  // What a principal is entitled to now, for a write that administers
+  // accounts or creates something durable (src/core/auth/authority.ts): null
+  // when it is not active or the module does not know it. First in the
+  // caller's read-committed transaction: it takes the owner lock, then share
+  // locks the principal's user row and its own, so no change of roles, extra
+  // scopes or status commits under the caller's write. A person's entitlement
+  // is its roles' and extra scopes'; a service principal's will be its
+  // client's scopes, here, without any caller changing.
+  entitlement(tx: Tx, principalId: string): Promise<readonly Scope[] | null>;
   // Before the app serves: the module's own checks (its signing key). Boot fails
   // when it rejects.
   prepare(): Promise<void>;

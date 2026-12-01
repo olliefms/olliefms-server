@@ -10,6 +10,7 @@ import { conflict, deviceRevoked, forbidden, lastOwner, notFound, Problem } from
 import { UUID_RE } from "../../ids.js";
 import { classifyRoute } from "../../policy/credentials.js";
 import { assertCanSetPrincipalStatus, type Instance, presentPrincipal } from "../../policy/principals.js";
+import { assertStillHolds, currentAuthority } from "../auth/authority.js";
 import { BUILTIN_ISSUER, builtinIssuerUrl, findPrincipal } from "../auth/directory.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../auth/principal.js";
 import { StatusRefused, setPrincipalStatus } from "../auth/principalStatus.js";
@@ -250,7 +251,7 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
       p,
       "POST",
       path,
-      async (tx) => {
+      async (tx, current) => {
         if (id === null) throw noSuchPrincipal();
         const change = await setPrincipalStatus(tx, {
           principalId: id,
@@ -261,13 +262,20 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
             detail.previousStatus = before.status;
           },
           authorize: ({ principal, owner }) =>
-            assertCanSetPrincipalStatus(p, status, { id: principal.id, owner }, c.get("scopePrefix")),
+            assertCanSetPrincipalStatus(current, status, { id: principal.id, owner }, c.get("scopePrefix")),
         }).catch(refusalProblem);
         await record(tx, "ok", { revoked: describeRevoked(change.revoked ?? NOTHING_REVOKED) });
-        return { status: 200, body: presentPrincipal(p, change.principal, instance) };
+        return { status: 200, body: presentPrincipal(current, change.principal, instance) };
       },
       // Owner protection depends on it, and the database default can differ.
       { isolationLevel: "read committed" },
+      // The caller's authority now, first: in built-in mode its scopes cut down
+      // to its account's entitlement, under the owner lock.
+      async (tx) => {
+        const current = await currentAuthority(tx, deps.builtin, p);
+        assertStillHolds(current, SCOPE.usersWrite, c.get("scopePrefix"));
+        return current;
+      },
     );
   } catch (err) {
     if (err instanceof Problem) await record(deps.db, "refused", { refusal: err.slug });

@@ -493,9 +493,58 @@ describe("review fixes (D3)", () => {
     await seedDynamic(2, { createdAt: "8 days" });
     expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(201);
     expect(await dynamicCount()).toBe(4);
-    await seedDynamic(DCR_LIVE_MAX - 4, { createdAt: "3 hours", lastUsedAt: "1 hour" });
+    // At the cap, never-used clients over a day old are pruned first: fill it with used ones.
+    await clearDynamic();
+    await seedDynamic(DCR_LIVE_MAX, { createdAt: "3 hours", lastUsedAt: "1 hour" });
     const full = await register({ redirect_uris: [REDIRECT] });
     expect(full.status).toBe(503);
     expect(Number(full.res.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+});
+
+describe("review follow-up", () => {
+  it("at the live cap, prunes never-used clients older than a day before refusing", async () => {
+    await clearDynamic();
+    await seedDynamic(DCR_LIVE_MAX, { createdAt: "2 days" });
+    expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(201);
+    expect(await dynamicCount()).toBeLessThan(DCR_LIVE_MAX);
+    // Under a day old, or used: kept, and the cap holds.
+    await clearDynamic();
+    await seedDynamic(DCR_LIVE_MAX / 2, { createdAt: "3 hours" });
+    await seedDynamic(DCR_LIVE_MAX / 2, { createdAt: "3 days", lastUsedAt: "1 hour" });
+    expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(503);
+    expect(await dynamicCount()).toBe(DCR_LIVE_MAX);
+  });
+
+  it("refuses the reviewers' look-alikes and names containing this server's, and keeps legitimate names", async () => {
+    await clearDynamic();
+    const refused = [
+      "oIliefms",
+      "o1liefms",
+      "\u0585lliefms",
+      "\u1D0Flliefms",
+      "olliefm\u0455",
+      "oll\u0131efms",
+      "o\u0332lliefms",
+      "olliefms login",
+      "Sign in to OLLIEFMS",
+      "0lliefms",
+    ].map((escaped) => JSON.parse(`"${escaped}"`) as string);
+    for (const name of refused) {
+      const res = await register({ redirect_uris: [REDIRECT], client_name: name });
+      expect(res.status, JSON.stringify(name)).toBe(400);
+      expect(res.body.error_description).toBe("client_name is not acceptable");
+    }
+    const accepted = [
+      "\u06CC\u0627\u062F\u062F\u0627\u0634\u062A\u200C\u0647\u0627",
+      "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67 Family",
+      "\u2764\uFE0F Notes",
+      "Caf\u00E9",
+      "\u0410\u0432\u0442\u043E",
+    ].map((escaped) => JSON.parse(`"${escaped}"`) as string);
+    for (const name of accepted) {
+      const res = await register({ redirect_uris: [REDIRECT], client_name: name });
+      expect(res.status, JSON.stringify(name)).toBe(201);
+    }
   });
 });

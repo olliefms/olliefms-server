@@ -47,6 +47,7 @@ import {
   ERROR_PAGE,
   findClient,
   forward,
+  mayRedirectTo,
   PASSKEY_OPTIONS_PAGE,
   sessionLookup,
   trustedRedirect,
@@ -167,6 +168,27 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   };
 
   // ---- Sign-in -----------------------------------------------------------
+
+  // Where a sign-in continues. Off this server, for a dynamic client, only
+  // once the user just signed in has consented to it (src/idp/oauthRoutes.ts,
+  // mayRedirectTo); otherwise our error page, still setting the new session.
+  const continueTo = async (location: string, setCookies: string[], client: ClientRow) => {
+    if (client.kind !== "dynamic" || new URL(location, issuerOrigin).origin === issuerOrigin) {
+      return seeOther(location, setCookies);
+    }
+    const signedIn = await session(
+      new Headers({ cookie: setCookies.map((line) => line.split(";")[0]).join("; ") }),
+    );
+    const userId = signedIn.state === "ok" ? signedIn.session.userId : null;
+    if (await mayRedirectTo(db, client, userId)) return seeOther(location, setCookies);
+    const headers = new Headers();
+    for (const cookie of setCookies) headers.append("set-cookie", cookie);
+    const error = new URL(location).searchParams.get("error");
+    return errorPage(branding, errorCodeOf(error), {
+      detail: "sign-in: dynamic client before consent",
+      headers,
+    });
+  };
 
   const csrfCookieLine = (value: string) =>
     `${cookies.csrf}=${value}; Path=/; HttpOnly; SameSite=Lax${cookies.secure ? "; Secure" : ""}`;
@@ -317,7 +339,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
             .where(eq(userTable.username, username))
             .limit(1);
           if (user) await resetSignIn(db, charge, user.id);
-          return seeOther(location, res.headers.getSetCookie());
+          return continueTo(location, res.headers.getSetCookie(), next.client);
         }
         if (res.status === 401) return wrong();
         await undoSignIn(db, charge, res.status);
@@ -344,7 +366,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
       // A passkey never consults the password limiter: the owner keeps a way in.
       const res = await callInstance(SIGN_IN_PASSKEY_PATH, { response, oauth_query: oauthQuery }, headers);
       const location = await redirectOf(res);
-      if (location) return seeOther(location, res.headers.getSetCookie());
+      if (location) return continueTo(location, res.headers.getSetCookie(), next.client);
       if (res.status === 401 || res.status === 400) return again("Passkey sign-in failed.", 401);
       return fail("server_error", `passkey sign-in: instance answered ${res.status}`);
     }

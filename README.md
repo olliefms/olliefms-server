@@ -490,8 +490,9 @@ With `IDP_DCR=on`, a public client may register itself at
 only a public code-flow client: `token_endpoint_auth_method` must be `none`,
 the grants `authorization_code` and `refresh_token`, the redirect URIs as an
 admin's client's (https, or http on a loopback address; at most 10), all on one
-host, and its post-logout URIs on that host too (`localhost`, `127.0.0.1` and
-`[::1]` count as one; ports and paths may differ). A remembered consent is per
+host and port (as the consent page shows it), and its post-logout URIs there
+too (`localhost`, `127.0.0.1` and `[::1]`, any port, count as one; paths may
+differ). A remembered consent is per
 client, not per address, so this keeps a code from going to a host the user
 never saw. A dynamic client's URIs never change: there is no update, so a
 client that needs other addresses registers again. Until the signed-in user
@@ -503,9 +504,12 @@ for the OpenID Connect scopes and `IDP_DCR_SCOPES` only, which never include
 or outbound effects that would outlive the grant), a deferred or a
 service-account-only scope (boot fails otherwise). Other metadata (logos,
 `jwks_uri`, `skip_consent`, …) is ignored and not stored. A `client_name`
-holding invisible or format characters, or reading as `IDP_INSTANCE_NAME` or
-an admin's client's name (compared after NFKC, case folding, Cyrillic and Greek
-look-alikes and white space), is refused with one message for every reason. The consent page always asks its user,
+holding invisible or format characters (ZWNJ, ZWJ and variation selectors
+excepted, for Persian and emoji), reading as an admin's client's name, or
+containing `IDP_INSTANCE_NAME`, is refused with one message for every reason.
+Names are compared after compatibility folding, dropping combining marks, case
+folding, i, I, l and 1 as one letter, 0 as o, Cyrillic, Greek, Armenian and
+small-capital look-alikes, and white space. The consent page always asks its user,
 saying the application registered itself and that its name is not verified,
 with its client id and the host its answer goes to; a consent the user gave is
 remembered for the same scopes, as for any other third-party client.
@@ -517,9 +521,12 @@ clients at most (503 with `Retry-After`, logged: remove some with `idp client
 remove`). A body of another media type spends no token. Each registration
 first deletes up to 50 dynamic clients that never got a token within 7 days (an
 app may register when installed and be used days later), or got none for 90
-days. Accepted, since admins can still register clients: a few networks can
-keep the hourly budget spent for as long as they keep at it, so nobody else
-can register; and a signed-in user can fill the live cap with clients that are
+days; at the live cap, never-used ones over a day old go first. Accepted,
+since admins can still register clients: a few networks can keep the hourly
+budget spent for as long as they keep at it, so nobody else can register; an
+anonymous registrant can keep the live cap nearly full with never-used clients
+(30 an hour), so the hourly budget is all that is left; and a signed-in user
+can fill the live cap with clients that are
 never pruned because the user consents to them and uses them, which blocks
 registration until an admin removes clients. Narrowing `IDP_DCR_SCOPES` narrows existing dynamic
 clients at the next boot (one `idp dcr narrow` audit row). Turning `IDP_DCR`

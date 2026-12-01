@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RateLimiter } from "../../src/core/http/limiter.js";
 import { oauthConsent } from "../../src/db/schema/idp.js";
 import { registerClient } from "../../src/idp/clients.js";
@@ -94,10 +94,24 @@ describe("D1: a dynamic client's addresses share one host", () => {
     });
     expect(logout.status).toBe(400);
     expect(logout.body.error).toBe("invalid_redirect_uri");
-    // Ports and paths may differ, and the loopback names are one host.
-    expect((await register({ redirect_uris: [HOST_ONE, "https://one.example.com:8443/other"] })).status).toBe(
-      201,
-    );
+    // The consent page shows host and port: a non-loopback port is part of the
+    // host, a path may differ, and the loopback names (any port) are one host.
+    const ported = await register({ redirect_uris: [HOST_ONE, "https://one.example.com:8443/other"] });
+    expect(ported.status).toBe(400);
+    expect(ported.body.error).toBe("invalid_redirect_uri");
+    const logoutPort = await register({
+      redirect_uris: [HOST_ONE],
+      post_logout_redirect_uris: ["https://one.example.com:8443/bye"],
+    });
+    expect(logoutPort.body.error).toBe("invalid_redirect_uri");
+    expect((await register({ redirect_uris: [HOST_ONE, "https://one.example.com/other"] })).status).toBe(201);
+    expect(
+      (
+        await register({
+          redirect_uris: ["https://one.example.com:8443/a", "https://one.example.com:8443/b"],
+        })
+      ).status,
+    ).toBe(201);
     expect(
       (
         await register({
@@ -202,5 +216,78 @@ describe("D2: no redirect to a dynamic client before consent", () => {
     const query = new URLSearchParams({ id_token_hint: hint, post_logout_redirect_uri: BYE, state: "s" });
     const out = await get(`/idp/oauth2/end-session?${query}`, cookie);
     expect(sendsTo(out, "one.example.com")).toBe(true);
+  });
+});
+
+describe("the sign-in page's continuation for a dynamic client", () => {
+  // Signs in on the page for a dynamic client, with the instance's answer
+  // replaced by a redirect to the client's own address (as an error before
+  // consent would be).
+  async function signInRedirectedTo(clientId: string, username: string) {
+    if (!t.authServer) throw new Error("built-in mode");
+    await createUser(t, { username, password: SECRETS.first, roles: ["dispatcher"] });
+    const peer = fresh();
+    const start = await t.app.request(
+      `${ORIGIN}${authorizeUrl(clientId, HOST_ONE)}`,
+      { headers: { accept: "text/html" } },
+      peer,
+    );
+    const signInAt = start.headers.get("location") ?? "";
+    expect(signInAt.startsWith("/idp/sign-in?"), signInAt).toBe(true);
+    const page = await t.app.request(`${ORIGIN}${signInAt}`, { headers: { accept: "text/html" } }, peer);
+    const text = await page.text();
+    const csrfCookie = page.headers
+      .getSetCookie()
+      .map((line) => line.split(";")[0])
+      .join("; ");
+    const field = (name: string) =>
+      (new RegExp(`name="${name}" value="([^"]*)"`).exec(text)?.[1] ?? "").replace(/&amp;/g, "&");
+    const original = t.authServer.handler.bind(t.authServer);
+    const spy = vi.spyOn(t.authServer, "handler").mockImplementation(async (request: Request) => {
+      const res = await original(request);
+      if (!new URL(request.url).pathname.endsWith("/sign-in/password") || res.status !== 200) return res;
+      const headers = new Headers(res.headers);
+      headers.delete("content-length");
+      return new Response(
+        JSON.stringify({ redirect: true, url: `${HOST_ONE}?error=access_denied&state=s` }),
+        {
+          status: 200,
+          headers,
+        },
+      );
+    });
+    try {
+      return await t.app.request(
+        `${ORIGIN}/idp/sign-in`,
+        {
+          method: "POST",
+          headers: {
+            cookie: csrfCookie,
+            origin: ORIGIN,
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({
+            oauth_query: field("oauth_query"),
+            csrf: field("csrf"),
+            method: "password",
+            username,
+            password: SECRETS.first,
+          }).toString(),
+        },
+        peer,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("goes to the client's address only once the user has consented to it", async () => {
+    const made = await register({ redirect_uris: [HOST_ONE] });
+    const clientId = made.body.client_id as string;
+    const before = await signInRedirectedTo(clientId, "sid");
+    expect(sendsTo(before, "one.example.com")).toBe(false);
+    expect(before.status).toBeGreaterThanOrEqual(400);
+    // Signed in all the same.
+    expect(before.headers.getSetCookie().some((line) => line.includes("session_token"))).toBe(true);
   });
 });

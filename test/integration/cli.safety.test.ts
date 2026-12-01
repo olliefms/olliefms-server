@@ -250,6 +250,9 @@ describe("a revocation that meets an unlock", () => {
     ["enable", ["user", "enable", "bob"]],
   ])("does not deadlock %s, and removes the session the unlock committed", async (_name, argv) => {
     const bob = await createUser(t, { username: "bob", password: SECRETS.first, roles: ["driver"] });
+    // Enable revokes only a user who is not active.
+    if (argv[1] === "enable")
+      await t.pool.query("update \"user\" set status = 'disabled' where id = $1", [bob.id]);
     const [device] = await t.db
       .insert(deviceSessions)
       .values({ userId: bob.id, deviceName: "phone", platform: "ios", secretHash: "00" })

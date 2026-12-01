@@ -1,6 +1,7 @@
 import type { Config } from "../config.js";
 import { type BuiltinAccounts, trustedProxySet } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
+import { mountIdpClients } from "./admin/clients.js";
 import { mountIdpUsers } from "./admin/users.js";
 import { type AuthServer, createAuthServer } from "./authServer.js";
 import { type Auth, createAuth } from "./betterAuth.js";
@@ -91,6 +92,7 @@ export function createBuiltinAccounts(options: {
     mountAccountRoutes: (app) => {
       mountUserCredentials(app, deps);
       mountIdpUsers(app, deps);
+      mountIdpClients(app, deps, () => authServer.$context);
       mountForwardedAuth(app, deps);
     },
     mountAuthorizationServer: (app) => {

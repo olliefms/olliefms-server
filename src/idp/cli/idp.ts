@@ -7,10 +7,10 @@ import type { Config } from "../../config.js";
 import { createAuthServer, keyGraceSeconds } from "../authServer.js";
 import {
   type AuthMethod,
-  type ClientRecord,
   ClientSpecProblem,
   listClients,
   lockClient,
+  presentClient,
   registerClient,
   removeClient,
   rotateClientSecret,
@@ -68,19 +68,6 @@ function clientArg(value: string | undefined): string {
   if (value === undefined || !CLIENT_ID_RE.test(value)) throw usage("<client> must be a client id");
   return value;
 }
-
-const presentClient = (c: ClientRecord) => ({
-  clientId: c.clientId,
-  name: c.name,
-  type: c.authMethod === "none" ? "public" : "confidential",
-  authMethod: c.authMethod,
-  redirectUris: c.redirectUris,
-  postLogoutRedirectUris: c.postLogoutRedirectUris,
-  scopes: c.scopes,
-  firstParty: c.firstParty,
-  status: c.disabled ? "disabled" : "enabled",
-  createdAt: c.createdAt,
-});
 
 // The client, locked, or a not-found refusal (audited without a target).
 async function lockedClient(tx: Parameters<typeof lockClient>[0], clientId: string, draft: AuditDraft) {

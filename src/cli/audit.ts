@@ -69,11 +69,12 @@ const DETAIL_FIELDS = {
     "postLogoutRedirectUris",
     "scopes",
     "firstParty",
+    "credentialKind",
   ],
-  "idp client remove": ["clientId", "name", "refreshTokens", "codes"],
-  "idp client disable": ["clientId", "changed", "refreshTokens", "codes"],
-  "idp client enable": ["clientId", "changed", "codes"],
-  "idp client rotate-secret": ["clientId"],
+  "idp client remove": ["clientId", "name", "refreshTokens", "codes", "credentialKind"],
+  "idp client disable": ["clientId", "changed", "refreshTokens", "codes", "credentialKind"],
+  "idp client enable": ["clientId", "changed", "codes", "credentialKind"],
+  "idp client rotate-secret": ["clientId", "credentialKind"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditedCommand = keyof typeof DETAIL_FIELDS;

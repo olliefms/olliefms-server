@@ -13,6 +13,7 @@ const PUBLIC = { kind: "public" } as const;
 const AUTHENTICATED = { kind: "authenticated" } as const;
 const USERS_READ = { kind: "scoped", scopes: [SCOPE.usersRead] } as const;
 const USERS_WRITE = { kind: "scoped", scopes: [SCOPE.usersWrite] } as const;
+const SYSTEM_ADMIN = { kind: "scoped", scopes: [SCOPE.systemAdmin] } as const;
 
 type BuiltinRoute = { method: string; path: string; access: RouteAccess; auth: RouteAuth };
 
@@ -40,6 +41,14 @@ export const BUILTIN_ROUTES: readonly BuiltinRoute[] = [
   { method: "PUT", path: "/v1/idp/users/{id}/scopes", access: "open", auth: USERS_WRITE },
   { method: "POST", path: "/v1/idp/users/{id}/password", access: "open", auth: USERS_WRITE },
   { method: "POST", path: "/v1/idp/users/{id}/links", access: "open", auth: USERS_WRITE },
+  // The admin API's clients (src/idp/admin/clients.ts).
+  { method: "GET", path: "/v1/idp/clients", access: "open", auth: SYSTEM_ADMIN },
+  { method: "GET", path: "/v1/idp/clients/{clientId}", access: "open", auth: SYSTEM_ADMIN },
+  { method: "POST", path: "/v1/idp/clients", access: "open", auth: SYSTEM_ADMIN },
+  { method: "POST", path: "/v1/idp/clients/{clientId}/disable", access: "open", auth: SYSTEM_ADMIN },
+  { method: "POST", path: "/v1/idp/clients/{clientId}/enable", access: "open", auth: SYSTEM_ADMIN },
+  { method: "POST", path: "/v1/idp/clients/{clientId}/rotate-secret", access: "open", auth: SYSTEM_ADMIN },
+  { method: "DELETE", path: "/v1/idp/clients/{clientId}", access: "open", auth: SYSTEM_ADMIN },
   // Forwarded to the module's own handler under /v1/auth/*.
   { method: "POST", path: "/v1/auth/sign-in/username", access: "open", auth: PUBLIC },
   { method: "POST", path: "/v1/auth/sign-in/email", access: "open", auth: PUBLIC },

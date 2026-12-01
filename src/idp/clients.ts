@@ -151,6 +151,20 @@ const present = (row: {
   disabled: row.disabled === true,
 });
 
+// A client as the CLI and the admin API show it. Never the secret or its hash.
+export const presentClient = (c: ClientRecord) => ({
+  clientId: c.clientId,
+  name: c.name,
+  type: c.authMethod === "none" ? ("public" as const) : ("confidential" as const),
+  authMethod: c.authMethod,
+  redirectUris: c.redirectUris,
+  postLogoutRedirectUris: c.postLogoutRedirectUris,
+  scopes: c.scopes,
+  firstParty: c.firstParty,
+  status: c.disabled ? ("disabled" as const) : ("enabled" as const),
+  createdAt: c.createdAt,
+});
+
 // Never the secret's hash.
 export async function listClients(db: Db | Tx): Promise<ClientRecord[]> {
   return (await db.select(RECORD).from(oauthClient).orderBy(asc(oauthClient.createdAt))).map(present);

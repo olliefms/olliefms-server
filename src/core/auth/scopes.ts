@@ -129,7 +129,6 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
       "Instance settings, key rotation, OAuth clients, owner transfer, dataset maintenance, and disabling " +
       "or enabling an owner",
     reach: "instance",
-    reserved: "P16",
   },
   [SCOPE.usersRead]: { description: "List and read principals and built-in IdP users", reach: "all" },
   [SCOPE.usersWrite]: {

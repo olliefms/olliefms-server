@@ -108,7 +108,7 @@ describe("revoked device sessions", () => {
     });
     expect(list.status).toBe(401);
     expect(await list.json()).toMatchObject({
-      type: "https://olliefms.org/problems/unauthorized",
+      type: "https://olliefms.org/problems/unauthenticated",
       detail: "Credential management requires a full user session",
     });
   });

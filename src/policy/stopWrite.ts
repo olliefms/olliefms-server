@@ -1,4 +1,5 @@
 import { hasScope, SCOPE } from "../core/auth/scopes.js";
+import { insufficientScope } from "../http/problems.js";
 import { ALLOW, type Allow, type Deny, deny } from "./types.js";
 
 // What a stops:write:self caller may change on a stop.
@@ -13,7 +14,7 @@ export type StopWriteRequest =
   | { op: "update"; fields: readonly string[] };
 
 // The scope is named without the wire prefix. A route that sends this deny to a
-// client names requiredScope with toWire.
+// client answers with stopWriteRefusal.
 export type StopWriteDeny = Deny & { requiredScope: typeof SCOPE.stopsWrite };
 
 // Which stop writes the held scopes allow. It does not check reach: that the
@@ -34,3 +35,8 @@ export function checkStopWrite(held: readonly string[], request: StopWriteReques
     requiredScope: SCOPE.stopsWrite,
   };
 }
+
+// The response to a denied stop write: the same as any other missing scope. No
+// other scope is listed, because holding one would not admit this request.
+export const stopWriteRefusal = (denial: StopWriteDeny, prefix: string) =>
+  insufficientScope(denial.requiredScope, prefix);

@@ -36,8 +36,10 @@ stay available.
 client sees them. Unset means `olliefms:`, and an empty value means plain
 names. Any other value must match `^[a-z0-9][a-z0-9._-]*:$`, or the server
 does not start. Names carry the prefix in `GET /v1/me`,
-`GET /v1/system/version`, `GET /v1/system/actions`, `x-required-scopes` in
-`/openapi.json`, and any 403 detail that names a missing scope. Sign-in
+`GET /v1/system/version`, `GET /v1/system/actions`, `x-required-scopes` and the
+`openIdConnect` requirements in `/openapi.json`, `scopes_supported` in the
+protected-resource metadata, and a 403 `insufficient_scope` (its
+`WWW-Authenticate`, `detail`, `requiredScope` and `alsoAccepted`). Sign-in
 (`scopes` and `user.scopes`), API key creation, and the database use names
 without it. The committed `openapi.json` uses the default prefix. The scopes
 are listed in `docs/scopes.md`.
@@ -274,6 +276,9 @@ In external mode `olliefms create-owner` and the `olliefms user` commands exit 4
 (`managed_by_idp`): accounts are managed at the provider. The sign-in,
 session, passkey, device-session and API-key routes do not exist in this mode.
 
+Clients find the provider through the
+[protected-resource metadata](#discovery).
+
 ### Bootstrap
 
 The first principal comes from `olliefms principal add --issuer <OIDC_ISSUER>
@@ -359,6 +364,82 @@ There is only ever one trusted issuer, so a switch is deliberate:
 Instead of step 3, `OIDC_PROVISIONING=link-verified-email` links each person
 on first sight by verified email, with the risk above. `principal unlink`
 retires a principal so nothing links it.
+
+## HTTP clients
+
+### Discovery
+
+In external mode `GET /.well-known/oauth-protected-resource` (RFC 9728, no
+sign-in, cacheable for 5 minutes) says where to get a token:
+
+```json
+{
+  "resource": "https://fleet.example.com",
+  "authorization_servers": ["https://id.example.com"],
+  "scopes_supported": ["olliefms:system:admin", "olliefms:users:read"],
+  "bearer_methods_supported": ["header"]
+}
+```
+
+`resource` is `API_RESOURCE`, `authorization_servers` is `OIDC_ISSUER`, and
+`scopes_supported` lists every scope in `GET /v1/system/version` that is not
+`backlog` (shortened here). In built-in mode the document is not served yet
+(404).
+
+`GET /v1/system/version` lists the capability `auth.oidc` in external mode, and
+`auth.api-keys` and `auth.device-sessions` in built-in mode.
+
+`/openapi.json` declares an HTTP `bearer` security scheme, required by every
+operation that needs a caller. In external mode the served document also
+declares an `openIdConnect` scheme, `oidc`, naming the provider's discovery
+document, and lists for each operation the scopes that admit a caller, each as
+an alternative. The committed `openapi.json` is the built-in one and names no
+provider.
+
+### Errors
+
+Errors are `application/problem+json`, and `type` is
+`https://olliefms.org/problems/` followed by the name below. A route that needs
+a caller refuses like this. `<metadata>` is
+`resource_metadata="<API_RESOURCE>/.well-known/oauth-protected-resource"`, sent
+in external mode only.
+
+| Situation | Status and type | `WWW-Authenticate` |
+| --- | --- | --- |
+| No credential (in built-in mode, also a session token or API key that is not usable) | 401 `unauthenticated` | `Bearer <metadata>`; `Bearer` alone in built-in mode. No `error` |
+| A bad access token: expired, another issuer or audience, a bad signature, an ID token, malformed; in built-in mode, any JWT | 401 `invalid_token` | `Bearer error="invalid_token", error_description="<fixed reason>", <metadata>` |
+| A missing scope | 403 `insufficient_scope`, with `requiredScope` and, where another scope would also do, `alsoAccepted` | `Bearer error="insufficient_scope", scope="<requiredScope>", <metadata>` |
+| A principal that is disabled, unknown or ambiguous | 403 `principal_disabled`, `principal_not_provisioned`, `principal_ambiguous` | none |
+| The identity provider cannot be reached | 503 `dependency_unavailable` with `Retry-After`: keep the token and retry | none |
+| Any other refusal, such as credential management without a full session | 403 `forbidden` | none |
+
+401 means the credential is not good, 403 that it is good and not enough. A
+wrong password or device secret on `/v1/auth/sign-in` or `/v1/auth/unlock` is
+401 `unauthorized` with no challenge: it is not a bearer credential. The routes
+forwarded to better-auth (`/v1/auth/sign-in/username` and the others) answer
+their own failures in better-auth's shape.
+
+A public route (`/v1/system/health`, `/v1/system/version`, `/openapi.json`,
+`/llms.txt`, the metadata) needs no credential and refuses none. In external
+mode a credential sent to one is not even verified.
+
+### Browser clients (CORS)
+
+`CORS_ORIGINS` is a comma list of the web origins whose pages may call the API,
+for example `https://fleet-web.example.com,http://localhost:5173`. Each is an
+exact `http` or `https` origin: a path, query, wildcard or `null` stops the
+server at boot. A default port and letter case are normalised. Unset or empty
+means no CORS headers at all.
+
+For a listed origin, `/v1/*`, `/openapi.json`, `/llms.txt` and `/.well-known/*`
+answer with `Access-Control-Allow-Origin`, errors and event streams included,
+and expose `WWW-Authenticate`, `Retry-After` and `Location` (and
+`set-auth-token` in built-in mode). A preflight needs no token, allows `GET`,
+`HEAD`, `POST` and `DELETE` with `Authorization`, `Content-Type`,
+`Idempotency-Key` and `Last-Event-ID`, and may be cached for 10 minutes. An
+origin that is not listed gets no CORS header, so its browser blocks the
+answer. Credentials are never allowed: send the token in `Authorization`, not a
+cookie. CORS grants no access of its own; every request is still authorized.
 
 ## Self-hosting
 

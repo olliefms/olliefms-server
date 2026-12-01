@@ -3,10 +3,11 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { mcpDescriptors } from "../actions/registry.js";
 import type { AppDeps } from "../app.js";
 import { type PrincipalEnv, requireUser } from "../auth/principal.js";
+import { RESOURCE_METADATA_PATH } from "../http/challenges.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { collectCapabilities } from "./capabilities.js";
 import { checkHealth } from "./health.js";
-import { publishedScopes, SCOPE_STATUSES } from "./scopeList.js";
+import { publishedScopes, SCOPE_STATUSES, supportedScopeNames } from "./scopeList.js";
 
 const llms = readFileSync(new URL("../llms.txt", import.meta.url), "utf8");
 
@@ -112,4 +113,20 @@ export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps,
   app.openapi(actionsRoute, (c) => c.json({ actions: mcpDescriptors(deps.config.scopePrefix) }));
   declareRoute("GET", "/llms.txt", "open", { kind: "public" });
   app.get("/llms.txt", (c) => c.text(llms));
+  mountResourceMetadata(app, deps);
+}
+
+// The protected-resource metadata of RFC 9728, external mode only: where to get
+// a token for this API, and what to ask for. Like /openapi.json it is not in the
+// OpenAPI document. API_RESOURCE is an origin, so there is no path-suffixed form.
+function mountResourceMetadata(app: OpenAPIHono<PrincipalEnv>, { config }: AppDeps) {
+  if (!config.oidc) return;
+  const metadata = {
+    resource: config.apiResource,
+    authorization_servers: [config.oidc.issuer],
+    scopes_supported: supportedScopeNames(config.scopePrefix),
+    bearer_methods_supported: ["header"],
+  };
+  declareRoute("GET", RESOURCE_METADATA_PATH, "open", { kind: "public" });
+  app.get(RESOURCE_METADATA_PATH, (c) => c.json(metadata, 200, { "cache-control": "public, max-age=300" }));
 }

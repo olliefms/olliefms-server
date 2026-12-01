@@ -194,7 +194,7 @@ describe("every credential route goes through the central guard", () => {
     expect(anon.status).toBe(401);
     expect(anon.headers.get("content-type")).toContain("application/problem+json");
     const anonBody = await anon.json();
-    expect(anonBody).toMatchObject({ type: "https://olliefms.org/problems/unauthorized", status: 401 });
+    expect(anonBody).toMatchObject({ type: "https://olliefms.org/problems/unauthenticated", status: 401 });
     expect(anonBody.detail).not.toBe(GUARD_DETAIL);
 
     for (const headers of [
@@ -242,7 +242,7 @@ describe("every credential route goes through the central guard", () => {
     });
     expect(anon.status).toBe(401);
     expect(await anon.json()).toMatchObject({
-      type: "https://olliefms.org/problems/unauthorized",
+      type: "https://olliefms.org/problems/unauthenticated",
       detail: GUARD_DETAIL,
     });
     const device = await t.app.request("/v1/auth/device-sessions", {

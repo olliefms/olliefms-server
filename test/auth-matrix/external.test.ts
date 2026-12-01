@@ -21,6 +21,9 @@ import { LocalIssuer } from "./localIssuer.js";
 import { OidcProviderIssuer } from "./oidcProvider.js";
 
 const RESOURCE = "http://localhost:3000";
+const METADATA = `${RESOURCE}/.well-known/oauth-protected-resource`;
+const invalid = (description: string) =>
+  `Bearer error="invalid_token", error_description="${description}", resource_metadata="${METADATA}"`;
 const PASSWORD = "correct horse battery";
 const WIRE_SCOPES = [
   "olliefms:events:read",
@@ -194,9 +197,7 @@ describe("a real provider's tokens", () => {
     });
     const res = await ext.request("/v1/me", { headers: bearer(token) });
     expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toBe(
-      'Bearer error="invalid_token", error_description="malformed token"',
-    );
+    expect(res.headers.get("www-authenticate")).toBe(invalid("malformed token"));
   });
 
   it("refuse the ID token as a bearer", async () => {
@@ -283,9 +284,7 @@ describe("refusals", () => {
     local.now = Date.now();
     const res = await extLocal.request("/v1/events", { headers: bearer(expired) });
     expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toBe(
-      'Bearer error="invalid_token", error_description="token expired"',
-    );
+    expect(res.headers.get("www-authenticate")).toBe(invalid("token expired"));
     const text = await res.text();
     expect(JSON.parse(text)).toEqual({
       type: "https://olliefms.org/problems/invalid_token",
@@ -300,7 +299,7 @@ describe("refusals", () => {
   it("answers no credential with the plain 401", async () => {
     const res = await extLocal.request("/v1/me");
     expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/unauthorized" });
+    expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/unauthenticated" });
   });
 
   it("leaves public routes reachable with a bad token", async () => {
@@ -332,7 +331,7 @@ describe("refusals", () => {
       headers: { cookie: `better-auth.session_token=${sessionToken}` },
     });
     expect(cookie.status).toBe(401);
-    expect(await cookie.json()).toMatchObject({ type: "https://olliefms.org/problems/unauthorized" });
+    expect(await cookie.json()).toMatchObject({ type: "https://olliefms.org/problems/unauthenticated" });
     const basic = await ext.request("/v1/me", { headers: { authorization: "Basic dTpw" } });
     expect(basic.status).toBe(401);
   });
@@ -431,9 +430,7 @@ describe("an exp no Date can hold", () => {
     const token = await local.sign({ claims: { sub: "judy", exp: 1e20 } });
     const res = await extLocal.request("/v1/me", { headers: bearer(token) });
     expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toBe(
-      'Bearer error="invalid_token", error_description="invalid claims"',
-    );
+    expect(res.headers.get("www-authenticate")).toBe(invalid("invalid claims"));
   });
 });
 
@@ -596,9 +593,7 @@ describe("streams on an access token", () => {
         if (status !== 401) await res.body?.cancel();
         expect(status, method).toBe(401);
         expect(res.headers.get("content-type")).toBe("application/problem+json");
-        expect(res.headers.get("www-authenticate")).toBe(
-          'Bearer error="invalid_token", error_description="token expired"',
-        );
+        expect(res.headers.get("www-authenticate")).toBe(invalid("token expired"));
       }
     }
   });

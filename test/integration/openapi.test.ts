@@ -59,10 +59,12 @@ describe("openapi.json", () => {
       doc.paths["/v1/users/{id}/api-keys/{keyId}"].delete,
       doc.paths["/v1/users/{id}/credentials/{credId}"].delete,
     ];
-    for (const operation of guarded) {
+    // On another user's account the user routes can also refuse for a scope.
+    const userRefusals = [forbidden, "https://olliefms.org/problems/insufficient_scope"];
+    for (const [index, operation] of guarded.entries()) {
       expect(
         operation.responses["403"].content["application/problem+json"].schema.properties.type.enum,
-      ).toEqual([forbidden]);
+      ).toEqual(index === 0 ? [forbidden] : userRefusals);
     }
     for (const operation of guarded.slice(1)) {
       expect(operation.responses["413"].description).toBe("Request body exceeds 1 MiB");

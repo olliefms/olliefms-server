@@ -33,6 +33,8 @@ type Annotated = {
   paths: Record<string, Record<string, Record<string, unknown>>>;
 };
 
+const refusals = { "401": expect.any(Object), "403": expect.any(Object) };
+
 const annotate = (prefix: string, doc: object = document()) =>
   annotateScopes(doc as ReturnType<typeof document>, authOf, prefix) as unknown as Annotated;
 
@@ -44,6 +46,8 @@ describe("annotateScopes", () => {
   it("gives an operation that needs sign-in and no scope an empty list", () => {
     expect(annotate("p:").paths["/signed-in"]?.get).toEqual({
       operationId: "signedIn",
+      responses: refusals,
+      security: [{ bearer: [] }],
       "x-required-scopes": [],
     });
   });
@@ -53,6 +57,8 @@ describe("annotateScopes", () => {
     expect(out["x-scope-prefix"]).toBe(prefix);
     expect(out.paths["/things/{id}"]?.get).toEqual({
       operationId: "things.read",
+      responses: refusals,
+      security: [{ bearer: [] }],
       "x-required-scopes": [`${prefix}trips:read`, `${prefix}trips:read:self`],
     });
   });
@@ -60,6 +66,8 @@ describe("annotateScopes", () => {
   it("marks an operation a user's own session may call without the scope", () => {
     expect(annotate("p:").paths["/things/{id}"]?.delete).toEqual({
       operationId: "things.delete",
+      responses: refusals,
+      security: [{ bearer: [] }],
       "x-required-scopes": ["p:users:write"],
       "x-own-session-without-scope": true,
     });
@@ -85,6 +93,29 @@ describe("annotateScopes", () => {
     const input = document();
     annotate("p:", input);
     expect(input).toEqual(document());
+  });
+
+  it("keeps the 401 or 403 a route declares itself", () => {
+    const doc = document();
+    const own = { description: "Own" };
+    const paths = {
+      ...doc.paths,
+      "/signed-in": { get: { operationId: "signedIn", responses: { "403": own } } },
+    };
+    expect(annotate("p:", { ...doc, paths }).paths["/signed-in"]?.get?.responses).toEqual({
+      "401": expect.any(Object),
+      "403": own,
+    });
+  });
+
+  it("keeps the components a document already has beside the security schemes", () => {
+    const out = annotate("p:", { ...document(), components: { schemas: { A: {} } } }) as unknown as {
+      components: object;
+    };
+    expect(out.components).toEqual({
+      schemas: { A: {} },
+      securitySchemes: { bearer: { type: "http", scheme: "bearer", bearerFormat: "JWT" } },
+    });
   });
 
   it("throws for an operation with no declared auth requirement", () => {

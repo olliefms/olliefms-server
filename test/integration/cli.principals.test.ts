@@ -323,22 +323,6 @@ describe("list and show report the effective status", () => {
     }
   });
 
-  it("says API keys are refused for a user whose principal is disabled", async () => {
-    await signInAs(t, "bob", SECRETS.first);
-    const created = await t.app.request(`/v1/users/${bobId}/api-keys`, {
-      method: "POST",
-      headers: {
-        authorization: (await signInAs(t, "bob", SECRETS.first)).headers.authorization,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ name: "k" }),
-    });
-    expect(created.status).toBe(201);
-    await disablePrincipal(bobId);
-    const res = await cli(t, ["user", "sessions", "revoke", "bob"]);
-    expect(res.stdout).toContain("refused while the user is not active");
-  });
-
   it("lists a user whose builtin principal is missing as disabled, and will not enable them", async () => {
     await t.db
       .update(principalTable)

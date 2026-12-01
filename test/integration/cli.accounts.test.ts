@@ -434,7 +434,6 @@ describe("user list and show", () => {
           passkeys: 0,
           sessions: 1,
           deviceSessions: 0,
-          apiKeys: 0,
         });
       }
       const human = await cli(t, ["user", "show", "ops"]);

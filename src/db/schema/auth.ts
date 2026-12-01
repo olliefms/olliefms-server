@@ -130,44 +130,6 @@ export const passkey = pgTable(
   ],
 );
 
-export const apikey = pgTable(
-  "apikey",
-  {
-    id: uuid("id")
-      .primaryKey()
-      .$defaultFn(() => uuidv7()),
-    configId: text("config_id").default("default").notNull(),
-    name: text("name"),
-    start: text("start"),
-    referenceId: text("reference_id").notNull(),
-    prefix: text("prefix"),
-    key: text("key").notNull(),
-    refillInterval: integer("refill_interval"),
-    refillAmount: integer("refill_amount"),
-    lastRefillAt: timestamp("last_refill_at", { withTimezone: true }),
-    enabled: boolean("enabled").default(true),
-    rateLimitEnabled: boolean("rate_limit_enabled").default(true),
-    rateLimitTimeWindow: integer("rate_limit_time_window").default(86400000),
-    rateLimitMax: integer("rate_limit_max").default(10),
-    requestCount: integer("request_count").default(0),
-    remaining: integer("remaining"),
-    lastRequest: timestamp("last_request", { withTimezone: true }),
-    expiresAt: timestamp("expires_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
-    permissions: text("permissions"),
-    metadata: text("metadata"),
-    // The device session that created this key. No foreign key: devices are revoked, not deleted.
-    mintedByDeviceSessionId: uuid("minted_by_device_session_id"),
-  },
-  (table) => [
-    index("apikey_configId_idx").on(table.configId),
-    index("apikey_referenceId_idx").on(table.referenceId),
-    index("apikey_key_idx").on(table.key),
-    index("apikey_mintedByDeviceSessionId_idx").on(table.mintedByDeviceSessionId),
-  ],
-);
-
 // One row per submitted username, per submitted email, or per device session.
 // chargeFailure inserts or updates a row. undoCharge updates or deletes it.
 // resetFailures deletes it. pruneExpiredFailures deletes rows past the horizon.

@@ -7,7 +7,7 @@ import { type CreateUserInput, createUserAccount } from "../../auth/users.js";
 import type { Config } from "../../config.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../core/auth/directory.js";
 import type { Db, Tx } from "../../db/client.js";
-import { apikey as apikeyTable, type PrincipalStatus, user as userTable } from "../../db/schema/index.js";
+import { type PrincipalStatus, user as userTable } from "../../db/schema/index.js";
 import type { AuditDraft } from "../audit.js";
 import { errorChain, failed, notFound, refused } from "../errors.js";
 import type { UserRecord } from "../output.js";
@@ -138,34 +138,13 @@ export const signInWarnings = (config: Config): string[] =>
     ? []
     : ["AUTH_LOCAL_SIGNIN is false: the password is stored but cannot be used to sign in"];
 
-export async function apiKeyCount(store: Db | Tx, userId: string): Promise<number> {
-  return store.$count(apikeyTable, eq(apikeyTable.referenceId, userId));
-}
+export type Revocation = { revoked: { sessions: number; deviceSessions: number; passkeys: number } };
 
-export type Revocation = {
-  revoked: { sessions: number; deviceSessions: number; passkeys: number; apiKeys: number };
-  apiKeysRemaining: number;
-};
+// What a sign-out-everywhere removed.
+export const revocation = (counts: RevokedCounts): Revocation => ({ revoked: describeRevoked(counts) });
 
-// What a sign-out-everywhere removed, and the API keys it left in place.
-export async function revocation(tx: Tx, userId: string, counts: RevokedCounts): Promise<Revocation> {
-  return { revoked: describeRevoked(counts), apiKeysRemaining: await apiKeyCount(tx, userId) };
-}
-
-// refusedWhile says why keys do not work when status is not active.
-export const apiKeyLine = (count: number, status: string, refusedWhile = "the user is not active") =>
-  `API keys remaining: ${count}${
-    count === 0 ? "" : status === "active" ? " (still usable)" : ` (refused while ${refusedWhile})`
-  }`;
-
-export const revocationLines = (
-  { revoked, apiKeysRemaining }: Revocation,
-  status: string,
-  refusedWhile?: string,
-) => [
+export const revocationLines = ({ revoked }: Revocation) => [
   `sessions removed: ${revoked.sessions}`,
   `device sessions revoked: ${revoked.deviceSessions}`,
   `passkeys removed with revoked devices: ${revoked.passkeys}`,
-  `API keys removed with revoked devices: ${revoked.apiKeys}`,
-  apiKeyLine(apiKeysRemaining, status, refusedWhile),
 ];

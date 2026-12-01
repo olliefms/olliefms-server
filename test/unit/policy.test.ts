@@ -6,7 +6,7 @@ import { ALL_SCOPES, SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { fields, internal, present } from "../../src/policy/present.js";
 import { scopeMask } from "../../src/policy/scopeMask.js";
 import { assertMaskExcludesSensitive, SENSITIVE_FIELDS } from "../../src/policy/sensitive.js";
-import { assertCanChangeUserCredentials } from "../../src/policy/users.js";
+import { assertCanChangeUserCredentials, canReadUser, canWriteUser } from "../../src/policy/users.js";
 
 type Trip = { id: string; status: string; notes: string; internal_notes: string };
 
@@ -106,32 +106,48 @@ describe("changing an owner's credentials", () => {
     scopes,
     scopedDown: false,
   });
-  const key = (scopes: Scope[]): Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> => ({
-    ...base,
-    kind: "apikey",
-    apiKeyId: "k",
+  // Not a session, so never "its own account", even under the same id.
+  const token = (scopes: Scope[]): Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> => ({
+    kind: "token",
+    principalId: "u1",
+    label: "user",
+    issuer: "https://idp.example.test",
+    subject: "u1",
+    clientId: "fleet-web",
+    displayName: "x",
     scopes,
-    scopedDown: true,
+    expiresAt: new Date(),
   });
   const check = (p: ReturnType<typeof session>, userId: string, owner: boolean) => () =>
     assertCanChangeUserCredentials(p, { userId, owner }, "olliefms:");
 
   it("asks nothing more for a user who is not an owner", () => {
     expect(check(session([SCOPE.usersWrite]), "u2", false)).not.toThrow();
-    expect(check(key([]), "u1", false)).not.toThrow();
+    expect(check(token([]), "u1", false)).not.toThrow();
   });
 
   it("asks for system:admin by name for an owner", () => {
     const others = ALL_SCOPES.filter((s) => s !== SCOPE.systemAdmin);
-    for (const p of [session(others), key(others)]) {
+    for (const p of [session(others), token(others)]) {
       expect(check(p, "u2", true)).toThrow("olliefms:system:admin");
     }
     expect(check(session([SCOPE.systemAdmin]), "u2", true)).not.toThrow();
-    expect(check(key([SCOPE.systemAdmin]), "u2", true)).not.toThrow();
+    expect(check(token([SCOPE.systemAdmin]), "u2", true)).not.toThrow();
   });
 
-  it("exempts a user session on its own account, and not an API key on it", () => {
+  it("exempts a user session on its own account, and no other kind of credential", () => {
     expect(check(session([]), "u1", true)).not.toThrow();
-    expect(check(key([SCOPE.usersWrite]), "u1", true)).toThrow("olliefms:system:admin");
+    expect(check(token([SCOPE.usersWrite]), "u1", true)).toThrow("olliefms:system:admin");
+  });
+
+  it("lets only a user session reach its own account without the user scopes", () => {
+    expect(canReadUser(session([]), "u1")).toBe(true);
+    expect(canWriteUser(session([]), "u1")).toBe(true);
+    expect(canReadUser(token([]), "u1")).toBe(false);
+    expect(canWriteUser(token([SCOPE.usersRead]), "u1")).toBe(false);
+    expect(canReadUser(token([SCOPE.usersRead]), "u1")).toBe(true);
+    expect(canWriteUser(token([SCOPE.usersWrite]), "u1")).toBe(true);
+    expect(canReadUser(session([]), "u2")).toBe(false);
+    expect(canWriteUser(session([SCOPE.usersRead]), "u2")).toBe(false);
   });
 });

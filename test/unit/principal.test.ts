@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { principalFromApiKey, principalFromUser } from "../../src/auth/principal.js";
+import { principalFromUser } from "../../src/auth/principal.js";
 import { roleScopes } from "../../src/auth/roles.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 
@@ -60,6 +60,20 @@ describe("principalFromUser", () => {
     expect(p.scopes).toEqual([SCOPE.stopsWriteSelf]);
   });
 
+  it("never turns a :self entitlement into a plain scope the session names", () => {
+    const session = { id: "s1", scopes: [SCOPE.tripsRead, SCOPE.stopsWrite] };
+    expect(principalFromUser(as(["driver"]), session, null).scopes).toEqual([]);
+  });
+
+  it("holds a repeated stored name once and stays narrowed", () => {
+    const both = as([], [SCOPE.usersRead, SCOPE.usersWrite]);
+    const session = { id: "s1", scopes: [SCOPE.usersRead, SCOPE.usersRead] };
+    expect(principalFromUser(both, session, null)).toMatchObject({
+      scopes: [SCOPE.usersRead],
+      scopedDown: true,
+    });
+  });
+
   it("drops a stored name outside the catalog, a made-up :self form included", () => {
     const scopes = ["me:read:self", "users:*", "*", "toString", SCOPE.meRead, SCOPE.meRead];
     const p = principalFromUser(user, { id: "s1", scopes }, null);
@@ -79,48 +93,5 @@ describe("principalFromUser", () => {
   it("grants nothing for a role name it does not know", () => {
     const p = principalFromUser(as(["admin", "toString", "Driver"]), { id: "s1", scopes: null }, null);
     expect(p.scopes).toEqual([]);
-  });
-});
-
-describe("principalFromApiKey", () => {
-  it("bounds the stored scopes by the owner's current entitlement", () => {
-    const p = principalFromApiKey(as(["driver"]), "k1", [SCOPE.tripsReadSelf, SCOPE.usersWrite], null);
-    expect(p).toMatchObject({ kind: "apikey", scopes: [SCOPE.tripsReadSelf], scopedDown: true });
-    expect(p).toMatchObject({ principalId: "p1", label: "user", displayName: "Una", userId: "u1" });
-    expect(p).not.toHaveProperty("roles");
-  });
-
-  it("keeps a stored :self scope the owner's plain scope covers", () => {
-    const p = principalFromApiKey(as(["dispatcher"]), "k1", [SCOPE.stopsWriteSelf], null);
-    expect(p.scopes).toEqual([SCOPE.stopsWriteSelf]);
-  });
-
-  it("never turns a :self entitlement into a stored plain scope", () => {
-    const stored = [SCOPE.tripsRead, SCOPE.stopsWrite];
-    expect(principalFromApiKey(as(["driver"]), "k1", stored, null).scopes).toEqual([]);
-  });
-
-  it("drops a stored name outside the catalog, a made-up :self form included", () => {
-    expect(principalFromApiKey(user, "k1", ["me:read:self", "*"], null).scopes).toEqual([]);
-  });
-
-  it("falls back to the owner's current entitlement when unnarrowed", () => {
-    const p = principalFromApiKey(as(["driver"]), "k1", null, null);
-    expect(sorted(p.scopes)).toEqual(entitled("driver"));
-    expect(p.scopedDown).toBe(false);
-  });
-
-  it("is scopedDown when a repeated stored name matches the owner's count", () => {
-    const p = principalFromApiKey(
-      as([], [SCOPE.usersRead, SCOPE.usersWrite]),
-      "k1",
-      [SCOPE.usersRead, SCOPE.usersRead],
-      null,
-    );
-    expect(p).toMatchObject({ scopes: [SCOPE.usersRead], scopedDown: true });
-  });
-
-  it("is an authenticated key with no scopes when its owner has none", () => {
-    expect(principalFromApiKey(as([]), "k1", null, null)).toMatchObject({ kind: "apikey", scopes: [] });
   });
 });

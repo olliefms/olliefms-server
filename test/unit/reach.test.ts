@@ -21,28 +21,29 @@ const user = (scopes: Scope[], driverProfileId?: string): Principal => ({
   scopedDown: false,
   ...(driverProfileId ? { driverProfileId } : {}),
 });
-const apikey = (scopes: Scope[], driverProfileId?: string): Principal => ({
-  kind: "apikey",
+const token = (scopes: Scope[], driverProfileId?: string): Principal => ({
+  kind: "token",
   principalId: "p1",
   label: "user",
+  issuer: "https://idp.example.test",
+  subject: "s1",
+  clientId: "fleet-web",
   displayName: "u1",
-  userId: "u1",
-  apiKeyId: "k1",
   scopes,
-  scopedDown: false,
+  expiresAt: new Date(),
   ...(driverProfileId ? { driverProfileId } : {}),
 });
 
 describe("reachOf", () => {
   it("is all with the plain scope, with or without the :self form", () => {
     expect(reachOf(user([SCOPE.tripsRead]), SCOPE.tripsRead)).toEqual({ kind: "all" });
-    expect(reachOf(apikey([SCOPE.tripsReadSelf, SCOPE.tripsRead], "dp1"), SCOPE.tripsRead)).toEqual({
+    expect(reachOf(token([SCOPE.tripsReadSelf, SCOPE.tripsRead], "dp1"), SCOPE.tripsRead)).toEqual({
       kind: "all",
     });
   });
 
   it("is own with only the :self scope, through the principal's driver profile", () => {
-    for (const p of [user([SCOPE.tripsReadSelf], "dp1"), apikey([SCOPE.tripsReadSelf], "dp1")]) {
+    for (const p of [user([SCOPE.tripsReadSelf], "dp1"), token([SCOPE.tripsReadSelf], "dp1")]) {
       expect(reachOf(p, SCOPE.tripsRead)).toEqual({ kind: "own", driverProfileId: "dp1", truckId: null });
     }
   });

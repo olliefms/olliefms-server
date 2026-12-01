@@ -14,7 +14,7 @@ beforeAll(async () => {
   t = await testApp();
   await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] });
   h = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
-  registerEventVisibility("gap", (p) => p.kind === "user" || p.kind === "apikey");
+  registerEventVisibility("gap", (p) => p.kind === "user");
 });
 afterAll(async () => {
   await t.stop();

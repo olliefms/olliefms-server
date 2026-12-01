@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { principalFromApiKey } from "../../src/auth/principal.js";
+import { principalFromUser } from "../../src/auth/principal.js";
 import { entitledScopes, narrowScopes, ROLES, roleScopes } from "../../src/auth/roles.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, isScope, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
@@ -190,17 +190,19 @@ describe("stored wildcards", () => {
     extraScopes: ["*", "users:*"],
   };
 
-  it("grant a stored * key nothing, even for an owner", () => {
-    const p = principalFromApiKey(owner, "key1", ["*"], null);
+  const session = (scopes: string[] | null) => ({ id: "s1", scopes });
+
+  it("grant a session that stores * nothing, even for an owner", () => {
+    const p = principalFromUser(owner, session(["*"]), null);
     expect(p.scopes).toEqual([]);
     expect(p.scopedDown).toBe(true);
   });
 
-  it("grant x:* nothing as a key scope or an extra scope", () => {
-    expect(principalFromApiKey(owner, "key1", ["users:*"], null).scopes).toEqual([]);
+  it("grant x:* nothing as a session scope or an extra scope", () => {
+    expect(principalFromUser(owner, session(["users:*"]), null).scopes).toEqual([]);
     const driver = { ...owner, roles: ["driver"], extraScopes: ["users:*"] };
-    expect(principalFromApiKey(driver, "key1", ["users:read"], null).scopes).toEqual([]);
-    expect(sorted(principalFromApiKey(driver, "key1", null, null).scopes)).toEqual(sorted(DRIVER));
+    expect(principalFromUser(driver, session(["users:read"]), null).scopes).toEqual([]);
+    expect(sorted(principalFromUser(driver, session(null), null).scopes)).toEqual(sorted(DRIVER));
   });
 });
 

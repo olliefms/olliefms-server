@@ -14,7 +14,7 @@ import { conflict, devicePrincipal, lastOwner, notFound, Problem } from "../http
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { assertCanSetPrincipalStatus, type Instance, presentPrincipal } from "../policy/principals.js";
-import { isSignedIn, type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "./principal.js";
+import { isSignedIn, type PrincipalEnv, requireScope, signInRequired } from "./principal.js";
 import { StatusRefused, setPrincipalStatus } from "./principalStatus.js";
 import { describeRevoked, NOTHING_REVOKED } from "./revokeUser.js";
 
@@ -164,7 +164,7 @@ const disableRoute = classifyRoute(
     "disable",
     "Disable a principal",
     "Every credential of the principal is refused from its next request, and its streams end within a " +
-      "heartbeat. A built-in account is signed out; its user's status and API keys are left alone. A " +
+      "heartbeat. A built-in account is signed out; its user's status is left alone. A " +
       "caller cannot disable its own principal, and the last active owner cannot be disabled (409). " +
       OWNER_RULE,
   ),
@@ -212,13 +212,6 @@ function refusalProblem(err: unknown): never {
   throw conflict("The principal changed while this ran; try again");
 }
 
-// The kind of credential that acted, and which key when it is an API key. Never
-// the credential itself.
-const actingCredential = (p: SignedIn) => ({
-  credentialKind: p.kind,
-  ...(p.kind === "apikey" ? { apiKeyId: p.apiKeyId } : {}),
-});
-
 // One disable or enable call, and its one admin_audit row: in the transaction of
 // the change, or on its own once a refusal has rolled that back. A replayed
 // response writes none, and neither does a failure that is not a refusal. No
@@ -234,7 +227,8 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
   const path = id === null ? c.req.path : `/v1/principals/${id}/${verb}`;
   const detail: Record<string, unknown> = {
     ...(id === null ? {} : { principalId: id }),
-    ...actingCredential(p),
+    // The kind of credential that acted. Never the credential itself.
+    credentialKind: p.kind,
   };
   const record = (store: Pick<Db, "insert">, result: "ok" | "refused", extra = {}) =>
     store.insert(adminAudit).values({

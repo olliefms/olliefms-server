@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { roleScopes } from "../../src/auth/roles.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 import {
-  apikey as apikeyTable,
   principal as principalTable,
   session as sessionTable,
   user as userTable,
@@ -43,17 +42,6 @@ async function sessionExpiry(t: TestApp, token: string): Promise<string> {
     .where(eq(sessionTable.token, token));
   if (!row) throw new Error("no session row");
   return row.expiresAt.toISOString();
-}
-
-async function createKey(
-  t: TestApp,
-  userId: string,
-  headers: Record<string, string>,
-  body: Record<string, unknown> = {},
-) {
-  const res = await post(t, `/v1/users/${userId}/api-keys`, { name: "k", ...body }, headers);
-  expect(res.status).toBe(201);
-  return (await res.json()) as { id: string; key: string };
 }
 
 describe.each([
@@ -116,14 +104,9 @@ describe.each([
     });
   });
 
-  it("reports an API key, with its expiry or null", async () => {
-    const dated = await createKey(t, userId, headers, {
-      scopes: [SCOPE.tripsRead, SCOPE.meRead],
-      expiresInDays: 7,
-    });
-    const [row] = await t.db.select().from(apikeyTable).where(eq(apikeyTable.id, dated.id));
-    expect(row?.expiresAt).toBeInstanceOf(Date);
-    expect(await me(t, bearer(dated.key))).toEqual({
+  it("reports everything about a narrowed session, its own expiry included", async () => {
+    const narrowed = await signInAs(t, "dana.dispatch", PASSWORD, [SCOPE.tripsRead, SCOPE.meRead]);
+    expect(await me(t, narrowed.headers)).toEqual({
       id: userId,
       username: "dana.dispatch",
       displayName: "dana.dispatch",
@@ -132,11 +115,9 @@ describe.each([
       scopePrefix: prefix,
       scopedDown: true,
       driverProfileId: null,
-      expiresAt: row?.expiresAt?.toISOString(),
+      expiresAt: await sessionExpiry(t, narrowed.token),
       issuer: null,
     });
-    const lasting = await createKey(t, userId, headers);
-    expect((await me(t, bearer(lasting.key))).expiresAt).toBeNull();
   });
 
   it("still answers 401 to an anonymous caller", async () => {
@@ -217,12 +198,12 @@ describe("/v1/me details", () => {
 
   it("displays the principal's name, not one read from the user row", async () => {
     const user = await signedIn("una.named");
-    const key = await createKey(t, user.id, user.headers);
+    const narrowed = await signInAs(t, "una.named", PASSWORD, [SCOPE.meRead]);
     await t.db
       .update(userTable)
       .set({ username: null, name: "Una Renamed" })
       .where(eq(userTable.id, user.id));
-    for (const headers of [user.headers, bearer(key.key)]) {
+    for (const headers of [user.headers, narrowed.headers]) {
       const body = await me(t, headers);
       expect(body).toMatchObject({ displayName: "una.named" });
       expect(body).not.toHaveProperty("username");
@@ -231,7 +212,7 @@ describe("/v1/me details", () => {
       .update(principalTable)
       .set({ displayName: "Una in the directory" })
       .where(eq(principalTable.id, user.id));
-    for (const headers of [user.headers, bearer(key.key)]) {
+    for (const headers of [user.headers, narrowed.headers]) {
       expect(await me(t, headers)).toMatchObject({ displayName: "Una in the directory" });
     }
   });

@@ -10,6 +10,9 @@ export const events = pgTable(
     entityId: text("entity_id").notNull(),
     secondaryKind: text("secondary_kind"),
     secondaryId: text("secondary_id"),
+    // system, anonymous, device, user or service. apikey is a legacy value: rows
+    // written before API keys were removed keep it, with the key's id in actor_id
+    // and a principal id in on_behalf_of_user_id. Nothing writes it now.
     actorKind: text("actor_kind").notNull(),
     actorId: text("actor_id"),
     onBehalfOfUserId: uuid("on_behalf_of_user_id"),

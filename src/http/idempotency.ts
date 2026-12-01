@@ -8,9 +8,9 @@ export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type IdempotentResult = { status: number; body: unknown };
 
-// One key space per principal, whatever credential it presents: a session, an
-// API key and an access token of the same principal share it, and the
-// fingerprint below decides which of them may see a recorded response.
+// One key space per principal, whatever credential it presents: its sessions
+// and access tokens share it, and the fingerprint below decides which of them
+// may see a recorded response.
 export const principalKey = (p: Principal) =>
   isSignedIn(p) ? `principal:${p.principalId}` : p.kind === "device" ? `device:${p.deviceId}` : "anonymous";
 

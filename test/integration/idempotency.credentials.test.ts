@@ -36,17 +36,6 @@ const user = (username: string, roles: Role[], extraScopes?: Scope[]) =>
 const session = async (username: string, scopes?: Scope[]) =>
   (await signInAs(t, username, PASSWORD, scopes)).headers;
 
-async function apiKey(name: string, scopes: Scope[]): Promise<Record<string, string>> {
-  const res = await t.app.request(`/v1/users/${ownerId}/api-keys`, {
-    method: "POST",
-    headers: { ...(await session("olivia.owner")), "content-type": "application/json" },
-    body: JSON.stringify({ name, scopes }),
-  });
-  expect(res.status).toBe(201);
-  const { key } = (await res.json()) as { key: string };
-  return { authorization: `Bearer ${key}` };
-}
-
 const poke = (widget: string, key: string, headers: Record<string, string>) =>
   t.app.request(`/v1/widgets/${widget}/poke`, {
     method: "POST",
@@ -147,22 +136,25 @@ describe("idempotent replay between sessions of one user", () => {
   });
 });
 
-describe("idempotent replay between API keys of one user", () => {
-  it("refuses a narrower key and does not run the action again", async () => {
+describe("idempotent replay between narrowed sessions of one user", () => {
+  const narrowed = (scopes: Scope[]) => session("olivia.owner", scopes);
+
+  it("refuses a narrower session and does not run the action again", async () => {
     seedWidget("k1", ownerId);
-    const first = await run("k1", "keys-narrower", await apiKey("broad", WIDE));
+    const first = await run("k1", "narrowed-narrower", await narrowed(WIDE));
     expect(first).toMatchObject({ owner: ownerId, secret: "s" });
-    await expectRefused(await poke("k1", "keys-narrower", await apiKey("narrow", [ACT])));
+    await expectRefused(await poke("k1", "narrowed-narrower", await narrowed([ACT])));
     expect(pokes("k1")).toBe(1);
   });
 
-  it("replays to a key with the same scopes or more", async () => {
+  it("replays to a narrowed session with the same scopes or more, and to the full session", async () => {
     seedWidget("k2", ownerId);
-    const first = await run("k2", "keys-broader", await apiKey("first", WIDE));
-    const same = await apiKey("same", [...WIDE].reverse());
-    const broader = await apiKey("broader", [...WIDE, "me:read"]);
-    await expectReplay(await poke("k2", "keys-broader", same), first);
-    await expectReplay(await poke("k2", "keys-broader", broader), first);
+    const first = await run("k2", "narrowed-broader", await narrowed(WIDE));
+    const same = await narrowed([...WIDE].reverse());
+    const broader = await narrowed([...WIDE, "me:read"]);
+    await expectReplay(await poke("k2", "narrowed-broader", same), first);
+    await expectReplay(await poke("k2", "narrowed-broader", broader), first);
+    await expectReplay(await poke("k2", "narrowed-broader", await session("olivia.owner")), first);
     expect(pokes("k2")).toBe(1);
   });
 });

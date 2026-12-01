@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
-import { apikey as apikeyTable, deviceSessions, passkey as passkeyTable } from "../../src/db/schema/index.js";
+import { deviceSessions, passkey as passkeyTable } from "../../src/db/schema/index.js";
 import {
   AUTH_DISPATCHER_PATH,
   assertRoutesClassified,
@@ -20,7 +20,8 @@ let userId: string;
 let fullHeaders: Record<string, string>;
 let scopedHeaders: Record<string, string>;
 let deviceHeaders: Record<string, string>;
-let apiKey: string;
+// Narrowed to the very scope the user routes ask for, and still not full.
+let writerHeaders: Record<string, string>;
 
 const json = (body: unknown, headers: Record<string, string>) => ({
   method: "POST" as const,
@@ -82,9 +83,7 @@ beforeAll(async () => {
   );
   expect(unlock.status).toBe(200);
   deviceHeaders = { authorization: `Bearer ${((await unlock.json()) as { token: string }).token}` };
-  const key = await t.app.request(`/v1/users/${userId}/api-keys`, json({ name: "guard-key" }, fullHeaders));
-  expect(key.status).toBe(201);
-  apiKey = ((await key.json()) as { key: string }).key;
+  writerHeaders = (await signInAs(t, "r12.guard", PASSWORD, ["users:write"])).headers;
 });
 
 afterAll(async () => {
@@ -122,7 +121,7 @@ describe("every credential route goes through the central guard", () => {
     });
   });
 
-  it("refuses a device session, a scoped session, and an api key on every credential route", async () => {
+  it("refuses a device session and narrowed sessions, users:write included, on every credential route", async () => {
     const devices = async () =>
       (
         await t.db
@@ -130,14 +129,11 @@ describe("every credential route goes through the central guard", () => {
           .from(deviceSessions)
           .where(eq(deviceSessions.userId, userId))
       ).length;
-    const keys = async () =>
-      (await t.db.select({ id: apikeyTable.id }).from(apikeyTable).where(eq(apikeyTable.referenceId, userId)))
-        .length;
     const passkeys = async () =>
       (await t.db.select({ id: passkeyTable.id }).from(passkeyTable).where(eq(passkeyTable.userId, userId)))
         .length;
-    const before = { devices: await devices(), keys: await keys(), passkeys: await passkeys() };
-    const callers = [deviceHeaders, scopedHeaders, { authorization: `Bearer ${apiKey}` }];
+    const before = { devices: await devices(), passkeys: await passkeys() };
+    const callers = [deviceHeaders, scopedHeaders, writerHeaders];
     const credential = discoveredRoutes().filter((route) => route.access === "credential");
     expect(credential.length).toBeGreaterThan(0);
     for (const route of credential) {
@@ -159,7 +155,6 @@ describe("every credential route goes through the central guard", () => {
       }
     }
     expect(await devices()).toBe(before.devices);
-    expect(await keys()).toBe(before.keys);
     expect(await passkeys()).toBe(before.passkeys);
     const list = await t.app.request(`/v1/users/${userId}/credentials`, { headers: deviceHeaders });
     expect(list.status).toBe(200);
@@ -197,12 +192,7 @@ describe("every credential route goes through the central guard", () => {
     expect(anonBody).toMatchObject({ type: "https://olliefms.org/problems/unauthenticated", status: 401 });
     expect(anonBody.detail).not.toBe(GUARD_DETAIL);
 
-    for (const headers of [
-      fullHeaders,
-      deviceHeaders,
-      scopedHeaders,
-      { authorization: `Bearer ${apiKey}` },
-    ]) {
+    for (const headers of [fullHeaders, deviceHeaders, scopedHeaders, writerHeaders]) {
       const res = await t.app.request("/v1/no-such-route", { headers });
       expect(res.status).toBe(404);
       expect(res.headers.get("content-type")).toContain("application/problem+json");
@@ -215,12 +205,7 @@ describe("every credential route goes through the central guard", () => {
   });
 
   it("returns a problem for an authenticated caller using a method the route does not declare", async () => {
-    for (const headers of [
-      fullHeaders,
-      deviceHeaders,
-      scopedHeaders,
-      { authorization: `Bearer ${apiKey}` },
-    ]) {
+    for (const headers of [fullHeaders, deviceHeaders, scopedHeaders, writerHeaders]) {
       const res = await t.app.request("/v1/me", { method: "POST", headers });
       expect([404, 405]).toContain(res.status);
       expect(res.headers.get("content-type")).toContain("application/problem+json");
@@ -258,7 +243,7 @@ describe("every credential route goes through the central guard", () => {
   });
 
   it("refuses scoped and device sessions on passkey list the same way as other credential routes", async () => {
-    for (const headers of [deviceHeaders, scopedHeaders, { authorization: `Bearer ${apiKey}` }]) {
+    for (const headers of [deviceHeaders, scopedHeaders, writerHeaders]) {
       const res = await t.app.request("/v1/auth/passkey/list-user-passkeys", { headers });
       expect(res.status).toBe(403);
       expect(await res.json()).toMatchObject({

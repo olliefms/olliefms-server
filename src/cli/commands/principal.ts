@@ -494,8 +494,7 @@ function statusCommand(status: PrincipalStatus): Command {
     summary:
       status === "disabled"
         ? "The local kill switch: every credential of the principal is refused from its next request, and " +
-          "its streams end. A built-in account is signed out too; API keys stay and are refused. The " +
-          "user's own status is left alone."
+          "its streams end. A built-in account is signed out too. The user's own status is left alone."
         : "Set a principal active again, signing a disabled built-in account out first. The user's own " +
           "status is left alone (`olliefms user enable`), and so is any account at an identity provider.",
     args: [1, 1],
@@ -513,19 +512,13 @@ function statusCommand(status: PrincipalStatus): Command {
             },
           }).catch(statusRefusal);
           const { account } = change;
-          const removed = account && (await revocation(tx, account.userId, account.revoked));
+          const removed = account && revocation(account.revoked);
           Object.assign(draft.detail, removed);
-          return { row: change.principal, removed, userActive: account?.userStatus === "active" };
+          return { row: change.principal, removed };
         });
-        // Whether the API keys left behind work now, and if not, why.
-        const keys = status === "active" && done.userActive ? "active" : "disabled";
-        const why = status === "disabled" ? "the principal is disabled" : "the user is not active";
         return {
           data: { principal: present(done.row, config), ...done.removed },
-          text: [
-            `${verb}d principal ${done.row.id}`,
-            ...(done.removed ? revocationLines(done.removed, keys, why) : []),
-          ],
+          text: [`${verb}d principal ${done.row.id}`, ...(done.removed ? revocationLines(done.removed) : [])],
           warnings: config.oidc && status === "disabled" ? [EXTERNAL_OWNER_WARNING] : [],
         };
       };

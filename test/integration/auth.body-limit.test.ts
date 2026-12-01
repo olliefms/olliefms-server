@@ -74,13 +74,13 @@ describe("unauthenticated auth body limit", () => {
       "198.51.100.22",
     );
     expect(signIn.status).toBe(401);
-    const under = await t.app.request(`/v1/users/${userId}/api-keys`, {
+    const under = await t.app.request(`/v1/principals/${userId}/disable`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: oversized,
     });
     expect(under.status).not.toBe(413);
-    const over = await t.app.request(`/v1/users/${userId}/api-keys`, {
+    const over = await t.app.request(`/v1/principals/${userId}/disable`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: "x".repeat(AUTHENTICATED_BODY_MAX + 1),

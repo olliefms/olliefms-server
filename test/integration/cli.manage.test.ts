@@ -3,7 +3,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { builtinUserCommands } from "../../src/cli/commands/builtin.js";
 import {
   account,
-  apikey as apikeyTable,
   deviceSessions,
   events,
   passkey as passkeyTable,
@@ -26,7 +25,6 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await removeAllUsers(t);
-  await t.db.delete(apikeyTable);
   ownerId = (await createUser(t, { username: "ops", password: SECRETS.first, roles: ["owner"] })).id;
   bobId = (await createUser(t, { username: "bob", password: SECRETS.first, roles: ["dispatcher"] })).id;
 });
@@ -63,8 +61,8 @@ async function addPasskey(userId: string, name: string, mintedByDeviceSessionId:
   return row.id;
 }
 
-// A signed-in user with a session, an unlocked device, an API key, one passkey
-// of their own and one that the device minted.
+// A signed-in user with a session, an unlocked device, one passkey of their own
+// and one that the device minted.
 async function credentials(userId: string, username: string) {
   const full = await signInAs(t, username, SECRETS.first);
   const enrolled = await t.app.request(
@@ -80,12 +78,9 @@ async function credentials(userId: string, username: string) {
   );
   expect(unlocked.status).toBe(200);
   const deviceToken = ((await unlocked.json()) as { token: string }).token;
-  const key = await t.app.request(`/v1/users/${userId}/api-keys`, json({ name: "kept" }, full.headers));
-  expect(key.status).toBe(201);
-  const apiKey = ((await key.json()) as { key: string }).key;
   const ownPasskey = await addPasskey(userId, "laptop");
   const devicePasskey = await addPasskey(userId, "from-phone", device.deviceSessionId);
-  return { token: full.token, deviceToken, device, apiKey, ownPasskey, devicePasskey };
+  return { token: full.token, deviceToken, device, ownPasskey, devicePasskey };
 }
 
 type Held = Awaited<ReturnType<typeof credentials>>;
@@ -104,21 +99,17 @@ async function expectRevoked(userId: string, held: Held) {
 }
 
 describe("user disable", () => {
-  it("cuts the user off at once, keeps API keys, reports it and audits it", async () => {
+  it("cuts the user off at once, keeps their own passkey, reports it and audits it", async () => {
     const held = await credentials(bobId, "bob");
     const other = await signInAs(t, "ops", SECRETS.first);
     const { result, rows } = await auditDuring(t, () =>
       cli(t, ["user", "disable", "bob", "--reason", "left; mail bob@example.com", "--json"]),
     );
     expect(result.code).toBe(0);
-    const report = {
-      revoked: { sessions: 2, deviceSessions: 1, passkeys: 1, apiKeys: 0 },
-      apiKeysRemaining: 1,
-    };
+    const report = { revoked: { sessions: 2, deviceSessions: 1, passkeys: 1 } };
     expect(result.json()).toMatchObject({ ok: true, user: { id: bobId, status: "disabled" }, ...report });
     expect((await find(bobId))?.status).toBe("disabled");
     await expectRevoked(bobId, held);
-    expect((await me(held.apiKey)).status).toBe(401);
     expect((await signIn("bob", SECRETS.first)).status).toBe(401);
     expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([held.ownPasskey]);
     expect((await me(other.token)).status).toBe(200);
@@ -131,12 +122,13 @@ describe("user disable", () => {
     });
   });
 
-  it("says in plain output what was removed and how many API keys remain", async () => {
+  it("says in plain output what was removed", async () => {
     await credentials(bobId, "bob");
     const res = await cli(t, ["user", "disable", bobId]);
     expect(res.code).toBe(0);
+    expect(res.stdout).toMatch(/sessions removed: 2/);
+    expect(res.stdout).toMatch(/device sessions revoked: 1/);
     expect(res.stdout).toMatch(/passkeys removed.*1/i);
-    expect(res.stdout).toMatch(/API keys.*remain.*1/i);
   });
 
   it("refuses the last active owner and changes nothing", async () => {
@@ -184,7 +176,7 @@ describe("user enable", () => {
     await cli(t, ["user", "disable", "bob"]);
     const { result, rows } = await auditDuring(t, () => cli(t, ["user", "enable", "bob", "--json"]));
     expect(result.code).toBe(0);
-    expect(result.json()).toMatchObject({ user: { status: "active" }, apiKeysRemaining: 1 });
+    expect(result.json()).toMatchObject({ user: { status: "active" } });
     expect(rows).toMatchObject([
       {
         command: "user enable",
@@ -195,7 +187,7 @@ describe("user enable", () => {
     ]);
     await expectRevoked(bobId, held);
     expect((await signIn("bob", SECRETS.first)).status).toBe(200);
-    expect((await me(held.apiKey)).status).toBe(200);
+    expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([held.ownPasskey]);
   });
 
   // A request in flight during `user disable` can commit a credential after it.
@@ -211,27 +203,16 @@ describe("user enable", () => {
       expiresAt: new Date(Date.now() + 86_400_000),
       updatedAt: new Date(),
     });
-    // The device's own credentials go with it. A key no device made stays.
+    // The device's own credentials go with it. A passkey no device made stays.
     await addPasskey(bobId, "late-passkey", device?.id);
-    for (const mintedByDeviceSessionId of [device?.id, null]) {
-      await t.db.insert(apikeyTable).values({
-        referenceId: bobId,
-        key: `digest-${mintedByDeviceSessionId}`,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        mintedByDeviceSessionId,
-      });
-    }
+    const own = await addPasskey(bobId, "own-passkey");
     const { result, rows } = await auditDuring(t, () => cli(t, ["user", "enable", "bob", "--json"]));
     expect(result.code).toBe(0);
-    const report = {
-      revoked: { sessions: 1, deviceSessions: 1, passkeys: 1, apiKeys: 1 },
-      apiKeysRemaining: 1,
-    };
+    const report = { revoked: { sessions: 1, deviceSessions: 1, passkeys: 1 } };
     expect(result.json()).toMatchObject({ ok: true, user: { id: bobId, status: "active" }, ...report });
     expect(await sessionsOf(bobId)).toEqual([]);
     expect(await devicesOf(bobId)).toMatchObject([{ revokedAt: expect.any(Date) }]);
-    expect(await passkeysOf(bobId)).toEqual([]);
+    expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([own]);
     expect((await me("committed-late")).status).toBe(401);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
@@ -248,20 +229,21 @@ describe("user enable", () => {
     const res = await cli(t, ["user", "enable", "bob", "--json"]);
     expect(res.code).toBe(0);
     expect(res.json()).toMatchObject({
-      revoked: { sessions: 0, deviceSessions: 0, passkeys: 0, apiKeys: 0 },
+      revoked: { sessions: 0, deviceSessions: 0, passkeys: 0 },
     });
     expect(await sessionsOf(bobId)).toHaveLength(before.length);
-    expect((await me(held.apiKey)).status).toBe(200);
+    expect((await me(held.token)).status).toBe(200);
+    expect((await me(held.deviceToken)).status).toBe(200);
   });
 
-  it("says in plain output what it removed and that the API keys work again", async () => {
+  it("says in plain output what it removed", async () => {
     await credentials(bobId, "bob");
     await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, bobId));
     const res = await cli(t, ["user", "enable", "bob"]);
     expect(res.code).toBe(0);
     expect(res.stdout).toMatch(/sessions removed: 2/);
     expect(res.stdout).toMatch(/device sessions revoked: 1/);
-    expect(res.stdout).toMatch(/API keys remaining: 1 \(still usable\)/);
+    expect(res.stdout).toMatch(/passkeys removed with revoked devices: 1/);
   });
 
   it("re-enables the only owner (break-glass)", async () => {
@@ -434,15 +416,12 @@ describe("user password set", () => {
     const held = await credentials(bobId, "bob");
     const { result, rows } = await auditDuring(t, () => set("bob", "--json"));
     expect(result.code).toBe(0);
-    expect(result.json()).toMatchObject({
-      revoked: { sessions: 2, deviceSessions: 1, passkeys: 1, apiKeys: 0 },
-      apiKeysRemaining: 1,
-    });
+    expect(result.json()).toMatchObject({ revoked: { sessions: 2, deviceSessions: 1, passkeys: 1 } });
     expect(rows).toMatchObject([{ command: "user password set", target: bobId, result: "ok" }]);
     await expectRevoked(bobId, held);
     expect((await signIn("bob", SECRETS.second)).status).toBe(200);
     expect((await signIn("bob", SECRETS.first)).status).toBe(401);
-    expect((await me(held.apiKey)).status).toBe(200);
+    expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([held.ownPasskey]);
     expect(await t.db.select().from(account).where(eq(account.userId, bobId))).toHaveLength(1);
   });
 
@@ -515,8 +494,7 @@ describe("user passkey", () => {
     expect(result.code).toBe(0);
     expect(result.json()).toMatchObject({
       passkeysDeleted: 2,
-      revoked: { sessions: 2, deviceSessions: 1, passkeys: 0, apiKeys: 0 },
-      apiKeysRemaining: 1,
+      revoked: { sessions: 2, deviceSessions: 1, passkeys: 0 },
     });
     expect(result.json().warnings ?? []).toEqual([]);
     expect(rows).toMatchObject([
@@ -589,27 +567,18 @@ describe("user sessions revoke", () => {
   it("removes every session and device, and the cascade's credentials", async () => {
     const held = await credentials(bobId, "bob");
     const other = await signInAs(t, "ops", SECRETS.first);
-    // A key the device created goes with the device.
-    await t.db.insert(apikeyTable).values({
-      referenceId: bobId,
-      key: "stored-digest",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      mintedByDeviceSessionId: held.device.deviceSessionId,
-    });
     const { result, rows } = await auditDuring(t, () =>
       cli(t, ["user", "sessions", "revoke", "bob", "--json"]),
     );
     expect(result.code).toBe(0);
-    const report = {
-      revoked: { sessions: 2, deviceSessions: 1, passkeys: 1, apiKeys: 1 },
-      apiKeysRemaining: 1,
-    };
+    const report = { revoked: { sessions: 2, deviceSessions: 1, passkeys: 1 } };
     expect(result.json()).toMatchObject(report);
     expect(rows).toMatchObject([
       { command: "user sessions revoke", target: bobId, result: "ok", detail: report },
     ]);
     await expectRevoked(bobId, held);
+    // The passkey the device created went with it. The user's own stays.
+    expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([held.ownPasskey]);
     expect((await me(other.token)).status).toBe(200);
     expect((await signIn("bob", SECRETS.first)).status).toBe(200);
   });
@@ -639,7 +608,6 @@ describe("user sessions revoke", () => {
       sessions: 0,
       deviceSessions: 0,
       passkeys: 0,
-      apiKeys: 0,
     });
   });
 });
@@ -701,7 +669,7 @@ describe("a mutating command on a user that does not exist", () => {
 describe("--json output", () => {
   it("of every command carries no secret field, hash, token or placeholder address", async () => {
     const held = await credentials(bobId, "bob");
-    const hidden = [held.token, held.deviceToken, held.apiKey, held.device.deviceSecret];
+    const hidden = [held.token, held.deviceToken, held.device.deviceSecret];
     const stored = (await sessionsOf(bobId)).map((s) => s.token);
     const password = ["--password-file", "-"];
     const argvs = [

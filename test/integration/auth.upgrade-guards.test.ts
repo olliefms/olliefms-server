@@ -5,7 +5,6 @@ import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
 import { withMintedBy } from "../../src/auth/provenance.js";
 import {
   account as accountTable,
-  apikey as apikeyTable,
   passkey as passkeyTable,
   session as sessionTable,
   user as userTable,
@@ -59,11 +58,6 @@ const sessionsOf = (userId: string) =>
 // router ever forwards it, so a person has to read it and add it here.
 const BETTER_AUTH_ENDPOINTS = [
   "GET /account-info",
-  "POST /api-key/create",
-  "POST /api-key/delete",
-  "GET /api-key/get",
-  "GET /api-key/list",
-  "POST /api-key/update",
   "GET|POST /callback/:id",
   "POST /change-email",
   "POST /change-password",
@@ -160,6 +154,32 @@ describe("better-auth endpoint surface", () => {
     expect((await t.app.request("/v1/auth/ok")).status).toBe(200);
     expect(handler).toHaveBeenCalledTimes(1);
   });
+});
+
+// The endpoints the removed api-key plugin mounted. No plugin registers them and
+// the router forwards none of them.
+describe("the removed api-key endpoints", () => {
+  it.each(["create", "delete", "get", "list", "update"])(
+    "/v1/auth/api-key/%s is 404 to a signed-in caller and never reaches better-auth",
+    async (name) => {
+      const { headers } = await signedInUser(`guard.removed.${name}`);
+      const handler = vi.spyOn(t.auth, "handler");
+      for (const method of ["GET", "POST"]) {
+        const path = `/v1/auth/api-key/${name}`;
+        const res = await t.app.request(path, {
+          method,
+          headers: { "content-type": "application/json", origin: ORIGIN, ...headers },
+          ...(method === "GET"
+            ? {}
+            : { body: JSON.stringify({ name: "wild", metadata: { scopes: ["*"] } }) }),
+        });
+        expect(res.status, `${method} ${path}`).toBe(404);
+        expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/not-found" });
+        expect((await t.app.request(path, { method })).status, `anonymous ${method} ${path}`).toBe(401);
+      }
+      expect(handler).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // Registration straight on better-auth's handler, without this router's guard
@@ -275,30 +295,10 @@ describe("bearer sessions from the forwarded sign-in routes", () => {
   });
 });
 
-// Device revoke finds the credentials a device minted by this column. It is
-// added to the plugins' schema objects from outside, and a plugin that stopped
-// reading those objects would leave it NULL without an error.
+// Device revoke finds the passkeys a device minted by this column. It is added
+// to the plugin's schema object from outside, and a plugin that stopped reading
+// that object would leave it NULL without an error.
 describe("provenance stamping", () => {
-  const keyStamp = async (id: string) => {
-    const [row] = await t.db
-      .select({ minted: apikeyTable.mintedByDeviceSessionId })
-      .from(apikeyTable)
-      .where(eq(apikeyTable.id, id));
-    return row?.minted;
-  };
-
-  it("writes the current device on each API key insert, never a client's value", async () => {
-    const { user } = await signedInUser("guard.stamp.key");
-    const create = () =>
-      t.auth.api.createApiKey({
-        body: { name: "stamp", userId: user.id, mintedByDeviceSessionId: uuidv7() } as never,
-      });
-    const [first, second] = [uuidv7(), uuidv7()];
-    expect(await keyStamp((await withMintedBy(first, create)).id)).toBe(first);
-    expect(await keyStamp((await withMintedBy(second, create)).id)).toBe(second);
-    expect(await keyStamp((await create()).id)).toBeNull();
-  });
-
   it("writes the current device on each passkey insert, never a client's value", async () => {
     const { user, token } = await signedInUser("guard.stamp.passkey");
     const forged = { mintedByDeviceSessionId: uuidv7() };

@@ -35,26 +35,18 @@ function validation(path: string) {
   };
 }
 
-describe("non-UUID credential and API key ids", () => {
+describe("non-UUID user and credential ids", () => {
   it("returns 400 problem+json and does not log a database error", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     const cases = [
       ["DELETE", `/v1/users/${driverId}/credentials/not-a-uuid`, driverHeaders, "credId"],
       ["DELETE", `/v1/users/not-a-uuid/credentials/${NIL_UUID}`, ownerHeaders, "id"],
       ["GET", "/v1/users/not-a-uuid/credentials", ownerHeaders, "id"],
-      ["DELETE", `/v1/users/${driverId}/api-keys/not-a-uuid`, driverHeaders, "keyId"],
-      ["POST", "/v1/users/not-a-uuid/api-keys", ownerHeaders, "id"],
-      ["GET", "/v1/users/not-a-uuid/api-keys", ownerHeaders, "id"],
-      ["DELETE", `/v1/users/not-a-uuid/api-keys/${NIL_UUID}`, ownerHeaders, "id"],
-      ["POST", "/v1/users/00000000000040008000000000000000/api-keys", ownerHeaders, "id"],
+      ["GET", "/v1/users/00000000000040008000000000000000/credentials", ownerHeaders, "id"],
     ] as const;
     try {
       for (const [method, path, headers, field] of cases) {
-        const res = await t.app.request(path, {
-          method,
-          headers: method === "POST" ? { ...headers, "content-type": "application/json" } : headers,
-          ...(method === "POST" ? { body: JSON.stringify({ name: "ci" }) } : {}),
-        });
+        const res = await t.app.request(path, { method, headers });
         expect(res.status, path).toBe(400);
         expect(res.headers.get("content-type")).toContain("application/problem+json");
         expect(await res.json()).toEqual(validation(field));
@@ -65,7 +57,7 @@ describe("non-UUID credential and API key ids", () => {
     }
   });
 
-  it("still answers 404 for a UUID that is not a credential or key", async () => {
+  it("still answers 404 for a UUID that is not a credential", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const credential = await t.app.request(`/v1/users/${driverId}/credentials/${NIL_UUID}`, {
@@ -75,15 +67,6 @@ describe("non-UUID credential and API key ids", () => {
       expect(credential.status).toBe(404);
       expect(credential.headers.get("content-type")).toContain("application/problem+json");
       expect(await credential.json()).toMatchObject({
-        type: "https://olliefms.org/problems/not-found",
-        status: 404,
-      });
-      const key = await t.app.request(`/v1/users/${driverId}/api-keys/${NIL_UUID}`, {
-        method: "DELETE",
-        headers: driverHeaders,
-      });
-      expect(key.status).toBe(404);
-      expect(await key.json()).toMatchObject({
         type: "https://olliefms.org/problems/not-found",
         status: 404,
       });

@@ -20,7 +20,7 @@ const linkedAsked: string[] = [];
 let userId: string;
 let principalId: string;
 let headers: Record<string, string>;
-let key: { id: string; headers: Record<string, string> };
+let narrowed: Record<string, string>;
 
 beforeAll(async () => {
   registerAction({
@@ -73,9 +73,7 @@ beforeAll(async () => {
     displayName: "Pat Principal",
   });
   headers = (await signInAs(t, "pat.principal", PASSWORD)).headers;
-  const created = await t.app.request(`/v1/users/${userId}/api-keys`, json({ name: "k" }, headers));
-  const body = (await created.json()) as { id: string; key: string };
-  key = { id: body.id, headers: { authorization: `Bearer ${body.key}` } };
+  narrowed = (await signInAs(t, "pat.principal", PASSWORD, [SCOPE.maintenanceDelete])).headers;
 });
 afterAll(async () => {
   resetRegistry();
@@ -108,19 +106,19 @@ describe("what is recorded about a principal", () => {
     expect(await keyRows("mark-by-session")).toEqual([{ id: `principal:${principalId}` }]);
   });
 
-  it("names the principal behind an API key", async () => {
-    expect((await mark("by-key", key.headers)).status).toBe(200);
-    expect(await lastEvent("by-key")).toMatchObject({
-      actorKind: "apikey",
-      actorId: key.id,
-      onBehalfOfUserId: principalId,
+  it("names the same principal behind a narrowed session", async () => {
+    expect((await mark("by-narrowed", narrowed)).status).toBe(200);
+    expect(await lastEvent("by-narrowed")).toMatchObject({
+      actorKind: "user",
+      actorId: principalId,
+      onBehalfOfUserId: null,
     });
-    expect(await keyRows("mark-by-key")).toEqual([{ id: `principal:${principalId}` }]);
+    expect(await keyRows("mark-by-narrowed")).toEqual([{ id: `principal:${principalId}` }]);
   });
 
   it("looks the driver profile up by principal", async () => {
     linkedAsked.length = 0;
-    for (const as of [headers, key.headers]) {
+    for (const as of [headers, narrowed]) {
       const me = await (await t.app.request("/v1/me", { headers: as })).json();
       expect(me).toMatchObject({
         id: principalId,

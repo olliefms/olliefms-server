@@ -40,27 +40,24 @@ does not start. Names carry the prefix in `GET /v1/me`,
 `openIdConnect` requirements in `/openapi.json`, `scopes_supported` in the
 protected-resource metadata, and a 403 `insufficient_scope` (its
 `WWW-Authenticate`, `detail`, `requiredScope` and `alsoAccepted`). Sign-in
-(`scopes` and `user.scopes`), API key creation, and the database use names
-without it. The committed `openapi.json` uses the default prefix. The scopes
-are listed in `docs/scopes.md`.
+(`scopes` and `user.scopes`) and the database use names without it. The
+committed `openapi.json` uses the default prefix. The scopes are listed in
+`docs/scopes.md`.
 
 Authorization reads scopes. `POST /v1/auth/sign-in` takes an optional `scopes`
 list that narrows the session, and `GET /v1/events` and `/v1/events/stream`
 need `events:read`. Upgrading from a version that narrowed sessions by role
 deletes those sessions and revokes narrowed devices, along with any devices
-they enrolled and the API keys and passkeys they created, so those clients
-sign in or enrol again. API keys keep their stored scope list: a driver's key
-that lists plain scopes such as `trips:read` loses them and has to be
-recreated.
+they enrolled and the passkeys they created, so those clients sign in or enrol
+again.
 
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
 gain access if roles return. To cut access off, run
 `olliefms user disable <user>`. It also deletes their sessions and revokes
-their devices; API keys stay and are refused until
-`olliefms user enable <user>`, which signs a disabled user out everywhere again
-before making them active. No HTTP API changes a user's status; the admin API
-disables the user's principal (see
+their devices. `olliefms user enable <user>` signs a disabled user out
+everywhere again before making them active. No HTTP API changes a user's
+status; the admin API disables the user's principal (see
 [Principals over HTTP](#principals-over-http)).
 
 Each user has a principal, the identity that events and other records name, and
@@ -71,8 +68,8 @@ cuts access off, and setting it back restores every credential, unless the
 principal is disabled too. Upgrading creates a principal for every existing
 user, active only if the user was, so re-enable a user who was already inactive
 with `olliefms user enable`, not in the database. Adding principals takes
-nothing from active users: their sessions, devices, passwords, passkeys and API
-keys keep working. Disabling or enabling a principal (`olliefms principal
+nothing from active users: their sessions, devices, passwords and passkeys keep
+working. Disabling or enabling a principal (`olliefms principal
 disable` and `enable`, or the HTTP routes) writes the principal's status and
 leaves the user's: a built-in user is usable only when both are active, and
 `user enable` writes both. For a built-in account it also signs the user out
@@ -82,7 +79,7 @@ everywhere, on disable and on enabling a disabled one (see
 A response stored under an `Idempotency-Key` is replayed only to a caller that
 holds every scope the first caller held, with the same driver link. Any other
 caller sharing the key gets 422 `idempotency-mismatch`. The full rule is in
-section 7 of `docs/STATE_MACHINES.md`.
+section 6 of `docs/STATE_MACHINES.md`.
 
 Upgrading: idempotency keys recorded before keys were scoped to the principal
 (whatever credential it presents) are not matched, so a retry of such a request
@@ -114,7 +111,7 @@ the person on the host.
 | `user list [--status active\|disabled] [--role R]` | List users. `active` means the user and the principal are both active; `disabled` matches every other user. |
 | `user show <user>` | One user, with counts of their credentials. When the user's status and the principal's differ, both are shown. |
 | `user disable <user> [--reason T]` | Disable and sign out everywhere. The reason goes in the audit row, so put no secrets in it. |
-| `user enable <user>` | Sign out everywhere and set the user active. API keys that stayed work again. |
+| `user enable <user>` | Sign out everywhere and set the user active. |
 | `user role set\|add\|remove <user> <role>...` | Change roles. Applies to the user's next request. |
 | `user scope grant <user> <scope>... [--allow-privileged]` | Add extra scopes. |
 | `user scope revoke <user> <scope>...` | Remove stored extra scopes, including invalid ones. Quote `'*'`. |
@@ -129,9 +126,8 @@ terminal and is a usage error otherwise. With `AUTH_LOCAL_SIGNIN=false` the
 password is stored, with a warning that it cannot be used to sign in.
 
 "Sign out everywhere" deletes the user's sessions and revokes their device
-sessions. Revoking a device also deletes the passkeys and API keys that device
-created. Other API keys are left alone, and the command prints how many remain.
-A request already in progress can still finish after the command and leave a
+sessions. Revoking a device also deletes the passkeys that device created.
+Other passkeys are left alone. A request already in progress can still finish after the command and leave a
 new credential behind; see [Account compromise](#account-compromise).
 
 No command takes away the last active owner.
@@ -155,7 +151,7 @@ id.
 | `principal relink <principal> --issuer I --subject S` | Point a principal at another issuer and subject, keeping its id and history. Refused (4) when another principal holds them. |
 | `principal relink --map FILE [--issuer I]` | The same for many: FILE (`-` reads stdin) is a JSON list of `{"principal": "<id>", "subject": "<sub>"}`; `--issuer` defaults to the configured one. All or nothing. |
 | `principal unlink <principal>` | Detach a principal from its subject: it matches no token and is never linked by email again. |
-| `principal disable <principal>`, `principal enable <principal>` | The local kill switch: the principal's credentials are refused from the next request and its streams end. A built-in account's sessions and device sessions are removed on disable, and again on enabling a disabled one; API keys stay. The user's own status is not written, and no account at an identity provider is changed. |
+| `principal disable <principal>`, `principal enable <principal>` | The local kill switch: the principal's credentials are refused from the next request and its streams end. A built-in account's sessions and device sessions are removed on disable, and again on enabling a disabled one. The user's own status is not written, and no account at an identity provider is changed. |
 | `oidc verify <token-file\|->` | External mode. Run an access token through the real verifier: each check, the claims, the effective scopes, and the principal it maps to, or what provisioning would do. Nothing is written. Exit 4 when the token is refused. |
 | `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
 
@@ -200,22 +196,33 @@ give another account the `owner` role (`user add --role owner` or
    signed in may have added a passkey, so reset passkeys then too. Doing this
    while the user is disabled means the old password or passkey is never usable
    again.
-3. Check the user's API keys: the CLI keeps them, and they work again once the
-   user is active. `user show` counts them. Delete any you cannot account for
-   with `DELETE /v1/users/{id}/api-keys/{keyId}`
-   (`GET /v1/users/{id}/api-keys` lists them). Over HTTP, creating or
-   deleting the credentials of a user who holds `owner` (API keys, device
-   sessions and passkeys) takes `system:admin`, so another owner, unless it is
-   that user's own session; `users:write` alone is refused (403
-   `insufficient_scope`).
-4. `olliefms user enable <user>`.
+3. `olliefms user enable <user>`.
 
 The order matters because a request already in flight when credentials are
-revoked can still commit one: a session, a device session, a passkey or an API
-key. `user enable` signs the user out everywhere once more, which removes a
-late session or device session, with anything that device created. A late
-passkey goes only with `passkey reset`, and a late API key only when deleted,
-which is why steps 2 and 3 come after `disable`.
+revoked can still commit one: a session, a device session or a passkey.
+`user enable` signs the user out everywhere once more, which removes a late
+session or device session, with anything that device created. A late passkey
+goes only with `passkey reset`, which is why step 2 comes after `disable`.
+
+Over HTTP, deleting the credentials of a user who holds `owner` (device
+sessions and passkeys) takes `system:admin`, so another owner, unless it is
+that user's own session; `users:write` alone is refused (403
+`insufficient_scope`).
+
+## Machine access
+
+There are no API keys. An integration uses a service account at the external
+identity provider: a client-credentials client, as
+[External identity provider](#external-identity-provider) describes. In
+built-in mode there is no machine credential until a later change adds service
+accounts to the built-in identity provider.
+
+Upgrading from a version with API keys drops the `apikey` table, so every
+`olld_` key stops working and cannot be recovered. Stop servers running the
+older version first: against the migrated database they cannot revoke devices. A bearer with that prefix is
+an invalid credential like any other (401). Events and `admin_audit` rows that
+keys wrote are kept as they were written, with `apikey` as the actor or
+credential kind.
 
 ## External identity provider
 
@@ -284,7 +291,7 @@ person gets a new, active principal.
 
 In external mode `olliefms create-owner` and the `olliefms user` commands exit 4
 (`managed_by_idp`): accounts are managed at the provider. The sign-in,
-session, passkey, device-session and API-key routes do not exist in this mode.
+session, passkey and device-session routes do not exist in this mode.
 
 Clients find the provider through the
 [protected-resource metadata](#discovery).
@@ -397,7 +404,7 @@ sign-in, cacheable for 5 minutes) says where to get a token:
 (404).
 
 `GET /v1/system/version` lists the capability `auth.oidc` in external mode, and
-`auth.api-keys` and `auth.device-sessions` in built-in mode.
+`auth.device-sessions` in built-in mode.
 
 `/openapi.json` declares an HTTP `bearer` security scheme, required by every
 operation that needs a caller. In external mode the served document also
@@ -416,7 +423,7 @@ in external mode only.
 
 | Situation | Status and type | `WWW-Authenticate` |
 | --- | --- | --- |
-| No credential (in built-in mode, also a session token or API key that is not usable) | 401 `unauthenticated` | `Bearer <metadata>`; `Bearer` alone in built-in mode. No `error` |
+| No credential (in built-in mode, also a session token that is not usable) | 401 `unauthenticated` | `Bearer <metadata>`; `Bearer` alone in built-in mode. No `error` |
 | A bad access token: expired, another issuer or audience, a bad signature, an ID token, malformed; in built-in mode, any JWT | 401 `invalid_token` | `Bearer error="invalid_token", error_description="<fixed reason>", <metadata>` |
 | A missing scope | 403 `insufficient_scope`, with `requiredScope` and, where another scope would also do, `alsoAccepted` | `Bearer error="insufficient_scope", scope="<requiredScope>", <metadata>` |
 | A principal that is disabled, unknown or ambiguous | 403 `principal_disabled`, `principal_not_provisioned`, `principal_ambiguous` | none |
@@ -477,8 +484,8 @@ on the host recovers.
 Every disable or enable call by a caller holding `users:write` writes one
 `admin_audit` row, refused calls included, with `os_user` `(api)`, the
 caller's principal id in `actor_principal_id` and, in `detail`, the kind of
-credential it presented (`credentialKind`, with `apiKeyId` for an API key); a
-response replayed under an `Idempotency-Key` writes none. A call refused before
+credential it presented (`credentialKind`: `user` for a session, `token` for an
+access token); a response replayed under an `Idempotency-Key` writes none. A call refused before
 that, for no credential or no `users:write`, writes none. No event is written.
 
 ### Browser clients (CORS)

@@ -1,19 +1,19 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { session as sessionTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
 let t: TestApp;
 let driverHeaders: Record<string, string>;
-let driverId: string;
 
 beforeAll(async () => {
   t = await testApp();
-  const u = await createUser(t, {
+  await createUser(t, {
     username: "dana.driver",
     password: "correct horse battery",
     roles: ["driver"],
   });
-  driverId = u.id;
   driverHeaders = (await signInAs(t, "dana.driver", "correct horse battery")).headers;
 });
 afterAll(async () => {
@@ -21,19 +21,6 @@ afterAll(async () => {
 });
 
 describe("/v1/auth/* allowlist", () => {
-  it("blocks better-auth's own api-key create endpoint with a 404", async () => {
-    const res = await t.app.request("/v1/auth/api-key/create", {
-      method: "POST",
-      headers: { ...driverHeaders, "content-type": "application/json" },
-      body: JSON.stringify({ name: "wildcard", metadata: { scopes: ["*"] } }),
-    });
-    expect(res.status).toBe(404);
-    const list = await (
-      await t.app.request(`/v1/users/${driverId}/api-keys`, { headers: driverHeaders })
-    ).json();
-    expect(list.items).toHaveLength(0);
-  });
-
   it("still rejects public sign-up", async () => {
     const res = await t.app.request("/v1/auth/sign-up/email", {
       method: "POST",
@@ -54,17 +41,21 @@ describe("/v1/auth/* allowlist", () => {
   });
 });
 
-describe("api-key rate limiting", () => {
-  it("allows more than 10 requests in a day with the same key", async () => {
-    const created = await t.app.request(`/v1/users/${driverId}/api-keys`, {
-      method: "POST",
-      headers: { ...driverHeaders, "content-type": "application/json" },
-      body: JSON.stringify({ name: "rl-test" }),
-    });
-    const { key } = await created.json();
-    for (let i = 0; i < 15; i++) {
-      const res = await t.app.request("/v1/me", { headers: { authorization: `Bearer ${key}` } });
-      expect(res.status).toBe(200);
-    }
-  });
+describe("a stored wildcard", () => {
+  // No route writes one: sign-in refuses the name. A row changed in the database
+  // is what is left.
+  it.each([[["*"]], [["users:*", "events:*", "*"]]])(
+    "of %j grants a session nothing, even an owner's",
+    async (stored) => {
+      const username = `wild.owner.${stored.length}`;
+      const owner = await createUser(t, { username, password: "correct horse battery", roles: ["owner"] });
+      const { headers } = await signInAs(t, username, "correct horse battery");
+      await t.db.update(sessionTable).set({ scopes: stored }).where(eq(sessionTable.userId, owner.id));
+      const me = await (await t.app.request("/v1/me", { headers })).json();
+      expect(me).toMatchObject({ id: owner.id, scopes: [], scopedDown: true });
+      for (const path of ["/v1/principals", "/v1/events", "/v1/events/stream"]) {
+        expect((await t.app.request(path, { headers })).status, path).toBe(403);
+      }
+    },
+  );
 });

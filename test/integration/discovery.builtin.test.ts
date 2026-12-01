@@ -44,13 +44,6 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
     from("127.0.0.9"),
   );
 
-async function key(userId: string, headers: Record<string, string>, scopes: string[]) {
-  const res = await post(`/v1/users/${userId}/api-keys`, { name: "k", scopes }, headers);
-  expect(res.status).toBe(201);
-  const { key: value } = (await res.json()) as { key: string };
-  return { authorization: `Bearer ${value}` };
-}
-
 describe("discovery in built-in mode", () => {
   it("serves no protected-resource document", async () => {
     const res = await t.app.request("/.well-known/oauth-protected-resource");
@@ -60,12 +53,7 @@ describe("discovery in built-in mode", () => {
 
   it("lists neither auth.oidc nor a later capability", async () => {
     const body = (await (await t.app.request("/v1/system/version")).json()) as { capabilities: string[] };
-    expect(body.capabilities).toEqual([
-      "auth.api-keys",
-      "auth.device-sessions",
-      "events.stream",
-      "widgets.poke",
-    ]);
+    expect(body.capabilities).toEqual(["auth.device-sessions", "events.stream", "widgets.poke"]);
   });
 });
 
@@ -110,23 +98,16 @@ describe("the error contract in built-in mode", () => {
   });
 
   it("answers a user resource refused for a scope the same way", async () => {
-    // Another user's account needs the scope; so does a key on its own.
-    const ownKey = await key(ownerId, owner, [SCOPE.meRead]);
+    // Another user's account needs the scope, whoever asks without it: a driver,
+    // or an owner's session narrowed past it.
+    const narrowed = (await signInAs(t, "olive.owner", PASSWORD, [SCOPE.meRead])).headers;
     const probes = [
       ["GET", `/v1/users/${ownerId}/credentials`, driver, "users:read"],
-      ["GET", `/v1/users/${ownerId}/api-keys`, driver, "users:read"],
-      ["POST", `/v1/users/${ownerId}/api-keys`, driver, "users:write"],
       ["DELETE", `/v1/users/${ownerId}/credentials/${randomUUID()}`, driver, "users:write"],
-      ["DELETE", `/v1/users/${ownerId}/api-keys/${randomUUID()}`, driver, "users:write"],
-      ["GET", `/v1/users/${ownerId}/api-keys`, ownKey, "users:read"],
-      ["GET", `/v1/users/${ownerId}/credentials`, ownKey, "users:read"],
+      ["GET", `/v1/users/${driverId}/credentials`, narrowed, "users:read"],
     ] as const;
     for (const [method, path, headers, scope] of probes) {
-      const res = await t.app.request(path, {
-        method,
-        headers: { ...headers, "content-type": "application/json" },
-        ...(method === "POST" ? { body: JSON.stringify({ name: "no" }) } : {}),
-      });
+      const res = await t.app.request(path, { method, headers });
       expect(res.status, `${method} ${path}`).toBe(403);
       expect(res.headers.get("www-authenticate")).toBe(insufficient(scope));
       expect(await res.json()).toMatchObject({

@@ -1,8 +1,7 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Scope } from "../../src/core/auth/scopes.js";
 import {
-  apikey as apikeyTable,
   deviceSessions,
   events,
   session as sessionTable,
@@ -50,6 +49,16 @@ async function user(username: string) {
 
 function me(headers: Record<string, string>) {
   return t.app.request("/v1/me", { headers });
+}
+
+// Removes the presented session over HTTP.
+async function signOut(headers: Record<string, string>) {
+  const res = await t.app.request("/v1/auth/sign-out", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json", origin: "http://localhost:3000" },
+    body: "{}",
+  });
+  expect(res.status).toBe(200);
 }
 
 async function expectClosedWithin(res: Response, startedAt: number) {
@@ -216,35 +225,21 @@ describe("SSE streams end when the principal is revoked", () => {
     expect((await t.app.request("/v1/events/stream", { headers: deviceHeaders })).status).toBe(401);
   });
 
-  it("closes the stream within one heartbeat after the api key is deleted", async () => {
-    const owner = await user("sse.apikey");
-    const created = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
-      method: "POST",
-      headers: { ...owner.headers, "content-type": "application/json" },
-      body: JSON.stringify({ name: "stream-key" }),
-    });
-    expect(created.status).toBe(201);
-    const key = (await created.json()) as { id: string; key: string };
-    const keyHeaders = { authorization: `Bearer ${key.key}` };
+  it("closes a narrowed session's stream within one heartbeat after it signs out", async () => {
+    const owner = await user("sse.signout");
+    const narrowed = await signInAs(t, "sse.signout", PASSWORD, ["events:read"]);
     const baseline = t.eventBus.subscriberCount();
-    const res = await openStream(keyHeaders);
+    const res = await openStream(narrowed.headers);
     await new Promise((resolve) => setImmediate(resolve));
     expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
-    const del = await t.app.request(`/v1/users/${owner.id}/api-keys/${key.id}`, {
-      method: "DELETE",
-      headers: owner.headers,
-    });
-    expect(del.status).toBe(204);
-    const [gone] = await t.db
-      .select({ id: apikeyTable.id })
-      .from(apikeyTable)
-      .where(eq(apikeyTable.id, key.id));
-    expect(gone).toBeUndefined();
+    await signOut(narrowed.headers);
     const started = Date.now();
     await expectClosedWithin(res, started);
     expect(t.eventBus.subscriberCount()).toBe(baseline);
-    expect((await me(keyHeaders)).status).toBe(401);
-    expect((await t.app.request("/v1/events/stream", { headers: keyHeaders })).status).toBe(401);
+    expect((await me(narrowed.headers)).status).toBe(401);
+    expect((await t.app.request("/v1/events/stream", { headers: narrowed.headers })).status).toBe(401);
+    // The user's other session is another credential.
+    expect((await me(owner.headers)).status).toBe(200);
   });
 
   it("closes the stream within one heartbeat after the user is disabled", async () => {
@@ -276,17 +271,6 @@ describe("SSE streams end when the principal loses a scope", () => {
 
   const change = (id: string, values: { roles?: string[]; extraScopes?: string[] }) =>
     t.db.update(userTable).set(values).where(eq(userTable.id, id));
-
-  async function apiKey(owner: { id: string; headers: Record<string, string> }, scopes?: Scope[]) {
-    const res = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
-      method: "POST",
-      headers: { ...owner.headers, "content-type": "application/json" },
-      body: JSON.stringify({ name: "stream-key", ...(scopes ? { scopes } : {}) }),
-    });
-    expect(res.status).toBe(201);
-    const key = (await res.json()) as { id: string; key: string };
-    return { id: key.id, headers: { authorization: `Bearer ${key.key}` } };
-  }
 
   async function expectEndsAfter(headers: Record<string, string>, act: () => Promise<unknown>) {
     const baseline = t.eventBus.subscriberCount();
@@ -346,34 +330,17 @@ describe("SSE streams end when the principal loses a scope", () => {
     );
   });
 
-  it("closes an api key's stream when its owner is demoted", async () => {
-    const owner = await account("sse.key.demoted", ["owner"]);
-    const key = await apiKey(owner);
-    await expectEndsAfter(key.headers, () => change(owner.id, { roles: ["dispatcher"] }));
-  });
-
-  it("closes an api key's stream when the key's metadata drops a scope", async () => {
-    const owner = await account("sse.key.edited", ["owner"]);
-    const key = await apiKey(owner, ["events:read", "users:read"]);
-    await expectEndsAfter(key.headers, () =>
+  // A stored wildcard is not a catalog name, so it holds nothing the stream
+  // opened with.
+  it("closes the stream when the session's stored scopes become a wildcard", async () => {
+    const user = await account("sse.wildcard", ["owner"], [], ["events:read"]);
+    await expectEndsAfter(user.headers, () =>
       t.db
-        .update(apikeyTable)
-        .set({ metadata: JSON.stringify({ scopes: ["events:read"] }) })
-        .where(eq(apikeyTable.id, key.id)),
+        .update(sessionTable)
+        .set({ scopes: ["*", "events:*"] })
+        .where(eq(sessionTable.userId, user.id)),
     );
-  });
-
-  it("closes an api key's stream when its metadata no longer parses", async () => {
-    const owner = await account("sse.key.broken", ["owner"]);
-    const key = await apiKey(owner);
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await expectEndsAfter(key.headers, () =>
-        t.db.update(apikeyTable).set({ metadata: "{" }).where(eq(apikeyTable.id, key.id)),
-      );
-    } finally {
-      spy.mockRestore();
-    }
+    expect((await t.app.request("/v1/events/stream", { headers: user.headers })).status).toBe(403);
   });
 
   it("keeps a stream open while every scope is still held, through a role change", async () => {
@@ -384,14 +351,6 @@ describe("SSE streams end when the principal loses a scope", () => {
   it("keeps a narrowed session's stream open when a demotion misses its scopes", async () => {
     const user = await account("sse.kept.narrow", ["owner"], [], ["events:read", "stops:write:self"]);
     await expectStaysOpenAfter(user.headers, () => change(user.id, { roles: ["dispatcher"] }));
-  });
-
-  it("keeps an api key's stream open, narrowed or not, while nothing changes", async () => {
-    const owner = await account("sse.kept.key", ["dispatcher"]);
-    for (const scopes of [undefined, ["events:read"] as Scope[]]) {
-      const key = await apiKey(owner, scopes);
-      await expectStaysOpenAfter(key.headers, async () => {});
-    }
   });
 });
 
@@ -662,22 +621,10 @@ describe("SSE replay stops when the principal is revoked", () => {
     });
   });
 
-  it("ends within one heartbeat when the api key is deleted during replay, with no error frame, before the full page is sent", async () => {
-    const owner = await user("sse.replay.apikey");
-    const created = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
-      method: "POST",
-      headers: { ...owner.headers, "content-type": "application/json" },
-      body: JSON.stringify({ name: "replay-key" }),
-    });
-    expect(created.status).toBe(201);
-    const key = (await created.json()) as { id: string; key: string };
-    await expectRevokeDuringReplay({ authorization: `Bearer ${key.key}` }, "sse.replay.apikey", async () => {
-      const del = await t.app.request(`/v1/users/${owner.id}/api-keys/${key.id}`, {
-        method: "DELETE",
-        headers: owner.headers,
-      });
-      expect(del.status).toBe(204);
-    });
+  it("ends within one heartbeat when a narrowed session signs out during replay, with no error frame, before the full page is sent", async () => {
+    await user("sse.replay.signout");
+    const narrowed = await signInAs(t, "sse.replay.signout", PASSWORD, ["events:read"]);
+    await expectRevokeDuringReplay(narrowed.headers, "sse.replay.signout", () => signOut(narrowed.headers));
   });
 
   it("ends within one heartbeat when the user is disabled during replay, with no error frame, before the full page is sent", async () => {

@@ -16,7 +16,7 @@ export type PlainScope = Exclude<Scope, `${string}:self`>;
 
 // The part of a principal that reach reads. Core does not know how one is resolved.
 export type ReachPrincipal =
-  | { kind: "user" | "apikey" | "token"; scopes: readonly string[]; driverProfileId?: string }
+  | { kind: "user" | "token"; scopes: readonly string[]; driverProfileId?: string }
   | { kind: "device" | "anonymous" };
 
 export type Reach =

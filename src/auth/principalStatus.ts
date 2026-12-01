@@ -35,8 +35,8 @@ export type StatusRequest = {
 
 export type StatusChange = {
   principal: PrincipalRecord;
-  // The account of a built-in principal, and what signing it out removed.
-  account: { userId: string; userStatus: string; revoked: RevokedCounts } | null;
+  // For the account of a built-in principal: what signing it out removed.
+  account: { revoked: RevokedCounts } | null;
 };
 
 async function lockAccount(tx: Tx, userId: string) {
@@ -88,5 +88,5 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
   if (!user) return { principal: updated, account: null };
   const signOut = status === "disabled" || row.status === "disabled";
   const revoked = signOut ? await revokeUserCredentials(tx, user.id) : NOTHING_REVOKED;
-  return { principal: updated, account: { userId: user.id, userStatus: user.status, revoked } };
+  return { principal: updated, account: { revoked } };
 }

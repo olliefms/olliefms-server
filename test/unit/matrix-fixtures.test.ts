@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { ALL_WIRE, bundle, OFFERED, ROLES, wireBundle } from "../auth-matrix/idps/bundles.js";
 import { selectedIdps } from "../auth-matrix/idps/harness.js";
+import { AUTH_METHOD, grantedScopes, hydraClients } from "../auth-matrix/idps/hydra/fixture.js";
 import { IMAGES, IMAGES_FOR, MATRIX_IDPS } from "../auth-matrix/idps/images.js";
 
 const WIRE = /^olliefms:[a-z0-9:._-]+$/;
@@ -49,5 +50,41 @@ describe("matrix bundles", () => {
       expect(wireBundle(role)).toEqual(bundle(role).map((s) => `olliefms:${s}`));
       for (const name of wireBundle(role)) expect(ALL_WIRE).toContain(name);
     }
+  });
+});
+
+// Every API scope name in a rendered fixture: wire form, from the catalog.
+function expectWireNames(names: string[]) {
+  const api = names.filter((n) => n.startsWith("olliefms:"));
+  for (const name of api) {
+    expect(name).toMatch(WIRE);
+    expect(ALL_WIRE).toContain(name);
+  }
+  return api;
+}
+
+describe("Hydra fixture", () => {
+  it("registers every offered scope on the web client, and each service's own list", () => {
+    const clients = hydraClients();
+    JSON.parse(JSON.stringify(clients));
+    const web = clients.find((c) => c.client_id === "fleet-web");
+    expect(expectWireNames(String(web?.scope).split(" "))).toEqual(ALL_WIRE);
+    expect(web?.audience).toContain("http://localhost:3000");
+    for (const id of ["svc-reports", "svc-admin"] as const) {
+      const client = clients.find((c) => c.client_id === id);
+      expect(client?.token_endpoint_auth_method).toBe(AUTH_METHOD[id]);
+      expect(expectWireNames(String(client?.scope).split(" ")).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("consents to the requested scopes the user's role holds, and nothing else", () => {
+    const asked = ["openid", "olliefms:trips:read:self", "olliefms:events:read", "olliefms:trips:read"];
+    expect(grantedScopes("driver", asked)).toEqual(["openid", "olliefms:trips:read:self"]);
+    expect(grantedScopes("dispatcher", asked)).toEqual([
+      "openid",
+      "olliefms:events:read",
+      "olliefms:trips:read",
+    ]);
+    expect(grantedScopes("owner", wireBundle("owner"))).toEqual(wireBundle("owner"));
   });
 });

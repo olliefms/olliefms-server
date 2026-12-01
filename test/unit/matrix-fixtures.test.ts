@@ -2,9 +2,11 @@
 // are generated from the catalog and the bundles, so they cannot drift.
 import { describe, expect, it } from "vitest";
 import { ALL_WIRE, bundle, OFFERED, ROLES, wireBundle } from "../auth-matrix/idps/bundles.js";
+import { dexConfig } from "../auth-matrix/idps/dex/config.js";
 import { selectedIdps } from "../auth-matrix/idps/harness.js";
 import { AUTH_METHOD, grantedScopes, hydraClients } from "../auth-matrix/idps/hydra/fixture.js";
 import { IMAGES, IMAGES_FOR, MATRIX_IDPS } from "../auth-matrix/idps/images.js";
+import { keycloakRealm } from "../auth-matrix/idps/keycloak/realm.js";
 
 const WIRE = /^olliefms:[a-z0-9:._-]+$/;
 
@@ -86,5 +88,40 @@ describe("Hydra fixture", () => {
       "olliefms:trips:read",
     ]);
     expect(grantedScopes("owner", wireBundle("owner"))).toEqual(wireBundle("owner"));
+  });
+});
+
+describe("Keycloak realm", () => {
+  type Realm = {
+    clientScopes: Array<{ name: string }>;
+    scopeMappings: Array<{ clientScope: string; roles: string[] }>;
+    clients: Array<{ clientId: string; optionalClientScopes: string[]; defaultClientScopes: string[] }>;
+  };
+  const realm = JSON.parse(JSON.stringify(keycloakRealm())) as Realm;
+
+  it("has a client scope for every offered scope, and the web client may ask for each", () => {
+    const names = realm.clientScopes.map((s) => s.name);
+    expect(expectWireNames(names)).toEqual(ALL_WIRE);
+    const web = realm.clients.find((c) => c.clientId === "fleet-web");
+    expect(expectWireNames(web?.optionalClientScopes ?? [])).toEqual(ALL_WIRE);
+    expect(web?.defaultClientScopes).toContain("olliefms-audience");
+  });
+
+  it("maps each scope to exactly the roles whose bundle holds it", () => {
+    expect(realm.scopeMappings.map((m) => m.clientScope)).toEqual(ALL_WIRE);
+    for (const role of ROLES) {
+      const granted = realm.scopeMappings.filter((m) => m.roles.includes(role)).map((m) => m.clientScope);
+      expect(granted).toEqual(wireBundle(role));
+    }
+    // Every API client scope is restricted: one with no mapping would apply to anyone.
+    for (const mapping of realm.scopeMappings) expect(mapping.roles.length).toBeGreaterThan(0);
+  });
+});
+
+describe("Dex config", () => {
+  it("names no API scope", () => {
+    const text = dexConfig("http://127.0.0.1:5556/dex");
+    expect(text).not.toContain("olliefms:");
+    expect(text).toContain("issuer: http://127.0.0.1:5556/dex");
   });
 });

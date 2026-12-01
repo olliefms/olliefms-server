@@ -12,7 +12,12 @@ const copies = (name: string) =>
     (path) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`),
   );
 
-const BETTER_AUTH = ["better-auth", "@better-auth/core", "@better-auth/passkey"];
+const BETTER_AUTH = [
+  "better-auth",
+  "@better-auth/core",
+  "@better-auth/passkey",
+  "@better-auth/oauth-provider",
+];
 
 describe("the better-auth dependency set", () => {
   // The guards in this server wrap better-auth internals: createSession's
@@ -36,6 +41,13 @@ describe("the better-auth dependency set", () => {
 
   // A second copy of either has its own APIError class and its own global
   // request context, so an instanceof check or a hook can silently miss.
+  // The authorization server plugin's peers: one copy each, the ones better-auth uses.
+  it.each(["@better-auth/utils", "@better-fetch/fetch"])("pins the peer %s to its one copy", (name) => {
+    expect(manifest.dependencies[name]).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(lock.packages[`node_modules/${name}`]?.version).toBe(manifest.dependencies[name]);
+    expect(copies(name)).toEqual([`node_modules/${name}`]);
+  });
+
   it.each(["better-call", "@better-auth/core"])("installs exactly one copy of %s", (name) => {
     expect(copies(name)).toEqual([`node_modules/${name}`]);
   });

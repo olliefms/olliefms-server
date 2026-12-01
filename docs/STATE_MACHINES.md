@@ -348,7 +348,7 @@ Known and tracked on #12: heartbeat checks can overlap when the database is slow
 
 ## 10. Boot
 
-`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth and, in built-in mode, check the authorization server's signing key, then create the first owner from `IDP_BOOTSTRAP_OWNER_*` when set and the IdP has no users at all, then apply `IDP_CLIENTS_FILE` when set (section 14) → await LISTEN → build app → bind HTTP.
+`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth and, in built-in mode, check the authorization server's signing key, then create the first owner from `IDP_BOOTSTRAP_OWNER_*` when set and the IdP has no users at all, then apply `IDP_CLIENTS_FILE` when set (section 14), then with `IDP_DCR=on` narrow every dynamic client's scopes to the OpenID Connect scopes and `IDP_DCR_SCOPES` (section 14, Dynamic registration) → await LISTEN → build app → bind HTTP.
 
 | Step | Concurrency rule |
 | --- | --- |
@@ -400,6 +400,9 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | Usage error, or any other failure | none, and nothing changed |
 | `idp key rotate` | `ok`, `target` the new key's id, `detail` the new `kid`, its `alg` and the retired kids, in the transaction that makes the key (section 14). Never key material |
 | `idp client add`, `remove`, `disable`, `enable`, `rotate-secret` | `ok`, `target` the client id, in the transaction of the change; `detail` the client id and, per command, its name, method, redirect URIs, scopes and first-party flag, or the refresh tokens and unspent codes (`codes`) removed, or `changed`. Never a secret or its hash. A client that was not found: `refused`, `target` null. `rotate-secret` of a public client: `refused` (`public-client`) |
+| `idp service-account create`, `disable`, `enable`, `rotate-secret`, `delete` (CLI, or `/v1/idp/clients` on a service account) | `ok`, `target` the client id, in the transaction of the change; `detail` per command: name, client id, principal id, scopes, `allowPrivileged`, `authMethod`, `descriptionSet`; or `changed` and `principalBefore` (the principal's status before); never the secret, its hash or the description. Not a service account: `refused`, `target` null (exit 3 `service-account-not-found`). A refused scope (`unavailable-scope`, `privileged-scope`), a caller that does not cover the account (HTTP, `insufficient_scope`), or a principal gone (`service-principal-missing`): `refused` |
+| `IDP_DCR=on` narrows dynamic clients at boot (section 14) | one `ok` row `idp dcr narrow`, OS user `(server)`, `target` null, `detail.clients` the number changed, only when any changed |
+| A dynamic client registers itself (section 14) | none: the `oauth_client` row (`kind`, `created_at`) is the record, and one log line |
 | `IDP_CLIENTS_FILE` applied at boot | one `ok` row per client created or changed, command `idp client seed`, OS user `(server)`, `target` the client id, `detail` the client id, its name, and `created` or the list of fields `changed` (`secret` among them when it changed). Nothing for a client already as the file says |
 | `create-owner`, any `user …` or `idp …` command while `OIDC_ISSUER` is set | none: exit 4 `managed_by_idp` before the arguments are checked or the database is opened |
 | Read command, `oidc verify` and `oidc check` included | none |
@@ -590,7 +593,8 @@ Built-in mode only. `src/idp/authServer.ts`, `src/idp/grant.ts`, `src/idp/issuan
 
 | Path | State |
 | --- | --- |
-| `GET /idp/.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server/idp` | Open, public. One document from the plugin's metadata, reduced to an allow-list of members and with fixed values for what this server supports: `code` with S256 only, `query` mode, `client_secret_basic`, `client_secret_post` and `none`, the configured signing algorithm, prompts `none`, `login` and `consent`, no `claims`, `request` or `request_uri` parameter. Never introspection, registration, `private_key_jwt`, DPoP or back-channel logout. `grant_types_supported` names `client_credentials` only while an enabled client has that grant and client-credentials scopes (none can yet), read per request |
+| `GET /idp/.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server/idp` | Open, public. One document from the plugin's metadata, reduced to an allow-list of members and with fixed values for what this server supports: `code` with S256 only, `query` mode, `client_secret_basic`, `client_secret_post` and `none`, the configured signing algorithm, prompts `none`, `login` and `consent`, no `claims`, `request` or `request_uri` parameter. Never introspection, `private_key_jwt`, DPoP or back-channel logout; `registration_endpoint` only with `IDP_DCR=on`. `grant_types_supported` names `client_credentials` only while an enabled service account exists, read per request |
+| `POST /idp/oauth2/register` | `IDP_DCR=on` only (else 404): dynamic registration (below). The register bucket first, then a 16 KiB body |
 | `GET /idp/jwks` | Open, public. The published keys (below), public members only, from an in-process cache of at most 5 s that never outlives a key's publication and is dropped when this process issues a token signed by a key it does not hold |
 | `GET /idp/oauth2/authorize`, `POST /idp/oauth2/token`, `GET`/`POST /idp/oauth2/userinfo`, `POST /idp/oauth2/revoke` | Open, forwarded to the plugin at exactly that path after the checks of the scope rule (below); no DPoP header is forwarded. `POST` bodies are capped at 64 KiB. Token responses are confirmed after the plugin writes (Revocation and issuance, below). Authorize first judges the browser's IdP session (IdP session, below): a legacy session's token under the IdP cookie is a 400 page that clears the cookie; an expired one is forwarded as no session |
 | `GET`/`POST /idp/oauth2/end-session`, `POST /idp/oauth2/end-session/confirm` | Sign-out (below) |
@@ -615,7 +619,7 @@ Every authorization code and access token carries requested ∩ the user's entit
 | Authorize route | For an enabled client and a redirect URI it registered: `resource` must be exactly `API_RESOURCE` (else `invalid_target` to the client); scopes the client may not ask for, or the server does not offer, are dropped; none left of the API's is `access_denied`. `claims` and `dpop_jkt` are dropped. A repeated parameter (other than `resource`) is a page |
 | `postLogin.shouldRedirect` | Before consent and before any code: an account that is not active, a session that is missing, expired, past its absolute lifetime or not an IdP session, or a request the entitlement covers no API scope of, goes to `/idp/denied` |
 | `verification.create.before` | Every code the plugin stores, whatever path minted it (consent skipped, consent given, post-login dispatch): its stored scope is rewritten to the rule, or no code is stored (the plugin answers the client `server_error`): account, session and client as above, exactly `API_RESOURCE`, and the plugin's stored shape (any other shape is refused) |
-| Token route | Without consuming anything: a code whose account or session is no longer usable is `invalid_grant`; a refresh is narrowed to the entitlement and client now (`scope` rewritten), and is `invalid_grant` when the account is not active, the client is gone or disabled, its session (if it still exists) is not an IdP session, or no API scope is left. `client_credentials` must name exactly `API_RESOURCE`. A response whose `access_token` is not a JWS is withheld (500) |
+| Token route | Without consuming anything: a code whose account or session is no longer usable is `invalid_grant`; a refresh is narrowed to the entitlement and client now (`scope` rewritten), and is `invalid_grant` when the account is not active, the client is gone or disabled, its session (if it still exists) is not an IdP session, or no API scope is left. `client_credentials` must name exactly `API_RESOURCE`, and its token is withheld (400 `unauthorized_client`) unless the principal `(builtin, client id)` is a service principal and active. A response whose `access_token` is not a JWS is withheld (500). Any 200 records the client's `last_used_at`, at most once a minute |
 | `customAccessTokenClaims` | Every access token: scopes within the rule for an active account (a client-credentials token: catalog scopes only, no OpenID Connect scope), exactly `API_RESOURCE`, else `invalid_grant`. Adds `scp` (the scopes) and `nbf` |
 
 Invariants:
@@ -666,7 +670,36 @@ Explicit: `oauth_client.disabled`. States Enabled and Disabled. Code: `src/idp/c
 | any | `idp client remove`, `disable`, `enable` or `rotate-secret` naming a service account | same | refused (exit 4, `service-account`; over HTTP the service-account routes apply): its principal changes with it |
 | any | `IDP_CLIENTS_FILE` names a `service` or `dynamic` client | same | boot fails and the file changes nothing |
 
-Every client uses the code grant with PKCE (`requirePKCE` stored true), may refresh with `offline_access`, has no client-credentials scopes (service accounts arrive later), may end sessions it started, and authenticates at the token endpoint by exactly its registered method (another is `invalid_client` and consumes nothing). Redirect URIs match exactly, except that a native client's http loopback redirect may change its port. An access token already issued to a disabled or removed client runs out.
+Every interactive or dynamic client uses the code grant with PKCE (`requirePKCE` stored true), may refresh with `offline_access`, has no client-credentials scopes, may end sessions it started, and authenticates at the token endpoint by exactly its registered method (another is `invalid_client` and consumes nothing). Redirect URIs match exactly, except that a native client's http loopback redirect may change its port. An access token already issued to a disabled or removed client runs out.
+
+### Service account
+
+`oauth_client` rows with `kind = 'service'` and their principal `(builtin, client id)` (section 12). Code: `src/idp/serviceAccounts.ts`, `src/idp/cli/serviceAccount.ts`, `src/idp/admin/clients.ts`. The client's status and the principal's are separate states; the commands move them together. Every change takes `OWNER_LOCK`, then the client row, then the principal row.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | `idp service-account create`, or `POST /v1/idp/clients` `kind: "service"` [catalog scopes, not backlog or retired; `system:admin` and `users:write` only with `--allow-privileged`; over HTTP the caller covers each scope but a service-account-only one] | client Enabled, principal Active | in one transaction; the secret shown once, its SHA-256 stored |
+| any | `disable` | client Disabled, principal Disabled | new tokens `invalid_client`; tokens already issued 403 `principal_disabled`; streams end at the next heartbeat |
+| any | `enable` | client Enabled, principal Active | whatever the principal's status was (`principalBefore` in the audit row) |
+| any | `rotate-secret` | same | the old secret refused at once; tokens already issued run out |
+| any | `delete` | (none); principal Disabled, Unlinked | the client removed; tokens already issued 403 `principal_not_provisioned`; a client whose principal is already gone is removed all the same |
+| client Enabled, principal Active | `principal disable` (section 12) | principal Disabled | new tokens withheld (`unauthorized_client`), old ones refused |
+| any | `disable`, `enable` with the principal unlinked or missing | same | refused (`service-principal-missing`) |
+
+A service principal is entitled (`BuiltinAccounts.entitlement`) to its client's registered scopes while the client is an enabled service account and the principal is active; otherwise to nothing (403 `principal_disabled` on an admin write).
+
+### Dynamic registration
+
+`oauth_client` rows with `kind = 'dynamic'`, written by `POST /idp/oauth2/register` with `IDP_DCR=on` (`src/idp/dcr.ts`). Code: `src/idp/dcr.ts`, `src/core/http/limiter.ts`.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | a registration [the register bucket has a token for the client network; body ≤ 16 KiB of valid metadata; a name not this server's or an admin's client's; fewer than 30 dynamic clients made in the last hour (else 429, `Retry-After: 3600`); fewer than 1000 dynamic clients (else 503)] | Enabled | public, PKCE, never first-party, scopes within the OpenID Connect scopes and `IDP_DCR_SCOPES`, linked to `API_RESOURCE`. Counted and written under `DCR_LOCK` in one read-committed transaction |
+| Enabled, Disabled | a registration, while `last_used_at` is null and `created_at` is over 24 hours ago, or `last_used_at` is over 90 days ago | (none) | up to 50 a registration, in that transaction, before the counts; its refresh tokens, consents and resource link go with it |
+| any | boot with `IDP_DCR=on` | same | `scopes` narrowed to what is allowed now; one `idp dcr narrow` audit row when any changed |
+| any | `idp client disable`, `enable`, `remove` (CLI or HTTP) | as for any client | the admin's cleanup |
+
+Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket.
 
 ### Refresh family
 

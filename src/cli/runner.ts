@@ -1,0 +1,206 @@
+import type { Readable } from "node:stream";
+import { parseArgs } from "node:util";
+import { type Config, loadConfig } from "../config.js";
+import { createDb, type Db } from "../db/client.js";
+import { runMigrations } from "../db/migrate.js";
+import { CliError, EXIT, failed, sanitise, usage } from "./errors.js";
+import { schemaState } from "./migrations.js";
+import { type CommandResult, presenter, table } from "./output.js";
+
+export type CliIo = {
+  env: NodeJS.ProcessEnv;
+  stdin: Readable & { isTTY?: boolean; setRawMode?: (raw: boolean) => unknown };
+  stdout: { write(chunk: string): unknown };
+  stderr: { write(chunk: string): unknown };
+};
+
+export type Options = Record<string, { type: "string" | "boolean"; multiple?: boolean }>;
+
+export type Input = {
+  // The value of a string option, or undefined when it was not given.
+  string(name: string): string | undefined;
+  // Every value of a repeatable option.
+  strings(name: string): string[];
+  flag(name: string): boolean;
+  positionals: string[];
+};
+
+export type Execute = (context: { db: Db }) => Promise<CommandResult>;
+
+export type Command = {
+  // The words that select it, for example "user role set".
+  name: string;
+  // What follows the name in help.
+  synopsis: string;
+  summary: string;
+  options?: Options;
+  // The fewest and most positional arguments.
+  args?: [number, number];
+  // Checks the arguments, with no database. What it returns runs the command.
+  prepare(input: Input, context: { config: Config; io: CliIo }): Execute;
+};
+
+export type CommandModule = { commands: readonly Command[] };
+
+const GLOBAL_OPTIONS = {
+  json: { type: "boolean" },
+  migrate: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+} as const;
+const GLOBAL_FLAGS = new Set(["--json", "--migrate", "--help", "-h"]);
+
+// The leading words, skipping global flags, with the argument index of each.
+function leadingWords(argv: string[]) {
+  const words: Array<{ word: string; at: number }> = [];
+  for (const [at, token] of argv.entries()) {
+    if (GLOBAL_FLAGS.has(token)) continue;
+    if (token.startsWith("-")) break;
+    words.push({ word: token, at });
+  }
+  return words;
+}
+
+function select(argv: string[], commands: readonly Command[]) {
+  const words = leadingWords(argv);
+  const startsWith = (long: string[], short: string[]) => short.every((word, i) => long[i] === word);
+  const typed = words.map((w) => w.word);
+  const command = commands.find((c) => startsWith(typed, c.name.split(" ")));
+  if (command) {
+    const used = new Set(words.slice(0, command.name.split(" ").length).map((w) => w.at));
+    return { command, rest: argv.filter((_, at) => !used.has(at)), group: [command] };
+  }
+  // A partial name, such as "user role", names every command under it.
+  const group = commands.filter((c) => startsWith(c.name.split(" "), typed));
+  return { command: undefined, rest: argv, group };
+}
+
+const synopsis = (c: Command) => `olliefms ${c.name}${c.synopsis ? ` ${c.synopsis}` : ""}`;
+
+function helpText(commands: readonly Command[]): string {
+  const [only] = commands;
+  const body =
+    commands.length === 1 && only
+      ? [`Usage: ${synopsis(only)}`, "", only.summary]
+      : [
+          "Usage: olliefms <command> [options]",
+          "",
+          "Commands:",
+          ...commands.flatMap((c) => [`  ${synopsis(c)}`, `      ${c.summary}`]),
+        ];
+  return [
+    ...body,
+    "",
+    "<user> is a username or a user id. Passwords come from --password-file F",
+    "(- reads stdin) or a terminal prompt, never from an argument.",
+    "",
+    "Options for every command:",
+    ...table([
+      ["  --json", "machine-readable output, errors included"],
+      ["  --migrate", "apply pending database migrations first"],
+      ["  -h, --help", "show help"],
+    ]),
+    "",
+    "Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 refused,",
+    "5 migrations pending, or a database newer than this build.",
+  ].join("\n");
+}
+
+function parse(command: Command, args: string[]): Input {
+  const options: Options = { ...command.options };
+  let parsed: { values: Record<string, unknown>; positionals: string[] };
+  try {
+    parsed = parseArgs({
+      args,
+      options: { ...options, ...GLOBAL_OPTIONS },
+      strict: true,
+      allowPositionals: true,
+    });
+  } catch (err) {
+    // parseArgs quotes what was typed, which may be a secret. Say it ourselves.
+    if ((err as { code?: string }).code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
+      throw usage("unknown option, or one this command does not take");
+    }
+    throw usage("an option is missing its value, or a flag was given one");
+  }
+  const [min, max] = command.args ?? [0, 0];
+  if (parsed.positionals.length < min) throw usage("missing argument");
+  if (parsed.positionals.length > max) {
+    const roles = command.options?.role ? "; repeat --role or --scope for each value" : "";
+    throw usage(`too many arguments${roles}`);
+  }
+  const values = parsed.values;
+  return {
+    string: (name) => (typeof values[name] === "string" ? (values[name] as string) : undefined),
+    strings: (name) => (Array.isArray(values[name]) ? (values[name] as string[]) : []),
+    flag: (name) => values[name] === true,
+    positionals: parsed.positionals,
+  };
+}
+
+function config(env: NodeJS.ProcessEnv): Config {
+  try {
+    return loadConfig(env);
+  } catch (err) {
+    // loadConfig names the setting and the rule, never the value.
+    throw failed(err instanceof Error ? err.message : "invalid configuration");
+  }
+}
+
+async function ensureSchema(pool: Parameters<typeof schemaState>[0], migrate: boolean) {
+  const state = await schemaState(pool);
+  if (state === "ahead") {
+    throw new CliError(
+      "migrations",
+      "the database has migrations newer than this build; run the olliefms version that matches it",
+    );
+  }
+  if (state === "current") return;
+  if (!migrate) {
+    throw new CliError("migrations", "database migrations are pending; run again with --migrate");
+  }
+  await runMigrations(pool);
+}
+
+// Runs one command and returns its exit code. It starts no listener, seeds
+// nothing, and closes its own pool. Nothing is thrown to the caller.
+export async function runCli(argv: string[], io: CliIo, modules: readonly CommandModule[]): Promise<number> {
+  const commands = modules.flatMap((m) => m.commands);
+  const out = presenter(io, argv.includes("--json"));
+  let close = async () => {};
+  let selected: readonly Command[] = commands;
+  try {
+    if (argv.some((a) => a === "--password" || a.startsWith("--password="))) {
+      throw usage(
+        "--password is not accepted: arguments are visible to other processes and kept in shell " +
+          "history; use --password-file F (- reads stdin)",
+      );
+    }
+    const { command, rest, group } = select(argv, commands);
+    if (group.length) selected = group;
+    if (argv.includes("--help") || argv.includes("-h")) {
+      if (!group.length) throw usage("unknown command");
+      out.help(helpText(group));
+      return 0;
+    }
+    if (!command) throw usage(argv.length ? "unknown command" : "no command given");
+    const input = parse(command, rest);
+    const settings = config(io.env);
+    const execute = command.prepare(input, { config: settings, io });
+
+    const { db, pool } = createDb(settings.databaseUrl, { max: 2, connectionTimeoutMillis: 10_000 });
+    // A dropped connection fails the query that is using it. Without a listener
+    // the same event would crash the process and print the raw error.
+    pool.on("error", () => {});
+    pool.on("connect", (client) => client.on("error", () => {}));
+    close = () => pool.end();
+    await ensureSchema(pool, input.flag("migrate"));
+    out.result(await execute({ db }));
+    return 0;
+  } catch (err) {
+    const error = sanitise(err);
+    out.failure(error, error.code === "usage" ? helpText(selected) : undefined);
+    return EXIT[error.code];
+  } finally {
+    await close().catch(() => {});
+  }
+}

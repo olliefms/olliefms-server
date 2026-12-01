@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ZodIssue } from "zod";
+import type { InvalidTokenReason } from "../core/auth/issuer.js";
 
 const BASE = "https://olliefms.org/problems/";
 
@@ -11,6 +12,8 @@ export class Problem extends Error {
     public readonly title: string,
     public readonly detail?: string,
     public readonly extra: Record<string, unknown> = {},
+    // Response headers that go with this problem, such as WWW-Authenticate.
+    public readonly headers: Record<string, string> = {},
   ) {
     super(detail ?? title);
   }
@@ -28,6 +31,7 @@ export class Problem extends Error {
   }
   respond(c: Context) {
     return c.body(JSON.stringify(this.toBody()), this.status as 400, {
+      ...this.headers,
       "content-type": "application/problem+json",
     });
   }
@@ -36,6 +40,37 @@ export class Problem extends Error {
 export const notFound = (detail?: string) => new Problem(404, "not-found", "Not Found", detail);
 export const unauthorized = (detail?: string) => new Problem(401, "unauthorized", "Unauthorized", detail);
 export const forbidden = (detail?: string) => new Problem(403, "forbidden", "Forbidden", detail);
+// A presented access token that is not good. description is one of the
+// verifier's fixed strings and never quotes the token. RFC 6750 §3.1.
+export const invalidToken = (description: InvalidTokenReason) =>
+  new Problem(
+    401,
+    "invalid_token",
+    "Invalid Token",
+    description,
+    {},
+    {
+      "www-authenticate": `Bearer error="invalid_token", error_description="${description}"`,
+    },
+  );
+// The issuer's keys could not be had, so a token could not be judged. Clients
+// keep their tokens and retry.
+export const dependencyUnavailable = (retryAfterSeconds: number) =>
+  new Problem(
+    503,
+    "dependency_unavailable",
+    "Service Unavailable",
+    "The identity provider's signing keys are unavailable",
+    {},
+    { "retry-after": String(retryAfterSeconds) },
+  );
+// A good token for an identity with no principal here.
+export const principalNotProvisioned = () =>
+  new Problem(403, "principal_not_provisioned", "Forbidden", "No principal is registered for this identity");
+// A good token for a principal that is disabled here.
+export const principalDisabled = () =>
+  new Problem(403, "principal_disabled", "Forbidden", "This principal is disabled");
+export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);
 export const tooManyRequests = (detail?: string) =>

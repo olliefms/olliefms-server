@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import type { Principal } from "../auth/principal.js";
+import { isSignedIn, type Principal } from "../auth/principal.js";
 import type { Db } from "../db/client.js";
 import { idempotencyKeys, type PrincipalFingerprint } from "../db/schema/index.js";
 import { idempotencyInProgress, idempotencyMismatch } from "./problems.js";
@@ -8,21 +8,17 @@ export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type IdempotentResult = { status: number; body: unknown };
 
+// One key space per principal, whatever credential it presents: a session, an
+// API key and an access token of the same principal share it, and the
+// fingerprint below decides which of them may see a recorded response.
 export const principalKey = (p: Principal) =>
-  p.kind === "user" || p.kind === "apikey"
-    ? `${p.kind}:${p.principalId}`
-    : p.kind === "device"
-      ? `device:${p.deviceId}`
-      : "anonymous";
+  isSignedIn(p) ? `principal:${p.principalId}` : p.kind === "device" ? `device:${p.deviceId}` : "anonymous";
 
 // A truck link belongs here too once a principal can have one, and mayReplay
 // must then compare it.
 function fingerprintOf(p: Principal): PrincipalFingerprint {
-  const signedIn = p.kind === "user" || p.kind === "apikey";
-  return {
-    scopes: signedIn ? [...p.scopes].sort() : [],
-    driverProfileId: (signedIn && p.driverProfileId) || null,
-  };
+  if (!isSignedIn(p)) return { scopes: [], driverProfileId: null };
+  return { scopes: [...p.scopes].sort(), driverProfileId: p.driverProfileId || null };
 }
 
 // Several credentials share a key row, and the stored response was masked and

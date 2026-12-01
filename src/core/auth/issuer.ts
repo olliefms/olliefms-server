@@ -1,0 +1,493 @@
+import {
+  createLocalJWKSet,
+  decodeJwt,
+  decodeProtectedHeader,
+  errors,
+  type JWK,
+  type JWTPayload,
+  type JWTVerifyGetKey,
+  jwtVerify,
+} from "jose";
+import { type IssuerAlgorithm, type IssuerConfig, issuerUrlProblem } from "./issuerConfig.js";
+import { fromWire } from "./prefix.js";
+import { ALL_SCOPES, type Scope } from "./scopes.js";
+
+// The verifier for the one trusted issuer. It reads a bearer value and answers
+// with the token's identity and scopes, or why it is refused. It never logs or
+// returns any part of a token: a refusal carries one of the fixed descriptions
+// below. Principal lookup and the HTTP answer belong to the caller.
+
+export const MAX_TOKEN_LENGTH = 8 * 1024;
+const MAX_KID_LENGTH = 256;
+
+// The fixed error_description values. Nothing from the token is ever added.
+export type InvalidTokenReason =
+  | "token too large"
+  | "malformed token"
+  | "wrong issuer"
+  | "algorithm not allowed"
+  | "missing key id"
+  | "unknown signing key"
+  | "invalid signature"
+  | "token expired"
+  | "token not yet valid"
+  | "token issued in the future"
+  | "wrong audience"
+  | "missing required claim"
+  | "invalid claims"
+  | "token type not accepted"
+  | "missing subject"
+  | "missing client"
+  | "client mismatch"
+  | "client not allowed"
+  | "no scope claim"
+  | "malformed scope claim"
+  | "invalid token";
+
+export type VerifiedToken = {
+  issuer: string;
+  subject: string;
+  clientId: string;
+  // Catalog names, prefix stripped, in catalog order. May be empty.
+  scopes: Scope[];
+  expiresAt: Date;
+};
+
+export type VerifyResult =
+  | { ok: true; token: VerifiedToken }
+  | { ok: false; error: "invalid_token"; reason: InvalidTokenReason }
+  // No usable key set: the issuer's keys could not be fetched and no last-good
+  // set is young enough. The token was not judged.
+  | { ok: false; error: "unavailable"; retryAfterSeconds: number };
+
+// A compact JWS has three dot-separated parts. Anything shaped like one is a
+// token for the verifier, never a session token.
+export const looksLikeJws = (bearer: string): boolean => bearer.split(".").length === 3;
+
+const B64URL = /^[A-Za-z0-9_-]+$/;
+const B64URL_OR_EMPTY = /^[A-Za-z0-9_-]*$/;
+
+// --- Keys -------------------------------------------------------------------
+
+export type KeyLookup =
+  | { kind: "keys"; getKey: JWTVerifyGetKey }
+  | { kind: "unknown" }
+  | { kind: "unavailable"; retryAfterSeconds: number };
+
+// Where the verifier's keys come from. The external issuer's keys are fetched
+// (RemoteJwks). A built-in issuer can hand over an in-process set instead.
+export interface KeySource {
+  lookup(kid: string, alg: IssuerAlgorithm): Promise<KeyLookup>;
+}
+
+const PRIVATE_MEMBERS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] as const;
+
+// A published key the verifier may use: asymmetric, public only, for
+// signatures, with a kid. Anything else is dropped from the set.
+function usableKey(entry: unknown): entry is JWK & { kid: string; kty: string } {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const jwk = entry as Record<string, unknown>;
+  if (jwk.kty !== "RSA" && jwk.kty !== "EC" && jwk.kty !== "OKP") return false;
+  if (typeof jwk.kid !== "string" || jwk.kid === "" || jwk.kid.length > MAX_KID_LENGTH) return false;
+  if (jwk.use !== undefined && jwk.use !== "sig") return false;
+  return PRIVATE_MEMBERS.every((member) => !(member in jwk));
+}
+
+const CURVES: Partial<Record<IssuerAlgorithm, readonly string[]>> = {
+  ES256: ["P-256"],
+  ES384: ["P-384"],
+  ES512: ["P-521"],
+  EdDSA: ["Ed25519", "Ed448"],
+};
+
+// Whether a key of this type can verify this algorithm. A key that names its
+// own alg must name this one.
+export function keyFits(jwk: JWK, alg: IssuerAlgorithm): boolean {
+  if (jwk.alg !== undefined && jwk.alg !== alg) return false;
+  if (alg.startsWith("RS") || alg.startsWith("PS")) return jwk.kty === "RSA";
+  const curves = CURVES[alg];
+  const kty = alg === "EdDSA" ? "OKP" : "EC";
+  return jwk.kty === kty && typeof jwk.crv === "string" && !!curves?.includes(jwk.crv);
+}
+
+type KeySet = { keys: JWK[]; fetchedAt: number; getKey: JWTVerifyGetKey };
+
+export function keySet(keys: JWK[], fetchedAt: number): KeySet {
+  return { keys, fetchedAt, getKey: createLocalJWKSet({ keys }) };
+}
+
+function lookupIn(set: KeySet, kid: string, alg: IssuerAlgorithm): KeyLookup {
+  const fits = set.keys.some((jwk) => jwk.kid === kid && keyFits(jwk, alg));
+  return fits ? { kind: "keys", getKey: set.getKey } : { kind: "unknown" };
+}
+
+// A set held for the life of the process, for an issuer in the same process.
+export class StaticKeys implements KeySource {
+  private readonly set: KeySet;
+  constructor(keys: unknown[]) {
+    this.set = keySet(keys.filter(usableKey), 0);
+  }
+  async lookup(kid: string, alg: IssuerAlgorithm): Promise<KeyLookup> {
+    return lookupIn(this.set, kid, alg);
+  }
+}
+
+export const JWKS_FRESH_MS = 5 * 60_000;
+export const JWKS_LAST_GOOD_MS = 10 * 60_000;
+export const UNKNOWN_KID_REFETCH_MS = 30_000;
+// After a failed fetch, no new one is tried for this long, whatever asks.
+export const FETCH_FAILURE_BACKOFF_MS = 10_000;
+export const MAX_DOCUMENT_BYTES = 256 * 1024;
+export const MAX_KEYS = 100;
+const FETCH_TIMEOUT_MS = 10_000;
+
+export type RemoteJwksOptions = {
+  issuer: string;
+  // Null: from the issuer's discovery document.
+  jwksUri: string | null;
+  fetch?: typeof fetch;
+  // Milliseconds since the epoch.
+  now?: () => number;
+  fetchTimeoutMs?: number;
+  // Receives a fixed message naming the stage and the cause. Never a token.
+  log?: (message: string) => void;
+};
+
+class FetchFailed extends Error {}
+
+// Reads a JSON document without following redirects, within a time and size
+// limit. Any failure throws FetchFailed with a message safe to log.
+async function fetchJson(fetchFn: typeof fetch, url: string, timeoutMs: number): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetchFn(url, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { accept: "application/json" },
+    });
+  } catch {
+    throw new FetchFailed("request failed or timed out");
+  }
+  try {
+    if (res.status !== 200) throw new FetchFailed(`status ${res.status}`);
+    const declared = Number(res.headers.get("content-length") ?? "0");
+    if (declared > MAX_DOCUMENT_BYTES) throw new FetchFailed("document too large");
+    if (!res.body) throw new FetchFailed("empty document");
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        throw new FetchFailed("read failed or timed out");
+      }
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > MAX_DOCUMENT_BYTES) throw new FetchFailed("document too large");
+      chunks.push(chunk.value);
+    }
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      throw new FetchFailed("not JSON");
+    }
+  } finally {
+    await res.body?.cancel().catch(() => {});
+  }
+}
+
+// The issuer's published keys, fetched on demand and cached. Fresh for five
+// minutes; when a refetch fails the last good set is used until it is ten
+// minutes old. A kid the set does not hold refetches at most once every 30
+// seconds across all kids. One fetch runs at a time. Nothing is fetched at
+// construction, so boot never needs the issuer.
+export class RemoteJwks implements KeySource {
+  private set: KeySet | null = null;
+  private discoveredUri: string | null = null;
+  private inflight: Promise<void> | null = null;
+  private lastFailureAt = Number.NEGATIVE_INFINITY;
+  private lastUnknownRefetchAt = Number.NEGATIVE_INFINITY;
+  private readonly fetchFn: typeof fetch;
+  private readonly now: () => number;
+  private readonly timeoutMs: number;
+  private readonly log: (message: string) => void;
+
+  constructor(private readonly options: RemoteJwksOptions) {
+    this.fetchFn = options.fetch ?? fetch;
+    this.now = options.now ?? Date.now;
+    this.timeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+    this.log = options.log ?? ((message) => console.error(message));
+  }
+
+  async lookup(kid: string, alg: IssuerAlgorithm): Promise<KeyLookup> {
+    if (!this.set || this.now() - this.set.fetchedAt >= JWKS_FRESH_MS) await this.refresh();
+    const usable = this.usable();
+    if (!usable) return { kind: "unavailable", retryAfterSeconds: this.retryAfter() };
+    const found = lookupIn(usable, kid, alg);
+    if (found.kind === "keys" || usable.keys.some((jwk) => jwk.kid === kid)) return found;
+    // A kid the set does not hold: perhaps a rotation. Throttled for every kid
+    // together, so tokens with made-up kids cannot make the server fetch.
+    if (this.now() - this.lastUnknownRefetchAt < UNKNOWN_KID_REFETCH_MS) return found;
+    this.lastUnknownRefetchAt = this.now();
+    await this.refresh();
+    const after = this.usable() ?? usable;
+    return lookupIn(after, kid, alg);
+  }
+
+  private usable(): KeySet | null {
+    return this.set && this.now() - this.set.fetchedAt < JWKS_LAST_GOOD_MS ? this.set : null;
+  }
+
+  private retryAfter(): number {
+    const wait = this.lastFailureAt + FETCH_FAILURE_BACKOFF_MS - this.now();
+    return Math.max(1, Math.ceil(wait / 1000));
+  }
+
+  private refresh(): Promise<void> {
+    if (this.inflight) return this.inflight;
+    if (this.now() - this.lastFailureAt < FETCH_FAILURE_BACKOFF_MS) return Promise.resolve();
+    this.inflight = this.fetchKeys()
+      .then(
+        (keys) => {
+          this.set = keySet(keys, this.now());
+        },
+        (err: unknown) => {
+          this.lastFailureAt = this.now();
+          // A moved jwks_uri is found again on the next attempt.
+          this.discoveredUri = null;
+          const cause = err instanceof FetchFailed ? err.message : "unexpected error";
+          this.log(`issuer keys unavailable: ${cause}`);
+        },
+      )
+      .finally(() => {
+        this.inflight = null;
+      });
+    return this.inflight;
+  }
+
+  private async jwksUri(): Promise<string> {
+    if (this.options.jwksUri) return this.options.jwksUri;
+    if (this.discoveredUri) return this.discoveredUri;
+    const { issuer } = this.options;
+    const url = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+    let doc: unknown;
+    try {
+      doc = await fetchJson(this.fetchFn, url, this.timeoutMs);
+    } catch (err) {
+      throw new FetchFailed(`discovery: ${err instanceof FetchFailed ? err.message : "failed"}`);
+    }
+    const meta = (doc && typeof doc === "object" ? doc : {}) as Record<string, unknown>;
+    if (meta.issuer !== issuer) throw new FetchFailed("discovery: issuer does not match OIDC_ISSUER");
+    const uri = meta.jwks_uri;
+    if (typeof uri !== "string" || issuerUrlProblem(uri) !== null) {
+      throw new FetchFailed("discovery: jwks_uri is missing or not https");
+    }
+    this.discoveredUri = uri;
+    return uri;
+  }
+
+  private async fetchKeys(): Promise<JWK[]> {
+    const uri = await this.jwksUri();
+    let doc: unknown;
+    try {
+      doc = await fetchJson(this.fetchFn, uri, this.timeoutMs);
+    } catch (err) {
+      throw new FetchFailed(`jwks: ${err instanceof FetchFailed ? err.message : "failed"}`);
+    }
+    const keys = (doc as { keys?: unknown } | null)?.keys;
+    if (!Array.isArray(keys)) throw new FetchFailed("jwks: no keys array");
+    if (keys.length > MAX_KEYS) throw new FetchFailed("jwks: too many keys");
+    const usable = keys.filter(usableKey);
+    // An empty set would refuse every token. Keep the last good one instead.
+    if (usable.length === 0) throw new FetchFailed("jwks: no usable signing key");
+    return usable;
+  }
+}
+
+// --- Tokens -----------------------------------------------------------------
+
+export type IssuerVerifierOptions = {
+  scopePrefix: string;
+  // Milliseconds since the epoch.
+  now?: () => number;
+};
+
+const refuse = (reason: InvalidTokenReason): VerifyResult => ({ ok: false, error: "invalid_token", reason });
+
+const AT_JWT = new Set(["at+jwt", "application/at+jwt"]);
+const NEVER_TYP = new Set(["id+jwt", "application/id+jwt", "logout+jwt", "application/logout+jwt"]);
+
+// jose's errors, each mapped explicitly. Anything else is a refusal too.
+function joseReason(err: unknown): InvalidTokenReason {
+  if (err instanceof errors.JWTExpired) return "token expired";
+  if (err instanceof errors.JWTClaimValidationFailed) {
+    if (err.reason === "missing") return "missing required claim";
+    if (err.claim === "nbf") return "token not yet valid";
+    if (err.claim === "iat") return "token issued in the future";
+    if (err.claim === "aud") return "wrong audience";
+    if (err.claim === "iss") return "wrong issuer";
+    return "invalid claims";
+  }
+  if (err instanceof errors.JWSSignatureVerificationFailed) return "invalid signature";
+  if (err instanceof errors.JOSEAlgNotAllowed) return "algorithm not allowed";
+  if (err instanceof errors.JWKSNoMatchingKey) return "unknown signing key";
+  if (err instanceof errors.JWSInvalid || err instanceof errors.JWTInvalid) return "malformed token";
+  if (err instanceof errors.JOSENotSupported) return "malformed token";
+  return "invalid token";
+}
+
+type ScopeClaim = { present: false } | { present: true; values: string[] } | { malformed: true };
+
+function readScopeClaim(value: unknown, arrayAllowed: boolean): ScopeClaim {
+  if (value === undefined) return { present: false };
+  if (typeof value === "string") return { present: true, values: [value] };
+  if (arrayAllowed && Array.isArray(value) && value.every((v) => typeof v === "string")) {
+    return { present: true, values: value };
+  }
+  return { malformed: true };
+}
+
+const optionalString = (value: unknown): string | null | false =>
+  value === undefined ? null : typeof value === "string" && value !== "" ? value : false;
+
+export class IssuerVerifier {
+  private readonly now: () => number;
+  constructor(
+    private readonly config: IssuerConfig,
+    private readonly keys: KeySource,
+    private readonly options: IssuerVerifierOptions,
+  ) {
+    this.now = options.now ?? Date.now;
+  }
+
+  get issuer(): string {
+    return this.config.issuer;
+  }
+
+  async verify(bearer: string): Promise<VerifyResult> {
+    try {
+      return await this.check(bearer);
+    } catch {
+      // Fails closed. The error is not logged: it may quote the token.
+      return refuse("invalid token");
+    }
+  }
+
+  private async check(bearer: string): Promise<VerifyResult> {
+    const { config } = this;
+    if (bearer.length > MAX_TOKEN_LENGTH) return refuse("token too large");
+    const parts = bearer.split(".");
+    const [head, body, signature] = parts;
+    if (
+      parts.length !== 3 ||
+      head === undefined ||
+      body === undefined ||
+      signature === undefined ||
+      !B64URL.test(head) ||
+      !B64URL.test(body) ||
+      !B64URL_OR_EMPTY.test(signature)
+    ) {
+      return refuse("malformed token");
+    }
+    let header: ReturnType<typeof decodeProtectedHeader>;
+    let unverified: JWTPayload;
+    try {
+      header = decodeProtectedHeader(bearer);
+      unverified = decodeJwt(bearer);
+    } catch {
+      return refuse("malformed token");
+    }
+    // Before anything is fetched: a token for another issuer costs nothing.
+    if (unverified.iss !== config.issuer) return refuse("wrong issuer");
+    const alg = header.alg;
+    if (typeof alg !== "string" || !(config.algorithms as readonly string[]).includes(alg)) {
+      return refuse("algorithm not allowed");
+    }
+    const kid = header.kid;
+    if (typeof kid !== "string" || kid === "" || kid.length > MAX_KID_LENGTH) return refuse("missing key id");
+
+    const found = await this.keys.lookup(kid, alg as IssuerAlgorithm);
+    if (found.kind === "unavailable") {
+      return { ok: false, error: "unavailable", retryAfterSeconds: found.retryAfterSeconds };
+    }
+    if (found.kind === "unknown") return refuse("unknown signing key");
+
+    const nowMs = this.now();
+    let payload: JWTPayload;
+    try {
+      ({ payload } = await jwtVerify(bearer, found.getKey, {
+        algorithms: config.algorithms,
+        issuer: config.issuer,
+        audience: config.audiences,
+        requiredClaims: ["exp", "sub", "aud", "iss"],
+        clockTolerance: config.clockToleranceSeconds,
+        currentDate: new Date(nowMs),
+      }));
+    } catch (err) {
+      return refuse(joseReason(err));
+    }
+    if (typeof payload.iat === "number" && payload.iat > nowMs / 1000 + config.clockToleranceSeconds) {
+      return refuse("token issued in the future");
+    }
+    if (typeof payload.exp !== "number") return refuse("missing required claim");
+
+    const typ = typeof header.typ === "string" ? header.typ.toLowerCase() : undefined;
+    if (typ !== undefined && NEVER_TYP.has(typ)) return refuse("token type not accepted");
+    if (config.requireAtJwt && (typ === undefined || !AT_JWT.has(typ)))
+      return refuse("token type not accepted");
+
+    if (typeof payload.sub !== "string" || payload.sub === "") return refuse("missing subject");
+
+    const clientIdClaim = optionalString(payload.client_id);
+    const azp = optionalString(payload.azp);
+    if (clientIdClaim === false || azp === false) return refuse("missing client");
+    const clientId = clientIdClaim ?? azp;
+    if (clientId === null) return refuse("missing client");
+    if (clientIdClaim !== null && azp !== null && clientIdClaim !== azp) return refuse("client mismatch");
+
+    const claims = [readScopeClaim(payload.scope, false), readScopeClaim(payload.scp, true)];
+    if (config.scopeClaim) claims.push(readScopeClaim(payload[config.scopeClaim], true));
+    if (claims.some((claim) => "malformed" in claim)) return refuse("malformed scope claim");
+    const values = claims.flatMap((claim) => ("present" in claim && claim.present ? claim.values : []));
+    if (!claims.some((claim) => "present" in claim && claim.present)) return refuse("no scope claim");
+
+    if (config.clientIds.length > 0 && !config.clientIds.includes(clientId))
+      return refuse("client not allowed");
+
+    const held = new Set<Scope>();
+    for (const value of values) {
+      for (const wire of value.split(" ")) {
+        if (wire === "") continue;
+        const scope = fromWire(wire, this.options.scopePrefix);
+        if (scope) held.add(scope);
+      }
+    }
+    return {
+      ok: true,
+      token: {
+        issuer: config.issuer,
+        subject: payload.sub,
+        clientId,
+        scopes: ALL_SCOPES.filter((scope) => held.has(scope)),
+        expiresAt: new Date(payload.exp * 1000),
+      },
+    };
+  }
+}
+
+// The verifier for the configured external issuer, fetching its keys.
+export function remoteIssuerVerifier(
+  config: IssuerConfig,
+  options: IssuerVerifierOptions & Omit<RemoteJwksOptions, "issuer" | "jwksUri" | "now">,
+): IssuerVerifier {
+  const { scopePrefix, now, ...remote } = options;
+  const keys = new RemoteJwks({
+    issuer: config.issuer,
+    jwksUri: config.jwksUri,
+    ...remote,
+    ...(now ? { now } : {}),
+  });
+  return new IssuerVerifier(config, keys, { scopePrefix, ...(now ? { now } : {}) });
+}

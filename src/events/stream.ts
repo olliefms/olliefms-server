@@ -13,6 +13,8 @@ import type { EventRow } from "./journal.js";
 import { eventVisibleTo } from "./policy.js";
 
 const HEARTBEAT_MS = 25_000;
+// setTimeout runs a longer delay at once.
+const MAX_TIMER_MS = 2 ** 31 - 1;
 // One page. A full page ends the stream once a visible id from it has been
 // sent, so the client resumes from that id. The live buffer held while pages
 // load is capped at the same size. Overflow discards that buffer and ends the
@@ -180,6 +182,10 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // back short or empty. If the buffer overflowed, that close then runs
       // and the buffered live rows are not written. Hidden rows are not sent
       // as id-only frames.
+      // An access token authorises the stream until its exp, with no leeway.
+      // The client reconnects with a new token and Last-Event-ID.
+      const expiresAt = principal.kind === "token" ? principal.expiresAt.getTime() : null;
+      const expired = () => expiresAt !== null && Date.now() >= expiresAt;
       let buffering = true;
       let stop = false;
       // Tracks every event id already delivered. Live rows arrive in id order,
@@ -190,7 +196,8 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       let bufferOverflow = false;
       const unsubscribe = deps.eventBus.subscribe(
         (e) => {
-          if (stop || !matches(f, e) || !eventVisibleTo(principal, e)) return;
+          // An event after exp is not sent, so Last-Event-ID stays before it.
+          if (stop || expired() || !matches(f, e) || !eventVisibleTo(principal, e)) return;
           if (buffering) {
             if (buffered.length >= LIVE_BUFFER_LIMIT) {
               bufferOverflow = true;
@@ -209,11 +216,11 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // before this callback starts, still has to drop the subscriber. Abort
       // does not replay listeners that subscribe after it has already run.
       let resolveWait: (() => void) | undefined;
-      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      let heartbeat: ReturnType<typeof setTimeout> | undefined;
       const end = () => {
         if (stop) return;
         stop = true;
-        if (heartbeat) clearInterval(heartbeat);
+        if (heartbeat) clearTimeout(heartbeat);
         unsubscribe();
         resolveWait?.();
       };
@@ -223,7 +230,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // Hono's write swallows writer errors, so a dead client is not visible
       // here. onAbort runs end() and drops this timer.
       const principalStillLive = async (): Promise<boolean> => {
-        if (stop) return false;
+        if (stop || expired()) return false;
         try {
           return await streamPrincipalLive(deps.db, principal);
         } catch (err) {
@@ -231,9 +238,31 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
           return false;
         }
       };
+      // One timer at a time: the next heartbeat, or the token's exp when that
+      // comes first. A timer that fires before exp (they can fire a little
+      // early) only schedules the next one.
+      const schedule = () => {
+        if (stop) return;
+        const untilExpiry = expiresAt === null ? Number.POSITIVE_INFINITY : expiresAt - Date.now();
+        if (untilExpiry <= heartbeatMs) {
+          heartbeat = setTimeout(
+            () => {
+              if (expired()) end();
+              else schedule();
+            },
+            Math.min(Math.max(untilExpiry, 0), MAX_TIMER_MS),
+          );
+        } else {
+          heartbeat = setTimeout(tick, Math.min(heartbeatMs, MAX_TIMER_MS));
+        }
+        heartbeat.unref?.();
+      };
+      // The next timer is armed first, so a slow check or write never delays
+      // the one after it, nor the end at exp.
       const tick = () => {
+        if (stop) return;
+        schedule();
         void (async () => {
-          if (stop) return;
           const live = await principalStillLive();
           if (stop) return;
           if (!live) {
@@ -247,10 +276,9 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       if (stream.aborted) end();
       // Armed before replay, not after it. The replay loop stops when this
       // fires, so a revoke during the page is observed within one heartbeat.
-      heartbeat = setInterval(tick, heartbeatMs);
-      heartbeat.unref?.();
-      if (stop || stream.aborted) {
-        clearInterval(heartbeat);
+      schedule();
+      if (stop || stream.aborted || expired()) {
+        if (heartbeat) clearTimeout(heartbeat);
         end();
         return;
       }

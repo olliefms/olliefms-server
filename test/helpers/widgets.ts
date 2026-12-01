@@ -8,6 +8,8 @@ import { ALLOW, deny, type Policy } from "../../src/policy/types.js";
 export type Widget = { id: string; owner: string; pokes: number; secret: string };
 export const widgets = new Map<string, Widget>();
 
+// A widget's owner is a principal id. A built-in account's principal has the
+// user's id, so seeding with a user id still matches.
 // Gated like the money fields of a load: a dispatcher sees the owner, an owner or
 // fleet_manager sees the secret too, and a driver sees neither.
 const base = fields<Widget>()("id", "pokes");
@@ -20,11 +22,14 @@ export const widgetPolicy: Policy<Widget, null> = {
   listFilter: () => null,
   canRead: (p, row) =>
     p.kind !== "anonymous" &&
-    (p.kind === "device" ? false : p.scopes.includes(SCOPE.maintenanceDelete) || row.owner === p.userId),
-  fieldMask: (p) => (p.kind === "user" || p.kind === "apikey" ? scopeMask(p.scopes, base, gated) : new Set()),
+    (p.kind === "device" ? false : p.scopes.includes(SCOPE.maintenanceDelete) || row.owner === p.principalId),
+  fieldMask: (p) =>
+    p.kind === "user" || p.kind === "apikey" || p.kind === "token"
+      ? scopeMask(p.scopes, base, gated)
+      : new Set(),
   canAct: (p, action, row) => {
     if (p.kind === "anonymous" || p.kind === "device") return deny("no user");
-    if (action === "poke" && row && row.owner !== p.userId && !p.scopes.includes(SCOPE.systemAdmin))
+    if (action === "poke" && row && row.owner !== p.principalId && !p.scopes.includes(SCOPE.systemAdmin))
       return deny("not your widget");
     return ALLOW;
   },

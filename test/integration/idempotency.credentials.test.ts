@@ -171,7 +171,7 @@ describe("the recorded caller", () => {
   const stored = (key: string) => t.db.select().from(idempotencyKeys).where(eq(idempotencyKeys.key, key));
   const row = (key: string, widget: string, createdAt: Date) => ({
     key,
-    principalId: `user:${ownerId}`,
+    principalId: `principal:${ownerId}`,
     method: "POST",
     path: `/v1/widgets/${widget}/poke`,
     status: 200,

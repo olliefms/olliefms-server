@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  ISSUER_ALGORITHMS,
+  type IssuerAlgorithm,
+  type IssuerConfig,
+  issuerUrlProblem,
+} from "./core/auth/issuerConfig.js";
 import { DEFAULT_SCOPE_PREFIX, SCOPE_PREFIX_PATTERN } from "./core/auth/prefix.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
@@ -34,6 +40,149 @@ const schema = z.object({
     .default(DEFAULT_SCOPE_PREFIX),
 });
 
+// Every OIDC_* name the server reads. Any other is a boot error in either mode,
+// so a misspelled or retired setting (OIDC_ISSUERS_FILE) is not silently ignored.
+const OIDC_SETTINGS = [
+  "OIDC_ISSUER",
+  "OIDC_AUDIENCE",
+  "OIDC_CLIENT_IDS",
+  "OIDC_ALGORITHMS",
+  "OIDC_JWKS_URI",
+  "OIDC_CLOCK_TOLERANCE_SECONDS",
+  "OIDC_REQUIRE_AT_JWT",
+  "OIDC_SCOPE_CLAIM",
+  "OIDC_SCOPE_PREFIX",
+] as const;
+// Applies in both modes.
+const BOTH_MODES = new Set<string>(["OIDC_SCOPE_PREFIX"]);
+
+const DEFAULT_ALGORITHMS: IssuerAlgorithm[] = ["RS256", "ES256", "PS256", "EdDSA"];
+const MAX_CLOCK_TOLERANCE_SECONDS = 600;
+const SCOPE_CLAIM_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+class ConfigError extends Error {
+  constructor(name: string, message: string) {
+    super(`Invalid configuration: ${name}: ${message}`);
+  }
+}
+
+// Messages name the setting and the rule, never the value.
+const fail = (name: string, message: string): never => {
+  throw new ConfigError(name, message);
+};
+
+// Kept as given: an issuer is compared with iss exactly.
+function issuerUrl(name: string, value: string): string {
+  const problem = issuerUrlProblem(value);
+  return problem ? fail(name, problem) : value;
+}
+
+function origin(name: string, value: string): string {
+  let parsed: string;
+  try {
+    parsed = new URL(value).origin;
+  } catch {
+    return fail(name, "must be an origin, such as https://fleet.example.com");
+  }
+  if (parsed !== value) {
+    fail(name, "must be an origin with no path and no trailing slash, such as https://fleet.example.com");
+  }
+  return value;
+}
+
+const list = (value: string) =>
+  value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+
+const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
+
+function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig | null {
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("OIDC_") && !(OIDC_SETTINGS as readonly string[]).includes(name)) {
+      fail(name, "unknown setting; this server trusts one issuer, set with OIDC_ISSUER");
+    }
+  }
+  const issuer = env.OIDC_ISSUER;
+  if (!isSet(issuer)) {
+    for (const name of OIDC_SETTINGS) {
+      if (!BOTH_MODES.has(name) && isSet(env[name])) fail(name, "is set but OIDC_ISSUER is not");
+    }
+    return null;
+  }
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("IDP_") && isSet(env[name])) {
+      fail(name, "configures the built-in identity provider, which is off when OIDC_ISSUER is set");
+    }
+  }
+
+  const audienceSet = isSet(env.OIDC_AUDIENCE);
+  const audiences = audienceSet ? list(env.OIDC_AUDIENCE as string) : [apiResource];
+  if (audiences.length === 0) fail("OIDC_AUDIENCE", "names no audience");
+
+  let clientIds = isSet(env.OIDC_CLIENT_IDS) ? list(env.OIDC_CLIENT_IDS as string) : [];
+  if (clientIds.includes("*")) {
+    if (clientIds.length !== 1) fail("OIDC_CLIENT_IDS", "* stands alone; it means any client");
+    // An audience that is a client id is then the only client check left, and
+    // any other client of that audience would pass.
+    if (audienceSet && !(audiences.length === 1 && audiences[0] === apiResource)) {
+      fail("OIDC_CLIENT_IDS", "* is allowed only when OIDC_AUDIENCE is API_RESOURCE");
+    }
+    clientIds = [];
+  }
+
+  let algorithms = DEFAULT_ALGORITHMS;
+  if (isSet(env.OIDC_ALGORITHMS)) {
+    const named = list(env.OIDC_ALGORITHMS as string);
+    if (named.length === 0) fail("OIDC_ALGORITHMS", "names no algorithm");
+    for (const alg of named) {
+      if (!(ISSUER_ALGORITHMS as readonly string[]).includes(alg)) {
+        fail("OIDC_ALGORITHMS", `only ${ISSUER_ALGORITHMS.join(", ")} are accepted`);
+      }
+    }
+    algorithms = [...new Set(named)] as IssuerAlgorithm[];
+  }
+
+  let clockToleranceSeconds = 60;
+  if (isSet(env.OIDC_CLOCK_TOLERANCE_SECONDS)) {
+    const raw = env.OIDC_CLOCK_TOLERANCE_SECONDS as string;
+    const n = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n > MAX_CLOCK_TOLERANCE_SECONDS) {
+      fail(
+        "OIDC_CLOCK_TOLERANCE_SECONDS",
+        `must be a whole number of seconds, 0 to ${MAX_CLOCK_TOLERANCE_SECONDS}`,
+      );
+    }
+    clockToleranceSeconds = n;
+  }
+
+  let requireAtJwt = false;
+  if (isSet(env.OIDC_REQUIRE_AT_JWT)) {
+    const raw = env.OIDC_REQUIRE_AT_JWT;
+    if (raw !== "true" && raw !== "false") fail("OIDC_REQUIRE_AT_JWT", "must be true or false");
+    requireAtJwt = raw === "true";
+  }
+
+  let scopeClaim: string | null = null;
+  if (isSet(env.OIDC_SCOPE_CLAIM)) {
+    const raw = env.OIDC_SCOPE_CLAIM as string;
+    if (!SCOPE_CLAIM_PATTERN.test(raw)) fail("OIDC_SCOPE_CLAIM", "must be a claim name");
+    scopeClaim = raw;
+  }
+
+  return {
+    issuer: issuerUrl("OIDC_ISSUER", issuer),
+    audiences,
+    clientIds,
+    algorithms,
+    jwksUri: isSet(env.OIDC_JWKS_URI) ? issuerUrl("OIDC_JWKS_URI", env.OIDC_JWKS_URI as string) : null,
+    clockToleranceSeconds,
+    requireAtJwt,
+    scopeClaim,
+  };
+}
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -43,6 +192,15 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     throw new Error(`Invalid configuration: ${first?.path.join(".")}: ${first?.message}`);
   }
   const e = parsed.data;
+  // Checked whenever it is given. A value taken from PUBLIC_BASE_URL is checked
+  // only in external mode, where it is the default audience: built-in mode does
+  // not use it yet, and a PUBLIC_BASE_URL with a path keeps booting there.
+  const explicitResource = isSet(env.API_RESOURCE);
+  const apiResource = explicitResource
+    ? origin("API_RESOURCE", env.API_RESOURCE as string)
+    : e.PUBLIC_BASE_URL;
+  const oidc = issuerConfig(env, apiResource);
+  if (oidc && !explicitResource) origin("API_RESOURCE", apiResource);
   return {
     databaseUrl: e.DATABASE_URL,
     authSecret: e.AUTH_SECRET,
@@ -52,5 +210,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     port: e.PORT,
     authLocalSignIn: e.AUTH_LOCAL_SIGNIN,
     scopePrefix: e.OIDC_SCOPE_PREFIX,
+    apiResource,
+    // Set: external mode, and this is the one trusted issuer. Null: built-in mode.
+    oidc,
   };
 }

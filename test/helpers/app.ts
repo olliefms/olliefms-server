@@ -1,6 +1,7 @@
 import { buildApp } from "../../src/app.js";
 import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
+import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { startTestDb, type TestDb } from "./db.js";
 
@@ -17,7 +18,11 @@ export const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAd
 
 export async function testApp(
   env: Record<string, string> = {},
-  options: { sseHeartbeatMs?: number; driverProfileIdFor?: (userId: string) => Promise<string | null> } = {},
+  options: {
+    sseHeartbeatMs?: number;
+    driverProfileIdFor?: (userId: string) => Promise<string | null>;
+    issuerVerifier?: IssuerVerifier;
+  } = {},
 ): Promise<TestApp> {
   const t = await startTestDb();
   const config = loadConfig({
@@ -39,6 +44,7 @@ export async function testApp(
     issueSession: createSessionIssuer(auth, t.db),
     eventBus,
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),
+    ...(options.issuerVerifier ? { issuerVerifier: options.issuerVerifier } : {}),
   });
   return {
     ...t,

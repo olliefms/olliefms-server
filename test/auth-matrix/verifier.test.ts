@@ -1,0 +1,571 @@
+import { createPublicKey, type JsonWebKey } from "node:crypto";
+import { exportJWK, SignJWT } from "jose";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  FETCH_FAILURE_BACKOFF_MS,
+  type IssuerVerifier,
+  JWKS_FRESH_MS,
+  JWKS_LAST_GOOD_MS,
+  remoteIssuerVerifier,
+  UNKNOWN_KID_REFETCH_MS,
+  type VerifyResult,
+} from "../../src/core/auth/issuer.js";
+import type { IssuerConfig } from "../../src/core/auth/issuerConfig.js";
+import { LocalIssuer, signingKey } from "./localIssuer.js";
+
+const RESOURCE = "http://localhost:3000";
+const START = Date.UTC(2026, 10, 30, 12, 0, 0);
+
+let idp: LocalIssuer;
+let clock = START;
+
+beforeAll(async () => {
+  idp = await LocalIssuer.start(RESOURCE);
+});
+afterAll(async () => {
+  await idp.stop();
+});
+beforeEach(async () => {
+  clock = START;
+  idp.now = START;
+  idp.discovery = "ok";
+  idp.jwks = "ok";
+  idp.extraKeys = [];
+  idp.fetches = { discovery: 0, jwks: 0 };
+  await idp.rotateKeys();
+});
+
+const advance = (ms: number) => {
+  clock += ms;
+};
+
+function verifier(over: Partial<IssuerConfig> = {}, scopePrefix = "olliefms:"): IssuerVerifier {
+  const config: IssuerConfig = {
+    issuer: idp.issuer,
+    audiences: [RESOURCE],
+    clientIds: [],
+    algorithms: ["RS256", "ES256", "PS256", "EdDSA"],
+    jwksUri: null,
+    clockToleranceSeconds: 60,
+    requireAtJwt: false,
+    scopeClaim: null,
+    ...over,
+  };
+  return remoteIssuerVerifier(config, { scopePrefix, now: () => clock, fetchTimeoutMs: 300, log: () => {} });
+}
+
+const refused = (result: VerifyResult) => {
+  if (result.ok) throw new Error("the token was accepted");
+  return result.error === "invalid_token" ? result.reason : `unavailable:${result.retryAfterSeconds}`;
+};
+const accepted = (result: VerifyResult) => {
+  if (!result.ok) throw new Error(`refused: ${JSON.stringify(result)}`);
+  return result.token;
+};
+
+describe("token validity", () => {
+  it("accepts a good token and reads its identity and scopes", async () => {
+    const token = accepted(await verifier().verify(await idp.sign({ claims: { sub: "alice" } })));
+    expect(token).toEqual({
+      issuer: idp.issuer,
+      subject: "alice",
+      clientId: "fleet-web",
+      scopes: ["events:read"],
+      expiresAt: new Date((Math.floor(START / 1000) + 900) * 1000),
+    });
+  });
+
+  it("refuses alg none before fetching anything", async () => {
+    const token = idp.unsigned(
+      { alg: "none", kid: idp.current.kid },
+      { iss: idp.issuer, sub: "a", aud: RESOURCE, exp: START / 1000 + 900, client_id: "c", scope: "x" },
+    );
+    expect(refused(await verifier().verify(token))).toBe("algorithm not allowed");
+    expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
+  });
+
+  it("refuses HS256 forged with the RSA modulus or the public key as the secret", async () => {
+    const v = verifier();
+    const n = Buffer.from(idp.current.publicJwk.n as string, "base64url");
+    const pem = createPublicKey({ key: idp.current.publicJwk as JsonWebKey, format: "jwk" }).export({
+      type: "spki",
+      format: "pem",
+    }) as string;
+    for (const secret of [n, Buffer.from(pem)]) {
+      const forged = await new SignJWT({
+        iss: idp.issuer,
+        sub: "mallory",
+        aud: RESOURCE,
+        client_id: "fleet-web",
+        scope: "olliefms:system:admin",
+        exp: START / 1000 + 900,
+      })
+        .setProtectedHeader({ alg: "HS256", kid: idp.current.kid })
+        .sign(secret);
+      expect(refused(await v.verify(forged))).toBe("algorithm not allowed");
+    }
+  });
+
+  it("refuses a tampered payload", async () => {
+    const [head, , sig] = (await idp.sign()).split(".");
+    const body = Buffer.from(
+      JSON.stringify({
+        iss: idp.issuer,
+        sub: "user-1",
+        aud: [RESOURCE],
+        client_id: "fleet-web",
+        scope: "olliefms:system:admin",
+        exp: START / 1000 + 900,
+      }),
+    ).toString("base64url");
+    expect(refused(await verifier().verify(`${head}.${body}.${sig}`))).toBe("invalid signature");
+  });
+
+  it("refuses a token signed by a key the issuer does not publish, whatever its header says", async () => {
+    const mallory = await signingKey("RS256", idp.current.kid);
+    const header = { jwk: mallory.publicJwk, jku: `${idp.issuer}/mallory`, x5u: `${idp.issuer}/mallory` };
+    expect(refused(await verifier().verify(await idp.sign({ key: mallory, header })))).toBe(
+      "invalid signature",
+    );
+    const other = await signingKey("RS256", "mallory");
+    expect(refused(await verifier().verify(await idp.sign({ key: other, header })))).toBe(
+      "unknown signing key",
+    );
+  });
+
+  it("refuses another issuer, and a trailing slash on either side, before fetching", async () => {
+    const v = verifier();
+    expect(refused(await v.verify(await idp.sign({ claims: { iss: "https://other.example.com" } })))).toBe(
+      "wrong issuer",
+    );
+    expect(refused(await v.verify(await idp.sign({ claims: { iss: `${idp.issuer}/` } })))).toBe(
+      "wrong issuer",
+    );
+    expect(refused(await verifier({ issuer: `${idp.issuer}/` }).verify(await idp.sign()))).toBe(
+      "wrong issuer",
+    );
+    expect(refused(await v.verify(await idp.sign({ omit: ["iss"] })))).toBe("wrong issuer");
+    expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
+  });
+
+  it("refuses an audience for another resource, a missing one and an empty one", async () => {
+    const v = verifier();
+    expect(refused(await v.verify(await idp.sign({ claims: { aud: "https://other.example.com" } })))).toBe(
+      "wrong audience",
+    );
+    expect(refused(await v.verify(await idp.sign({ claims: { aud: [] } })))).toBe("wrong audience");
+    expect(refused(await v.verify(await idp.sign({ omit: ["aud"] })))).toBe("missing required claim");
+    // Any configured audience is enough.
+    accepted(await v.verify(await idp.sign({ claims: { aud: ["https://other.example.com", RESOURCE] } })));
+  });
+
+  it("accepts aud = a client id when that is the configured audience", async () => {
+    const v = verifier({ audiences: ["fleet-web"] });
+    accepted(await v.verify(await idp.sign({ claims: { aud: "fleet-web" } })));
+    expect(refused(await v.verify(await idp.sign()))).toBe("wrong audience");
+  });
+
+  it("applies the leeway to exp: 30 s past is accepted, 90 s refused", async () => {
+    const v = verifier();
+    const now = START / 1000;
+    accepted(await v.verify(await idp.sign({ claims: { exp: now - 30 } })));
+    expect(refused(await v.verify(await idp.sign({ claims: { exp: now - 90 } })))).toBe("token expired");
+  });
+
+  it("applies the leeway to nbf: 30 s ahead is accepted, 90 s refused", async () => {
+    const v = verifier();
+    const now = START / 1000;
+    accepted(await v.verify(await idp.sign({ claims: { nbf: now + 30, iat: now + 30 } })));
+    expect(refused(await v.verify(await idp.sign({ claims: { nbf: now + 90, iat: now } })))).toBe(
+      "token not yet valid",
+    );
+  });
+
+  it("refuses an iat further ahead than the leeway", async () => {
+    const v = verifier();
+    const now = START / 1000;
+    accepted(await v.verify(await idp.sign({ omit: ["nbf"], claims: { iat: now + 30 } })));
+    expect(refused(await v.verify(await idp.sign({ omit: ["nbf"], claims: { iat: now + 90 } })))).toBe(
+      "token issued in the future",
+    );
+  });
+
+  it("uses the configured tolerance", async () => {
+    const now = START / 1000;
+    expect(
+      refused(
+        await verifier({ clockToleranceSeconds: 0 }).verify(await idp.sign({ claims: { exp: now - 1 } })),
+      ),
+    ).toBe("token expired");
+  });
+
+  it("requires exp and sub", async () => {
+    const v = verifier();
+    expect(refused(await v.verify(await idp.sign({ omit: ["exp"] })))).toBe("missing required claim");
+    expect(refused(await v.verify(await idp.sign({ omit: ["sub"] })))).toBe("missing required claim");
+    expect(refused(await v.verify(await idp.sign({ claims: { sub: "" } })))).toBe("missing subject");
+    expect(refused(await v.verify(await idp.sign({ claims: { sub: 7 } })))).toBe("missing subject");
+  });
+
+  it("requires a kid, and one of bounded length", async () => {
+    const v = verifier();
+    expect(refused(await v.verify(await idp.sign({ header: { kid: undefined } })))).toBe("missing key id");
+    expect(refused(await v.verify(await idp.sign({ header: { kid: "k".repeat(300) } })))).toBe(
+      "missing key id",
+    );
+    expect(refused(await v.verify(await idp.sign({ header: { kid: 5 } })))).toBe("missing key id");
+    expect(idp.fetches.jwks).toBe(0);
+  });
+
+  it.each([
+    ["an opaque token", "2YotnFZFEjr1zCsicMWpAA"],
+    ["two parts", "abc.def"],
+    ["four parts", "a.b.c.d"],
+    ["a header that is not JSON", "bm90IGpzb24.e30.c2ln"],
+    ["characters outside base64url", "a+b.c/d.e="],
+    ["an empty payload", "eyJhbGciOiJSUzI1NiJ9..c2ln"],
+  ])("refuses %s as malformed", async (_name, value) => {
+    expect(refused(await verifier().verify(value))).toBe("malformed token");
+  });
+
+  it("refuses a bearer over 8 KiB without reading it", async () => {
+    expect(refused(await verifier().verify(`${"a".repeat(8 * 1024)}.b.c`))).toBe("token too large");
+  });
+
+  it("refuses an algorithm outside OIDC_ALGORITHMS", async () => {
+    const ec = await signingKey("ES256", "ec-1");
+    idp.publish(ec);
+    accepted(await verifier().verify(await idp.sign({ key: ec })));
+    expect(refused(await verifier({ algorithms: ["RS256"] }).verify(await idp.sign({ key: ec })))).toBe(
+      "algorithm not allowed",
+    );
+  });
+
+  it.each(["ES256", "PS256", "EdDSA"] as const)("verifies %s", async (alg) => {
+    const key = await signingKey(alg, `k-${alg}`);
+    idp.publish(key);
+    accepted(await verifier().verify(await idp.sign({ key })));
+  });
+
+  it("refuses a kid whose key type does not fit the algorithm", async () => {
+    const ec = await signingKey("ES256", "ec-2");
+    const token = await idp.sign({ key: ec, header: { kid: idp.current.kid } });
+    expect(refused(await verifier().verify(token))).toBe("unknown signing key");
+  });
+});
+
+describe("token type", () => {
+  it("refuses an ID token by audience, and by its missing client_id when the audience is the client", async () => {
+    const idToken = await idp.sign({
+      omit: ["client_id", "scope"],
+      header: { typ: "JWT" },
+      claims: { aud: "fleet-web", nonce: "n", auth_time: START / 1000 },
+    });
+    expect(refused(await verifier().verify(idToken))).toBe("wrong audience");
+    expect(refused(await verifier({ audiences: ["fleet-web"] }).verify(idToken))).toBe("missing client");
+  });
+
+  it("refuses id+jwt and logout+jwt even with every other claim right", async () => {
+    for (const typ of ["id+jwt", "application/id+jwt", "logout+jwt", "Logout+JWT"]) {
+      expect(refused(await verifier().verify(await idp.sign({ header: { typ } })))).toBe(
+        "token type not accepted",
+      );
+    }
+  });
+
+  it("accepts typ JWT, at+jwt or none by default, and only at+jwt when it is required", async () => {
+    for (const typ of ["JWT", "at+jwt", undefined])
+      accepted(await verifier().verify(await idp.sign({ header: { typ } })));
+    const strict = verifier({ requireAtJwt: true });
+    accepted(await strict.verify(await idp.sign({ header: { typ: "at+jwt" } })));
+    accepted(await strict.verify(await idp.sign({ header: { typ: "application/at+jwt" } })));
+    for (const typ of ["JWT", undefined]) {
+      expect(refused(await strict.verify(await idp.sign({ header: { typ } })))).toBe(
+        "token type not accepted",
+      );
+    }
+  });
+
+  it("requires a scope claim", async () => {
+    const v = verifier();
+    expect(refused(await v.verify(await idp.sign({ omit: ["scope"] })))).toBe("no scope claim");
+    expect(refused(await v.verify(await idp.sign({ claims: { scope: 7 } })))).toBe("malformed scope claim");
+    expect(refused(await v.verify(await idp.sign({ claims: { scp: ["a", 1] } })))).toBe(
+      "malformed scope claim",
+    );
+    expect(refused(await v.verify(await idp.sign({ claims: { scope: ["olliefms:events:read"] } })))).toBe(
+      "malformed scope claim",
+    );
+    // An empty scope is a scope claim. It grants nothing.
+    expect(accepted(await v.verify(await idp.sign({ claims: { scope: "" } }))).scopes).toEqual([]);
+  });
+
+  it("takes the client from client_id, else azp, and refuses neither or both differing", async () => {
+    const v = verifier();
+    expect(
+      accepted(await v.verify(await idp.sign({ omit: ["client_id"], claims: { azp: "app" } }))).clientId,
+    ).toBe("app");
+    accepted(await v.verify(await idp.sign({ claims: { azp: "fleet-web" } })));
+    expect(refused(await v.verify(await idp.sign({ claims: { azp: "other" } })))).toBe("client mismatch");
+    expect(refused(await v.verify(await idp.sign({ omit: ["client_id"] })))).toBe("missing client");
+    expect(refused(await v.verify(await idp.sign({ claims: { client_id: "" } })))).toBe("missing client");
+    expect(refused(await v.verify(await idp.sign({ claims: { client_id: 3 } })))).toBe("missing client");
+  });
+});
+
+describe("scopes", () => {
+  const scopesOf = async (
+    claims: Record<string, unknown>,
+    over: Partial<IssuerConfig> = {},
+    prefix?: string,
+  ) =>
+    // Sorted here; the verifier returns catalog order.
+    [
+      ...accepted(await verifier(over, prefix).verify(await idp.sign({ omit: ["scope"], claims }))).scopes,
+    ].sort();
+
+  it("reads scope as a string, scp as an array or a string, and their union", async () => {
+    expect(await scopesOf({ scope: "olliefms:trips:read olliefms:events:read" })).toEqual([
+      "events:read",
+      "trips:read",
+    ]);
+    expect(await scopesOf({ scp: ["olliefms:trips:read", "olliefms:loads:read"] })).toEqual([
+      "loads:read",
+      "trips:read",
+    ]);
+    expect(await scopesOf({ scp: "olliefms:trips:read  olliefms:events:read" })).toEqual([
+      "events:read",
+      "trips:read",
+    ]);
+    expect(
+      await scopesOf({ scope: "olliefms:trips:read", scp: ["olliefms:trips:read", "olliefms:events:read"] }),
+    ).toEqual(["events:read", "trips:read"]);
+  });
+
+  it("reads OIDC_SCOPE_CLAIM in either shape, and only when it is configured", async () => {
+    const over = { scopeClaim: "permissions" };
+    expect(await scopesOf({ permissions: ["olliefms:trips:read"] }, over)).toEqual(["trips:read"]);
+    expect(await scopesOf({ permissions: "olliefms:trips:read" }, over)).toEqual(["trips:read"]);
+    expect(
+      refused(await verifier().verify(await idp.sign({ omit: ["scope"], claims: { permissions: ["x"] } }))),
+    ).toBe("no scope claim");
+  });
+
+  it("keeps only prefixed catalog names", async () => {
+    expect(
+      await scopesOf({
+        scope: [
+          "olliefms:trips:read",
+          "trips:read",
+          "openid",
+          "offline_access",
+          "other:trips:write",
+          "olliefms:*",
+          "olliefms:trips:*",
+          "olliefms:nope:read",
+          "olliefms:olliefms:trips:write",
+          "OLLIEFMS:trips:write",
+        ].join(" "),
+      }),
+    ).toEqual(["trips:read"]);
+  });
+
+  it("reads plain names with an empty prefix, and only the configured prefix", async () => {
+    expect(await scopesOf({ scope: "trips:read olliefms:events:read" }, {}, "")).toEqual(["trips:read"]);
+    expect(await scopesOf({ scope: "fleet:trips:read olliefms:events:read" }, {}, "fleet:")).toEqual([
+      "trips:read",
+    ]);
+  });
+
+  it("gives roles and role-like claims no effect", async () => {
+    expect(
+      await scopesOf({
+        scope: "olliefms:events:read owner admin olliefms:owner",
+        roles: ["owner"],
+        realm_access: { roles: ["owner"] },
+        groups: ["owner"],
+      }),
+    ).toEqual(["events:read"]);
+  });
+});
+
+describe("clients", () => {
+  it("applies the allow-list", async () => {
+    const v = verifier({ clientIds: ["fleet-web", "dispatch"] });
+    accepted(await v.verify(await idp.sign()));
+    expect(refused(await v.verify(await idp.sign({ claims: { client_id: "rogue" } })))).toBe(
+      "client not allowed",
+    );
+  });
+
+  it("refuses client credentials requested without a resource", async () => {
+    const token = await idp.mintClientCredentials({
+      clientId: "svc",
+      scopes: ["olliefms:events:read"],
+      resource: null,
+    });
+    expect(refused(await verifier().verify(token))).toBe("wrong audience");
+  });
+
+  it("gives a client-credentials token sub equal to the client", async () => {
+    const token = accepted(
+      await verifier().verify(
+        await idp.mintClientCredentials({ clientId: "svc", scopes: ["olliefms:events:read"] }),
+      ),
+    );
+    expect(token.subject).toBe(token.clientId);
+  });
+});
+
+describe("discovery and keys", () => {
+  it("fetches nothing until a token arrives, then discovery and keys once", async () => {
+    const v = verifier();
+    expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
+    accepted(await v.verify(await idp.sign()));
+    accepted(await v.verify(await idp.sign()));
+    expect(idp.fetches).toEqual({ discovery: 1, jwks: 1 });
+  });
+
+  it("skips discovery with OIDC_JWKS_URI", async () => {
+    accepted(await verifier({ jwksUri: idp.jwksUri }).verify(await idp.sign()));
+    expect(idp.fetches).toEqual({ discovery: 0, jwks: 1 });
+  });
+
+  it("is unavailable when discovery names another issuer or a non-https jwks_uri", async () => {
+    idp.discovery = "wrong-issuer";
+    expect(refused(await verifier().verify(await idp.sign()))).toMatch(/^unavailable:/);
+    idp.discovery = "http-jwks-uri";
+    expect(refused(await verifier().verify(await idp.sign()))).toMatch(/^unavailable:/);
+    expect(idp.fetches.jwks).toBe(0);
+  });
+
+  it("keeps a set fresh for five minutes", async () => {
+    const v = verifier({ jwksUri: idp.jwksUri });
+    accepted(await v.verify(await idp.sign()));
+    advance(JWKS_FRESH_MS - 1);
+    accepted(await v.verify(await idp.sign()));
+    expect(idp.fetches.jwks).toBe(1);
+    advance(1);
+    accepted(await v.verify(await idp.sign()));
+    expect(idp.fetches.jwks).toBe(2);
+  });
+
+  it("uses the last good set through an outage until it is ten minutes old, then answers unavailable", async () => {
+    const v = verifier({ jwksUri: idp.jwksUri });
+    accepted(await v.verify(await idp.sign()));
+    idp.jwksDown(true);
+    advance(JWKS_FRESH_MS);
+    accepted(await v.verify(await idp.sign()));
+    expect(idp.fetches.jwks).toBe(2);
+    advance(JWKS_LAST_GOOD_MS - JWKS_FRESH_MS - 1);
+    accepted(await v.verify(await idp.sign()));
+    advance(1);
+    const result = await v.verify(await idp.sign());
+    expect(result).toMatchObject({ ok: false, error: "unavailable" });
+    if (!result.ok && result.error === "unavailable")
+      expect(result.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    idp.jwksDown(false);
+    advance(FETCH_FAILURE_BACKOFF_MS);
+    accepted(await v.verify(await idp.sign()));
+  });
+
+  it("answers unavailable on a cold start with the issuer down, and backs off between attempts", async () => {
+    idp.jwksDown(true);
+    const v = verifier();
+    expect(refused(await v.verify(await idp.sign()))).toMatch(/^unavailable:/);
+    expect(refused(await v.verify(await idp.sign()))).toMatch(/^unavailable:/);
+    expect(idp.fetches.discovery).toBe(1);
+    advance(FETCH_FAILURE_BACKOFF_MS);
+    expect(refused(await v.verify(await idp.sign()))).toMatch(/^unavailable:/);
+    expect(idp.fetches.discovery).toBe(2);
+  });
+
+  it("refuses a bad token without fetching when the issuer is down and nothing is cached", async () => {
+    idp.jwksDown(true);
+    expect(
+      refused(await verifier().verify(await idp.sign({ claims: { iss: "https://x.example.com" } }))),
+    ).toBe("wrong issuer");
+    expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
+  });
+
+  it.each(["redirect", "oversize", "non-json", "slow", "too-many-keys", "no-usable-keys"] as const)(
+    "treats a key set answer that is %s as unavailable",
+    async (behaviour) => {
+      idp.jwks = behaviour;
+      expect(refused(await verifier({ jwksUri: idp.jwksUri }).verify(await idp.sign()))).toMatch(
+        /^unavailable:/,
+      );
+    },
+  );
+
+  it.each(["redirect", "oversize", "non-json", "slow"] as const)(
+    "treats a discovery answer that is %s as unavailable",
+    async (behaviour) => {
+      idp.discovery = behaviour;
+      expect(refused(await verifier().verify(await idp.sign()))).toMatch(/^unavailable:/);
+      expect(idp.fetches.jwks).toBe(0);
+    },
+  );
+
+  it("refetches for an unknown kid at most once every 30 seconds, across all kids", async () => {
+    const v = verifier({ jwksUri: idp.jwksUri });
+    accepted(await v.verify(await idp.sign()));
+    const stranger = await signingKey("RS256", "unknown-1");
+    const other = await signingKey("RS256", "unknown-2");
+    expect(refused(await v.verify(await idp.sign({ key: stranger })))).toBe("unknown signing key");
+    expect(idp.fetches.jwks).toBe(2);
+    expect(refused(await v.verify(await idp.sign({ key: other })))).toBe("unknown signing key");
+    expect(refused(await v.verify(await idp.sign({ key: stranger })))).toBe("unknown signing key");
+    expect(idp.fetches.jwks).toBe(2);
+    advance(UNKNOWN_KID_REFETCH_MS);
+    expect(refused(await v.verify(await idp.sign({ key: other })))).toBe("unknown signing key");
+    expect(idp.fetches.jwks).toBe(3);
+  });
+
+  it("answers an unknown kid with 401, not 503, when the set is usable but the refetch fails", async () => {
+    const v = verifier({ jwksUri: idp.jwksUri });
+    accepted(await v.verify(await idp.sign()));
+    idp.jwksDown(true);
+    const stranger = await signingKey("RS256", "unknown-3");
+    expect(refused(await v.verify(await idp.sign({ key: stranger })))).toBe("unknown signing key");
+  });
+
+  it("follows a key rotation through the unknown-kid refetch", async () => {
+    const v = verifier({ jwksUri: idp.jwksUri });
+    const before = await idp.sign();
+    accepted(await v.verify(before));
+    await idp.rotateKeys();
+    accepted(await v.verify(await idp.sign()));
+    // The old key left the set, and the refreshed cache no longer holds it.
+    expect(refused(await v.verify(before))).toBe("unknown signing key");
+  });
+
+  it("fetches once for many concurrent requests", async () => {
+    const v = verifier();
+    const token = await idp.sign();
+    const results = await Promise.all(Array.from({ length: 20 }, () => v.verify(token)));
+    for (const result of results) accepted(result);
+    expect(idp.fetches).toEqual({ discovery: 1, jwks: 1 });
+  });
+
+  it("drops keys that are private, symmetric, for encryption or without a kid", async () => {
+    const priv = await signingKey("RS256", "with-private");
+    const exported = await exportJWK(priv.privateKey);
+    const enc = await signingKey("RS256", "for-encryption");
+    const noKid = await signingKey("RS256", "no-kid");
+    idp.extraKeys = [
+      { ...exported, kid: "with-private", alg: "RS256" },
+      { ...enc.publicJwk, use: "enc" },
+      { ...noKid.publicJwk, kid: undefined },
+      { kty: "oct", kid: "shared", k: Buffer.from("secret").toString("base64url") },
+    ];
+    const v = verifier({ jwksUri: idp.jwksUri });
+    accepted(await v.verify(await idp.sign()));
+    expect(refused(await v.verify(await idp.sign({ key: priv })))).toBe("unknown signing key");
+    expect(refused(await v.verify(await idp.sign({ key: enc })))).toBe("unknown signing key");
+    const hs = await new SignJWT({ iss: idp.issuer, sub: "a", aud: RESOURCE, exp: START / 1000 + 900 })
+      .setProtectedHeader({ alg: "HS256", kid: "shared" })
+      .sign(Buffer.from("secret"));
+    expect(refused(await v.verify(hs))).toBe("algorithm not allowed");
+  });
+});

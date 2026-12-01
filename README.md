@@ -719,7 +719,7 @@ from a peer listed in `TRUSTED_PROXIES` (addresses and CIDR blocks; empty by
 default, and boot warns), walking it right to left to the first untrusted
 address. The compose file sets it to loopback and Docker's private ranges,
 because the API sees Caddy through Docker's port proxy. The sign-in limiter
-keys password failures on (username, client /24 or /64), so failures from one
+keys password failures on (username, client /24 or IPv6 /56), so failures from one
 network never lock the account for another; one attempt per 2 seconds per
 username is the ceiling, and `olliefms user unlock <user>` clears the rows
 (`src/idp/LIMITER.md`). There is no hop count. A leftover `TRUSTED_PROXY_HOPS`

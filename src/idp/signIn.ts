@@ -262,26 +262,31 @@ export async function throttleForwardedSignIn(
   return afterCharge(deps.db, charge, async () => {
     // The password already verified, so this 401 costs the same work as a
     // wrong password. Leave the charge in place and do not return the session.
-    if (await identifierInactive(deps, field, normalized)) {
+    const signedIn = await identifiedUser(deps, field, normalized);
+    if (!signedIn.active) {
       await deleteForwardedSession(deps, res);
       return invalidForwardedCredentials(field);
     }
-    await resetSignIn(deps.db, charge);
+    await resetSignIn(deps.db, charge, signedIn.id);
     return res;
   });
 }
 
-async function identifierInactive(
+// The user an identifier that just signed in names, and whether its account
+// is active. No user here (an account the library found and this did not) is
+// not active.
+async function identifiedUser(
   deps: IdpDeps,
   field: "username" | "email",
   normalized: string,
-): Promise<boolean> {
+): Promise<{ id: string; active: true } | { active: false }> {
   const where =
     field === "username"
       ? eq(userTable.username, normalized)
       : sql`lower(${userTable.email}) = ${normalized}`;
   const [user] = await deps.db.select({ id: userTable.id }).from(userTable).where(where).limit(1);
-  return user !== undefined && !(await findActiveAccount(deps.db, user.id));
+  if (!user || !(await findActiveAccount(deps.db, user.id))) return { active: false };
+  return { id: user.id, active: true };
 }
 
 async function deleteForwardedSession(deps: IdpDeps, res: Response): Promise<void> {
@@ -362,7 +367,7 @@ export function signInHandler(deps: IdpDeps): RouteHandler<typeof signInRoute, P
         if (!session?.token) {
           throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");
         }
-        await resetSignIn(deps.db, charge);
+        await resetSignIn(deps.db, charge, user.id);
         return { session, granted, userId: user.id };
       },
       wrongPassword,

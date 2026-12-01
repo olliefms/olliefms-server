@@ -24,7 +24,7 @@ A username the plugin rejects before lookup, a body better-auth rejects before i
 
 ## Client network
 
-`src/core/http/clientAddress.ts` finds the client address. The socket peer is the client unless it is in `TRUSTED_PROXIES` (a comma list of addresses and CIDR blocks, default empty). From a trusted peer, `X-Forwarded-For` is walked right to left: trusted entries are skipped and the first untrusted one is the client; a malformed entry stops the walk at the last trusted hop. From any other peer `X-Forwarded-For` is ignored, whatever it says. The network is the address's /24 for IPv4 and /64 for IPv6. An IPv4-mapped IPv6 address is its IPv4 address.
+`src/core/http/clientAddress.ts` finds the client address. The socket peer is the client unless it is in `TRUSTED_PROXIES` (a comma list of addresses and CIDR blocks, default empty). From a trusted peer, `X-Forwarded-For` is walked right to left: trusted entries are skipped and the first untrusted one is the client; a malformed entry stops the walk at the last trusted hop. From any other peer `X-Forwarded-For` is ignored, whatever it says. The network is the address's /24 for IPv4 and its /56 for IPv6: the smallest prefix providers commonly delegate to one customer, who could otherwise move between 256 /64s at will. An IPv4-mapped IPv6 address is its IPv4 address.
 
 There is no usable address when the request has no socket (an in-process request) or the address is loopback: a local proxy the server was not told to trust, which every client would share, or a local development run. Then the limiter keys on the identifier alone, exactly as before network keys.
 
@@ -39,11 +39,23 @@ With a network, one password attempt is counted in two rows:
 
 The failure row is charged first. An attempt its own network's wait refuses never touches the pace row, so a locked-out network cannot use up the identifier's pace. When the pace refuses an attempt the failure row admitted, the failure row is put back (`undoCharge`) and the answer is 429. Without a network there is no pace row: the identifier's own row is the exponential wait, as it always was.
 
+A network on which the identifier completed a **password** sign-in in the last 90 days is a known network: an attempt from it neither checks nor takes the pace row, and stays under its own failure row (the exponential wait). Known networks are rows of `auth_known_network`, keyed like the failure rows (`name:<username> net:<network>`), with the user id and the time of the last password sign-in from it. A password success with a network writes or refreshes the row; each such write also deletes at most 32 rows older than 90 days (`skip locked`), and a row older than that no longer counts even before it is pruned. Passkey sign-ins and sign-ins without a network write none. `revokeUserCredentials` (`user password set`, `user disable`, `user sessions revoke`, a principal disable) deletes the user's rows; `olliefms user unlock` keeps them.
+
 A success deletes the failure row it was counted in and the identifier's pace row, not other networks' rows (a guesser never succeeds, so lifting the pace on a success only spares the owner). Every other outcome after a charge that is not a wrong password (a 401) puts both rows back to their state before the charge: a 403 for scopes, a body the library refused after the charge (an origin check), a session that could not be written, an error thrown anywhere after the charge, at the IdP page, the direct route and the forwarded routes alike. A restore matches the row only while it is still exactly what that charge wrote (its count and its deadline to the microsecond), so it never undoes a later attempt's charge. Such an attempt therefore never delays another network.
+
+## Guess budget
+
+Per identifier (`name:<username>` or `mail:<email>`) and network, the exponential wait admits 11 attempts in the first 1,023 seconds (waits 1, 2, 4 … 512 s) and then one every 900 seconds: about 105 in the first day, 96 a day after that. A row is pruned only 24 hours after its wait ends, so stopping and starting again does not buy a new burst sooner.
+
+Per identifier across every network, the pace admits one attempt every 2 seconds: at most 43,200 a day from networks that are not known. Each known network (one where the account's owner signed in with a password in the last 90 days, so a guesser shares it only by sharing that /24 or /56) adds its own exponential budget, about 105 a day. Without a usable client address (no socket or loopback, so only from the host itself) the identifier's own row adds about 105 a day.
+
+Per account, the username and the email are separate identifiers with separate paces: at most about 86,400 guesses a day in all, plus about 105 a day per known network of each identifier. All password routes (the IdP page, `POST /v1/auth/sign-in`, forwarded `sign-in/username` and `sign-in/email`) share these rows. A password guessed at that rate still has to be guessed: these numbers are the ceiling the limiter allows, not what it expects.
+
+What remains possible: an attacker holding many networks (about 450 /24s or /56s at the 900-second steady state, fewer during each network's first burst) can keep an identifier's pace busy, so the account's owner, trying from a network that is not known, gets 429 on most attempts and has to retry. That slows and never locks. Passkey sign-in never consults the limiter, a known network skips the pace, and `olliefms user unlock` clears the failure and pace rows (the attacker can refill them).
 
 ## Break-glass
 
-`olliefms user unlock <user>` deletes every row the user's username and real email are counted in, on every network, and both pace rows, in one audited transaction (`admin_audit` command `user unlock`, detail `rowsCleared`).
+`olliefms user unlock <user>` deletes every row the user's username and real email are counted in, on every network, and both pace rows, in one audited transaction (`admin_audit` command `user unlock`, detail `rowsCleared`). It keeps the user's known networks.
 
 ## The write
 

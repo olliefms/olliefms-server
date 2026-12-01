@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { eq, like } from "drizzle-orm";
+import { eq, like, sql } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
@@ -270,6 +270,7 @@ afterEach(async () => {
   vi.useRealTimers();
   // Each test starts with no limiter rows, at a later time.
   await t.db.delete(authFailure);
+  await t.db.execute(sql`delete from auth_known_network`);
   advanceLimiter(3600);
 });
 afterAll(async () => {
@@ -910,6 +911,63 @@ describe("the pace, when an attempt is neither a success nor a wrong password", 
     await undoSignIn(t.db, first);
     const [pace] = await paceRows();
     expect(pace?.failures).toBe(2);
+  });
+});
+
+describe("a network the identifier signed in from with a password", () => {
+  const NET_C = "192.0.2.44";
+  const knownKeys = async () => {
+    const result = await t.db.execute(sql`select key from auth_known_network order by key`);
+    return ((result as { rows?: Array<{ key: string }> }).rows ?? []).map((row) => row.key);
+  };
+  const viaUsername = (peer: string, pw: string) =>
+    forwarded("username", { username: "dana", password: pw }, peer).then((r) => r.status);
+
+  it("is remembered, skips the pace, and stays under its own exponential wait", async () => {
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
+    expect(await knownKeys()).toEqual(["name:dana net:203.0.113.0/24"]);
+    advanceLimiter(3);
+    // A stranger on a new network takes the pace.
+    expect(await viaUsername(NET_C, SECRETS.second)).toBe(401);
+    // Another new network waits for it; the known one does not, and leaves it alone.
+    expect(await viaUsername(NET_B, SECRETS.first)).toBe(429);
+    const paceBefore = (await t.db.select().from(authFailure)).find((r) => r.key === "pace:name:dana");
+    expect(await viaUsername(NET_A, SECRETS.second)).toBe(401);
+    const paceAfter = (await t.db.select().from(authFailure)).find((r) => r.key === "pace:name:dana");
+    expect(paceAfter).toEqual(paceBefore);
+    // Its own wait still applies: no second guess at once.
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(429);
+    // At the IdP page too.
+    advanceLimiter(2);
+    expect(await viaUsername(NET_C, SECRETS.second)).toBe(401);
+    const b = new Browser(t.app, NET_A);
+    const s = await toSignIn(b);
+    const res = await b.post("/idp/sign-in", {
+      oauth_query: s.oauthQuery,
+      csrf: s.csrf,
+      method: "password",
+      username: "dana",
+      password: SECRETS.first,
+    });
+    expect(res.status).toBe(303);
+  });
+
+  it("is forgotten after 90 days", async () => {
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
+    await t.db.execute(
+      sql`update auth_known_network set last_sign_in_at = ${new Date(limiterNow - 91 * 86_400_000).toISOString()}::timestamptz`,
+    );
+    advanceLimiter(3);
+    expect(await viaUsername(NET_C, SECRETS.second)).toBe(401);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(429);
+  });
+
+  it("is forgotten when the user's credentials are revoked, and kept by `user unlock`", async () => {
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
+    expect((await cli(t, ["user", "unlock", "dana"])).code).toBe(0);
+    expect(await knownKeys()).toEqual(["name:dana net:203.0.113.0/24"]);
+    expect((await cli(t, ["user", "sessions", "revoke", "dana"])).code).toBe(0);
+    expect(await knownKeys()).toEqual([]);
   });
 });
 

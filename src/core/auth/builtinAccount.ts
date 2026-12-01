@@ -1,6 +1,6 @@
 import { asc, eq, inArray } from "drizzle-orm";
 import type { Db, Tx } from "../../db/client.js";
-import { session as sessionTable, user as userTable } from "../../db/schema/auth.js";
+import { authKnownNetwork, session as sessionTable, user as userTable } from "../../db/schema/auth.js";
 import { oauthAccessToken, oauthConsent, oauthRefreshToken } from "../../db/schema/idp.js";
 
 // What the core itself does to a built-in account's rows, in either mode. A
@@ -40,7 +40,8 @@ export async function builtinUserExists(db: Db, userId: string): Promise<boolean
 
 export type BuiltinRevoked = { sessions: number; refreshTokens: number; consents?: number };
 
-// Signs the user out everywhere: deletes every session and every refresh token
+// Signs the user out everywhere: deletes every session, the networks its
+// password sign-ins made known to the sign-in limiter, and every refresh token
 // the built-in authorization server issued them (with the access-token rows
 // that point at them), and with consents, every consent they gave a client.
 // An access token already issued is a JWT: the principal's status stops it,
@@ -63,6 +64,8 @@ export async function revokeUserCredentials(
     .delete(sessionTable)
     .where(eq(sessionTable.userId, userId))
     .returning({ id: sessionTable.id });
+  // The networks the user signed in from no longer skip the sign-in pace.
+  await tx.delete(authKnownNetwork).where(eq(authKnownNetwork.userId, userId));
   await tx.delete(oauthAccessToken).where(eq(oauthAccessToken.userId, userId));
   const refreshTokens = await tx
     .delete(oauthRefreshToken)

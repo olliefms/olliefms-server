@@ -114,7 +114,9 @@ export function resolveClientAddress(
   return isLoopback(client) ? null : client;
 }
 
-// The network an address is counted in: its /24 for IPv4, its /64 for IPv6.
+// The network an address is counted in: its /24 for IPv4, its /56 for IPv6
+// (the smallest prefix providers commonly delegate to one customer, who can
+// otherwise move between 256 /64s at will).
 export function clientNetwork(address: string): string {
   const normal = normalizeAddress(address);
   if (!normal) throw new Error("not an address");
@@ -122,7 +124,9 @@ export function clientNetwork(address: string): string {
     const [a, b, c] = normal.split(".");
     return `${a}.${b}.${c}.0/24`;
   }
-  return `${normal.split(":").slice(0, 4).join(":")}::/64`;
+  const groups = normal.split(":");
+  const fourth = (Number.parseInt(groups[3] ?? "0", 16) & 0xff00).toString(16);
+  return `${groups.slice(0, 3).join(":")}:${fourth}::/56`;
 }
 
 // The client network of a request handled by @hono/node-server, or null.

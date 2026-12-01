@@ -50,10 +50,13 @@ describe("the client address", () => {
     expect(resolveClientAddress("::1", ["203.0.113.5"], proxy)).toBe("203.0.113.5");
   });
 
-  it("is counted in its /24 or /64", () => {
+  it("is counted in its /24 or /56", () => {
     expect(clientNetwork("203.0.113.77")).toBe("203.0.113.0/24");
-    expect(clientNetwork("2001:db8:aa:bb:1:2:3:4")).toBe("2001:db8:aa:bb::/64");
-    expect(clientNetwork("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(clientNetwork("2001:db8:aa:bb:1:2:3:4")).toBe("2001:db8:aa:0::/56");
+    expect(clientNetwork("2001:db8:aa:12ff:1:2:3:4")).toBe("2001:db8:aa:1200::/56");
+    // Two /64s of one /56 are one network.
+    expect(clientNetwork("2001:db8:aa:1201::1")).toBe(clientNetwork("2001:db8:aa:12fe::1"));
+    expect(clientNetwork("2001:db8::1")).toBe("2001:db8:0:0::/56");
     expect(normalizeAddress("[2001:DB8::1]")).toBe("2001:db8:0:0:0:0:0:1");
     expect(normalizeAddress("fe80::1%eth0")).toBe("fe80:0:0:0:0:0:0:1");
   });

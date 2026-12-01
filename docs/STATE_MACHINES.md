@@ -174,7 +174,7 @@ Invariants:
 
 ## 5. Sign-in failure limiter
 
-Explicit row per key in `auth_failure` (`src/idp/accountLimit.ts`, `src/idp/LIMITER.md`). The identifier is `name:<username>` or `mail:<email>`. With a usable client address (`src/core/http/clientAddress.ts`) a password attempt is counted in two rows: the failure row `<identifier> net:<network>` (its /24 or /64), and the identifier's pace row `pace:<identifier>`. Without one (no socket, or loopback) it is counted in the failure row `<identifier>` alone, as before #15. Device unlock writes no row: its secret is 256 random bits. Migration `0021` deleted the `dev:<device session id>` rows of the removed PIN limiter. After `n` failures the next attempt from that network waits `min(900, 2^(n-1))` seconds; a pace row admits one attempt per 2 seconds from all networks together. Passkey sign-in reads and writes no row.
+Explicit row per key in `auth_failure` (`src/idp/accountLimit.ts`, `src/idp/LIMITER.md`). The identifier is `name:<username>` or `mail:<email>`. With a usable client address (`src/core/http/clientAddress.ts`) a password attempt is counted in two rows: the failure row `<identifier> net:<network>` (its /24, or its /56 for IPv6), and the identifier's pace row `pace:<identifier>`, unless the network is known: a row of `auth_known_network` under the failure row's key, written by a password success from that network within the last 90 days, makes the attempt skip the pace row entirely. Without one (no socket, or loopback) it is counted in the failure row `<identifier>` alone, as before #15. Device unlock writes no row: its secret is 256 random bits. Migration `0021` deleted the `dev:<device session id>` rows of the removed PIN limiter. After `n` failures the next attempt from that network waits `min(900, 2^(n-1))` seconds; a pace row admits one attempt per 2 seconds from all networks together. Passkey sign-in reads and writes no row.
 
 | State | Condition |
 | --- | --- |
@@ -188,10 +188,13 @@ Explicit row per key in `auth_failure` (`src/idp/accountLimit.ts`, `src/idp/LIMI
 | Absent | `chargeFailure` | Waiting(1) | single statement |
 | Ready(n) | `chargeFailure` | Waiting(n+1) | |
 | Waiting(n) | `chargeFailure` | Waiting(n) | returns `ok: false`, caller answers 429 without hashing |
-| Waiting(n+1) | `undoCharge` (a non-401 outcome) | the prior row, or Absent | compare-and-set on `failures`, so it never undoes someone else's charge |
+| Waiting(n+1) | `undoSignIn` (an outcome after the charge that is neither a success nor a wrong-password 401, or an error) | the prior row, or Absent | the failure row and the pace row alike; compare-and-set on `failures` and the exact `next_allowed_at`, so it never undoes someone else's charge |
 | any | `resetFailures` (success) | Absent | the failure row the attempt was counted in, and the identifier's pace row |
 | Prunable | `pruneExpiredFailures` | Absent | at most 32 rows per call, `skip locked` |
-| pace Absent or Ready | an admitted attempt (`chargeSignIn`) | pace Waiting (2 s) | after the failure row admitted it; a pace that refuses puts the failure row back (`undoCharge`) and answers 429 |
+| pace Absent or Ready | an admitted attempt (`chargeSignIn`) from a network that is not known | pace Waiting (2 s) | after the failure row admitted it; a pace that refuses puts the failure row back (`undoCharge`) and answers 429 |
+| pace any | an attempt from a known network | unchanged | the pace is neither checked nor taken |
+| known Absent or any | a password success with a network | known (now) | `auth_known_network` row for `<identifier> net:<network>` and the user; pruned (32 per write, `skip locked`) and ignored after 90 days |
+| known any | `revokeUserCredentials` (password set, disable, session revoke) | Absent | every row of the user; `user unlock` keeps them |
 | any (every row of a user's username and email, every network, and their pace rows) | `olliefms user unlock <user>` | Absent | audited (`rowsCleared`) |
 
 Invariants:
@@ -199,10 +202,10 @@ Invariants:
 - **L1.** At most one charge per wait window per key. The charge is one statement that locks the row (`for update`) and re-checks `next_allowed_at`.
 - **L2.** Real and unknown identifiers share key shapes, so a key does not reveal whether an account exists.
 - **L3.** A disabled account keeps its charge and looks like a wrong password.
-- **L4.** Failures from one client network never delay an attempt from another network beyond the 2-second pace, and the pace never locks: an attempt refused by it changes no row. An attempt refused by its own network's wait never touches the pace row.
+- **L4.** Failures from one client network never delay an attempt from another network beyond the 2-second pace, and the pace never locks: an attempt refused by it changes no row. An attempt refused by its own network's wait never touches the pace row. An attempt that is neither a success nor a wrong password leaves no row changed, the pace included. A known network never waits for the pace.
 - **L5.** `X-Forwarded-For` is read only from a socket peer in `TRUSTED_PROXIES`; from any other peer it changes no key.
 
-ADV-10 (#7, failed sign-ins locking a real user out): addressed by L4, the passkey path that never consults the limiter, and `user unlock`. A distributed attacker with many networks can still keep the pace row busy (it slows, never locks); per-IP limiting (`docs/design/rate-limiter.md`) is not built.
+ADV-10 (#7, failed sign-ins locking a real user out): addressed by L4, the passkey path that never consults the limiter, and `user unlock`. A distributed attacker with many networks can still keep the pace row busy for networks that are not known (it slows, never locks; LIMITER.md states the budget); per-IP limiting (`docs/design/rate-limiter.md`) is not built.
 
 ## 6. Idempotency key
 

@@ -1,5 +1,6 @@
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import type { OpenAPIHono } from "@hono/zod-openapi";
+import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { compactVerify, createLocalJWKSet } from "jose";
 import type { Config } from "../config.js";
@@ -11,6 +12,7 @@ import {
   type TrustedProxies,
 } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
+import { user as userTable } from "../db/schema/auth.js";
 import {
   afterCharge,
   chargeSignIn,
@@ -306,7 +308,12 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
         );
         const location = await redirectOf(res);
         if (location) {
-          await resetSignIn(db, charge);
+          const [user] = await db
+            .select({ id: userTable.id })
+            .from(userTable)
+            .where(eq(userTable.username, username))
+            .limit(1);
+          if (user) await resetSignIn(db, charge, user.id);
           return seeOther(location, res.headers.getSetCookie());
         }
         if (res.status === 401) return wrong();

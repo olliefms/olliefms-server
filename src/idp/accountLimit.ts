@@ -227,10 +227,15 @@ export type SignInCharge =
 // Charges one password attempt before any hash: the failure row first, so an
 // attempt its network may not make never touches the identifier's ceiling,
 // then the ceiling, which puts the failure row back when it refuses.
+// A known network (a password sign-in for this identifier from it within the
+// last 90 days) neither checks nor takes the pace; its own failure row still
+// applies.
 export async function chargeSignIn(db: SqlDb, keys: SignInKeys): Promise<SignInCharge> {
   const charge = await chargeFailure(db, keys.failure);
   if (!charge.ok) return { ok: false };
-  if (keys.pace === null) return { ok: true, keys, charge, pace: null };
+  if (keys.pace === null || (await isKnownNetwork(db, keys.failure))) {
+    return { ok: true, keys, charge, pace: null };
+  }
   const pace = await admitPace(db, keys.pace);
   if (!pace.ok) {
     await undoCharge(db, keys.failure, charge);
@@ -269,10 +274,46 @@ export async function afterCharge<T>(
 // A correct password: the failure row this attempt was counted in is deleted,
 // and so is the identifier's pace row. The pace slows guessing; a guesser never
 // succeeds, so lifting it on a success only spares the account's owner.
-export async function resetSignIn(db: SqlDb, charged: SignInCharge): Promise<void> {
+// With a client network, that network becomes known for the identifier (for
+// the user who signed in), or stays known for another 90 days.
+export async function resetSignIn(db: SqlDb, charged: SignInCharge, userId: string): Promise<void> {
   if (!charged.ok) return;
   await resetFailures(db, charged.keys.failure);
-  if (charged.keys.pace !== null) await resetFailures(db, charged.keys.pace);
+  if (charged.keys.pace === null) return;
+  await resetFailures(db, charged.keys.pace);
+  await rememberNetwork(db, charged.keys.failure, userId);
+}
+
+// How long a password sign-in keeps its network known.
+export const KNOWN_NETWORK_DAYS = 90;
+
+async function isKnownNetwork(db: SqlDb, key: string): Promise<boolean> {
+  const result = await db.execute(sql`
+    select 1 as known from auth_known_network
+    where key = ${key}
+      and last_sign_in_at > ${limiterNow()} - make_interval(days => ${KNOWN_NETWORK_DAYS})
+  `);
+  return firstRow(result) !== undefined;
+}
+
+// Writes or refreshes the row, then prunes at most a batch of rows past the
+// 90 days (skipping any another request holds), oldest first.
+async function rememberNetwork(db: SqlDb, key: string, userId: string): Promise<void> {
+  await db.execute(sql`
+    insert into auth_known_network (key, user_id, last_sign_in_at)
+    values (${key}, ${userId}, ${limiterNow()})
+    on conflict (key) do update set user_id = excluded.user_id, last_sign_in_at = excluded.last_sign_in_at
+  `);
+  await db.execute(sql`
+    with doomed as (
+      select key from auth_known_network
+      where last_sign_in_at <= ${limiterNow()} - make_interval(days => ${KNOWN_NETWORK_DAYS})
+      order by last_sign_in_at, key
+      limit ${FAILURE_PRUNE_BATCH}
+      for update skip locked
+    )
+    delete from auth_known_network where key in (select key from doomed)
+  `);
 }
 
 // Every row an identifier is counted in, on every network: the break-glass

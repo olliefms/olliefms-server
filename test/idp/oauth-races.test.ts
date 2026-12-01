@@ -210,18 +210,25 @@ describe("a consent racing a disable", () => {
       challenge: "x".repeat(43),
     });
     expect(location.startsWith("/idp/consent?")).toBe(true);
+    // The consent page, answered as a browser answers it.
+    const page = await t.app.request(location, { headers: { cookie: user.cookie } });
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())?.[1] ?? "";
     const gate = await closeGate(t.pool, CONSENT_INSERT);
-    const pending = t.app.request("/idp/oauth2/consent", {
+    const pending = t.app.request("/idp/consent", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: user.cookie, origin: ORIGIN },
-      body: JSON.stringify({ accept: true, oauth_query: location.slice("/idp/consent?".length) }),
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie: user.cookie, origin: ORIGIN },
+      body: new URLSearchParams({
+        oauth_query: location.slice("/idp/consent?".length),
+        csrf,
+        decision: "accept",
+      }).toString(),
     });
     await gate.waiting();
     expect((await cli(t, ["user", "disable", user.username])).code).toBe(0);
     await gate.open();
     const res = await pending;
-    const body = (await res.json()) as { url?: string };
-    expect(queryOf(body.url ?? "/").get("code")).toBeNull();
+    expect(res.status).toBe(403);
+    expect(queryOf(res.headers.get("location") ?? "/").get("code")).toBeNull();
     expect(await t.db.select().from(oauthConsent).where(eq(oauthConsent.userId, user.id))).toEqual([]);
   });
 });

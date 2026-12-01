@@ -6,6 +6,7 @@ import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import * as schema from "../db/schema/index.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
+import { LEGACY_SESSION_KIND } from "./idpSession.js";
 
 // quiet turns better-auth's own logging off, for a caller that controls what is
 // printed. The server leaves it on.
@@ -38,6 +39,8 @@ export function createAuth(db: Db, config: Config, options: { quiet?: boolean } 
         // No default. NULL is an unnarrowed session, which every sign-in that
         // does not ask for scopes must write.
         scopes: { type: "string[]", required: false, input: false },
+        // Every session this instance makes is a legacy one (src/idp/idpSession.ts).
+        kind: { type: "string", required: true, defaultValue: LEGACY_SESSION_KIND, input: false },
       },
     },
     plugins: [

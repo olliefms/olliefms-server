@@ -1,0 +1,654 @@
+import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import type { Context } from "hono";
+import { compactVerify, createLocalJWKSet } from "jose";
+import type { Config } from "../config.js";
+import {
+  type PrincipalEnv,
+  requestClientNetwork,
+  SCOPE_CATALOG,
+  type Scope,
+  type TrustedProxies,
+} from "../core/auth/public.js";
+import type { Db } from "../db/client.js";
+import {
+  chargeSignIn,
+  resetSignIn,
+  signInFailureKey,
+  signInKeys,
+  USERNAME_KEY_MAX,
+  undoSignIn,
+} from "./accountLimit.js";
+import { PAGE_STYLE, PASSKEY_SCRIPT } from "./assets.js";
+import { type AuthServer, CONSENT_PAGE, LOGIN_PAGE } from "./authServer.js";
+import type { Logo } from "./branding.js";
+import { Csrf, originAllowed } from "./csrf.js";
+import { errorCodeOf, errorPage } from "./errors.js";
+import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
+import { type Branding, formActionSource, html, layout, pageResponse } from "./html.js";
+import {
+  clearCookie,
+  type IdpSessionState,
+  idpCookieNames,
+  readCookie,
+  resolveIdpSession,
+  withoutCookie,
+} from "./idpSession.js";
+import { confirmConsent } from "./issuance.js";
+import { publishedKeys } from "./keys.js";
+import {
+  ASSET_PATHS,
+  type ClientRow,
+  END_SESSION_CONFIRM_PATH,
+  END_SESSION_PATH,
+  ERROR_PAGE,
+  findClient,
+  forward,
+  PASSKEY_OPTIONS_PAGE,
+  sessionLookup,
+  trustedRedirect,
+} from "./oauthRoutes.js";
+import { SIGN_IN_PASSKEY_OPTIONS_PATH, SIGN_IN_PASSKEY_PATH, SIGN_IN_PASSWORD_PATH } from "./signInPlugin.js";
+
+// The IdP's browser pages: sign-in (password and passkey), consent, sign-out
+// confirmation and the error page, plus their script, stylesheet and logo.
+//
+// Every page is rendered through the html tag (src/idp/html.ts), with a CSP
+// that allows no inline script or style, and form-action limited to this
+// origin and the one address the request was validated to go to next. Every
+// POST needs an Origin equal to the issuer's and a CSRF token (src/idp/csrf.ts).
+// A page acts through the IdP instance's own endpoints, called in process,
+// and answers the browser with a 303 to where the instance says to go next.
+
+export type PagesDeps = {
+  db: Db;
+  config: Config;
+  authServer: AuthServer;
+  proxies: TrustedProxies;
+  branding: Branding;
+  logo: Logo | null;
+};
+
+const LOOKED_UP_USERNAME = new RegExp(`^[a-z0-9._-]{3,${USERNAME_KEY_MAX}}$`);
+const PASSKEY_RESPONSE_MAX = 16 * 1024;
+const FORM_TYPE = /^application\/x-www-form-urlencoded/i;
+
+// What an OpenID Connect scope means, for the consent page.
+const OIDC_DESCRIPTIONS: Record<string, string> = {
+  openid: "Confirm who you are",
+  profile: "Your name and username",
+  email: "Your email address, if you have one here",
+  offline_access: "Keep access while you are away (a refresh token)",
+};
+
+type JsonRedirect = { redirect?: unknown; url?: unknown };
+
+const isForm = (c: Context) => FORM_TYPE.test(c.req.header("content-type") ?? "");
+
+async function formOf(c: Context): Promise<URLSearchParams | null> {
+  if (!isForm(c)) return null;
+  const params = new URLSearchParams(await c.req.text());
+  for (const key of new Set(params.keys())) if (params.getAll(key).length > 1) return null;
+  return params;
+}
+
+// A 303 to where the IdP instance said to go, with the cookies it set.
+function seeOther(location: string, setCookies: readonly string[]): Response {
+  const headers = new Headers({ location, "cache-control": "no-store" });
+  for (const cookie of setCookies) headers.append("set-cookie", cookie);
+  return new Response(null, { status: 303, headers });
+}
+
+// Where the instance's JSON answer sends the browser, when it is one.
+async function redirectOf(res: Response): Promise<string | null> {
+  if (res.status !== 200) return null;
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as JsonRedirect | null;
+  return body && body.redirect === true && typeof body.url === "string" && body.url !== "" ? body.url : null;
+}
+
+export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
+  const { db, config, authServer, proxies, branding, logo } = deps;
+  const idp = config.idp;
+  if (!idp) throw new Error("the IdP pages need built-in mode");
+  const issuer = idp.issuer;
+  const issuerOrigin = new URL(issuer).origin;
+  const cookies = idpCookieNames(issuer);
+  const csrf = new Csrf(config.authSecret);
+  const lookup = sessionLookup(authServer);
+  const session = (headers: Headers) => resolveIdpSession(db, lookup, headers);
+  const prefix = config.scopePrefix;
+
+  const fail = (code: Parameters<typeof errorPage>[1], detail: string, headers?: Headers) =>
+    errorPage(branding, code, { detail, ...(headers ? { headers } : {}) });
+  const clearSession = () => new Headers({ "set-cookie": clearCookie(cookies.session, cookies.secure) });
+
+  // One of the instance's endpoints, called in process: JSON in, JSON out,
+  // with the browser's cookies (never the IdP session cookie unless asked) and
+  // the issuer's origin, which the page has already required of the browser.
+  const callInstance = (
+    path: string,
+    body: unknown,
+    headers: Headers,
+    options: { keepSession?: boolean } = {},
+  ) => {
+    const sent = options.keepSession ? new Headers(headers) : withoutCookie(headers, cookies.session);
+    const out = new Headers();
+    const cookie = sent.get("cookie");
+    if (cookie) out.set("cookie", cookie);
+    const agent = headers.get("user-agent");
+    if (agent) out.set("user-agent", agent);
+    out.set("origin", issuerOrigin);
+    out.set("accept", "application/json");
+    out.set("content-type", "application/json");
+    return authServer.handler(
+      new Request(`${issuer}${path}`, { method: "POST", headers: out, body: JSON.stringify(body ?? {}) }),
+    );
+  };
+
+  // The signed authorization request a page carries, or null when the
+  // signature does not hold or it has expired.
+  const signedQuery = async (raw: string | null | undefined): Promise<URLSearchParams | null> => {
+    if (!raw || raw.length > 16 * 1024) return null;
+    return (await verifyOAuthQueryParams(raw, config.authSecret)) ? new URLSearchParams(raw) : null;
+  };
+
+  // The redirect URI the request was validated to return to, as a CSP source.
+  const nextStop = async (query: URLSearchParams) => {
+    const trusted = await trustedRedirect(db, query.get("client_id"), query.get("redirect_uri"));
+    if (!trusted) return null;
+    const source = formActionSource(trusted.redirectUri);
+    return { client: trusted.client, formAction: source ? [source] : [] };
+  };
+
+  // ---- Sign-in -----------------------------------------------------------
+
+  const csrfCookieLine = (value: string) =>
+    `${cookies.csrf}=${value}; Path=/; HttpOnly; SameSite=Lax${cookies.secure ? "; Secure" : ""}`;
+
+  const renderSignIn = (input: {
+    oauthQuery: string;
+    client: ClientRow;
+    formAction: string[];
+    csrfValue: string;
+    setCsrfCookie: boolean;
+    message?: string;
+    username?: string;
+    status?: number;
+  }) => {
+    const token = csrf.preSessionToken(input.csrfValue);
+    const local = config.authLocalSignIn;
+    const body = html`${input.client.name ? html`<p>to continue to ${input.client.name}</p>` : ""}
+${input.message ? html`<p class="error" role="alert">${input.message}</p>` : ""}
+${
+  local
+    ? html`<form method="post" action="${LOGIN_PAGE}">
+<input type="hidden" name="oauth_query" value="${input.oauthQuery}">
+<input type="hidden" name="csrf" value="${token}">
+<input type="hidden" name="method" value="password">
+<label for="username">Username</label>
+<input type="text" id="username" name="username" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" required value="${input.username ?? ""}">
+<label for="password">Password</label>
+<input type="password" id="password" name="password" autocomplete="current-password" required>
+<button type="submit">Sign in</button>
+</form>`
+    : ""
+}
+<form method="post" action="${LOGIN_PAGE}" id="passkey-form">
+<input type="hidden" name="oauth_query" value="${input.oauthQuery}">
+<input type="hidden" name="csrf" value="${token}">
+<input type="hidden" name="method" value="passkey">
+<input type="hidden" name="passkey_response" value="">
+<button type="button" id="passkey-button" hidden>Sign in with a passkey</button>
+<p id="passkey-status" role="status"></p>
+</form>
+${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript>`}`;
+    const headers = new Headers();
+    if (input.setCsrfCookie) headers.append("set-cookie", csrfCookieLine(input.csrfValue));
+    return pageResponse(layout(branding, "Sign in", body, { script: true }), {
+      status: input.status ?? 200,
+      hasForm: true,
+      formAction: input.formAction,
+      headers,
+    });
+  };
+
+  // The CSRF cookie's value, made when the browser has none.
+  const csrfValueOf = (headers: Headers) => {
+    const current = readCookie(headers, cookies.csrf);
+    if (current && /^[A-Za-z0-9_-]{43}$/.test(current)) return { value: current, fresh: false };
+    return { value: Csrf.newCookieValue(), fresh: true };
+  };
+
+  app.get(LOGIN_PAGE, async (c) => {
+    const raw = new URL(c.req.url).search.slice(1);
+    const query = await signedQuery(raw);
+    if (!query) return fail("invalid_request", "sign-in page: signature");
+    const next = await nextStop(query);
+    if (!next) return fail("invalid_redirect", "sign-in page: no trusted redirect");
+    const value = csrfValueOf(c.req.raw.headers);
+    return renderSignIn({
+      oauthQuery: raw,
+      client: next.client,
+      formAction: next.formAction,
+      csrfValue: value.value,
+      setCsrfCookie: value.fresh,
+    });
+  });
+
+  app.post(PASSKEY_OPTIONS_PAGE, async (c) => {
+    const refused = (status: 400 | 403) =>
+      c.json({ error: "refused" }, status, { "cache-control": "no-store" });
+    if (!originAllowed(c.req.raw.headers, issuerOrigin)) return refused(403);
+    const form = await formOf(c);
+    if (!form) return refused(400);
+    if (!csrf.checkPreSession(readCookie(c.req.raw.headers, cookies.csrf), form.get("csrf"))) {
+      return refused(403);
+    }
+    const res = await callInstance(SIGN_IN_PASSKEY_OPTIONS_PATH, {}, c.req.raw.headers);
+    if (res.status !== 200) return refused(400);
+    const options = await res.json();
+    return c.json(options, 200, { "cache-control": "no-store" });
+  });
+
+  app.post(LOGIN_PAGE, async (c) => {
+    const headers = c.req.raw.headers;
+    if (!originAllowed(headers, issuerOrigin)) return fail("forbidden", "sign-in post: origin");
+    const form = await formOf(c);
+    if (!form) return fail("invalid_request", "sign-in post: not a form");
+    const csrfValue = readCookie(headers, cookies.csrf);
+    if (!csrfValue || !csrf.checkPreSession(csrfValue, form.get("csrf"))) {
+      return fail("forbidden", "sign-in post: csrf");
+    }
+    const oauthQuery = form.get("oauth_query") ?? "";
+    const query = await signedQuery(oauthQuery);
+    if (!query) return fail("invalid_request", "sign-in post: signature");
+    const next = await nextStop(query);
+    if (!next) return fail("invalid_redirect", "sign-in post: no trusted redirect");
+    const again = (message: string, status: number, username?: string) =>
+      renderSignIn({
+        oauthQuery,
+        client: next.client,
+        formAction: next.formAction,
+        csrfValue,
+        setCsrfCookie: false,
+        message,
+        status,
+        ...(username !== undefined ? { username } : {}),
+      });
+
+    const method = form.get("method");
+    if (method === "password") {
+      // Before any limiter write or hash, and the same whatever was sent.
+      if (!config.authLocalSignIn) return again("Password sign-in is turned off. Use a passkey.", 403);
+      const username = form.get("username") ?? "";
+      const password = form.get("password") ?? "";
+      if (username === "" || password === "") {
+        return again("Enter your username and password.", 400, username);
+      }
+      const wrong = () => again("The username or password is not correct.", 401, username);
+      // A name no account can have: refused with the same answer, no row, no hash.
+      if (!LOOKED_UP_USERNAME.test(username) || password.length > 1024) return wrong();
+      const keys = signInKeys(signInFailureKey("username", username), requestClientNetwork(c, proxies));
+      const charge = await chargeSignIn(db, keys);
+      if (!charge.ok) return again("Too many sign-in attempts. Wait a moment and try again.", 429, username);
+      const res = await callInstance(
+        SIGN_IN_PASSWORD_PATH,
+        { username, password, oauth_query: oauthQuery },
+        headers,
+      );
+      const location = await redirectOf(res);
+      if (location) {
+        await resetSignIn(db, charge);
+        return seeOther(location, res.headers.getSetCookie());
+      }
+      if (res.status === 401) return wrong();
+      await undoSignIn(db, charge);
+      return fail("server_error", `sign-in: instance answered ${res.status}`);
+    }
+
+    if (method === "passkey") {
+      const raw = form.get("passkey_response") ?? "";
+      let response: unknown;
+      try {
+        if (raw.length === 0 || raw.length > PASSKEY_RESPONSE_MAX) throw new Error("size");
+        response = JSON.parse(raw);
+      } catch {
+        return again("Passkey sign-in did not complete. Try again.", 400);
+      }
+      if (!response || typeof response !== "object" || Array.isArray(response)) {
+        return again("Passkey sign-in did not complete. Try again.", 400);
+      }
+      // A passkey never consults the password limiter: the owner keeps a way in.
+      const res = await callInstance(SIGN_IN_PASSKEY_PATH, { response, oauth_query: oauthQuery }, headers);
+      const location = await redirectOf(res);
+      if (location) return seeOther(location, res.headers.getSetCookie());
+      if (res.status === 401 || res.status === 400) return again("Passkey sign-in failed.", 401);
+      return fail("server_error", `passkey sign-in: instance answered ${res.status}`);
+    }
+    return fail("invalid_request", "sign-in post: method");
+  });
+
+  // ---- Consent -----------------------------------------------------------
+
+  // The signed-in IdP session a consent or sign-out page acts for, or the page
+  // that refuses instead.
+  const requireSession = (state: IdpSessionState) => {
+    if (state.state === "ok") return { session: state.session };
+    if (state.state === "refused") {
+      return {
+        refusal: fail("session_invalid", "page with a session that is not an IdP session", clearSession()),
+      };
+    }
+    if (state.state === "inactive") return { refusal: fail("access_denied", "page for an inactive account") };
+    return { refusal: fail("session_invalid", "page with no IdP session") };
+  };
+
+  const describeScope = (name: string): { name: string; description: string } => {
+    if (isOidcScope(name)) return { name, description: OIDC_DESCRIPTIONS[name] ?? name };
+    const short = name.startsWith(prefix) ? (name.slice(prefix.length) as Scope) : (name as Scope);
+    return { name, description: SCOPE_CATALOG[short]?.description ?? name };
+  };
+
+  app.get(CONSENT_PAGE, async (c) => {
+    const raw = new URL(c.req.url).search.slice(1);
+    const query = await signedQuery(raw);
+    if (!query) return fail("invalid_request", "consent page: signature");
+    const next = await nextStop(query);
+    if (!next) return fail("invalid_redirect", "consent page: no trusted redirect");
+    const current = requireSession(await session(c.req.raw.headers));
+    if (current.refusal) return current.refusal;
+    const { session: signedIn } = current;
+    const assessed = await assessUserGrant(db, prefix, {
+      userId: signedIn.userId,
+      sessionId: signedIn.id,
+      clientId: next.client.clientId,
+      requested: splitScope(query.get("scope")),
+    });
+    if (!assessed.ok) return fail("access_denied", `consent page: ${assessed.refusal}`);
+    const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
+    const scopes = assessed.grant.scopes.map(describeScope);
+    const name = next.client.name ?? next.client.clientId;
+    const body = html`<p><strong>${name}</strong> asks to act for you.${
+      next.client.skipConsent ? html` It is an application of this server's operator.` : ""
+    }</p>
+<p>It will be able to:</p>
+<ul class="scopes">
+${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code></li>\n`)}
+</ul>
+<form method="post" action="${CONSENT_PAGE}">
+<input type="hidden" name="oauth_query" value="${raw}">
+<input type="hidden" name="csrf" value="${token}">
+<div class="actions">
+<button type="submit" name="decision" value="accept">Allow</button>
+<button type="submit" name="decision" value="deny">Deny</button>
+</div>
+</form>`;
+    return pageResponse(layout(branding, "Allow access?", body), {
+      hasForm: true,
+      formAction: next.formAction,
+    });
+  });
+
+  app.post(CONSENT_PAGE, async (c) => {
+    const headers = c.req.raw.headers;
+    if (!originAllowed(headers, issuerOrigin)) return fail("forbidden", "consent post: origin");
+    const form = await formOf(c);
+    if (!form) return fail("invalid_request", "consent post: not a form");
+    const oauthQuery = form.get("oauth_query") ?? "";
+    const query = await signedQuery(oauthQuery);
+    if (!query) return fail("invalid_request", "consent post: signature");
+    const current = requireSession(await session(headers));
+    if (current.refusal) return current.refusal;
+    const { session: signedIn } = current;
+    if (!csrf.checkSession("consent", signedIn.id, query.get("sig") ?? "", form.get("csrf"))) {
+      return fail("forbidden", "consent post: csrf");
+    }
+    const decision = form.get("decision");
+    if (decision !== "accept" && decision !== "deny")
+      return fail("invalid_request", "consent post: decision");
+    const res = await callInstance(
+      "/oauth2/consent",
+      { accept: decision === "accept", oauth_query: oauthQuery },
+      headers,
+      { keepSession: true },
+    );
+    // The plugin stores the consent before it makes the code, so a disable
+    // committing in between would leave it behind: once the plugin has
+    // answered, a user no longer active holds none (src/idp/issuance.ts).
+    if (!(await confirmConsent(db, signedIn.userId)))
+      return fail("access_denied", "consent: account inactive");
+    const location = await redirectOf(res);
+    if (location) return seeOther(location, res.headers.getSetCookie());
+    return fail("server_error", `consent: instance answered ${res.status}`);
+  });
+
+  // ---- Sign-out (RP-initiated logout) ------------------------------------
+
+  // A hint, verified as this issuer's ID token by signature, issuer and
+  // audience, whether or not it has expired (RP-Initiated Logout §4: an
+  // expired hint still says who asked). Null when it is not one.
+  const readHint = async (hint: string) => {
+    try {
+      const { payload, protectedHeader } = await compactVerify(
+        hint,
+        createLocalJWKSet({ keys: (await publishedKeys(db, idp)) as never[] }),
+        { algorithms: ["RS256", "ES256"] },
+      );
+      // An access token is not an ID token, though it is signed by the same key.
+      if (protectedHeader.typ?.toLowerCase().includes("at+jwt")) return null;
+      const claims = JSON.parse(new TextDecoder().decode(payload)) as Record<string, unknown>;
+      if (claims.iss !== issuer) return null;
+      const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+      const clientId = aud.length === 1 && typeof aud[0] === "string" ? aud[0] : null;
+      if (!clientId || typeof claims.sub !== "string" || typeof claims.sid !== "string") return null;
+      if (typeof claims.exp !== "number") return null;
+      return {
+        clientId,
+        sub: claims.sub,
+        sid: claims.sid,
+        expired: claims.exp * 1000 <= Date.now(),
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  // The post-logout address a request names, when its client registered it.
+  const logoutTarget = (client: ClientRow | undefined, uri: string | null, state: string | null) => {
+    if (!client || client.disabled || !client.enableEndSession || !uri) return null;
+    if (!(client.postLogoutRedirectUris ?? []).includes(uri)) return null;
+    let url: URL;
+    try {
+      url = new URL(uri);
+    } catch {
+      return null;
+    }
+    if (state !== null) url.searchParams.set("state", state);
+    return url.toString();
+  };
+
+  const signedOutPage = (setCookies: readonly string[] = []) => {
+    const headers = new Headers();
+    for (const cookie of setCookies) headers.append("set-cookie", cookie);
+    return errorPage(branding, "signed_out", { detail: "signed out", headers });
+  };
+
+  const logoutConfirmationPage = (sessionId: string, target: string | null, setCookies: string[]) => {
+    const token = csrf.sessionToken("logout", sessionId, "end-session");
+    const body = html`<p>Do you want to sign out of ${branding.instanceName} in this browser?</p>
+<form method="post" action="${END_SESSION_CONFIRM_PATH}">
+<input type="hidden" name="csrf" value="${token}">
+<button type="submit">Sign out</button>
+</form>`;
+    const headers = new Headers();
+    for (const cookie of setCookies) headers.append("set-cookie", cookie);
+    const source = target ? formActionSource(target) : null;
+    return pageResponse(layout(branding, "Sign out?", body), {
+      hasForm: true,
+      formAction: source ? [source] : [],
+      headers,
+    });
+  };
+
+  // RP-initiated logout. Nothing is ended without the browser's own IdP
+  // session: a hint is believed only for the session the request's cookie
+  // carries (sid and sub both), and anything short of an unexpired hint for
+  // that session needs the user to confirm on our page, which ends only that
+  // same session.
+  const endSession = async (c: Context) => {
+    const raw = c.req.raw;
+    const query = new URL(raw.url).searchParams;
+    let body: string | undefined;
+    let form = new URLSearchParams();
+    if (raw.method === "POST") {
+      if (!isForm(c)) return fail("invalid_request", "end-session: not a form");
+      body = await c.req.text();
+      form = new URLSearchParams(body);
+    }
+    for (const params of [query, form]) {
+      for (const key of new Set(params.keys())) {
+        if (params.getAll(key).length > 1) return fail("invalid_request", "end-session: repeated parameter");
+      }
+    }
+    const param = (name: string) => form.get(name) ?? query.get(name);
+    const hintValue = param("id_token_hint");
+    const current = await session(raw.headers);
+    if (current.state === "refused") {
+      return fail("session_invalid", "end-session with a session that is not an IdP session", clearSession());
+    }
+    const hint = hintValue ? await readHint(hintValue) : null;
+    if (hintValue && !hint) return fail("invalid_request", "end-session: hint not valid");
+    const clientParam = param("client_id");
+    if (hint && clientParam && clientParam !== hint.clientId) {
+      return fail("invalid_request", "end-session: client_id is not the hint's audience");
+    }
+    const clientId = hint?.clientId ?? clientParam;
+    const client = clientId ? await findClient(db, clientId) : undefined;
+    if (clientId && (!client || client.disabled || !client.enableEndSession)) {
+      return fail("invalid_client", "end-session: client");
+    }
+    const target = logoutTarget(client, param("post_logout_redirect_uri"), param("state"));
+
+    if (current.state === "none") {
+      // Nothing to end. The client still gets its registered address back.
+      if (hint) return fail("session_invalid", "end-session: hint without its session");
+      return target ? seeOther(target, []) : signedOutPage();
+    }
+    const signedIn = current.session;
+    if (hint && (hint.sid !== signedIn.id || hint.sub !== signedIn.userId)) {
+      return fail("session_invalid", "end-session: hint names another session");
+    }
+    if (hint && !hint.expired) {
+      // An unexpired ID token for this very session: the plugin ends it.
+      const res = await forward(
+        authServer,
+        raw,
+        END_SESSION_PATH,
+        new URL(raw.url).search,
+        body,
+        acceptJson(raw.headers),
+      );
+      return logoutAnswer(res);
+    }
+    // No hint, or an expired one for this session: ask. The plugin records
+    // what is being confirmed in its own signed, short-lived cookie (the
+    // session, the client and the address); our page asks the question.
+    const ask = new URLSearchParams();
+    if (clientId) ask.set("client_id", clientId);
+    const uri = param("post_logout_redirect_uri");
+    if (uri) ask.set("post_logout_redirect_uri", uri);
+    const state = param("state");
+    if (state !== null) ask.set("state", state);
+    const asking = new Headers(raw.headers);
+    asking.set("accept", "text/html");
+    asking.set("sec-fetch-mode", "navigate");
+    const res = await forward(
+      authServer,
+      new Request(raw.url),
+      END_SESSION_PATH,
+      `?${ask}`,
+      undefined,
+      asking,
+    );
+    const set = res.headers.getSetCookie();
+    if (res.status !== 200 || !set.some((line) => line.includes(".oauth_logout_confirmation="))) {
+      return fail("invalid_request", `end-session: confirmation refused (${res.status})`);
+    }
+    return logoutConfirmationPage(signedIn.id, target, set);
+  };
+
+  const acceptJson = (headers: Headers) => {
+    const next = new Headers(headers);
+    next.set("accept", "application/json");
+    next.delete("sec-fetch-mode");
+    return next;
+  };
+
+  const logoutAnswer = async (res: Response) => {
+    const set = res.headers.getSetCookie();
+    const location = await redirectOf(res);
+    if (location) return seeOther(location, set);
+    if (res.status === 200) return signedOutPage(set);
+    return fail(
+      "invalid_request",
+      `end-session: instance answered ${res.status} ${await res.clone().text()}`,
+    );
+  };
+
+  app.get(END_SESSION_PATH, endSession);
+  app.post(END_SESSION_PATH, endSession);
+
+  // The confirmation. Our Origin and CSRF checks first; then the plugin ends
+  // the session its signed cookie names, and only if that is the session this
+  // browser's own cookie carries.
+  app.post(END_SESSION_CONFIRM_PATH, async (c) => {
+    const headers = c.req.raw.headers;
+    if (!originAllowed(headers, issuerOrigin)) return fail("forbidden", "end-session confirm: origin");
+    const form = await formOf(c);
+    if (!form) return fail("invalid_request", "end-session confirm: not a form");
+    // Signing out is allowed for an account that is no longer active.
+    const state = await session(headers);
+    const current = requireSession(state.state === "inactive" ? { ...state, state: "ok" } : state);
+    if (current.refusal) return current.refusal;
+    if (!csrf.checkSession("logout", current.session.id, "end-session", form.get("csrf"))) {
+      return fail("forbidden", "end-session confirm: csrf");
+    }
+    const confirming = acceptJson(headers);
+    confirming.set("content-type", "application/x-www-form-urlencoded");
+    const res = await forward(
+      authServer,
+      c.req.raw,
+      END_SESSION_CONFIRM_PATH,
+      "",
+      "action=confirm",
+      confirming,
+    );
+    return logoutAnswer(res);
+  });
+
+  // ---- Error page and assets ---------------------------------------------
+
+  app.get(ERROR_PAGE, (c) =>
+    errorPage(branding, errorCodeOf(c.req.query("error")), {
+      detail: `error page: ${c.req.query("error_description") ?? ""}`,
+    }),
+  );
+
+  const asset = (body: string | Uint8Array, contentType: string) =>
+    new Response(typeof body === "string" ? body : new Blob([new Uint8Array(body)]), {
+      headers: {
+        "content-type": contentType,
+        "cache-control": "public, max-age=3600",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+      },
+    });
+  app.get(ASSET_PATHS.script, () => asset(PASSKEY_SCRIPT, "text/javascript; charset=utf-8"));
+  app.get(ASSET_PATHS.style, () => asset(PAGE_STYLE, "text/css; charset=utf-8"));
+  app.get(ASSET_PATHS.logo, (c) =>
+    logo ? asset(logo.bytes, logo.contentType) : c.body(null, 404, { "cache-control": "no-store" }),
+  );
+}

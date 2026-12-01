@@ -13,6 +13,7 @@ import {
   type ProvisioningMode,
   type UserinfoMode,
 } from "./core/auth/provisioningConfig.js";
+import { parseCidr } from "./core/http/clientAddress.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const int = (def: number) => z.coerce.number().int().positive().default(def);
@@ -227,7 +228,14 @@ function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig
 // The built-in identity provider's settings, built-in mode only. Every IDP_*
 // name the server reads; any other is a boot error, so a misspelled one is not
 // silently ignored.
-const IDP_SETTINGS = ["IDP_ISSUER", "IDP_SIGNING_ALG", "IDP_ACCESS_TOKEN_TTL", "IDP_CLIENTS_FILE"] as const;
+const IDP_SETTINGS = [
+  "IDP_ISSUER",
+  "IDP_SIGNING_ALG",
+  "IDP_ACCESS_TOKEN_TTL",
+  "IDP_CLIENTS_FILE",
+  "IDP_INSTANCE_NAME",
+  "IDP_LOGO_FILE",
+] as const;
 export const IDP_SIGNING_ALGORITHMS = ["RS256", "ES256"] as const;
 export type IdpSigningAlgorithm = (typeof IDP_SIGNING_ALGORITHMS)[number];
 // The authorization server is mounted at this path, so the issuer's path is it.
@@ -244,9 +252,35 @@ export type IdpConfig = {
   accessTokenTtlSeconds: number;
   // Null: no seed file.
   clientsFile: string | null;
+  // What the sign-in, consent and sign-out pages call this server.
+  instanceName: string;
+  // A PNG, JPEG or WebP image the pages show, read once at boot (src/idp/branding.ts).
+  // Null: no logo.
+  logoFile: string | null;
 };
 
-function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string): IdpConfig {
+export const DEFAULT_IDP_INSTANCE_NAME = "olliefms";
+const MAX_INSTANCE_NAME_LENGTH = 64;
+
+// A file path setting: no surrounding whitespace, no control characters.
+function pathSetting(env: NodeJS.ProcessEnv, name: string): string | null {
+  if (!isSet(env[name])) return null;
+  const raw = env[name] as string;
+  if (raw.trim() !== raw || CONTROL.test(raw)) {
+    fail(name, "must be a path with no surrounding whitespace or control characters");
+  }
+  return raw;
+}
+
+// Whether host is rpId or a subdomain of it: a passkey made for rpId is usable
+// on that host only then (WebAuthn's RP ID rule).
+export function hostWithinRpId(host: string, rpId: string): boolean {
+  const h = host.toLowerCase();
+  const rp = rpId.toLowerCase();
+  return h === rp || h.endsWith(`.${rp}`);
+}
+
+function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string): IdpConfig {
   for (const name of Object.keys(env)) {
     if (name.startsWith("IDP_") && !(IDP_SETTINGS as readonly string[]).includes(name)) {
       fail(name, "unknown setting");
@@ -310,15 +344,27 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string): IdpConfig {
     accessTokenTtlSeconds = n;
   }
 
-  let clientsFile: string | null = null;
-  if (isSet(env.IDP_CLIENTS_FILE)) {
-    const raw = env.IDP_CLIENTS_FILE as string;
-    if (raw.trim() !== raw || CONTROL.test(raw)) {
-      fail("IDP_CLIENTS_FILE", "must be a path with no surrounding whitespace or control characters");
+  const clientsFile = pathSetting(env, "IDP_CLIENTS_FILE");
+  const logoFile = pathSetting(env, "IDP_LOGO_FILE");
+
+  let instanceName = DEFAULT_IDP_INSTANCE_NAME;
+  if (isSet(env.IDP_INSTANCE_NAME)) {
+    const raw = env.IDP_INSTANCE_NAME as string;
+    if (raw.trim() !== raw || raw.length > MAX_INSTANCE_NAME_LENGTH || CONTROL.test(raw)) {
+      fail(
+        "IDP_INSTANCE_NAME",
+        `must be at most ${MAX_INSTANCE_NAME_LENGTH} characters, with no surrounding whitespace or control characters`,
+      );
     }
-    clientsFile = raw;
+    instanceName = raw;
   }
-  return { issuer, signingAlg, accessTokenTtlSeconds, clientsFile };
+
+  // Passkey sign-in at the issuer checks the assertion against RP_ID and the
+  // issuer's origin, so the issuer must be a host a passkey for RP_ID can serve.
+  if (!hostWithinRpId(url.hostname, rpId)) {
+    fail("IDP_ISSUER", "its host must be RP_ID or a subdomain of RP_ID, or passkey sign-in cannot work");
+  }
+  return { issuer, signingAlg, accessTokenTtlSeconds, clientsFile, instanceName, logoFile };
 }
 
 // How an unmapped (issuer, sub) is handled, external mode only. See
@@ -375,6 +421,21 @@ function deviceCredentialMinutes(env: NodeJS.ProcessEnv): number {
   return n;
 }
 
+// TRUSTED_PROXIES: a comma list of CIDR blocks (or single addresses). Only a
+// request whose socket peer is in one of them has its X-Forwarded-For read.
+function trustedProxies(value: string | undefined): string[] {
+  const entries = list(value ?? "");
+  for (const entry of entries) {
+    if (parseCidr(entry) === null) {
+      fail(
+        "TRUSTED_PROXIES",
+        "must be a comma list of IP addresses or CIDR blocks, such as 127.0.0.1/32,::1/128",
+      );
+    }
+  }
+  return entries;
+}
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -393,7 +454,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
   const oidc = issuerConfig(env, apiResource);
   const provisioning = oidc ? provisioningConfig(env) : null;
   // External mode refuses every IDP_* setting (issuerConfig).
-  const idp = oidc ? null : idpConfig(env, e.PUBLIC_BASE_URL);
+  const idp = oidc ? null : idpConfig(env, e.PUBLIC_BASE_URL, e.RP_ID);
   return {
     databaseUrl: e.DATABASE_URL,
     authSecret: e.AUTH_SECRET,
@@ -414,5 +475,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     idp,
     // Both modes: device credentials do not depend on the identity provider.
     deviceCredentialMinutes: deviceCredentialMinutes(env),
+    // The proxies whose X-Forwarded-For is believed (src/core/http/clientAddress.ts).
+    // Empty: the socket peer is the client.
+    trustedProxies: trustedProxies(env.TRUSTED_PROXIES),
   };
 }

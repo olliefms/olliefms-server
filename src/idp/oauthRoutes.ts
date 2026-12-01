@@ -3,7 +3,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
+import { decodeProtectedHeader } from "jose";
 import type { Config, IdpConfig } from "../config.js";
 import {
   declareRoute,
@@ -15,9 +15,18 @@ import type { Db } from "../db/client.js";
 import { session as sessionTable, verification } from "../db/schema/auth.js";
 import { oauthClient, oauthRefreshToken } from "../db/schema/idp.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
+import { errorPage } from "./errors.js";
 import { AuthorizationCodeValue, assessUserGrant, isOidcScope, splitScope } from "./grant.js";
-import { clientVersion, confirmConsent, confirmIssued, discardIssued } from "./issuance.js";
-import { keySetCache, publishedKeys } from "./keys.js";
+import type { Branding } from "./html.js";
+import {
+  clearCookie,
+  IDP_SESSION_KIND,
+  idpCookieNames,
+  resolveIdpSession,
+  withoutCookie,
+} from "./idpSession.js";
+import { clientVersion, confirmIssued, discardIssued } from "./issuance.js";
+import { keySetCache } from "./keys.js";
 import { hashSecret } from "./secrets.js";
 
 // The authorization server's routes, the only way into it. Each is mounted by
@@ -41,6 +50,12 @@ export const REVOKE_PATH = "/idp/oauth2/revoke";
 export const END_SESSION_PATH = "/idp/oauth2/end-session";
 export const END_SESSION_CONFIRM_PATH = "/idp/oauth2/end-session/confirm";
 export const ERROR_PAGE = "/idp/error";
+export const PASSKEY_OPTIONS_PAGE = "/idp/sign-in/passkey-options";
+export const ASSET_PATHS = {
+  script: "/idp/assets/passkey.js",
+  style: "/idp/assets/idp.css",
+  logo: "/idp/assets/logo",
+} as const;
 
 // Every route mounted here. Anything else under /idp is the app's 404.
 export const AUTHORIZATION_SERVER_ROUTES = [
@@ -48,7 +63,6 @@ export const AUTHORIZATION_SERVER_ROUTES = [
   { method: "GET", path: RFC8414_DISCOVERY_PATH },
   { method: "GET", path: JWKS_PATH },
   { method: "GET", path: AUTHORIZE_PATH },
-  { method: "POST", path: CONSENT_PATH },
   { method: "POST", path: TOKEN_PATH },
   { method: "GET", path: USERINFO_PATH },
   { method: "POST", path: USERINFO_PATH },
@@ -56,11 +70,28 @@ export const AUTHORIZATION_SERVER_ROUTES = [
   { method: "GET", path: END_SESSION_PATH },
   { method: "POST", path: END_SESSION_PATH },
   { method: "POST", path: END_SESSION_CONFIRM_PATH },
+  // The pages (src/idp/pages.ts).
   { method: "GET", path: LOGIN_PAGE },
+  { method: "POST", path: LOGIN_PAGE },
+  { method: "POST", path: PASSKEY_OPTIONS_PAGE },
   { method: "GET", path: CONSENT_PAGE },
+  { method: "POST", path: CONSENT_PAGE },
   { method: "GET", path: DENIED_PAGE },
   { method: "GET", path: ERROR_PAGE },
+  { method: "GET", path: ASSET_PATHS.script },
+  { method: "GET", path: ASSET_PATHS.style },
+  { method: "GET", path: ASSET_PATHS.logo },
 ] as const;
+
+// The plugin paths the app forwards to from outside, each from its own route.
+// Consent is reached only through the consent page, never by a client.
+export const FORWARDED_IDP_PATHS = [
+  ...new Set(
+    AUTHORIZATION_SERVER_ROUTES.filter((r) => r.path.startsWith("/idp/oauth2/")).map((r) =>
+      r.path.slice("/idp".length),
+    ),
+  ),
+];
 
 // The paths a browser client on a listed origin may call across origins: the
 // documents and the endpoints a single-page client calls with fetch. Never
@@ -143,47 +174,34 @@ const DISCOVERY_CACHE = "public, max-age=300";
 // Short: after a rotation, a client that cached the set sees the new key soon.
 const JWKS_CACHE = "public, max-age=60";
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-
-// A server-rendered page: no script, no style, no form, framed by nobody.
-function page(title: string, body: string, status: 200 | 400 = 200): Response {
-  return new Response(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head>` +
-      `<body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p></main></body></html>`,
-    {
-      status,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        "content-security-policy":
-          "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        "x-content-type-options": "nosniff",
-        "referrer-policy": "no-referrer",
-      },
-    },
-  );
-}
-
 const oauthError = (status: 400 | 500, error: string, description: string) =>
   new Response(JSON.stringify({ error, error_description: description }), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
   });
 
-type ClientRow = {
+export type ClientRow = {
   clientId: string;
+  name: string | null;
   disabled: boolean | null;
+  skipConsent: boolean | null;
+  enableEndSession: boolean | null;
   redirectUris: string[];
+  postLogoutRedirectUris: string[] | null;
   scopes: string[] | null;
   applicationType: string | null;
 };
 
-async function findClient(db: Db, clientId: string): Promise<ClientRow | undefined> {
+export async function findClient(db: Db, clientId: string): Promise<ClientRow | undefined> {
   const [row] = await db
     .select({
       clientId: oauthClient.clientId,
+      name: oauthClient.name,
       disabled: oauthClient.disabled,
+      skipConsent: oauthClient.skipConsent,
+      enableEndSession: oauthClient.enableEndSession,
       redirectUris: oauthClient.redirectUris,
+      postLogoutRedirectUris: oauthClient.postLogoutRedirectUris,
       scopes: oauthClient.scopes,
       applicationType: oauthClient.applicationType,
     })
@@ -219,7 +237,7 @@ export function redirectMatches(registered: readonly string[], requested: string
 }
 
 // The redirect URI an error may go to: only one registered for an enabled client.
-async function trustedRedirect(db: Db, clientId: string | null, redirectUri: string | null) {
+export async function trustedRedirect(db: Db, clientId: string | null, redirectUri: string | null) {
   if (!clientId || !redirectUri) return undefined;
   const client = await findClient(db, clientId);
   if (!client || client.disabled) return undefined;
@@ -228,7 +246,7 @@ async function trustedRedirect(db: Db, clientId: string | null, redirectUri: str
     : undefined;
 }
 
-function errorRedirect(
+export function errorRedirect(
   redirectUri: string,
   issuer: string,
   error: string,
@@ -249,17 +267,18 @@ function errorRedirect(
 // The request handed to the plugin: exactly the allow-listed path, whatever
 // spelling of it the router matched, with the query given; the same headers,
 // never a DPoP proof (this server binds no token to a key); and the body given.
-async function forward(
+export async function forward(
   authServer: AuthServer,
   raw: Request,
   path: string,
   search: string,
   body?: string,
+  given?: Headers,
 ): Promise<Response> {
   const url = new URL(raw.url);
   url.pathname = path;
   url.search = search;
-  const headers = new Headers(raw.headers);
+  const headers = new Headers(given ?? raw.headers);
   headers.delete("dpop");
   headers.delete("content-length");
   const init: RequestInit = { method: raw.method, headers };
@@ -280,23 +299,18 @@ function signingKid(token: string): string | undefined {
   }
 }
 
-// The IdP session the request's cookie names, if it is live.
-async function currentSession(
-  authServer: AuthServer,
-  headers: Headers,
-): Promise<{ sessionId: string; userId: string } | null> {
-  const found = await authServer.api.getSession({
-    headers,
-    query: { disableCookieCache: true, disableRefresh: true },
-  });
-  return found ? { sessionId: found.session.id, userId: found.user.id } : null;
-}
+// The session row a request's IdP cookie names, its signature checked, with
+// better-auth's own refresh off: src/idp/idpSession.ts judges and extends it.
+export const sessionLookup = (authServer: AuthServer) => (headers: Headers) =>
+  authServer.api.getSession({ headers, query: { disableCookieCache: true, disableRefresh: true } });
 
 export function mountAuthorizationServer(
   app: OpenAPIHono<PrincipalEnv>,
-  deps: { db: Db; config: Config; authServer: AuthServer },
+  deps: { db: Db; config: Config; authServer: AuthServer; branding: Branding },
 ) {
-  const { db, config, authServer } = deps;
+  const { db, config, authServer, branding } = deps;
+  const cookies = idpCookieNames(config.idp?.issuer ?? "");
+  const lookup = sessionLookup(authServer);
   const idp = config.idp;
   if (!idp) throw new Error("the authorization server needs built-in mode");
   const prefix = config.scopePrefix;
@@ -352,9 +366,22 @@ export function mountAuthorizationServer(
     const params = url.searchParams;
     for (const key of new Set(params.keys())) {
       if (key !== "resource" && params.getAll(key).length > 1) {
-        return page("Sign-in request refused", `The parameter ${key} appears more than once.`, 400);
+        return errorPage(branding, "invalid_request", { detail: `repeated parameter ${key}` });
       }
     }
+    // The browser's IdP session, judged before the plugin sees it: a legacy
+    // session's token under the IdP cookie name is refused (and the cookie
+    // cleared), and one past its idle or absolute lifetime is forwarded as no
+    // session at all, so the plugin asks the user to sign in.
+    const current = await resolveIdpSession(db, lookup, c.req.raw.headers);
+    if (current.state === "refused") {
+      return errorPage(branding, "session_invalid", {
+        detail: "authorize with a session that is not an IdP session",
+        headers: new Headers({ "set-cookie": clearCookie(cookies.session, cookies.secure) }),
+      });
+    }
+    const headers =
+      current.state === "none" ? withoutCookie(c.req.raw.headers, cookies.session) : c.req.raw.headers;
     params.delete("claims");
     params.delete("dpop_jkt");
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
@@ -383,19 +410,7 @@ export function mountAuthorizationServer(
       }
       params.set("scope", [...new Set(kept)].join(" "));
     }
-    return forward(authServer, c.req.raw, AUTHORIZE_PATH, url.search);
-  });
-
-  // Consent. The plugin stores the consent before it makes the code, so a
-  // disable committing in between would leave it behind: once the plugin has
-  // answered, a user no longer active holds none (src/idp/issuance.ts).
-  app.post(CONSENT_PATH, async (c) => {
-    const signedIn = await currentSession(authServer, c.req.raw.headers);
-    const res = await forward(authServer, c.req.raw, CONSENT_PATH, searchOf(c));
-    if (signedIn && !(await confirmConsent(db, signedIn.userId))) {
-      return oauthError(400, "access_denied", "the account is not active");
-    }
-    return res;
+    return forward(authServer, c.req.raw, AUTHORIZE_PATH, url.search, undefined, headers);
   });
 
   // The token endpoint. Checked before the plugin sees the request, without
@@ -480,80 +495,8 @@ export function mountAuthorizationServer(
   app.post(USERINFO_PATH, userinfo);
 
   app.post(REVOKE_PATH, (c) => forward(authServer, c.req.raw, REVOKE_PATH, searchOf(c)));
-  // RP-initiated logout. The plugin checks only the hint's signature, and ends
-  // the session it names even for a request with no cookie, so a hint is
-  // checked here first: one ID token, unexpired, signed by this issuer, naming
-  // the IdP session the request's own cookie carries. Anything else is refused
-  // and nothing is ended. A request with no hint would get the plugin's
-  // confirmation page; until the sign-in pages arrive it is refused too.
-  const endSession = async (c: Context) => {
-    const raw = c.req.raw;
-    const query = new URL(raw.url).searchParams;
-    let body: string | undefined;
-    let form = new URLSearchParams();
-    if (raw.method === "POST") {
-      const type = c.req.header("content-type") ?? "";
-      if (!type.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
-        return page("Sign-out refused", "The request must be a form post.", 400);
-      }
-      body = await c.req.text();
-      form = new URLSearchParams(body);
-    }
-    for (const params of [query, form]) {
-      for (const key of new Set(params.keys())) {
-        if (params.getAll(key).length > 1) {
-          return page("Sign-out refused", `The parameter ${key} appears more than once.`, 400);
-        }
-      }
-    }
-    const hints = [...query.getAll("id_token_hint"), ...form.getAll("id_token_hint")];
-    if (hints.length !== 1 || !hints[0]) {
-      return page("Sign-out refused", "The request must carry one id_token_hint.", 400);
-    }
-    const refusal = await logoutRefusal(hints[0], raw.headers);
-    if (refusal) return page("Sign-out refused", refusal, 400);
-    return forward(authServer, raw, END_SESSION_PATH, searchOf(c), body);
-  };
-  const logoutRefusal = async (hint: string, headers: Headers): Promise<string | null> => {
-    let claims: { sid?: unknown; sub?: unknown };
-    try {
-      const verified = await jwtVerify(hint, createLocalJWKSet({ keys: await publishedKeys(db, idp) }), {
-        issuer: idp.issuer,
-        algorithms: ["RS256", "ES256"],
-        requiredClaims: ["exp", "sub", "aud", "sid"],
-      });
-      // An access token is not an ID token, though it is signed by the same key.
-      if (verified.protectedHeader.typ?.toLowerCase().includes("at+jwt"))
-        return "The hint is not an ID token.";
-      claims = verified.payload;
-    } catch {
-      return "The ID token is not valid or has expired.";
-    }
-    const current = await currentSession(authServer, headers);
-    if (!current || current.sessionId !== claims.sid || current.userId !== claims.sub) {
-      return "This browser is not signed in to the session the ID token names.";
-    }
-    return null;
-  };
-  app.get(END_SESSION_PATH, endSession);
-  app.post(END_SESSION_PATH, endSession);
-  app.post(END_SESSION_CONFIRM_PATH, (c) =>
-    forward(authServer, c.req.raw, END_SESSION_CONFIRM_PATH, searchOf(c)),
-  );
-
-  // Placeholders until the sign-in and consent pages arrive. The plugin sends a
-  // browser here; nothing on them acts.
-  app.get(LOGIN_PAGE, () =>
-    page("Sign-in unavailable", "This server cannot sign you in from a browser yet."),
-  );
-  app.get(CONSENT_PAGE, () =>
-    page("Consent unavailable", "This server cannot ask for your consent from a browser yet."),
-  );
-  app.get(ERROR_PAGE, (c) => {
-    const error = c.req.query("error") ?? "";
-    const known = /^[a-z_]{1,64}$/.test(error) ? error : "invalid_request";
-    return page("Sign-in request refused", `The request was refused: ${known}.`, 400);
-  });
+  // End-session, its confirmation, the sign-in and consent pages and the
+  // error page are the browser's: src/idp/pages.ts.
 
   // The post-login page: the plugin sends a signed-in user here when the scope
   // rule leaves them nothing (src/idp/authServer.ts, postLogin). The signed
@@ -562,11 +505,11 @@ export function mountAuthorizationServer(
   app.get(DENIED_PAGE, async (c) => {
     const query = new URL(c.req.url).search.slice(1);
     if (!(await verifyOAuthQueryParams(query, config.authSecret))) {
-      return page("Sign-in request refused", "The request is not valid or has expired.", 400);
+      return errorPage(branding, "invalid_request", { detail: "denied page: signature" });
     }
     const params = new URLSearchParams(query);
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
-    if (!trusted) return page("Access denied", "Your account cannot grant this application access.", 400);
+    if (!trusted) return errorPage(branding, "access_denied", { detail: "denied page: no trusted redirect" });
     return errorRedirect(
       trusted.redirectUri,
       idp.issuer,
@@ -648,8 +591,9 @@ async function narrowRefresh(
     requested: requested.filter((name) => row.scopes.includes(name)),
   });
   if (!assessed.ok || !client) return { refusal: "the authorization is no longer valid" };
-  // The session the grant was made in, if it still exists, must not be narrowed.
-  if (row.sessionId && (await narrowedSession(db, row.sessionId))) {
+  // The session the grant was made in, if it still exists, must be an IdP
+  // session: never a legacy one, narrowed or not.
+  if (row.sessionId && (await notIdpSession(db, row.sessionId))) {
     return { refusal: "the authorization is no longer valid" };
   }
   return {
@@ -658,11 +602,11 @@ async function narrowRefresh(
   };
 }
 
-async function narrowedSession(db: Db, sessionId: string): Promise<boolean> {
+async function notIdpSession(db: Db, sessionId: string): Promise<boolean> {
   const [row] = await db
-    .select({ scopes: sessionTable.scopes })
+    .select({ scopes: sessionTable.scopes, kind: sessionTable.kind })
     .from(sessionTable)
     .where(eq(sessionTable.id, sessionId))
     .limit(1);
-  return row !== undefined && row.scopes !== null;
+  return row !== undefined && (row.scopes !== null || row.kind !== IDP_SESSION_KIND);
 }

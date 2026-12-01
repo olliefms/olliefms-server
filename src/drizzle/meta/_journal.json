@@ -169,6 +169,13 @@
       "when": 1796116612117,
       "tag": "0023_idp_authorization_server",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796125756329,
+      "tag": "0024_session_kind",
+      "breakpoints": true
     }
   ]
 }

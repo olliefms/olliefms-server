@@ -30,12 +30,25 @@ export function registrationResponse(passkey: SoftwarePasskey, challenge: string
   };
 }
 
-export function authenticationResponse(passkey: SoftwarePasskey, challenge: string) {
-  const client = clientData("webauthn.get", challenge);
+// What an authentication may vary, for tests that need a wrong one: the origin
+// in the client data, the RP ID whose hash leads the authenticator data, its
+// flags (0x01 user present, 0x04 user verified) and its signature counter.
+export type AssertionOptions = { origin?: string; rpId?: string; flags?: number; counter?: number };
+
+export function authenticationResponse(
+  passkey: SoftwarePasskey,
+  challenge: string,
+  options: AssertionOptions = {},
+) {
+  const client = clientData("webauthn.get", challenge, options.origin ?? ORIGIN);
+  const counter = Buffer.alloc(4);
+  counter.writeUInt32BE(options.counter ?? 0);
   const authData = Buffer.concat([
-    createHash("sha256").update(RP_ID).digest(),
-    Buffer.from([0x01]),
-    Buffer.alloc(4),
+    createHash("sha256")
+      .update(options.rpId ?? RP_ID)
+      .digest(),
+    Buffer.from([options.flags ?? 0x01]),
+    counter,
   ]);
   const clientHash = createHash("sha256").update(client).digest();
   const signature = createSign("SHA256")
@@ -61,8 +74,14 @@ export function passkeyChallengeCookie(res: Response): string {
   return pair;
 }
 
-function clientData(type: "webauthn.create" | "webauthn.get", challenge: string): Buffer {
-  return Buffer.from(JSON.stringify({ type, challenge, origin: ORIGIN, crossOrigin: false }));
+function clientData(type: "webauthn.create" | "webauthn.get", challenge: string, origin = ORIGIN): Buffer {
+  return Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
+}
+
+// The passkey's public key as the passkey table stores it: COSE, base64.
+export function storedPublicKey(passkey: SoftwarePasskey): string {
+  const jwk = passkey.privateKey.export({ format: "jwk" }) as { x: string; y: string };
+  return coseP256(Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")).toString("base64");
 }
 
 function registrationAuthData(passkey: SoftwarePasskey): Buffer {

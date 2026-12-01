@@ -153,3 +153,80 @@ export async function undoCharge(db: SqlDb, key: string, charge: FailureCharge):
 export async function resetFailures(db: SqlDb, key: string): Promise<void> {
   await db.execute(sql`delete from auth_failure where key = ${key}`);
 }
+
+// The per-identifier ceiling: with a client network known, an identifier
+// admits at most one password attempt per this many seconds, from every
+// network together. It only slows: a refused attempt changes nothing, and the
+// next one is admitted once the interval has passed.
+export const PACE_SECONDS = 2;
+
+// The rows one password attempt is counted in. With a client network, the
+// exponential wait is keyed on (identifier, network), so failures from one
+// network never delay another, and the pace row is the identifier's ceiling.
+// Without one (no usable client address), the identifier alone, as before.
+export type SignInKeys = { failure: string; pace: string | null };
+
+export function signInKeys(identifierKey: string, network: string | null): SignInKeys {
+  return network === null
+    ? { failure: identifierKey, pace: null }
+    : { failure: `${identifierKey} net:${network}`, pace: `pace:${identifierKey}` };
+}
+
+// Admits one attempt under the ceiling, or returns false with the row unchanged.
+async function admitPace(db: SqlDb, key: string): Promise<boolean> {
+  const result = await db.execute(sql`
+    insert into auth_failure (key, failures, next_allowed_at)
+    values (${key}, 1, ${limiterNow()} + make_interval(secs => ${PACE_SECONDS}))
+    on conflict (key) do update set
+      failures = auth_failure.failures + 1,
+      next_allowed_at = ${limiterNow()} + make_interval(secs => ${PACE_SECONDS})
+    where auth_failure.next_allowed_at <= ${limiterNow()}
+    returning failures
+  `);
+  return asNumber(firstRow(result)?.failures) !== undefined;
+}
+
+export type SignInCharge = { ok: false } | { ok: true; keys: SignInKeys; charge: FailureCharge };
+
+// Charges one password attempt before any hash: the failure row first, so an
+// attempt its network may not make never touches the identifier's ceiling,
+// then the ceiling, which puts the failure row back when it refuses.
+export async function chargeSignIn(db: SqlDb, keys: SignInKeys): Promise<SignInCharge> {
+  const charge = await chargeFailure(db, keys.failure);
+  if (!charge.ok) return { ok: false };
+  if (keys.pace !== null && !(await admitPace(db, keys.pace))) {
+    await undoCharge(db, keys.failure, charge);
+    return { ok: false };
+  }
+  return { ok: true, keys, charge };
+}
+
+// Neither a success nor a failure (a 403 for scopes, a session that could not
+// be written): the failure row goes back to where it was. The pace stays.
+export async function undoSignIn(db: SqlDb, charged: SignInCharge): Promise<void> {
+  if (charged.ok) await undoCharge(db, charged.keys.failure, charged.charge);
+}
+
+// A correct password: the failure row this attempt was counted in is deleted,
+// and so is the identifier's pace row. The pace slows guessing; a guesser never
+// succeeds, so lifting it on a success only spares the account's owner.
+export async function resetSignIn(db: SqlDb, charged: SignInCharge): Promise<void> {
+  if (!charged.ok) return;
+  await resetFailures(db, charged.keys.failure);
+  if (charged.keys.pace !== null) await resetFailures(db, charged.keys.pace);
+}
+
+// Every row an identifier is counted in, on every network: the break-glass
+// `olliefms user unlock`. Returns how many rows went.
+export async function clearIdentifier(db: SqlDb, identifierKey: string): Promise<number> {
+  const result = await db.execute(sql`
+    delete from auth_failure
+    where key = ${identifierKey}
+      or key = ${`pace:${identifierKey}`}
+      or starts_with(key, ${`${identifierKey} net:`})
+    returning key
+  `);
+  if (!result || typeof result !== "object" || !("rows" in result)) return 0;
+  const rows = (result as { rows?: unknown }).rows;
+  return Array.isArray(rows) ? rows.length : 0;
+}

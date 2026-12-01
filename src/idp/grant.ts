@@ -1,11 +1,12 @@
 import type { VerificationValue } from "@better-auth/oauth-provider";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { covers, isScope, type Scope, toWire } from "../core/auth/public.js";
 import type { Db, Tx } from "../db/client.js";
 import { session as sessionTable } from "../db/schema/auth.js";
 import { oauthClient } from "../db/schema/idp.js";
 import { findActiveAccount } from "./account.js";
+import { usableIdpSession } from "./idpSession.js";
 import { entitledScopes } from "./roles.js";
 
 // The scope rule of the built-in authorization server: a code or token carries
@@ -82,20 +83,14 @@ export async function entitlementOf(store: Store, userId: string): Promise<Scope
 }
 
 // Whether a session may stand behind a grant: it exists, belongs to the user,
-// has not expired, and is not narrowed. A narrowed sign-in (a legacy session
-// with scopes) is never an IdP session, although its cookie verifies as one.
+// is an IdP session (kind "idp", never narrowed), and is within its idle and
+// absolute lifetime. A legacy session, narrowed or not, is never an IdP
+// session, although its token signed under the IdP cookie name verifies.
 export async function fullSessionOf(store: Store, sessionId: string, userId: string): Promise<boolean> {
   const [row] = await store
     .select({ id: sessionTable.id })
     .from(sessionTable)
-    .where(
-      and(
-        eq(sessionTable.id, sessionId),
-        eq(sessionTable.userId, userId),
-        isNull(sessionTable.scopes),
-        gt(sessionTable.expiresAt, new Date()),
-      ),
-    )
+    .where(and(eq(sessionTable.id, sessionId), eq(sessionTable.userId, userId), usableIdpSession()))
     .limit(1);
   return row !== undefined;
 }

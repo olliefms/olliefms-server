@@ -59,6 +59,8 @@ afterAll(async () => {
   resetRegistry();
 });
 
+// Loopback addresses: no usable client network, so the sign-in limiter keys on
+// the username alone (src/idp/LIMITER.md), which is what these tests count.
 let address = 0;
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   t.app.request(
@@ -68,7 +70,7 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
       headers: { "content-type": "application/json", origin: "http://localhost:3000", ...headers },
       body: JSON.stringify(body),
     },
-    from(`198.51.100.${(address++ % 250) + 1}`),
+    from(`127.0.0.${(address++ % 250) + 1}`),
   );
 
 const signIn = (username: string, extra: Record<string, unknown> = {}) =>

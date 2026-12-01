@@ -30,8 +30,10 @@ afterAll(async () => {
   await t.stop();
 });
 
+// Loopback addresses: no usable client network, so the sign-in limiter keys on
+// the username alone (src/idp/LIMITER.md), which is what these tests count.
 let address = 0;
-const ip = () => from(`198.51.100.${(address++ % 250) + 1}`);
+const ip = () => from(`127.0.0.${(address++ % 250) + 1}`);
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   t.app.request(path, json(body, headers), ip());
 const get = (path: string, headers: Record<string, string> = {}) => t.app.request(path, { headers });

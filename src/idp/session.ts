@@ -11,6 +11,7 @@ import { session as sessionTable, user as userTable } from "../db/schema/auth.js
 import { principal as principalTable } from "../db/schema/index.js";
 import { accountActive } from "./account.js";
 import type { Auth } from "./betterAuth.js";
+import { LEGACY_SESSION_KIND } from "./idpSession.js";
 import { coveredScopes, entitledScopes } from "./roles.js";
 
 // The built-in sessions: what a session bearer or cookie resolves to, and
@@ -73,7 +74,14 @@ async function currentSessionScopes(db: Db, sessionId: string): Promise<Scope[] 
     .from(sessionTable)
     .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
     .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
-    .where(and(eq(sessionTable.id, sessionId), accountActive, gt(sessionTable.expiresAt, new Date())))
+    .where(
+      and(
+        eq(sessionTable.id, sessionId),
+        eq(sessionTable.kind, LEGACY_SESSION_KIND),
+        accountActive,
+        gt(sessionTable.expiresAt, new Date()),
+      ),
+    )
     .limit(1);
   if (!row) return null;
   return principalFromUser(row, { id: sessionId, scopes: row.scopes }, null).scopes;
@@ -123,7 +131,9 @@ export async function resolveSession(
     .from(sessionTable)
     .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
     .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
-    .where(and(eq(sessionTable.id, s.session.id), accountActive));
+    // Only a legacy session is a bearer or a /v1 cookie. An IdP session's
+    // token verifies here too (the instances share AUTH_SECRET); it is refused.
+    .where(and(eq(sessionTable.id, s.session.id), eq(sessionTable.kind, LEGACY_SESSION_KIND), accountActive));
   if (!row) return null;
   const caller = { username: row.username, expiresAt: row.expiresAt };
   const principal = principalFromUser(

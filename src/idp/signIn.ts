@@ -1,17 +1,24 @@
 import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
 import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import { ALL_SCOPES, classifyRoute, type PrincipalEnv, type Scope } from "../core/auth/public.js";
+import {
+  ALL_SCOPES,
+  classifyRoute,
+  type PrincipalEnv,
+  requestClientNetwork,
+  type Scope,
+} from "../core/auth/public.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/auth.js";
 import { credentialsRejected, forbidden, Problem, tooManyRequests, validation } from "../http/problems.js";
 import { findActiveAccount } from "./account.js";
 import {
-  chargeFailure,
+  chargeSignIn,
   EMAIL_KEY_MAX,
-  resetFailures,
+  resetSignIn,
   signInFailureKey,
+  signInKeys,
   USERNAME_KEY_MAX,
-  undoCharge,
+  undoSignIn,
 } from "./accountLimit.js";
 import type { IdpDeps } from "./deps.js";
 import { waitForPasswordWork } from "./passwordWork.js";
@@ -187,8 +194,8 @@ export async function throttleForwardedSignIn(
   }
   const normalized = field === "username" ? countedUsername(body) : countedEmail(body);
   if (normalized === undefined) return forward();
-  const key = signInFailureKey(field, normalized);
-  const charge = await chargeFailure(deps.db, key);
+  const keys = signInKeys(signInFailureKey(field, normalized), requestClientNetwork(c, deps.proxies));
+  const charge = await chargeSignIn(deps.db, keys);
   if (!charge.ok) throw busy();
   await waitForPasswordWork();
   if (field === "username" && typeof body?.password === "string") {
@@ -196,7 +203,7 @@ export async function throttleForwardedSignIn(
   }
   const res = await forward();
   if (!res.ok) {
-    if (res.status !== 401) await undoCharge(deps.db, key, charge);
+    if (res.status !== 401) await undoSignIn(deps.db, charge);
     return res;
   }
   // The password already verified, so this 401 costs the same work as a wrong
@@ -205,7 +212,7 @@ export async function throttleForwardedSignIn(
     await deleteForwardedSession(deps, res);
     return invalidForwardedCredentials(field);
   }
-  await resetFailures(deps.db, key);
+  await resetSignIn(deps.db, charge);
   return res;
 }
 
@@ -248,8 +255,8 @@ export function signInHandler(deps: IdpDeps): RouteHandler<typeof signInRoute, P
     const { username, password, scopes } = c.req.valid("json");
     if (!LOOKED_UP_USERNAME.test(username)) throw credentialsRejected("Invalid username or password");
     const [user] = await deps.db.select().from(userTable).where(eq(userTable.username, username)).limit(1);
-    const key = signInFailureKey("username", username);
-    const charge = await chargeFailure(deps.db, key);
+    const keys = signInKeys(signInFailureKey("username", username), requestClientNetwork(c, deps.proxies));
+    const charge = await chargeSignIn(deps.db, keys);
     if (!charge.ok) throw busy();
     let passwordHash: string | null = null;
     if (user) {
@@ -275,7 +282,7 @@ export function signInHandler(deps: IdpDeps): RouteHandler<typeof signInRoute, P
       throw credentialsRejected("Invalid username or password");
     const granted = narrowScopes(entitledScopes(user.roles, user.extraScopes ?? []), scopes);
     if ("deny" in granted) {
-      await undoCharge(deps.db, key, charge);
+      await undoSignIn(deps.db, charge);
       throw forbidden("Requested scopes are not held by this user");
     }
     // Narrowed scopes go on the INSERT. A follow-up UPDATE could fail after the
@@ -286,10 +293,10 @@ export function signInHandler(deps: IdpDeps): RouteHandler<typeof signInRoute, P
       scopes !== undefined ? { scopes: granted } : undefined,
     );
     if (!session?.token) {
-      await undoCharge(deps.db, key, charge);
+      await undoSignIn(deps.db, charge);
       throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");
     }
-    await resetFailures(deps.db, key);
+    await resetSignIn(deps.db, charge);
     return c.json({
       token: session.token,
       user: { id: user.id, username, scopes: granted },

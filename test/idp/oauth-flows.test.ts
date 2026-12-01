@@ -17,8 +17,9 @@ import { createUser } from "../helpers/fixtures.js";
 // The built-in authorization server end to end: authorize, consent, token,
 // refresh, userinfo, revocation and end-session, and the scope rule on every
 // path (requested ∩ entitlement ∩ client; nothing for a narrowed or inactive
-// session). Until the sign-in pages exist, the IdP session is a session the
-// existing session issuer makes, presented as the authorization server's cookie.
+// session). The IdP session is made as the sign-in page makes it (kind "idp"),
+// without the page; a narrowed session is a legacy one. The pages themselves
+// are tested in signin-pages.test.ts.
 
 const ORIGIN = "http://localhost:3000";
 const ISSUER = `${ORIGIN}/idp`;
@@ -36,8 +37,30 @@ let thirdParty: string; // public, asks consent
 let confidential: { id: string; secret: string }; // client_secret_basic, first party
 let limited: string; // may ask for trips:read only
 
-const issueSession = (userId: string, scopes: string[] | null = null) =>
-  createSessionIssuer(t.auth)(userId, scopes);
+const issueSession = async (userId: string, scopes: string[] | null = null) => {
+  if (scopes !== null) return createSessionIssuer(t.auth)(userId, scopes);
+  const ctx = await (t.authServer as NonNullable<TestApp["authServer"]>).$context;
+  const session = await ctx.internalAdapter.createSession(userId);
+  return session.token as string;
+};
+
+// The consent page answered as a browser answers it: its form, its CSRF token.
+async function consentVia(location: string, cookie: string, decision: "accept" | "deny") {
+  const page = await t.app.request(location, { headers: { cookie } });
+  expect(page.status).toBe(200);
+  const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())?.[1] ?? "";
+  const res = await t.app.request("/idp/consent", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: ORIGIN },
+    body: new URLSearchParams({
+      oauth_query: location.slice("/idp/consent?".length),
+      csrf,
+      decision,
+    }).toString(),
+  });
+  expect(res.status).toBe(303);
+  return res.headers.get("location") ?? "";
+}
 
 // The authorization server's session cookie for a session token, signed as
 // better-auth signs it.
@@ -401,13 +424,14 @@ describe("what a session may authorize", () => {
     return res.headers.get("location") ?? "";
   }
 
-  it("refuses a narrowed session, though its cookie verifies", async () => {
+  it("refuses a narrowed legacy session, though its cookie verifies", async () => {
+    // Refused before the plugin sees it, as any legacy session is: no code, no
+    // redirect, and the cookie is cleared.
     const cookie = idpCookie(await issueSession(ownerId, ["trips:read"]));
-    const location = await denied({ clientId: firstParty, scope: "olliefms:trips:read", cookie });
-    expect(location.startsWith(REDIRECT)).toBe(true);
-    expect(queryOf(location).get("error")).toBe("access_denied");
-    expect(queryOf(location).get("state")).toBe("st-1");
-    expect(queryOf(location).get("iss")).toBe(ISSUER);
+    const { res, location } = await authorize({ clientId: firstParty, scope: "olliefms:trips:read", cookie });
+    expect(res.status).toBe(400);
+    expect(location).toBe("");
+    expect(res.headers.get("set-cookie")).toContain("olliefms-idp.session_token=;");
   });
 
   it("refuses a request the entitlement covers no API scope of", async () => {
@@ -438,7 +462,7 @@ describe("what a session may authorize", () => {
     expect(tokens.scope).toBe("openid olliefms:trips:read");
   });
 
-  it("sends a signed-out browser to the sign-in placeholder, and refuses a forged denied page", async () => {
+  it("sends a signed-out browser to the sign-in page, and refuses a forged denied page", async () => {
     const { location } = await authorize({ clientId: firstParty, scope: "olliefms:trips:read" });
     expect(location.startsWith("/idp/sign-in?")).toBe(true);
     const page = await t.app.request(location);
@@ -488,18 +512,16 @@ describe("consent", () => {
       challenge,
     });
     expect(first.location.startsWith("/idp/consent?")).toBe(true);
-    const oauthQuery = first.location.slice("/idp/consent?".length);
-    const consent = (accept: boolean) =>
-      t.app.request("/idp/oauth2/consent", {
-        method: "POST",
-        headers: { "content-type": "application/json", cookie, origin: ORIGIN },
-        body: JSON.stringify({ accept, oauth_query: oauthQuery }),
-      });
-    const no = await consent(false);
-    expect(queryOf(((await no.json()) as { url: string }).url).get("error")).toBe("access_denied");
-    const yes = await consent(true);
-    expect(yes.status).toBe(200);
-    const { url } = (await yes.json()) as { url: string };
+    // The plugin's JSON consent endpoint is not reachable from outside.
+    const direct = await t.app.request("/idp/oauth2/consent", {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie, origin: ORIGIN },
+      body: JSON.stringify({ accept: true, oauth_query: first.location.slice("/idp/consent?".length) }),
+    });
+    expect(direct.status).toBe(404);
+    const no = await consentVia(first.location, cookie, "deny");
+    expect(queryOf(no).get("error")).toBe("access_denied");
+    const url = await consentVia(first.location, cookie, "accept");
     const code = queryOf(url).get("code") ?? "";
     const { res, body } = await tokenRequest({
       grant_type: "authorization_code",
@@ -733,7 +755,7 @@ describe("end-session", () => {
     const res = await t.app.request(`/idp/oauth2/end-session?${params}`, {
       headers: { cookie: idpCookie(sessionToken) },
     });
-    expect(res.status).toBe(302);
+    expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe(`${LOGOUT}?state=bye`);
     expect(await t.db.select().from(sessionTable).where(eq(sessionTable.token, sessionToken))).toEqual([]);
   });
@@ -750,7 +772,7 @@ describe("end-session", () => {
     expect(await t.db.select().from(sessionTable).where(eq(sessionTable.token, sessionToken))).toEqual([]);
   });
 
-  it("ends nothing without an unexpired ID token for the session the browser's own cookie carries", async () => {
+  it("ends nothing at once without an unexpired ID token for the session the browser's own cookie carries", async () => {
     const sessionToken = await issueSession(dispatcherId);
     const cookie = idpCookie(sessionToken);
     const other = idpCookie(await issueSession(dispatcherId));
@@ -761,9 +783,10 @@ describe("end-session", () => {
     const refusals: Array<[string, () => Promise<Response>]> = [
       ["no cookie", () => endSession({ id_token_hint: hint })],
       ["another session's cookie", () => endSession({ id_token_hint: hint }, { cookie: other })],
-      ["no hint", () => endSession({}, { cookie })],
       ["an access token as the hint", () => endSession({ id_token_hint: tokens.access_token }, { cookie })],
       ["a tampered hint", () => endSession({ id_token_hint: `${hint.slice(0, -4)}AAAA` }, { cookie })],
+      // Asked, not ended: the confirmation page (signin-pages.test.ts).
+      ["no hint", () => endSession({}, { cookie })],
       [
         "an expired hint",
         async () => {
@@ -779,7 +802,7 @@ describe("end-session", () => {
     ];
     for (const [what, attempt] of refusals) {
       const res = await attempt();
-      expect(res.status, what).toBe(400);
+      expect(res.status, what).toBe(what === "no hint" || what === "an expired hint" ? 200 : 400);
       expect(res.headers.get("location"), what).toBeNull();
       expect(res.headers.get("set-cookie") ?? "", what).not.toMatch(/session_token=;/);
       const left = await t.db.select().from(sessionTable).where(eq(sessionTable.token, sessionToken));

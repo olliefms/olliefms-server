@@ -1,14 +1,16 @@
 import type { Config } from "../config.js";
-import type { BuiltinAccounts } from "../core/auth/public.js";
+import { type BuiltinAccounts, trustedProxySet } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { type AuthServer, createAuthServer } from "./authServer.js";
 import { type Auth, createAuth } from "./betterAuth.js";
+import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
 import { checkSigningKey, publishedKeys } from "./keys.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
-import { ownerGuard } from "./ownerProtection.js";
+import { ownerGuard, ownersWithoutPasskey } from "./ownerProtection.js";
+import { mountIdpPages } from "./pages.js";
 import { FORWARDED_AUTH_ROUTES, mountForwardedAuth } from "./routes.js";
 import { inactiveSession, resolveSession, sessionLive } from "./session.js";
 import { signInHandler, signInRoute } from "./signIn.js";
@@ -33,7 +35,11 @@ export function createBuiltinAccounts(options: {
   if (!idp) throw new Error("the built-in identity provider needs built-in mode (OIDC_ISSUER unset)");
   const auth = options.auth ?? createAuth(db, config);
   const authServer = options.authServer ?? createAuthServer(db, config);
-  const deps = { db, auth, config };
+  const proxies = trustedProxySet(config.trustedProxies);
+  const deps = { db, auth, config, proxies };
+  // Read now, so a bad logo fails boot.
+  const logo = loadLogo(idp);
+  const branding = { instanceName: idp.instanceName, hasLogo: logo !== null };
   return {
     owners: ownerGuard,
     issuer: {
@@ -46,6 +52,18 @@ export function createBuiltinAccounts(options: {
     // the clients IDP_CLIENTS_FILE declares. Either failing fails boot.
     prepare: async () => {
       await checkSigningKey(authServer, config);
+      if (config.trustedProxies.length === 0) {
+        console.warn(
+          "TRUSTED_PROXIES is empty: the sign-in limiter counts each connection's own address. " +
+            "Behind a proxy, list the proxy's address so failures from one client network do not slow another.",
+        );
+      }
+      if (!config.authLocalSignIn && (await ownersWithoutPasskey(db)) > 0) {
+        console.warn(
+          "AUTH_LOCAL_SIGNIN is false and an active owner has no passkey: that owner cannot sign in " +
+            "at the authorization server. Register a passkey, or turn password sign-in back on.",
+        );
+      }
       if (idp.clientsFile) {
         const seeded = await applyClientsFile(
           db,
@@ -67,7 +85,10 @@ export function createBuiltinAccounts(options: {
       mountUserCredentials(app, deps);
       mountForwardedAuth(app, deps);
     },
-    mountAuthorizationServer: (app) => mountAuthorizationServer(app, { db, config, authServer }),
+    mountAuthorizationServer: (app) => {
+      mountAuthorizationServer(app, { db, config, authServer, branding });
+      mountIdpPages(app, { db, config, authServer, proxies, branding, logo });
+    },
     corsPaths: IDP_CORS_PATHS,
     forwardedRoutes: FORWARDED_AUTH_ROUTES,
     // better-auth hands a new session token back in this header.

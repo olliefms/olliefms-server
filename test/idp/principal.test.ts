@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { principalFromUser } from "../../src/auth/principal.js";
-import { roleScopes } from "../../src/auth/roles.js";
+import { principalFromUser } from "../../src/core/auth/principal.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
+import { roleScopes } from "../../src/idp/roles.js";
 
 const user = {
   id: "u1",

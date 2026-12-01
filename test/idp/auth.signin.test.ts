@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { roleScopes } from "../../src/auth/roles.js";
 import { session as sessionTable } from "../../src/db/schema/index.js";
+import { roleScopes } from "../../src/idp/roles.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
 

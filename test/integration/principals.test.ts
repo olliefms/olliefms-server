@@ -1,6 +1,5 @@
 import { eq, getTableColumns } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createUserAccount } from "../../src/auth/users.js";
 import {
   BUILTIN_ISSUER,
   findPrincipal,
@@ -9,6 +8,7 @@ import {
   shownIssuer,
 } from "../../src/core/auth/directory.js";
 import { account, principal as principalTable, user as userTable } from "../../src/db/schema/index.js";
+import { createUserAccount } from "../../src/idp/users.js";
 import { uuidv7 } from "../../src/ids.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 

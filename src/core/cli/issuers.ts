@@ -1,11 +1,11 @@
 import { createReadStream } from "node:fs";
+import { UUID_RE } from "../../cli/args.js";
+import { CliError, errorChain, failed, usage } from "../../cli/errors.js";
+import type { CliIo } from "../../cli/runner.js";
 import type { Config } from "../../config.js";
-import { BUILTIN_ISSUER, builtinIssuerUrl as issuerUrlOf } from "../../core/auth/directory.js";
-import { issuerUrlProblem } from "../../core/auth/issuerConfig.js";
-import { DEVICE_ISSUER, SENTINEL_ISSUERS, UNLINKED_ISSUER } from "../../core/auth/provisioning.js";
-import { CliError, errorChain, failed, usage } from "../errors.js";
-import type { CliIo } from "../runner.js";
-import { UUID_RE } from "./args.js";
+import { BUILTIN_ISSUER, builtinIssuerUrl as issuerUrlOf } from "../auth/directory.js";
+import { issuerUrlProblem } from "../auth/issuerConfig.js";
+import { DEVICE_ISSUER, SENTINEL_ISSUERS, UNLINKED_ISSUER } from "../auth/provisioning.js";
 
 // Issuers as the CLI reads and shows them. A principal stores the configured
 // issuer's URL exactly, or a marker: builtin (a built-in account), device or

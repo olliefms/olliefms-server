@@ -1,16 +1,16 @@
 import { APIError } from "better-auth";
 import { eq, sql } from "drizzle-orm";
-import { createAuth } from "../../auth/betterAuth.js";
-import { describeRevoked, type RevokedCounts } from "../../auth/revokeUser.js";
-import { type CreateUserInput, createUserAccount } from "../../auth/users.js";
+import { UUID_RE } from "../../cli/args.js";
+import type { AuditDraft } from "../../cli/audit.js";
+import { errorChain, failed, notFound, refused } from "../../cli/errors.js";
+import type { UserRecord } from "../../cli/output.js";
 import type { Config } from "../../config.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../core/auth/directory.js";
+import { describeRevoked, type RevokedCounts } from "../../core/auth/revokeUser.js";
 import type { Db, Tx } from "../../db/client.js";
 import { type PrincipalStatus, user as userTable } from "../../db/schema/index.js";
-import type { AuditDraft } from "../audit.js";
-import { errorChain, failed, notFound, refused } from "../errors.js";
-import type { UserRecord } from "../output.js";
-import { UUID_RE } from "./args.js";
+import { createAuth } from "../betterAuth.js";
+import { type CreateUserInput, createUserAccount } from "../users.js";
 
 // Named columns only, so a new column is not shown by default.
 export const USER_COLUMNS = {

@@ -2,8 +2,6 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
-import { createSessionIssuer } from "../../src/auth/betterAuth.js";
-import { roleScopes } from "../../src/auth/roles.js";
 import { DEFAULT_SCOPE_PREFIX, fromWire } from "../../src/core/auth/prefix.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import {
@@ -12,6 +10,8 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
+import { createSessionIssuer } from "../../src/idp/betterAuth.js";
+import { roleScopes } from "../../src/idp/roles.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";

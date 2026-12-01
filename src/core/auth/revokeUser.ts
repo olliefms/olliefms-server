@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
-import type { Tx } from "../db/client.js";
-import { session as sessionTable } from "../db/schema/index.js";
+import type { Tx } from "../../db/client.js";
+import { session as sessionTable } from "../../db/schema/index.js";
 
 // What cutting a principal off removed: a built-in account's sessions, or a
 // device's bearers.

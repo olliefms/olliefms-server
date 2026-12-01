@@ -1,4 +1,4 @@
-import type { CommandModule } from "../runner.js";
+import type { CommandModule } from "../../cli/runner.js";
 import { createOwner } from "./owner.js";
 import { userCommands } from "./user.js";
 

@@ -1,5 +1,5 @@
-import { setLimiterClock } from "../../src/auth/accountLimit.js";
-import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
+import { setLimiterClock } from "../../src/idp/accountLimit.js";
+import { setPasswordWorkDelay } from "../../src/idp/passwordWork.js";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

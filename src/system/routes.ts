@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { mcpDescriptors } from "../actions/registry.js";
 import type { AppDeps } from "../app.js";
-import { type PrincipalEnv, requireCaller } from "../auth/principal.js";
+import { type PrincipalEnv, requireCaller } from "../core/auth/principal.js";
 import { RESOURCE_METADATA_PATH } from "../http/challenges.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { collectCapabilities } from "./capabilities.js";

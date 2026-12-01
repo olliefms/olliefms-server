@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { setLimiterClock } from "../../src/auth/accountLimit.js";
-import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
+import { setLimiterClock } from "../../src/idp/accountLimit.js";
+import { setPasswordWorkDelay } from "../../src/idp/passwordWork.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { stallPasswordWork } from "../helpers/stallPasswordWork.js";

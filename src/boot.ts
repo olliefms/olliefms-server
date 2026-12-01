@@ -1,11 +1,11 @@
 import { buildApp } from "./app.js";
-import { createAuth } from "./auth/betterAuth.js";
 import type { Config } from "./config.js";
 import { bootstrapIgnored } from "./core/auth/provisioning.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
 import { createEventBus } from "./events/bus.js";
+import { createAuth } from "./idp/betterAuth.js";
 import { uuidv7 } from "./ids.js";
 
 // Set once. Insert-if-absent, so instances booting together agree on one id

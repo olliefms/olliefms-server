@@ -1,11 +1,11 @@
-import { anyOwnerExists, lockOwners, OWNER_ROLE } from "../../auth/ownerProtection.js";
-import { audited } from "../audit.js";
-import { failed, refused } from "../errors.js";
-import { presentUser } from "../output.js";
-import { passwordSource, readPassword } from "../password.js";
-import type { Command } from "../runner.js";
+import { assertUsableEmail, emailArg, nameArg, usernameArg } from "../../cli/args.js";
+import { audited } from "../../cli/audit.js";
+import { failed, refused } from "../../cli/errors.js";
+import { presentUser } from "../../cli/output.js";
+import type { Command } from "../../cli/runner.js";
+import { anyOwnerExists, lockOwners, OWNER_ROLE } from "../ownerProtection.js";
 import { createAccount, passwordLimits, signInWarnings } from "./accounts.js";
-import { assertUsableEmail, emailArg, nameArg, usernameArg } from "./args.js";
+import { passwordSource, readPassword } from "./password.js";
 
 export const createOwner: Command = {
   name: "create-owner",

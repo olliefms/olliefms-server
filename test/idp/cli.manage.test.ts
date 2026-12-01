@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { builtinUserCommands } from "../../src/cli/commands/builtin.js";
 import {
   account,
   events,
@@ -8,6 +7,7 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
+import { builtinUserCommands } from "../../src/idp/cli/builtin.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, json, removeAllUsers, SECRETS } from "../helpers/cli.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";

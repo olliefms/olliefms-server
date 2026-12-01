@@ -1,18 +1,13 @@
 import { and, eq, gt, ne } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
-import type { AppDeps } from "../app.js";
-import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "../core/auth/devices.js";
-import { builtinPrincipalOf, findPrincipalBySubject } from "../core/auth/directory.js";
-import { type IssuerVerifier, looksLikeJws } from "../core/auth/issuer.js";
-import type { Provisioner } from "../core/auth/provisioning.js";
-import { covers, hasScope, type Scope } from "../core/auth/scopes.js";
-import type { Db } from "../db/client.js";
+import type { AppDeps } from "../../app.js";
+import type { Db } from "../../db/client.js";
 import {
   principal as principalTable,
   session as sessionTable,
   user as userTable,
-} from "../db/schema/index.js";
-import { resourceMetadataUrl } from "../http/challenges.js";
+} from "../../db/schema/index.js";
+import { resourceMetadataUrl } from "../../http/challenges.js";
 import {
   dependencyUnavailable,
   insufficientScope,
@@ -25,10 +20,15 @@ import {
   unauthenticated,
   userinfoRefused,
   userinfoUnavailable,
-} from "../http/problems.js";
-import { routeAuthFor } from "../policy/credentials.js";
-import { accountActive } from "./account.js";
-import { coveredScopes, entitledScopes } from "./roles.js";
+} from "../../http/problems.js";
+import { accountActive } from "../../idp/account.js";
+import { coveredScopes, entitledScopes } from "../../idp/roles.js";
+import { routeAuthFor } from "../../policy/credentials.js";
+import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "./devices.js";
+import { builtinPrincipalOf, findPrincipalBySubject } from "./directory.js";
+import { type IssuerVerifier, looksLikeJws } from "./issuer.js";
+import type { Provisioner } from "./provisioning.js";
+import { covers, hasScope, type Scope } from "./scopes.js";
 
 // kind is the credential presented. principalId is who the caller is, and what
 // events, idempotency keys and domain rows record. userId is the account behind

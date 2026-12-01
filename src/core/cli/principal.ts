@@ -1,22 +1,22 @@
 import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
 import { z } from "zod";
-import { activeOwnerExists, lockOwners } from "../../auth/ownerProtection.js";
-import { isDevicePrincipal, StatusRefused, setPrincipalStatus } from "../../auth/principalStatus.js";
+import { nameArg, UUID_RE } from "../../cli/args.js";
+import { type AuditDraft, audited, auditedEach } from "../../cli/audit.js";
+import { errorChain, failed, notFound, refused, usage } from "../../cli/errors.js";
+import { table } from "../../cli/output.js";
+import type { Command } from "../../cli/runner.js";
 import type { Config } from "../../config.js";
-import { BUILTIN_ISSUER, findPrincipalBySubject, type PrincipalRecord } from "../../core/auth/directory.js";
-import { lockBootstrapShared, matchableIssuers, UNLINKED_ISSUER } from "../../core/auth/provisioning.js";
 import type { Tx } from "../../db/client.js";
 import {
   type PrincipalStatus,
   principal as principalTable,
   user as userTable,
 } from "../../db/schema/index.js";
-import { type AuditDraft, audited, auditedEach } from "../audit.js";
-import { errorChain, failed, notFound, refused, usage } from "../errors.js";
-import { table } from "../output.js";
-import type { Command } from "../runner.js";
-import { revocation, revocationLines } from "./accounts.js";
-import { nameArg, UUID_RE } from "./args.js";
+import { revocation, revocationLines } from "../../idp/cli/accounts.js";
+import { activeOwnerExists, lockOwners } from "../../idp/ownerProtection.js";
+import { BUILTIN_ISSUER, findPrincipalBySubject, type PrincipalRecord } from "../auth/directory.js";
+import { isDevicePrincipal, StatusRefused, setPrincipalStatus } from "../auth/principalStatus.js";
+import { lockBootstrapShared, matchableIssuers, UNLINKED_ISSUER } from "../auth/provisioning.js";
 import {
   configuredIssuer,
   issuerArg,

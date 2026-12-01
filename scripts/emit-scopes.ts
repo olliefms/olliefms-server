@@ -1,9 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { roleScopes } from "../src/auth/roles.js";
 import { TRUCK_DEVICE_SCOPES } from "../src/core/auth/deviceScopes.js";
 import { DEFAULT_SCOPE_PREFIX, toWire } from "../src/core/auth/prefix.js";
 import { ALL_SCOPES, SCOPE_CATALOG, type Scope, type ScopeDef } from "../src/core/auth/scopes.js";
+import { roleScopes } from "../src/idp/roles.js";
 
 const BUNDLES: ReadonlyArray<readonly [string, ReadonlySet<Scope>]> = [
   ["O", new Set(roleScopes("owner"))],

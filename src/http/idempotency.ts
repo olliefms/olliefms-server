@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { isSignedIn, type Principal } from "../auth/principal.js";
+import { isSignedIn, type Principal } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { idempotencyKeys, type PrincipalFingerprint } from "../db/schema/index.js";
 import { idempotencyInProgress, idempotencyMismatch } from "./problems.js";

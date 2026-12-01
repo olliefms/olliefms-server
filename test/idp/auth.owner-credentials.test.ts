@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Role } from "../../src/auth/roles.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import {
   passkey as passkeyTable,
@@ -9,6 +8,7 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
+import type { Role } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { removeAllUsers } from "../helpers/cli.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";

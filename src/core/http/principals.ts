@@ -1,22 +1,22 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, asc, eq, gt, inArray, notInArray, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import type { AppDeps } from "../app.js";
-import { BUILTIN_ISSUER, builtinIssuerUrl, findPrincipal } from "../core/auth/directory.js";
-import { matchableIssuers, SENTINEL_ISSUERS } from "../core/auth/provisioning.js";
-import { SCOPE } from "../core/auth/scopes.js";
-import type { Db } from "../db/client.js";
-import { adminAudit, type PrincipalStatus, principal as principalTable } from "../db/schema/index.js";
-import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { payloadTooLargeResponse } from "../http/problemResponses.js";
-import { conflict, deviceRevoked, forbidden, lastOwner, notFound, Problem } from "../http/problems.js";
-import { UUID_RE } from "../ids.js";
-import { classifyRoute } from "../policy/credentials.js";
-import { assertCanSetPrincipalStatus, type Instance, presentPrincipal } from "../policy/principals.js";
-import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "./principal.js";
-import { StatusRefused, setPrincipalStatus } from "./principalStatus.js";
-import { describeRevoked, NOTHING_REVOKED } from "./revokeUser.js";
+import type { AppDeps } from "../../app.js";
+import type { Db } from "../../db/client.js";
+import { adminAudit, type PrincipalStatus, principal as principalTable } from "../../db/schema/index.js";
+import { replayOrRun } from "../../http/idempotency.js";
+import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
+import { payloadTooLargeResponse } from "../../http/problemResponses.js";
+import { conflict, deviceRevoked, forbidden, lastOwner, notFound, Problem } from "../../http/problems.js";
+import { UUID_RE } from "../../ids.js";
+import { classifyRoute } from "../../policy/credentials.js";
+import { assertCanSetPrincipalStatus, type Instance, presentPrincipal } from "../../policy/principals.js";
+import { BUILTIN_ISSUER, builtinIssuerUrl, findPrincipal } from "../auth/directory.js";
+import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../auth/principal.js";
+import { StatusRefused, setPrincipalStatus } from "../auth/principalStatus.js";
+import { matchableIssuers, SENTINEL_ISSUERS } from "../auth/provisioning.js";
+import { describeRevoked, NOTHING_REVOKED } from "../auth/revokeUser.js";
+import { SCOPE } from "../auth/scopes.js";
 
 // The principal directory over HTTP, in either mode: list, read, disable and
 // enable. Creating and relinking principals is the host CLI's.

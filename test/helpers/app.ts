@@ -1,8 +1,8 @@
 import { buildApp } from "../../src/app.js";
-import { createAuth } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
 import { createEventBus } from "../../src/events/bus.js";
+import { createAuth } from "../../src/idp/betterAuth.js";
 import { startTestDb, type TestDb } from "./db.js";
 
 export type TestApp = TestDb & {

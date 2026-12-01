@@ -6,13 +6,13 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testconta
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { createAuth } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
 import { isRealEmail } from "../../src/core/auth/email.js";
 import { createDb, type Db } from "../../src/db/client.js";
 import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
+import { createAuth } from "../../src/idp/betterAuth.js";
 import { from } from "../helpers/app.js";
 import { cliEnv, json } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";

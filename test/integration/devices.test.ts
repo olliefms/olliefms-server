@@ -2,7 +2,6 @@ import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
-import type { Role } from "../../src/auth/roles.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import {
@@ -14,6 +13,7 @@ import {
   principal as principalTable,
 } from "../../src/db/schema/index.js";
 import { writeEvent } from "../../src/events/journal.js";
+import type { Role } from "../../src/idp/roles.js";
 import { uuidv7 } from "../../src/ids.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";

@@ -1,9 +1,21 @@
 import { and, arrayContains, asc, eq, sql } from "drizzle-orm";
-import { accountActive } from "../../auth/account.js";
-import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "../../auth/ownerProtection.js";
-import { NOTHING_REVOKED, revokeUserCredentials } from "../../auth/revokeUser.js";
-import { entitledScopes, type Role, roleScopes } from "../../auth/roles.js";
+import {
+  assertGrantable,
+  assertUsableEmail,
+  emailArg,
+  nameArg,
+  roleArg,
+  roleArgs,
+  scopeArgs,
+  UUID_RE,
+  usernameArg,
+} from "../../cli/args.js";
+import { type AuditedCommand, audited } from "../../cli/audit.js";
+import { failed, notFound, refused, usage } from "../../cli/errors.js";
+import { effectiveStatus, list, presentUser, table, type UserRecord } from "../../cli/output.js";
+import type { Command, Input } from "../../cli/runner.js";
 import { builtinPrincipalOf } from "../../core/auth/directory.js";
+import { NOTHING_REVOKED, revokeUserCredentials } from "../../core/auth/revokeUser.js";
 import { covers, isScope } from "../../core/auth/scopes.js";
 import type { Db, Tx } from "../../db/client.js";
 import {
@@ -13,11 +25,9 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../../db/schema/index.js";
-import { type AuditedCommand, audited } from "../audit.js";
-import { failed, notFound, refused, usage } from "../errors.js";
-import { effectiveStatus, list, presentUser, table, type UserRecord } from "../output.js";
-import { passwordSource, readPassword } from "../password.js";
-import type { Command, Input } from "../runner.js";
+import { accountActive } from "../account.js";
+import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "../ownerProtection.js";
+import { entitledScopes, type Role, roleScopes } from "../roles.js";
 import {
   authOn,
   createAccount,
@@ -33,17 +43,7 @@ import {
   updateUser,
   userDraft,
 } from "./accounts.js";
-import {
-  assertGrantable,
-  assertUsableEmail,
-  emailArg,
-  nameArg,
-  roleArg,
-  roleArgs,
-  scopeArgs,
-  UUID_RE,
-  usernameArg,
-} from "./args.js";
+import { passwordSource, readPassword } from "./password.js";
 
 // The first positional. The runner has checked it is there.
 const userRef = (input: Input) => input.positionals[0] ?? "";

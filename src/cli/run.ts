@@ -1,5 +1,5 @@
-import { builtinUserCommands } from "./commands/builtin.js";
-import { coreCommands } from "./commands/core.js";
+import { coreCommands } from "../core/cli/core.js";
+import { builtinUserCommands } from "../idp/cli/builtin.js";
 import { type CliIo, runCli } from "./runner.js";
 
 // The composition root: the commands this build registers.

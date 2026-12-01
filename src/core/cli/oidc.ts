@@ -1,5 +1,8 @@
 import { decodeJwt } from "jose";
-import { findPrincipalBySubject } from "../../core/auth/directory.js";
+import { failed, refused, usage } from "../../cli/errors.js";
+import { list } from "../../cli/output.js";
+import type { Command } from "../../cli/runner.js";
+import { findPrincipalBySubject } from "../auth/directory.js";
 import {
   FETCH_TIMEOUT_MS,
   FetchFailed,
@@ -10,13 +13,10 @@ import {
   MAX_TOKEN_LENGTH,
   remoteIssuerVerifier,
   usableKey,
-} from "../../core/auth/issuer.js";
-import { issuerUrlProblem, jwksUrlProblem } from "../../core/auth/issuerConfig.js";
-import { fromWire, toWire } from "../../core/auth/prefix.js";
-import { previewProvisioning } from "../../core/auth/provisioning.js";
-import { failed, refused, usage } from "../errors.js";
-import { list } from "../output.js";
-import type { Command } from "../runner.js";
+} from "../auth/issuer.js";
+import { issuerUrlProblem, jwksUrlProblem } from "../auth/issuerConfig.js";
+import { fromWire, toWire } from "../auth/prefix.js";
+import { previewProvisioning } from "../auth/provisioning.js";
 import { readInput } from "./issuers.js";
 
 // The verifier's checks in the order it runs them, with the refusals each can give.

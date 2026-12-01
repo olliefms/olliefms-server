@@ -1,6 +1,6 @@
-import type { SignedIn } from "../auth/principal.js";
 import { BUILTIN_ISSUER, builtinIssuerUrl, type PrincipalRecord } from "../core/auth/directory.js";
 import { hidePlaceholderAddresses, isRealEmail } from "../core/auth/email.js";
+import type { SignedIn } from "../core/auth/principal.js";
 import { matchableIssuers, SENTINEL_ISSUERS, UNLINKED_ISSUER } from "../core/auth/provisioning.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { PrincipalKind, PrincipalStatus } from "../db/schema/index.js";

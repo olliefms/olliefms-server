@@ -1,16 +1,16 @@
 import { eq } from "drizzle-orm";
-import { deleteDeviceCredentials } from "../core/auth/devices.js";
-import { BUILTIN_ISSUER, findPrincipal, type PrincipalRecord, setStatus } from "../core/auth/directory.js";
-import { DEVICE_ISSUER } from "../core/auth/provisioning.js";
-import type { Tx } from "../db/client.js";
+import type { Tx } from "../../db/client.js";
 import {
   device as deviceTable,
   type PrincipalStatus,
   principal as principalTable,
   user as userTable,
-} from "../db/schema/index.js";
-import { UUID_RE } from "../ids.js";
-import { holdsOwnerRole, lockOwners, removesLastActiveOwner } from "./ownerProtection.js";
+} from "../../db/schema/index.js";
+import { holdsOwnerRole, lockOwners, removesLastActiveOwner } from "../../idp/ownerProtection.js";
+import { UUID_RE } from "../../ids.js";
+import { deleteDeviceCredentials } from "./devices.js";
+import { BUILTIN_ISSUER, findPrincipal, type PrincipalRecord, setStatus } from "./directory.js";
+import { DEVICE_ISSUER } from "./provisioning.js";
 import { type RevokedCounts, revokeUserCredentials } from "./revokeUser.js";
 
 // changed: the principal was relinked while this ran, so nothing was judged.

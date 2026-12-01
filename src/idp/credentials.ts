@@ -1,6 +1,8 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
+import type { PrincipalEnv } from "../core/auth/principal.js";
+import { requireCaller } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import { passkey as passkeyTable } from "../db/schema/index.js";
 import { payloadTooLargeResponse, userCredentialForbiddenResponse } from "../http/problemResponses.js";
@@ -9,8 +11,6 @@ import { canonicalUserId } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { assertCanChangeUserCredentials, assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { lockHoldsOwnerRole } from "./ownerProtection.js";
-import type { PrincipalEnv } from "./principal.js";
-import { requireCaller } from "./principal.js";
 
 // A built-in account's credentials, built-in mode only. Passkeys are the only
 // kind: device credentials belong to trucks (/v1/devices), not to a user.

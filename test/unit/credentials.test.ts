@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
-import type { Principal } from "../../src/auth/principal.js";
+import type { Principal } from "../../src/core/auth/principal.js";
 import {
   assertRoutesClassified,
   canManageCredentials,

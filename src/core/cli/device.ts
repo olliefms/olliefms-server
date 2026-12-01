@@ -1,10 +1,10 @@
-import { type DeviceWithStatus, listDevices, revokeDevice } from "../../core/auth/devices.js";
+import { UUID_RE } from "../../cli/args.js";
+import { type AuditDraft, audited } from "../../cli/audit.js";
+import { notFound, usage } from "../../cli/errors.js";
+import { table } from "../../cli/output.js";
+import type { Command } from "../../cli/runner.js";
 import { deviceStatus } from "../../policy/devices.js";
-import { type AuditDraft, audited } from "../audit.js";
-import { notFound, usage } from "../errors.js";
-import { table } from "../output.js";
-import type { Command } from "../runner.js";
-import { UUID_RE } from "./args.js";
+import { type DeviceWithStatus, listDevices, revokeDevice } from "../auth/devices.js";
 
 // Truck-bound devices, in either mode. There is no enrol and no rotate here:
 // enrolment is an API call by a devices:write principal, and the CLI never

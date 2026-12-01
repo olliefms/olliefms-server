@@ -1,4 +1,4 @@
-import type { CommandModule } from "../runner.js";
+import type { CommandModule } from "../../cli/runner.js";
 import { deviceCommands } from "./device.js";
 import { oidcCommands } from "./oidc.js";
 import { principalCommands } from "./principal.js";

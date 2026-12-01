@@ -1,7 +1,7 @@
-import type { Role } from "../../src/auth/roles.js";
-import { createUserAccount } from "../../src/auth/users.js";
 import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
 import type { Scope } from "../../src/core/auth/scopes.js";
+import type { Role } from "../../src/idp/roles.js";
+import { createUserAccount } from "../../src/idp/users.js";
 import { from, type TestApp } from "./app.js";
 
 // Scope names as a client sees them under the default prefix.

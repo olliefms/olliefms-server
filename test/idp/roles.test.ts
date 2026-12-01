@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { principalFromUser } from "../../src/auth/principal.js";
-import { entitledScopes, narrowScopes, ROLES, roleScopes } from "../../src/auth/roles.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
+import { principalFromUser } from "../../src/core/auth/principal.js";
 import { ALL_SCOPES, isScope, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
+import { entitledScopes, narrowScopes, ROLES, roleScopes } from "../../src/idp/roles.js";
 
 const bundles: Array<[string, readonly Scope[]]> = [
   ...ROLES.map((role): [string, readonly Scope[]] => [role, roleScopes(role)]),

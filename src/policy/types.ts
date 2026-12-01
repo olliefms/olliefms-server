@@ -1,4 +1,4 @@
-import type { Principal } from "../auth/principal.js";
+import type { Principal } from "../core/auth/principal.js";
 
 export type Allow = { allow: true };
 export type Deny = { deny: string };

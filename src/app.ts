@@ -2,10 +2,10 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
-import { findActiveAccount } from "./auth/account.js";
-import type { Auth } from "./auth/betterAuth.js";
-import { mountUserCredentials } from "./auth/credentials.js";
-import { mountDevices } from "./auth/devices.js";
+import type { Config } from "./config.js";
+import { shownIssuer } from "./core/auth/directory.js";
+import { discoveryUrl, type IssuerVerifier, remoteIssuerVerifier } from "./core/auth/issuer.js";
+import { toWire } from "./core/auth/prefix.js";
 import {
   type IssuerMode,
   type PrincipalEnv,
@@ -13,16 +13,12 @@ import {
   resolvePrincipal,
   sessionUserInactive,
   signInRequired,
-} from "./auth/principal.js";
-import { mountPrincipalAdmin } from "./auth/principalAdmin.js";
-import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
-import type { Config } from "./config.js";
-import { shownIssuer } from "./core/auth/directory.js";
-import { discoveryUrl, type IssuerVerifier, remoteIssuerVerifier } from "./core/auth/issuer.js";
-import { toWire } from "./core/auth/prefix.js";
+} from "./core/auth/principal.js";
 import { Provisioner } from "./core/auth/provisioning.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo, type UserinfoSource } from "./core/auth/userinfo.js";
+import { mountDevices } from "./core/http/devices.js";
+import { mountPrincipalAdmin } from "./core/http/principals.js";
 import type { Db } from "./db/client.js";
 import { session as sessionTable } from "./db/schema/index.js";
 import type { EventBus } from "./events/stream.js";
@@ -37,6 +33,10 @@ import {
   unauthenticated,
   validation,
 } from "./http/problems.js";
+import { findActiveAccount } from "./idp/account.js";
+import type { Auth } from "./idp/betterAuth.js";
+import { mountUserCredentials } from "./idp/credentials.js";
+import { signInHandler, signInRoute, throttleForwardedSignIn } from "./idp/signIn.js";
 import {
   assertRoutesClassified,
   canManageCredentials,

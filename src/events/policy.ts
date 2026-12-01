@@ -1,4 +1,4 @@
-import type { Principal } from "../auth/principal.js";
+import type { Principal } from "../core/auth/principal.js";
 import type { EventRow } from "./journal.js";
 
 type Visibility = (p: Principal, e: EventRow) => boolean;

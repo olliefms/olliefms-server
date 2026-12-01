@@ -1,7 +1,21 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import type { AppDeps } from "../app.js";
+import type { AppDeps } from "../../app.js";
+import type { Db } from "../../db/client.js";
+import { adminAudit } from "../../db/schema/index.js";
+import { replayOrRun } from "../../http/idempotency.js";
+import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
+import { payloadTooLargeResponse } from "../../http/problemResponses.js";
+import { credentialsRejected, deviceRevoked, notFound, Problem } from "../../http/problems.js";
+import { UUID_RE } from "../../ids.js";
+import { classifyRoute } from "../../policy/credentials.js";
+import {
+  assertCanManageDevices,
+  type DeviceView,
+  enrolmentScopes,
+  presentDevice,
+} from "../../policy/devices.js";
 import {
   type DeviceWithStatus,
   enrolDevice,
@@ -10,23 +24,15 @@ import {
   revokeDevice,
   rotateDeviceSecret,
   unlockDevice,
-} from "../core/auth/devices.js";
-import { SCOPE } from "../core/auth/scopes.js";
-import type { Db } from "../db/client.js";
-import { adminAudit } from "../db/schema/index.js";
-import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { payloadTooLargeResponse } from "../http/problemResponses.js";
-import { credentialsRejected, deviceRevoked, notFound, Problem } from "../http/problems.js";
-import { UUID_RE } from "../ids.js";
-import { classifyRoute } from "../policy/credentials.js";
+} from "../auth/devices.js";
 import {
-  assertCanManageDevices,
-  type DeviceView,
-  enrolmentScopes,
-  presentDevice,
-} from "../policy/devices.js";
-import { isSignedIn, type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "./principal.js";
+  isSignedIn,
+  type PrincipalEnv,
+  requireScope,
+  type SignedIn,
+  signInRequired,
+} from "../auth/principal.js";
+import { SCOPE } from "../auth/scopes.js";
 
 // Truck-bound device credentials over HTTP, in either mode. Enrol, rotate and
 // revoke need devices:write and a person or service; reading needs

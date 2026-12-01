@@ -2,7 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { getTableName } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import type { AppDeps } from "../../src/app.js";
-import type { Principal, PrincipalEnv } from "../../src/auth/principal.js";
+import type { Principal, PrincipalEnv } from "../../src/core/auth/principal.js";
 import type { EventRow } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { mountEventRoutes } from "../../src/events/stream.js";

@@ -2,7 +2,12 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, eq, gt, type SQL } from "drizzle-orm";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import type { AppDeps } from "../app.js";
-import { errorCodeOrName, type PrincipalEnv, requireScope, streamPrincipalLive } from "../auth/principal.js";
+import {
+  errorCodeOrName,
+  type PrincipalEnv,
+  requireScope,
+  streamPrincipalLive,
+} from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import { events } from "../db/schema/index.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";

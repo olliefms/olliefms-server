@@ -5,7 +5,7 @@ import { uuidv7 } from "../../ids.js";
 // What an administrator did, and what was refused: through the CLI, the admin
 // API (os_user "(api)") and provisioning ("(server)"). Append-only: triggers
 // reject UPDATE, DELETE and TRUNCATE. detail never holds a password, a hash, a
-// token or an email address (src/cli/audit.ts, src/auth/principalAdmin.ts).
+// token or an email address (src/cli/audit.ts, src/core/http/principals.ts).
 export const adminAudit = pgTable(
   "admin_audit",
   {

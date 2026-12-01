@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
-import { CliError, errorChain, failed, usage } from "./errors.js";
-import type { CliIo } from "./runner.js";
+import { CliError, errorChain, failed, usage } from "../../cli/errors.js";
+import type { CliIo } from "../../cli/runner.js";
 
 export type PasswordSource = { kind: "file"; path: string } | { kind: "stdin" } | { kind: "prompt" };
 

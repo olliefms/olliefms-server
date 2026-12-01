@@ -1,7 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { AppDeps } from "../app.js";
-import { type PrincipalEnv, requireScope } from "../auth/principal.js";
 import { toWire } from "../core/auth/prefix.js";
+import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";

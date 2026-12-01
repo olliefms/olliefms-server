@@ -2,6 +2,7 @@ import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
 import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
+import type { PrincipalEnv } from "../core/auth/principal.js";
 import { ALL_SCOPES, type Scope } from "../core/auth/scopes.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { credentialsRejected, forbidden, Problem, tooManyRequests, validation } from "../http/problems.js";
@@ -16,7 +17,6 @@ import {
   undoCharge,
 } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
-import type { PrincipalEnv } from "./principal.js";
 import { entitledScopes, narrowScopes } from "./roles.js";
 
 // The username plugin tests this on the raw value and rejects before lookup.

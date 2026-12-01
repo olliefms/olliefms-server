@@ -10,7 +10,8 @@ import {
 import { OWNER_LOCK } from "../../src/idp/ownerProtection.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, HASH_SHAPE, removeAllUsers, SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 let t: TestApp;
 
@@ -377,7 +378,7 @@ describe("a database failure", () => {
 
   it("while auditing leaves a revocation undone", async () => {
     await createUser(t, { username: "bob", password: SECRETS.first, roles: ["driver"] });
-    await signInAs(t, "bob", SECRETS.first);
+    await accessTokenFor(t, "bob");
     const before = await t.db.select().from(account);
     await failing("fail_audit", "before insert on admin_audit", "NEW.command", async () => {
       for (const argv of [

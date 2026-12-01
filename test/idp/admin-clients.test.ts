@@ -7,7 +7,8 @@ import { checkSigningKey } from "../../src/idp/keys.js";
 import { hashSecret } from "../../src/idp/secrets.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // /v1/idp/clients: the authorization server's clients over HTTP, system:admin
 // on every route.
@@ -89,8 +90,8 @@ beforeAll(async () => {
   ownerId = (await createUser(t, { username: "olive", password: SECRETS.first, roles: ["owner"] })).id;
   await createUser(t, { username: "fiona", password: SECRETS.first, roles: ["fleet_manager"] });
   danaId = (await createUser(t, { username: "dana", password: SECRETS.first, roles: ["dispatcher"] })).id;
-  owner = (await signInAs(t, "olive", SECRETS.first)).headers;
-  fleet = (await signInAs(t, "fiona", SECRETS.first)).headers;
+  owner = (await accessTokenFor(t, "olive")).headers;
+  fleet = (await accessTokenFor(t, "fiona")).headers;
   if (!t.authServer) throw new Error("built-in mode");
   await checkSigningKey(t.authServer, t.config);
 });
@@ -142,7 +143,7 @@ describe("/v1/idp/clients", () => {
         osUser: "(api)",
         actorPrincipalId: ownerId,
         target: client.clientId,
-        detail: { name: "Reports", credentialKind: "user" },
+        detail: { name: "Reports", credentialKind: "token" },
       },
     ]);
     expect(JSON.stringify(rows)).not.toContain(secret);
@@ -193,7 +194,7 @@ describe("/v1/idp/clients", () => {
     expect(rows).toMatchObject([
       {
         command: "idp client disable",
-        detail: { changed: true, refreshTokens: 1, codes: 1, credentialKind: "user" },
+        detail: { changed: true, refreshTokens: 1, codes: 1, credentialKind: "token" },
       },
     ]);
     await code(clientId);

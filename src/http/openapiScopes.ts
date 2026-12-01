@@ -8,8 +8,7 @@ const SCOPE_NOTE =
   "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. " +
   "The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. " +
   "An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. " +
-  "With `x-own-session-without-scope`, a user session acting on its own account needs none of them. " +
-  "An operation can refuse a caller for other reasons too: credential management needs a full user session.";
+  "An operation can refuse a caller for other reasons too, such as a device on a route about people.";
 
 type Annotatable = { info: { title: string; description?: string }; components?: object; paths?: object };
 
@@ -58,8 +57,7 @@ const OIDC_SCHEME = "oidc";
 // Writes what the route auth registry says about each operation into the document:
 //   public: nothing
 //   authenticated: x-required-scopes: []
-//   scoped: x-required-scopes in wire form, an any-of list, and
-//           x-own-session-without-scope when the route allows the caller's own session
+//   scoped: x-required-scopes in wire form, an any-of list
 // An operation that is not public also gets its security requirement and the 401
 // and 403 problems. With oidcDiscoveryUrl, the document declares the identity
 // provider too, and each such scope is an alternative of its own. No oauth2
@@ -89,7 +87,6 @@ export function annotateScopes<D extends Annotatable>(
       responses: { ...REFUSALS, ...(operation as { responses?: object }).responses },
       security: security(scopes),
       "x-required-scopes": scopes,
-      ...(auth.kind === "scoped" && auth.orOwnSession ? { "x-own-session-without-scope": true } : {}),
     };
   };
   const paths = Object.fromEntries(

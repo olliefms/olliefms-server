@@ -21,32 +21,22 @@ import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import "./core/http/builtinRoutes.js";
 import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
-import { cookieOriginGuard } from "./core/http/cookieOrigin.js";
 import type { AppDeps } from "./core/http/deps.js";
 import { mountDevices } from "./core/http/devices.js";
 import { type LimitClass, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
+import { mountRetired } from "./core/http/retired.js";
 import { mountEventRoutes } from "./events/stream.js";
-import { CORS_PATHS, corsFor, EXPOSE_HEADERS } from "./http/cors.js";
+import { CORS_PATHS, corsFor } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
-import {
-  forbidden,
-  notFound,
-  Problem,
-  problemHandler,
-  unauthenticated,
-  validation,
-} from "./http/problems.js";
+import { notFound, Problem, problemHandler, unauthenticated, validation } from "./http/problems.js";
 import {
   assertRoutesClassified,
-  canManageCredentials,
   classifyRoute,
-  credentialDecision,
   declareRoute,
+  routeAuthFor,
   routeAuthOf,
-  UNLISTED_AUTH_METHOD,
 } from "./policy/credentials.js";
-import { isDeny } from "./policy/types.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
 export type { AppDeps };
@@ -55,18 +45,17 @@ export type { AppDeps };
 // mounts them in built-in mode only. Their declarations are the core's too
 // (src/core/http/builtinRoutes.ts), so external mode answers them as before.
 
-// Public, like sign-in, so it gets the same smaller body cap.
+// Public: it reads its body with no credential, so it gets a smaller cap.
 const DEVICE_UNLOCK_PATH = "/v1/devices/:id/unlock";
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
-declareRoute("ALL", "/v1/auth/*", "open");
-declareRoute("ALL", DEVICE_UNLOCK_PATH, "open");
-declareRoute("ALL", "/v1/*", "open");
+declareRoute("ALL", DEVICE_UNLOCK_PATH);
+declareRoute("ALL", "/v1/*");
 // CORS is registered as ALL too, on these paths.
-for (const path of CORS_PATHS) declareRoute("ALL", path, "open");
+for (const path of CORS_PATHS) declareRoute("ALL", path);
 
-// Sign-in, device unlock, and the other forwarded auth routes read the body
-// with no session. One anonymous payload must not exhaust the process.
+// Device unlock reads its body with no credential. One anonymous payload must
+// not exhaust the process.
 export const UNAUTHENTICATED_AUTH_BODY_MAX = 64 * 1024;
 export const AUTHENTICATED_BODY_MAX = 1024 * 1024;
 
@@ -101,7 +90,6 @@ const Me = z.object({
       "satisfies its :self form.",
   }),
   scopePrefix: z.string(),
-  scopedDown: z.boolean(),
   driverProfileId: z.string().nullable(),
   truck: z
     .object({ id: z.string() })
@@ -113,27 +101,20 @@ const Me = z.object({
     .openapi({
       description: "A device only: the drivers seated in its truck now. Empty until rosters exist.",
     }),
-  expiresAt: z
-    .string()
-    .datetime()
-    .nullable()
-    .openapi({
-      description:
-        "When the presented credential expires: an access token's exp, a device bearer's expiry, or a " +
-        "session's expiry. A session's expiry may be extended as it is used.",
-    }),
+  expiresAt: z.string().datetime().nullable().openapi({
+    description: "When the presented credential expires: an access token's exp or a device bearer's expiry.",
+  }),
   issuer: z
     .string()
     .nullable()
     .openapi({
       description:
         "The identity provider that issued the access token presented: the external issuer, or the built-in " +
-        "one (IDP_ISSUER). Null for a built-in session and for a device.",
+        "one (IDP_ISSUER). Null for a device.",
     }),
 });
 
 const meRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/me",
@@ -178,7 +159,8 @@ export function buildApp(deps: AppDeps) {
   const issuerMode = issuerModeFor(deps);
   // External mode: only the issuer's tokens and device bearers authenticate,
   // and the built-in identity provider is not loaded, so none of its account
-  // routes (sign-in, sessions, passkeys) exist.
+  // routes exist. Built-in mode: only the built-in issuer's tokens and device
+  // bearers do.
   const external = issuerMode !== null;
   const { builtin } = deps;
   if (external && builtin) {
@@ -202,51 +184,22 @@ export function buildApp(deps: AppDeps) {
   // First, so a preflight is never limited, resolved or guarded, and every
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
-  mountCors(app, deps.config.corsOrigins, builtin?.exposeHeaders ?? [], builtin?.corsPaths ?? []);
-  // The smaller auth cap is registered first, so an anonymous auth body never
-  // reaches the wider limit that covers the authenticated routes.
-  app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
+  mountCors(app, deps.config.corsOrigins, builtin?.corsPaths ?? []);
+  // Before the body limits and the resolver: a retired path reads nothing.
+  mountRetired(app);
+  // The smaller unauthenticated cap is registered first, so an anonymous unlock
+  // body never reaches the wider limit that covers the authenticated routes.
   app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
   app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
-  // A session cookie's write from another site's page is refused on every /v1
-  // route but the forwarded /v1/auth/* ones, which keep their own checks.
-  app.use("/v1/*", cookieOriginGuard(deps.config));
-  // Credential routes require a full session. A known auth path whose method
-  // is not the one that path declared is refused. An unknown path or method
-  // requires a signed-in caller and then falls through to 404 or 405.
+  // A path or method no route declares requires a signed-in caller, then falls
+  // through to 404 or 405.
   app.use("/v1/*", async (c, next) => {
-    const decision = credentialDecision(c.req.method, c.req.path);
-    // No credential route is mounted in external mode, and none is consulted.
-    if (external && (decision === "refuse" || decision === "guard")) {
-      throw notFound(`No route for ${c.req.method} ${c.req.path}`);
-    }
-    if (decision === "refuse") throw forbidden(UNLISTED_AUTH_METHOD);
-    if (decision === "unknown") {
-      if (c.get("principal").kind === "anonymous") throw signInRequired(c);
-      return next();
-    }
-    if (decision === "guard") {
-      const p = c.get("principal");
-      // A refused credential (a JWS in built-in mode) is answered as such and
-      // never handed to better-auth below.
-      const authError = c.get("authError");
-      if (authError) throw authError;
-      const verdict = canManageCredentials(p);
-      if (isDeny(verdict)) {
-        if (p.kind === "anonymous") {
-          if (await builtin?.inactiveSession(c.req.raw.headers)) {
-            throw forbidden("Credential management requires an active user");
-          }
-          throw unauthenticated(verdict.deny);
-        }
-        throw forbidden(verdict.deny);
-      }
+    if (routeAuthFor(c.req.method, c.req.path) === undefined && c.get("principal").kind === "anonymous") {
+      throw signInRequired(c);
     }
     return next();
   });
-  // After the principal resolver. Body limits stay first.
-  builtin?.mountSignIn(app);
   mountSystemRoutes(app, bound, external, builtin?.capabilities ?? []);
   builtin?.mountAccountRoutes(app);
   // Before the module's routes, so a refused request's body is never read.
@@ -265,7 +218,6 @@ export function buildApp(deps: AppDeps) {
       kind: p.label,
       scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
       scopePrefix,
-      scopedDown: p.kind === "user" ? p.scopedDown : false,
       driverProfileId: p.kind === "device" ? null : (p.driverProfileId ?? null),
       expiresAt: caller.expiresAt.toISOString(),
       // The issuer's URL: a built-in token's principal stores a marker instead.
@@ -284,9 +236,9 @@ export function buildApp(deps: AppDeps) {
     bound.config.scopePrefix,
     discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
   );
-  declareRoute("GET", "/openapi.json", "open", { kind: "public" });
+  declareRoute("GET", "/openapi.json", { kind: "public" });
   app.get("/openapi.json", (c) => c.json(openApiDocument));
-  assertRoutesClassified(app.routes, builtin?.forwardedRoutes ?? []);
+  assertRoutesClassified(app.routes);
   return app;
 }
 
@@ -330,15 +282,11 @@ function builtinIssuerOf(deps: AppDeps): string {
 function mountCors(
   app: OpenAPIHono<PrincipalEnv>,
   origins: string[] | undefined,
-  extra: readonly string[],
   extraPaths: readonly string[],
 ) {
   // Declared whether or not CORS is on: the paths are the same in every configuration.
-  for (const path of extraPaths) declareRoute("ALL", path, "open");
+  for (const path of extraPaths) declareRoute("ALL", path);
   if (!origins?.length) return;
-  // Built-in mode: the identity provider names the headers it adds, such as the
-  // new session token better-auth hands back.
-  const exposed = extra.length ? [...EXPOSE_HEADERS, ...extra] : EXPOSE_HEADERS;
-  const handler = corsFor(origins, exposed);
+  const handler = corsFor(origins);
   for (const path of [...CORS_PATHS, ...extraPaths]) app.use(path, handler);
 }

@@ -6,7 +6,6 @@ const base = {
   AUTH_SECRET: "x".repeat(32),
   PUBLIC_BASE_URL: "https://fleet.example.com",
   RP_ID: "fleet.example.com",
-  RP_ORIGIN: "https://fleet.example.com",
 };
 
 const fails = (env: Record<string, string>, pattern: RegExp) =>
@@ -109,7 +108,6 @@ describe("the built-in identity provider's settings", () => {
       ...base,
       PUBLIC_BASE_URL: "http://192.168.1.10:3000",
       RP_ID: "192.168.1.10",
-      RP_ORIGIN: "http://192.168.1.10:3000",
     };
     expect(loadConfig(lan).idp?.issuer).toBe("http://192.168.1.10:3000/idp");
     fails({ ...lan, IDP_ISSUER: "http://192.168.1.11:3000/idp" }, /IDP_ISSUER/);

@@ -12,7 +12,6 @@ import { publishedScopes, SCOPE_STATUSES, supportedScopeNames } from "./scopeLis
 const llms = readFileSync(new URL("../llms.txt", import.meta.url), "utf8");
 
 const versionRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/system/version",
@@ -53,7 +52,6 @@ const versionRoute = classifyRoute(
 );
 
 const healthRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/system/health",
@@ -74,7 +72,6 @@ const healthRoute = classifyRoute(
 );
 
 const actionsRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/system/actions",
@@ -117,7 +114,7 @@ export function mountSystemRoutes(
     return c.json({ status: "ok" as const }, 200);
   });
   app.openapi(actionsRoute, (c) => c.json({ actions: mcpDescriptors(deps.config.scopePrefix) }));
-  declareRoute("GET", "/llms.txt", "open", { kind: "public" });
+  declareRoute("GET", "/llms.txt", { kind: "public" });
   app.get("/llms.txt", (c) => c.text(llms));
   mountResourceMetadata(app, deps);
 }
@@ -135,6 +132,6 @@ function mountResourceMetadata(app: OpenAPIHono<PrincipalEnv>, { config }: AppDe
     scopes_supported: supportedScopeNames(config.scopePrefix),
     bearer_methods_supported: ["header"],
   };
-  declareRoute("GET", RESOURCE_METADATA_PATH, "open", { kind: "public" });
+  declareRoute("GET", RESOURCE_METADATA_PATH, { kind: "public" });
   app.get(RESOURCE_METADATA_PATH, (c) => c.json(metadata, 200, { "cache-control": "public, max-age=300" }));
 }

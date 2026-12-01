@@ -71,10 +71,6 @@ export type VerifyResult =
   // set is young enough. The token was not judged.
   | { ok: false; error: "unavailable"; retryAfterSeconds: number };
 
-// A compact JWS has three dot-separated parts. Anything shaped like one is a
-// token for the verifier, never a session token.
-export const looksLikeJws = (bearer: string): boolean => bearer.split(".").length === 3;
-
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const B64URL_OR_EMPTY = /^[A-Za-z0-9_-]*$/;
 

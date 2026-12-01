@@ -1,20 +1,18 @@
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { session as sessionTable } from "../db/schema/auth.js";
 import { findActiveAccount } from "./account.js";
 
 // The IdP session: the browser's sign-in at the authorization server, made only
-// by its own sign-in (src/idp/signInPlugin.ts) with kind "idp". It is never a
-// bearer and never narrowed. A legacy session (kind "legacy", from /v1/auth)
-// is refused wherever an IdP session is expected, though its token signed
-// under the IdP cookie name would verify: the two instances share AUTH_SECRET.
+// by its own sign-in (src/idp/signInPlugin.ts) with kind "idp". It is the only
+// session there is, never a bearer, and never a /v1 credential. kind is still
+// checked wherever a session is read: a row any other code wrote is refused.
 //
 // Lifetime: idle 30 days, extended at most once a day as it is used, and never
 // past 90 days from sign-in. better-auth's own refresh is off on this instance;
 // resolveIdpSession extends it, capped, and refuses a session past either limit.
 
 export const IDP_SESSION_KIND = "idp";
-export const LEGACY_SESSION_KIND = "legacy";
 export const IDP_SESSION_IDLE_SECONDS = 30 * 24 * 60 * 60;
 export const IDP_SESSION_UPDATE_AGE_SECONDS = 24 * 60 * 60;
 export const IDP_SESSION_ABSOLUTE_SECONDS = 90 * 24 * 60 * 60;
@@ -90,8 +88,8 @@ export type IdpSessionRow = {
 export type IdpSessionState =
   // No IdP session cookie, or one naming no live session.
   | { state: "none" }
-  // A cookie naming a session that may not stand as an IdP session: a legacy
-  // one (narrowed or not).
+  // A cookie naming a session that may not stand as an IdP session: one whose
+  // kind is not "idp" (the database admits none since migration 0029).
   | { state: "refused" }
   // An IdP session whose account (user or principal) is not active.
   | { state: "inactive"; session: IdpSessionRow }
@@ -114,7 +112,6 @@ export async function resolveIdpSession(
       userId: sessionTable.userId,
       token: sessionTable.token,
       kind: sessionTable.kind,
-      scopes: sessionTable.scopes,
       createdAt: sessionTable.createdAt,
       expiresAt: sessionTable.expiresAt,
       updatedAt: sessionTable.updatedAt,
@@ -123,7 +120,7 @@ export async function resolveIdpSession(
     .where(eq(sessionTable.id, found.session.id))
     .limit(1);
   if (!row) return { state: "none" };
-  if (row.kind !== IDP_SESSION_KIND || row.scopes !== null) return { state: "refused" };
+  if (row.kind !== IDP_SESSION_KIND) return { state: "refused" };
   const now = idpNow();
   const cap = new Date(row.createdAt.getTime() + IDP_SESSION_ABSOLUTE_SECONDS * 1000);
   if (row.expiresAt <= now || cap <= now) {
@@ -159,7 +156,6 @@ export async function resolveIdpSession(
 export const usableIdpSession = () =>
   and(
     eq(sessionTable.kind, IDP_SESSION_KIND),
-    sql`${sessionTable.scopes} is null`,
     gt(sessionTable.expiresAt, idpNow()),
     gt(sessionTable.createdAt, new Date(idpNow().getTime() - IDP_SESSION_ABSOLUTE_SECONDS * 1000)),
   );

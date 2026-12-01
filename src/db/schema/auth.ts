@@ -54,21 +54,16 @@ export const session = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    // The scopes a narrowed session asked for. NULL is not narrowed. No default:
-    // a default would narrow every session that does not name scopes.
-    scopes: text("scopes").array(),
-    // Which better-auth instance made the session: "legacy" (/v1/auth, a bearer
-    // or the legacy cookie) or "idp" (the authorization server's sign-in at
-    // /idp). Each instance writes its own value and accepts only its own. No
-    // default: a session written without one is refused by the database.
+    // Which better-auth instance made the session. Only the authorization
+    // server makes sessions (its sign-in at /idp), so the only value is "idp".
+    // No default: a session written without one (the account store, any other
+    // instance) is refused by the database. Migration 0029 removed the legacy
+    // /v1/auth sessions.
     kind: text("kind").notNull(),
   },
   (table) => [
     index("session_userId_idx").on(table.userId),
-    check("session_scopes_not_empty", sql`${table.scopes} IS NULL OR cardinality(${table.scopes}) > 0`),
-    check("session_kind_known", sql`${table.kind} IN ('legacy', 'idp')`),
-    // A narrowed session is a legacy sign-in; an IdP session is never narrowed.
-    check("session_idp_unnarrowed", sql`${table.kind} <> 'idp' OR ${table.scopes} IS NULL`),
+    check("session_kind_idp", sql`${table.kind} = 'idp'`),
   ],
 );
 

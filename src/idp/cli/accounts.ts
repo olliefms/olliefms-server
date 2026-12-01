@@ -9,7 +9,7 @@ import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../core/au
 import type { Db, Tx } from "../../db/client.js";
 import { user as userTable } from "../../db/schema/auth.js";
 import type { PrincipalStatus } from "../../db/schema/index.js";
-import { createAuth } from "../betterAuth.js";
+import { createAccountStore } from "../accountStore.js";
 import { type CreateUserInput, createUserAccount } from "../users.js";
 
 // Named columns only, so a new column is not shown by default.
@@ -110,7 +110,7 @@ function duplicate(err: unknown): unknown {
 // better-auth bound to the transaction, so its field defaults and hash format
 // apply and every row it writes commits or rolls back with the audit row. Quiet:
 // its log lines would bypass the presenter.
-export const authOn = (store: Db | Tx, config: Config) => createAuth(store, config, { quiet: true });
+export const authOn = (store: Db | Tx, config: Config) => createAccountStore(store, config, { quiet: true });
 
 export async function createAccount(tx: Tx, config: Config, input: CreateUserInput): Promise<UserRecord> {
   const taken = async (condition: ReturnType<typeof eq>) =>

@@ -35,8 +35,12 @@ describe("openapi.json", () => {
     );
     expect(paths.filter((path) => path.includes("api-key"))).toEqual([]);
     expect(doc.paths["/v1/events/stream"].get.responses["200"].content).toHaveProperty("text/event-stream");
-    expect(doc.paths["/v1/auth/sign-in"].post.responses).toHaveProperty("403");
-    expect(doc.paths["/v1/auth/sign-in"].post.responses).toHaveProperty("413");
+    // The legacy session bearer's routes are gone (#18): no sign-in here, and
+    // no own-session exemption.
+    expect(paths.filter((path) => path.startsWith("/v1/auth"))).toEqual([]);
+    const text = JSON.stringify(doc);
+    expect(text).not.toContain("auth.signIn");
+    expect(text).not.toContain("x-own-session-without-scope");
     expect(paths.filter((path) => path.includes("device-sessions") || path === "/v1/auth/unlock")).toEqual(
       [],
     );
@@ -48,11 +52,7 @@ describe("openapi.json", () => {
       ),
     ).toEqual(["secret"]);
     expect(doc.paths["/v1/devices"].post.responses).toHaveProperty("413");
-    for (const operation of [
-      doc.paths["/v1/auth/sign-in"].post,
-      doc.paths["/v1/devices/{id}/unlock"].post,
-      doc.paths["/v1/devices"].post,
-    ]) {
+    for (const operation of [doc.paths["/v1/devices/{id}/unlock"].post, doc.paths["/v1/devices"].post]) {
       expect(
         operation.responses["413"].content["application/problem+json"].schema.properties.type.enum,
       ).toEqual(["https://olliefms.org/problems/payload-too-large"]);

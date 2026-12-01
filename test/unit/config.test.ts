@@ -8,7 +8,6 @@ const base = {
   AUTH_SECRET: "x".repeat(32),
   PUBLIC_BASE_URL: "https://fleet.example.com",
   RP_ID: "fleet.example.com",
-  RP_ORIGIN: "https://fleet.example.com",
 };
 
 describe("loadConfig", () => {
@@ -17,6 +16,12 @@ describe("loadConfig", () => {
     expect(c.port).toBe(3000);
     expect(c.authLocalSignIn).toBe(true);
     expect(c.scopePrefix).toBe("olliefms:");
+  });
+  it("needs no RP_ORIGIN, and ignores one still set", () => {
+    const without = loadConfig(base);
+    const withIt = loadConfig({ ...base, RP_ORIGIN: "https://fleet.example.com" });
+    expect(withIt).toEqual(without);
+    expect(without).not.toHaveProperty("rpOrigin");
   });
   it("loads an empty scope prefix and a custom one", () => {
     expect(loadConfig({ ...base, OIDC_SCOPE_PREFIX: "" }).scopePrefix).toBe("");

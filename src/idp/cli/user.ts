@@ -4,13 +4,7 @@ import { type AuditedCommand, audited } from "../../cli/audit.js";
 import { notFound, usage } from "../../cli/errors.js";
 import { list, presentUser, table } from "../../cli/output.js";
 import type { Command, Input } from "../../cli/runner.js";
-import {
-  builtinPrincipalOf,
-  covers,
-  isReservedEmail,
-  isScope,
-  revokeUserCredentials,
-} from "../../core/auth/public.js";
+import { builtinPrincipalOf, covers, isScope, revokeUserCredentials } from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
 import {
   account as accountTable,
@@ -617,10 +611,7 @@ const unlock: Command = {
       const done = await audited(db, "user unlock", draft, async (tx) => {
         const user = await lockUser(tx, ref, draft);
         let cleared = 0;
-        if (user.username) cleared += await clearIdentifier(tx, signInFailureKey("username", user.username));
-        if (user.email && !isReservedEmail(user.email)) {
-          cleared += await clearIdentifier(tx, signInFailureKey("email", user.email.toLowerCase()));
-        }
+        if (user.username) cleared += await clearIdentifier(tx, signInFailureKey(user.username));
         draft.detail.rowsCleared = cleared;
         return { user, cleared };
       });

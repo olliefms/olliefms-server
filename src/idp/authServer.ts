@@ -28,12 +28,11 @@ import { IDP_SIGN_IN_PATHS, idpSignIn } from "./signInPlugin.js";
 
 // The built-in identity provider's OAuth 2.1 / OpenID Connect authorization
 // server: @better-auth/oauth-provider with better-auth's jwt plugin, on a
-// better-auth instance of its own at /idp. It shares the database (users,
-// sessions) with the legacy instance at /v1/auth (src/idp/betterAuth.ts) but
-// none of that instance's behaviour: no bearer plugin, no password or passkey
-// sign-in, and its own cookie names. One instance for both would have run the
-// provider's after-hook on every legacy sign-in, mounted its endpoints under the
-// legacy router, and changed the legacy endpoint surface.
+// better-auth instance of its own at /idp. It makes the only sessions there
+// are (src/idp/idpSession.ts) and shares the user and account tables with the
+// account store (src/idp/accountStore.ts), which is never mounted. It has no
+// bearer plugin, and its sign-in is its own plugin (src/idp/signInPlugin.ts),
+// reached only through the pages.
 //
 // Nothing reaches this instance's handler except the routes src/idp/oauthRoutes.ts
 // mounts. The paths below are also disabled inside better-auth, in case a route
@@ -249,14 +248,13 @@ export function createAuthServer(db: Db, config: Config, options: { quiet?: bool
       // Every request reads the session row: a revocation takes effect at once.
       cookieCache: { enabled: false },
       additionalFields: {
-        scopes: { type: "string[]", required: false, input: false },
         // Every session this instance makes is an IdP session.
         kind: { type: "string", required: true, defaultValue: IDP_SESSION_KIND, input: false },
       },
     },
     advanced: {
       database: { generateId: false },
-      // Never the legacy instance's cookie names.
+      // Its own cookie names, never better-auth's defaults.
       cookiePrefix: "olliefms-idp",
       useSecureCookies: false,
       defaultCookieAttributes: cookieAttributes,

@@ -8,14 +8,15 @@ import { setIdempotencyKeyWait } from "../../src/http/idempotency.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW, type Policy } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // A ledger entry's only durable effect is the event its action writes, so the
 // number of events for an entity is the number of times the action committed.
 type Entry = { id: string };
 const policy: Policy<Entry, null> = {
   listFilter: () => null,
-  canRead: (p) => p.kind === "user",
+  canRead: (p) => p.kind === "token",
   fieldMask: () => fields<Entry>()("id"),
   canAct: () => ALLOW,
 };
@@ -58,7 +59,7 @@ beforeAll(async () => {
   registerLedger();
   t = await testApp();
   await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] });
-  h = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
+  h = (await accessTokenFor(t, "olivia.owner")).headers;
 });
 afterAll(async () => {
   await t.stop();

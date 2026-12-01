@@ -3,7 +3,7 @@ import type { Tx } from "../../db/client.js";
 import type { PrincipalStatus } from "../../db/schema/index.js";
 import type { LimitClass } from "../http/limiter.js";
 import type { IssuerAlgorithm } from "./issuerConfig.js";
-import type { Caller, PrincipalEnv, UserPrincipal } from "./principal.js";
+import type { PrincipalEnv } from "./principal.js";
 import type { Scope } from "./scopes.js";
 
 // What the core asks of the built-in identity provider (src/idp). It exists in
@@ -38,9 +38,6 @@ export type OwnerGuard = {
   serviceClient(tx: Tx, clientId: string): Promise<{ scopes: readonly string[]; enabled: boolean } | null>;
 };
 
-// A route the module forwards to its own handler under /v1/auth/*.
-export type ForwardedRoute = { method: string; sub: string; access: string };
-
 // The built-in issuer, as the core trusts it: through IssuerVerifier like an
 // external one, with its published keys read in process instead of fetched.
 export type BuiltinIssuer = {
@@ -67,21 +64,9 @@ export type BuiltinAccounts = {
   // Before the app serves: the module's own checks (its signing key). Boot fails
   // when it rejects.
   prepare(): Promise<void>;
-  // A built-in session in the request, as a user principal, or null when there
-  // is none or its account is not active.
-  resolveSession(
-    headers: Headers,
-    driverProfileIdFor: (principalId: string) => Promise<string | null>,
-  ): Promise<{ principal: UserPrincipal; caller: Caller } | null>;
-  // An open stream's session is still live and holds every scope it opened with.
-  sessionLive(principal: UserPrincipal): Promise<boolean>;
-  // The request carries a session whose account is not active. The credential
-  // routes tell such a caller so (403) instead of asking it to sign in.
-  inactiveSession(headers: Headers): Promise<boolean>;
-  // Mounted where the app mounted them before the module was split out, so the
-  // OpenAPI document keeps its order: sign-in after the principal resolver,
-  // the account routes after the system routes.
-  mountSignIn(app: OpenAPIHono<PrincipalEnv>): void;
+  // The account routes (a user's credentials, the admin API's users and
+  // clients), mounted after the system routes so the OpenAPI document keeps
+  // its order.
   mountAccountRoutes(app: OpenAPIHono<PrincipalEnv>): void;
   // The authorization server's routes under /idp and its RFC 8414 discovery
   // path. Outside /v1: no body limit, resolver or credential guard applies.
@@ -93,8 +78,5 @@ export type BuiltinAccounts = {
   // A request of another media type than accepts spends no token: the route
   // refuses it anyway.
   limitedRoutes: readonly { method: "POST"; path: string; limitClass: LimitClass; accepts?: string }[];
-  forwardedRoutes: readonly ForwardedRoute[];
-  // Response headers CORS exposes in built-in mode only.
-  exposeHeaders: readonly string[];
   capabilities: readonly string[];
 };

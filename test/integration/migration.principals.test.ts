@@ -12,11 +12,13 @@ import { createDb, type Db } from "../../src/db/client.js";
 import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
-import { createAuth } from "../../src/idp/betterAuth.js";
+import { createAccountStore } from "../../src/idp/accountStore.js";
+import { createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
-import { from } from "../helpers/app.js";
+import { from, type TestApp } from "../helpers/app.js";
 import { cliEnv, json } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
+import { accessTokenFor, signInWithPassword } from "../helpers/tokens.js";
 
 // The migration that adds the principal table and backfills it.
 const TARGET = 18;
@@ -27,6 +29,8 @@ let pool: pg.Pool;
 let db: Db;
 let app: ReturnType<typeof buildApp>;
 let bus: Awaited<ReturnType<typeof createEventBus>>;
+// What the token helpers read: the app, its database and its authorization server.
+let t: TestApp;
 
 // A migrations folder that stops before the target.
 function previousMigrations(): string {
@@ -95,8 +99,7 @@ const JOURNALLED_KEY = id(901);
 const CONFIG = () => loadConfig(cliEnv(container.getConnectionUri()));
 
 async function withCredentials(username: string, status: string) {
-  const auth = createAuth(db, CONFIG());
-  const ctx = await auth.$context;
+  const ctx = await createAccountStore(db, CONFIG()).$context;
   const user = await ctx.internalAdapter.createUser(
     {
       name: username,
@@ -178,16 +181,17 @@ beforeAll(async () => {
   await runMigrations(pool);
 
   const config = CONFIG();
-  const auth = createAuth(db, config);
+  const authServer = createAuthServer(db, config);
   bus = await createEventBus(db, pool);
   app = buildApp({
     db,
-    builtin: createBuiltinAccounts({ db, config, auth }),
+    builtin: createBuiltinAccounts({ db, config, authServer }),
     config,
     version: "test",
     driverProfileIdFor: async () => null,
     eventBus: bus,
   });
+  t = { app, db, pool, config, authServer, eventBus: bus } as unknown as TestApp;
 });
 
 afterAll(async () => {
@@ -271,17 +275,21 @@ describe("backfilling principals", () => {
 const me = (token: string) => app.request("/v1/me", { headers: { authorization: `Bearer ${token}` } });
 
 describe("no existing user loses access on upgrade", () => {
-  it("keeps a session issued before the migration", async () => {
-    const res = await me(held.session);
+  it("keeps the account: its principal is who a new access token resolves to", async () => {
+    // A session is no /v1 credential since #18; the client signs in again at /idp.
+    expect((await me(held.session)).status).toBe(401);
+    const { token } = await accessTokenFor(t, "keeper");
+    const res = await me(token);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ id: held.userId, displayName: "keeper", issuer: null });
+    expect(await res.json()).toMatchObject({ id: held.userId, displayName: "keeper" });
   });
 
   it("refuses an API key issued before the upgrade, and has dropped its table", async () => {
     const res = await me(held.apiKey);
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toBe(
-      'Bearer resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
+      'Bearer error="invalid_token", error_description="malformed token", ' +
+        'resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
     );
     expect((await pool.query("select to_regclass('apikey') as found")).rows).toEqual([{ found: null }]);
   });
@@ -295,19 +303,14 @@ describe("no existing user loses access on upgrade", () => {
     ]);
     registerEventVisibility("legacy", () => true);
     const res = await app.request("/v1/events?entityKind=legacy", {
-      headers: { authorization: `Bearer ${held.session}` },
+      headers: (await accessTokenFor(t, "keeper")).headers,
     });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { items: unknown[] }).items).toMatchObject([{ actorKind: "apikey" }]);
   });
 
-  it("keeps the password", async () => {
-    const res = await app.request(
-      "/v1/auth/sign-in",
-      json({ username: "keeper", password: PASSWORD }),
-      from("198.51.100.1"),
-    );
-    expect(res.status).toBe(200);
+  it("keeps the password, which signs in at the authorization server", async () => {
+    expect((await signInWithPassword(t, "keeper", PASSWORD)).token).toBeTypeOf("string");
   });
 
   // Migration 0021 later removed device sessions; that one's own test covers it.
@@ -325,11 +328,6 @@ describe("no existing user loses access on upgrade", () => {
 
   it("gives nothing back to a user who was disabled", async () => {
     expect((await me(gone.session)).status).toBe(401);
-    const res = await app.request(
-      "/v1/auth/sign-in",
-      json({ username: "leaver", password: PASSWORD }),
-      from("198.51.100.3"),
-    );
-    expect(res.status).toBe(401);
+    await expect(signInWithPassword(t, "leaver", PASSWORD)).rejects.toThrow(/sign-in failed/);
   });
 });

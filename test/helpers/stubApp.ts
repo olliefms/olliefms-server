@@ -11,7 +11,6 @@ export function stubApp(scopePrefix: string = DEFAULT_SCOPE_PREFIX) {
     builtin: createBuiltinAccounts({
       db: null as never,
       config,
-      auth: { handler: () => new Response() } as never,
       authServer: { handler: () => new Response() } as never,
     }),
     config,

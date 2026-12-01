@@ -15,7 +15,6 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
-import { createSessionIssuer } from "../../src/idp/betterAuth.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { OWNER_LOCK } from "../../src/idp/ownerProtection.js";
 import { entitledScopes, type Role } from "../../src/idp/roles.js";
@@ -25,7 +24,9 @@ import { from, type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, removeAllUsers } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
 import { enrol, unlock } from "../helpers/devices.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { oauthKit } from "../helpers/oauth.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
 const HEARTBEAT_MS = 300;
@@ -78,7 +79,6 @@ function externalApp(): App {
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: BASE,
     RP_ID: "localhost",
-    RP_ORIGIN: BASE,
     OIDC_ISSUER: local.issuer,
   });
   return buildApp({
@@ -131,7 +131,7 @@ async function person(
   options: { email?: string; extraScopes?: Scope[] } = {},
 ) {
   const { id } = await createUser(t, { username, password: PASSWORD, roles, ...options });
-  const { headers } = await signInAs(t, username, PASSWORD);
+  const { headers } = await accessTokenFor(t, username);
   return { id, username, headers: headers as Headers_ };
 }
 const owner = (username = "ops") => person(username, ["owner"], { email: `${username}@example.com` });
@@ -144,7 +144,7 @@ const driver = (username = "bob") => person(username, ["driver"]);
 const DRIVER = entitledScopes(["driver"], []);
 
 const narrowedTo = async (username: string, scopes: Scope[]) =>
-  bearer((await signInAs(t, username, PASSWORD, scopes)).token);
+  bearer((await accessTokenFor(t, username, scopes)).token);
 
 // A truck device the caller enrols, unlocked.
 async function device(headers: Headers_) {
@@ -437,6 +437,28 @@ describe("reading principals", () => {
 });
 
 describe("disabling and enabling in built-in mode", () => {
+  // Enabling the principal alone would bring back the user's unexpired access
+  // tokens, which the resource server judges by the principal's status.
+  it("refuses to enable a built-in principal whose user is disabled (HTTP 409, CLI exit 4)", async () => {
+    const ops = await owner();
+    const fleet = await manager();
+    expect((await cli(t, ["user", "disable", "fleet"])).code).toBe(0);
+    await problemOf(await get("/v1/me", fleet.headers), 403, "principal_disabled");
+    const res = await enable(fleet.id, ops.headers);
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain("user enable");
+    const viaCli = await cli(t, ["principal", "enable", fleet.id, "--json"]);
+    expect(viaCli.code).toBe(4);
+    expect(viaCli.stdout + viaCli.stderr).toContain('"reason":"user-disabled"');
+    expect(await statusOf(fleet.id)).toBe("disabled");
+    await problemOf(await get("/v1/me", fleet.headers), 403, "principal_disabled");
+    // `user enable` still re-enables both.
+    expect((await cli(t, ["user", "enable", "fleet"])).code).toBe(0);
+    expect(await statusOf(fleet.id)).toBe("active");
+    const [user] = await t.db.select().from(userTable).where(eq(userTable.id, fleet.id));
+    expect(user?.status).toBe("active");
+  });
+
   it("signs a built-in account out and returns the presented principal", async () => {
     const ops = await owner();
     const fleet = await manager();
@@ -452,8 +474,9 @@ describe("disabling and enabling in built-in mode", () => {
     const body = (await res.json()) as Shown;
     expect(Object.keys(body).sort()).toEqual(FIELDS);
     expect(body).toMatchObject({ id: fleet.id, status: "disabled", issuer: BUILTIN_URL });
+    // An access token outlives the sign-out; its principal is refused.
     for (const headers of [fleet.headers, narrowed]) {
-      await problemOf(await get("/v1/me", headers), 401, "unauthenticated");
+      await problemOf(await get("/v1/me", headers), 403, "principal_disabled");
     }
     expect(await sessionsOf(fleet.id)).toEqual([]);
     // A device belongs to its truck, not to whoever enrolled it.
@@ -470,7 +493,7 @@ describe("disabling and enabling in built-in mode", () => {
     });
     expect(rows[0]?.detail).toEqual({
       principalId: fleet.id,
-      credentialKind: "user",
+      credentialKind: "token",
       previousStatus: "active",
       revoked: { sessions, refreshTokens: 0, consents: 0 },
     });
@@ -478,8 +501,10 @@ describe("disabling and enabling in built-in mode", () => {
     const back = await enable(fleet.id, ops.headers);
     expect(back.status).toBe(200);
     expect(await back.json()).toMatchObject({ id: fleet.id, status: "active" });
+    // The sign-out ended the session and refresh; an access token already
+    // issued works again until it expires (the accepted gap).
     for (const headers of [fleet.headers, narrowed]) {
-      expect((await get("/v1/me", headers)).status).toBe(401);
+      expect((await get("/v1/me", headers)).status).toBe(200);
     }
   });
 
@@ -500,7 +525,7 @@ describe("disabling and enabling in built-in mode", () => {
     const fleet = await manager();
     expect((await disable(fleet.id, ops.headers)).status).toBe(200);
     // As a request already past its checks would leave it.
-    const late = await createSessionIssuer(t.auth)(fleet.id, null);
+    const late = await oauthKit(t).issueSession(fleet.id);
     const { result: res, rows } = await auditDuring(t, () => enable(fleet.id, ops.headers));
     expect(res.status).toBe(200);
     expect(await sessionsOf(fleet.id)).toEqual([]);
@@ -634,7 +659,7 @@ describe("owners in built-in mode", () => {
     const ops = await owner("ops");
     const second = await owner("second");
     const fleet = await manager();
-    const narrowed = bearer((await signInAs(t, "ops", PASSWORD, [SCOPE.usersRead, SCOPE.usersWrite])).token);
+    const narrowed = bearer((await accessTokenFor(t, "ops", [SCOPE.usersRead, SCOPE.usersWrite])).token);
     for (const headers of [fleet.headers, narrowed]) {
       const { result, rows } = await auditDuring(t, () => disable(second.id, headers));
       await refusedForScope(result);
@@ -652,7 +677,8 @@ describe("owners in built-in mode", () => {
     // A user that is not active is still an owner.
     await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, second.id));
     await refusedForScope(await enable(second.id, fleet.headers));
-    expect((await enable(second.id, ops.headers)).status).toBe(200);
+    // Its principal alone is not enabled while the user is disabled.
+    expect((await enable(second.id, ops.headers)).status).toBe(409);
   });
 
   it("reads the target's roles from the database, never from the caller's credential", async () => {
@@ -703,7 +729,7 @@ describe("owners in built-in mode", () => {
       });
       const app = buildApp({
         db,
-        builtin: createBuiltinAccounts({ db, config: t.config, auth: t.auth }),
+        builtin: createBuiltinAccounts({ db, config: t.config }),
         config: t.config,
         version: "test",
         driverProfileIdFor: async () => null,
@@ -742,7 +768,7 @@ describe("owners in built-in mode", () => {
       expect(results).toEqual(cliFirst ? [0, 403] : [200, 4]);
       expect(await activeOwners()).toHaveLength(1);
       for (const id of [one.id, two.id]) expect((await cli(t, ["user", "enable", id])).code).toBe(0);
-      one.headers = (await signInAs(t, "one", PASSWORD)).headers;
+      one.headers = (await accessTokenFor(t, "one")).headers;
     }
   });
 });
@@ -837,7 +863,7 @@ describe("audit", () => {
       },
       { command: "principal enable", target: null, result: "refused", detail: { refusal: "not-found" } },
     ]);
-    expect(rows[1]?.detail).toEqual({ credentialKind: "user", refusal: "not-found" });
+    expect(rows[1]?.detail).toEqual({ credentialKind: "token", refusal: "not-found" });
     expect(await t.db.select().from(events)).toEqual([]);
   });
 
@@ -854,11 +880,11 @@ describe("audit", () => {
     });
     const revoked = expect.any(Object);
     expect(rows.map((r) => r.detail)).toEqual([
-      { principalId: bob.id, credentialKind: "user", previousStatus: "active", revoked },
-      { principalId: bob.id, credentialKind: "user", previousStatus: "disabled", revoked },
+      { principalId: bob.id, credentialKind: "token", previousStatus: "active", revoked },
+      { principalId: bob.id, credentialKind: "token", previousStatus: "disabled", revoked },
       {
         principalId: ops.id,
-        credentialKind: "user",
+        credentialKind: "token",
         previousStatus: "active",
         refusal: "cannot_disable_self",
       },
@@ -968,7 +994,7 @@ describe("external mode", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: "disabled", issuer: null });
     expect(await sessionsOf(ops.id)).toEqual([]);
-    await createSessionIssuer(t.auth)(ops.id, null);
+    await oauthKit(t).issueSession(ops.id);
     expect((await enable(ops.id, admin.headers, ext)).status).toBe(200);
     expect(await sessionsOf(ops.id)).toEqual([]);
   });
@@ -1028,14 +1054,14 @@ describe("CLI principal disable and enable", () => {
     expect(rows).toMatchObject([{ detail: { previousStatus: "active", revoked } }]);
     expect(await sessionsOf(fleet.id)).toEqual([]);
 
-    await createSessionIssuer(t.auth)(fleet.id, null);
+    await oauthKit(t).issueSession(fleet.id);
     const back = await auditDuring(t, () => cli(t, ["principal", "enable", fleet.id]));
     expect(back.result.code).toBe(0);
     expect(back.result.stdout).toContain("sessions removed: 1");
     expect(back.rows).toMatchObject([{ detail: { previousStatus: "disabled", revoked: { sessions: 1 } } }]);
     expect(await sessionsOf(fleet.id)).toEqual([]);
 
-    await createSessionIssuer(t.auth)(fleet.id, null);
+    await oauthKit(t).issueSession(fleet.id);
     expect((await cli(t, ["principal", "enable", fleet.id])).code).toBe(0);
     expect(await sessionsOf(fleet.id)).toHaveLength(1);
   });

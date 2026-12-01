@@ -21,21 +21,17 @@ import {
   undoSignIn,
 } from "../../src/idp/accountLimit.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
-import { createAuth, createSessionIssuer, setPasskeyDuplicateCheck } from "../../src/idp/betterAuth.js";
 import { type ClientSpec, registerClient } from "../../src/idp/clients.js";
 import { setIdpSessionClock } from "../../src/idp/idpSession.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
-import { setPasswordWorkDelay } from "../../src/idp/passwordWork.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { cli, SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
 import {
   type AssertionOptions,
   authenticationResponse,
   createSoftwarePasskey,
-  passkeyChallengeCookie,
-  registrationResponse,
   type SoftwarePasskey,
   storedPublicKey,
 } from "../helpers/webauthn.js";
@@ -180,6 +176,21 @@ async function password(b: Browser, s: { oauthQuery: string; csrf: string }, use
   });
 }
 
+// One password attempt at the page from a peer, with no limiter clock moved:
+// 303 signs in, 401 is a wrong password, 429 waits.
+async function pageAttempt(peer: string, username: string, pw: string) {
+  const b = new Browser(t.app, peer);
+  const s = await toSignIn(b);
+  const res = await b.post("/idp/sign-in", {
+    oauth_query: s.oauthQuery,
+    csrf: s.csrf,
+    method: "password",
+    username,
+    password: pw,
+  });
+  return res.status;
+}
+
 async function exchange(code: string, verifier: string, clientId = firstParty) {
   const res = await t.app.request("/idp/oauth2/token", {
     method: "POST",
@@ -235,12 +246,10 @@ function appFor(env: Record<string, string>) {
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: ORIGIN,
     RP_ID: "localhost",
-    RP_ORIGIN: ORIGIN,
     ...env,
   });
-  const auth = createAuth(t.db, config);
   const authServer = createAuthServer(t.db, config);
-  const builtin = createBuiltinAccounts({ db: t.db, config, auth, authServer });
+  const builtin = createBuiltinAccounts({ db: t.db, config, authServer });
   const app = buildApp({
     db: t.db,
     builtin,
@@ -360,7 +369,6 @@ describe("the code flow through the pages", () => {
     expect(set).not.toMatch(/domain=/i);
     const row = await sessionByToken(idpSessionToken(b));
     expect(row?.kind).toBe("idp");
-    expect(row?.scopes).toBeNull();
     const { res: tokenRes, body } = await exchange(queryOf(location).get("code") ?? "", s.verifier);
     expect(tokenRes.status).toBe(200);
     expect(decodeJwt(body.access_token ?? "").sub).toBe(danaId);
@@ -632,20 +640,6 @@ describe("password sign-in", () => {
 // ---- the IdP session --------------------------------------------------------
 
 describe("session separation", () => {
-  it("refuses a legacy session, narrowed or not, under the IdP cookie, and clears it", async () => {
-    for (const scopes of [null, ["trips:read"]]) {
-      const token = await createSessionIssuer(t.auth)(danaId, scopes);
-      const b = new Browser();
-      b.cookies.set("olliefms-idp.session_token", (await signedCookie(token)) as string);
-      const res = await b.get(authorizePath(firstParty, "olliefms:trips:read", pkce().challenge));
-      expect(res.status).toBe(400);
-      expect(res.headers.get("location")).toBeNull();
-      expect(b.cookies.has("olliefms-idp.session_token")).toBe(false);
-      // The legacy session itself is left alone.
-      expect(await sessionByToken(token)).toBeDefined();
-    }
-  });
-
   it("refuses an IdP session as a bearer or as the legacy cookie", async () => {
     const b = new Browser();
     await signedIn(b);
@@ -655,74 +649,6 @@ describe("session separation", () => {
     );
     const legacyCookie = `better-auth.session_token=${await signedCookie(token)}`;
     expect((await t.app.request("/v1/me", { headers: { cookie: legacyCookie } })).status).toBe(401);
-  });
-
-  it("gives an IdP session nothing at legacy get-session and sign-out, and leaves its row alone", async () => {
-    const b = new Browser();
-    await signedIn(b);
-    const token = idpSessionToken(b);
-    // Old enough that the legacy instance would extend it if it read it.
-    const expiresAt = new Date(Date.now() + 28 * 24 * 60 * 60 * 1000);
-    await t.db.update(sessionTable).set({ expiresAt }).where(eq(sessionTable.token, token));
-    const before = await sessionByToken(token);
-    const carriers: Array<[string, Record<string, string>]> = [
-      ["bearer", { authorization: `Bearer ${token}` }],
-      ["legacy cookie", { cookie: `better-auth.session_token=${await signedCookie(token)}` }],
-    ];
-    for (const [what, headers] of carriers) {
-      const got = await t.app.request("/v1/auth/get-session", { headers });
-      expect(got.status, what).toBe(200);
-      expect(await got.json(), what).toBeNull();
-      const out = await t.app.request("/v1/auth/sign-out", {
-        method: "POST",
-        headers: { ...headers, origin: ORIGIN, "content-type": "application/json" },
-        body: "{}",
-      });
-      expect(out.status, what).toBe(403);
-      expect(await sessionByToken(token), what).toEqual(before);
-    }
-  });
-
-  it("refuses a code or a refresh whose session is not an IdP session", async () => {
-    const b = new Browser();
-    const s = await toSignIn(b);
-    // A code issued, then its session found not to be an IdP one.
-    const res = await password(b, s, "dana", SECRETS.first);
-    const code = queryOf(res.headers.get("location") ?? "").get("code") ?? "";
-    await t.db
-      .update(sessionTable)
-      .set({ kind: "legacy" })
-      .where(eq(sessionTable.token, idpSessionToken(b)));
-    const { res: refused, body } = await exchange(code, s.verifier);
-    expect(refused.status).toBe(400);
-    expect(body.error).toBe("invalid_grant");
-    // A refresh token from an IdP session, whose session then stops being one.
-    const c = new Browser();
-    await signedIn(c);
-    const { verifier, challenge } = pkce();
-    const again = await c.get(
-      authorizePath(firstParty, "openid offline_access olliefms:trips:read", challenge),
-    );
-    const { body: granted } = await exchange(
-      queryOf(again.headers.get("location") ?? "").get("code") ?? "",
-      verifier,
-    );
-    expect(granted.refresh_token).toBeTruthy();
-    await t.db
-      .update(sessionTable)
-      .set({ kind: "legacy" })
-      .where(eq(sessionTable.token, idpSessionToken(c)));
-    const refreshed = await t.app.request("/idp/oauth2/token", {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: granted.refresh_token ?? "",
-        client_id: firstParty,
-      }).toString(),
-    });
-    expect(refreshed.status).toBe(400);
-    expect(((await refreshed.json()) as { error: string }).error).toBe("invalid_grant");
   });
 });
 
@@ -848,27 +774,6 @@ describe("the sign-in limiter", () => {
     expect(keys).toEqual(["name:dana"]);
   });
 
-  it("applies to the legacy password route too", async () => {
-    const legacy = (peer: string, pw: string) =>
-      t.app.request(
-        "/v1/auth/sign-in",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ username: "dana", password: pw }),
-        },
-        from(peer),
-      );
-    for (let i = 0; i < 12; i++) {
-      expect((await legacy(NET_A, SECRETS.second)).status).toBe(401);
-      advanceLimiter(901);
-    }
-    advanceLimiter(-900);
-    expect((await legacy(NET_A, SECRETS.first)).status).toBe(429);
-    advanceLimiter(3);
-    expect((await legacy(NET_B, SECRETS.first)).status).toBe(200);
-  });
-
   it("is cleared by `olliefms user unlock`, which is audited", async () => {
     for (let i = 0; i < 3; i++) {
       await attempt(NET_A, SECRETS.second);
@@ -885,135 +790,13 @@ describe("the sign-in limiter", () => {
   });
 });
 
-// The forwarded legacy password routes, from a peer.
-const forwarded = (
-  sub: "username" | "email",
-  body: Record<string, unknown>,
-  peer: string,
-  headers: Record<string, string> = {},
-): Promise<Response> =>
-  Promise.resolve(
-    t.app.request(
-      `/v1/auth/sign-in/${sub}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify(body),
-      },
-      from(peer),
-    ),
-  );
-
-// Runs with the library's origin and CSRF checks on, as in production (they
-// are off when it detects a test environment).
-async function withOriginChecks<T>(work: () => Promise<T>): Promise<T> {
-  const ctx = (await t.auth.$context) as { skipOriginCheck: unknown };
-  const saved = ctx.skipOriginCheck;
-  ctx.skipOriginCheck = false;
-  try {
-    return await work();
-  } finally {
-    ctx.skipOriginCheck = saved;
-  }
-}
-
 describe("the pace, when an attempt is neither a success nor a wrong password", () => {
   const paceRows = async () =>
     (await t.db.select().from(authFailure)).filter((row) => row.key.startsWith("pace:"));
 
-  // Each refused or failed-for-another-reason attempt from A, at the same
-  // instant, must leave B free to sign in: the limiter clock does not move.
-  // dana has no email: an email attempt from B is a wrong one (401), never a 429.
-  const fromB = async (sub: "username" | "email" = "username") =>
-    (
-      await forwarded(
-        sub,
-        sub === "username"
-          ? { username: "dana", password: SECRETS.first }
-          : { email: "dana@example.test", password: SECRETS.first },
-        NET_B,
-      )
-    ).status;
-  const freeFor = (sub: "username" | "email") => (sub === "username" ? 200 : 401);
-
-  it.each([
-    [
-      "username, rememberMe not a boolean",
-      "username",
-      { username: "dana", password: "x", rememberMe: "nope" },
-    ],
-    [
-      "username, callbackURL not trusted",
-      "username",
-      { username: "dana", password: "x", callbackURL: "https://evil.example/" },
-    ],
-    [
-      "username, password over the library's maximum",
-      "username",
-      { username: "dana", password: "x".repeat(129) },
-    ],
-    [
-      "email, rememberMe not a boolean",
-      "email",
-      { email: "dana@example.test", password: "x", rememberMe: "nope" },
-    ],
-    [
-      "email, callbackURL not trusted",
-      "email",
-      { email: "dana@example.test", password: "x", callbackURL: "https://evil.example/" },
-    ],
-  ] as const)("a body the library refuses is never charged: %s", async (_what, sub, body) => {
-    const res = await withOriginChecks(() => forwarded(sub, body, NET_A));
-    expect(res.status).toBeGreaterThanOrEqual(400);
-    expect(res.status).not.toBe(401);
-    expect(await t.db.select().from(authFailure)).toEqual([]);
-    expect(await fromB(sub)).toBe(freeFor(sub));
-  });
-
-  it("a forwarded attempt the library refuses after the charge keeps its own network's charge; any outcome puts the pace back", async () => {
-    // The library's origin checks are off in a test environment; these stand
-    // for any refusal (or error) after a body passed and was charged.
-    for (const fault of [
-      () =>
-        Promise.resolve(
-          new Response(JSON.stringify({ code: "INVALID_ORIGIN", message: "Invalid origin" }), {
-            status: 403,
-          }),
-        ),
-      () => Promise.reject(new Error("boom")),
-    ]) {
-      const spy = vi.spyOn(t.auth, "handler").mockImplementationOnce(fault);
-      let res: Response;
-      try {
-        res = await forwarded("username", { username: "dana", password: "x" }, NET_A);
-        expect([403, 500]).toContain(res.status);
-      } finally {
-        spy.mockRestore();
-      }
-      const res403 = () => res.status === 403;
-      expect(await paceRows()).toEqual([]);
-      // A 4xx keeps the charge on A's own network row; an error keeps nothing.
-      const kept = (await t.db.select().from(authFailure)).map((row) => row.key);
-      expect(kept).toEqual(res403() ? ["name:dana net:203.0.113.0/24"] : []);
-      expect(await fromB()).toBe(200);
-      await t.db.delete(authFailure);
-    }
-  });
-
-  it("a direct sign-in refused for its scopes puts the pace back", async () => {
-    const res = await t.app.request(
-      "/v1/auth/sign-in",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username: "dana", password: SECRETS.first, scopes: ["devices:write"] }),
-      },
-      from(NET_A),
-    );
-    expect(res.status).toBe(403);
-    expect(await paceRows()).toEqual([]);
-    expect(await fromB()).toBe(200);
-  });
+  // Each attempt from A that failed for another reason, at the same instant,
+  // must leave B free to sign in: the limiter clock does not move.
+  const fromB = () => pageAttempt(NET_B, "dana", SECRETS.first);
 
   it("an IdP page attempt the instance fails, or that throws, puts the pace back", async () => {
     const server = t.authServer as NonNullable<TestApp["authServer"]>;
@@ -1037,20 +820,17 @@ describe("the pace, when an attempt is neither a success nor a wrong password", 
         spy.mockRestore();
       }
       expect(await paceRows()).toEqual([]);
-      expect(await fromB()).toBe(200);
+      expect(await fromB()).toBe(303);
       await t.db.delete(authFailure);
     }
   });
 
   it("a restore never undoes a later attempt's charge", async () => {
-    const keys = signInKeys(signInFailureKey("username", "dana"), "203.0.113.0/24");
+    const keys = signInKeys(signInFailureKey("dana"), "203.0.113.0/24");
     const first = await chargeSignIn(t.db, keys);
     expect(first.ok).toBe(true);
     advanceLimiter(3);
-    const later = await chargeSignIn(
-      t.db,
-      signInKeys(signInFailureKey("username", "dana"), "198.51.100.0/24"),
-    );
+    const later = await chargeSignIn(t.db, signInKeys(signInFailureKey("dana"), "198.51.100.0/24"));
     expect(later.ok).toBe(true);
     await undoSignIn(t.db, first);
     const [pace] = await paceRows();
@@ -1064,11 +844,11 @@ describe("a network the identifier signed in from with a password", () => {
     const rows = await t.db.select({ key: authKnownNetwork.key }).from(authKnownNetwork);
     return rows.map((row) => row.key).sort();
   };
-  const viaUsername = async (peer: string, pw: string) =>
-    (await forwarded("username", { username: "dana", password: pw }, peer)).status;
+  // The page's answers: 303 signs in, 401 is a wrong password, 429 waits.
+  const viaUsername = (peer: string, pw: string) => pageAttempt(peer, "dana", pw);
 
   it("is remembered, skips the pace, and stays under its own exponential wait", async () => {
-    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(303);
     expect(await knownKeys()).toEqual(["name:dana net:203.0.113.0/24"]);
     advanceLimiter(3);
     // A stranger on a new network takes the pace.
@@ -1081,23 +861,14 @@ describe("a network the identifier signed in from with a password", () => {
     expect(paceAfter).toEqual(paceBefore);
     // Its own wait still applies: no second guess at once.
     expect(await viaUsername(NET_A, SECRETS.first)).toBe(429);
-    // At the IdP page too.
+    // Once its own wait has passed, the known network signs in though a stranger holds the pace.
     advanceLimiter(2);
     expect(await viaUsername(NET_C, SECRETS.second)).toBe(401);
-    const b = new Browser(t.app, NET_A);
-    const s = await toSignIn(b);
-    const res = await b.post("/idp/sign-in", {
-      oauth_query: s.oauthQuery,
-      csrf: s.csrf,
-      method: "password",
-      username: "dana",
-      password: SECRETS.first,
-    });
-    expect(res.status).toBe(303);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(303);
   });
 
   it("is forgotten after 90 days", async () => {
-    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(303);
     await t.db.execute(
       sql`update auth_known_network set last_sign_in_at = ${new Date(limiterNow - 91 * 86_400_000).toISOString()}::timestamptz`,
     );
@@ -1107,103 +878,11 @@ describe("a network the identifier signed in from with a password", () => {
   });
 
   it("is forgotten when the user's credentials are revoked, and kept by `user unlock`", async () => {
-    expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);
+    expect(await viaUsername(NET_A, SECRETS.first)).toBe(303);
     expect((await cli(t, ["user", "unlock", "dana"])).code).toBe(0);
     expect(await knownKeys()).toEqual(["name:dana net:203.0.113.0/24"]);
     expect((await cli(t, ["user", "sessions", "revoke", "dana"])).code).toBe(0);
     expect(await knownKeys()).toEqual([]);
-  });
-});
-
-describe("the forwarded legacy password routes, from client networks", () => {
-  it("key the wait on (identifier, network) on both routes", async () => {
-    await createUser(t, {
-      username: "joan",
-      email: "joan@example.test",
-      password: SECRETS.first,
-      roles: ["dispatcher"],
-    });
-    for (const [sub, wrong, right] of [
-      [
-        "username",
-        { username: "joan", password: SECRETS.second },
-        { username: "joan", password: SECRETS.first },
-      ],
-      [
-        "email",
-        { email: "joan@example.test", password: SECRETS.second },
-        { email: "Joan@Example.test", password: SECRETS.first },
-      ],
-    ] as const) {
-      for (let i = 0; i < 12; i++) {
-        expect((await forwarded(sub, wrong, NET_A)).status, sub).toBe(401);
-        advanceLimiter(901);
-      }
-      advanceLimiter(-900);
-      expect((await forwarded(sub, right, NET_A)).status, sub).toBe(429);
-      advanceLimiter(3);
-      expect((await forwarded(sub, right, NET_B)).status, sub).toBe(200);
-    }
-    const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((r) => r.key).sort();
-    expect(keys).toEqual(["mail:joan@example.test net:203.0.113.0/24", "name:joan net:203.0.113.0/24"]);
-  });
-
-  it("answer an unknown, a wrong and a disabled identifier alike, with one password operation each", async () => {
-    const ctx = await t.auth.$context;
-    const hash = vi.spyOn(ctx.password, "hash");
-    const verify = vi.spyOn(ctx.password, "verify");
-    await createUser(t, {
-      username: "kit",
-      email: "kit@example.test",
-      password: SECRETS.first,
-      roles: ["driver"],
-    });
-    const off = await createUser(t, {
-      username: "lee",
-      email: "lee@example.test",
-      password: SECRETS.first,
-      roles: ["driver"],
-    });
-    await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, off.id));
-    try {
-      let n = 20;
-      for (const [sub, bodies] of [
-        [
-          "username",
-          [
-            { username: "nobody", password: SECRETS.first },
-            { username: "kit", password: SECRETS.second },
-            { username: "lee", password: SECRETS.first },
-          ],
-        ],
-        [
-          "email",
-          [
-            { email: "nobody@example.test", password: SECRETS.first },
-            { email: "kit@example.test", password: SECRETS.second },
-            { email: "lee@example.test", password: SECRETS.first },
-          ],
-        ],
-      ] as const) {
-        const answers = new Set<string>();
-        for (const body of bodies) {
-          hash.mockClear();
-          verify.mockClear();
-          const res = await forwarded(sub, body, `192.0.2.${n++}`);
-          expect(res.status, JSON.stringify(body)).toBe(401);
-          expect(hash.mock.calls.length + verify.mock.calls.length, JSON.stringify(body)).toBe(1);
-          expect(res.headers.get("set-cookie"), JSON.stringify(body)).toBeNull();
-          answers.add(await res.text());
-        }
-        expect(answers.size, sub).toBe(1);
-      }
-      // Each was counted on its own network.
-      const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((r) => r.key);
-      expect(keys.filter((key) => key.includes(" net:192.0.2.0/24"))).toHaveLength(6);
-    } finally {
-      hash.mockRestore();
-      verify.mockRestore();
-    }
   });
 });
 
@@ -1228,312 +907,9 @@ describe("smaller review fixes", () => {
     const set = res.headers.getSetCookie().find((line) => line.startsWith("olliefms-idp.session_token="));
     expect(set).toMatch(/; Max-Age=7776000;/);
   });
-
-  it("refuses a passkey credential id that is already registered, cleanly", async () => {
-    await createUser(t, { username: "moss", password: SECRETS.first, roles: ["dispatcher"] });
-    await createUser(t, { username: "nia", password: SECRETS.first, roles: ["dispatcher"] });
-    const key = createSoftwarePasskey();
-    const register = async (username: string) => {
-      const { headers } = await signInAs(t, username, SECRETS.first);
-      const options = await t.app.request("/v1/auth/passkey/generate-register-options", { headers });
-      const challenge = ((await options.json()) as { challenge: string }).challenge;
-      return t.app.request("/v1/auth/passkey/verify-registration", {
-        method: "POST",
-        headers: {
-          ...headers,
-          cookie: passkeyChallengeCookie(options),
-          origin: ORIGIN,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ name: "key", response: registrationResponse(key, challenge) }),
-      });
-    };
-    expect((await register("moss")).status).toBe(200);
-    for (const username of ["nia", "moss"]) {
-      const again = await register(username);
-      expect(again.status, username).toBe(400);
-      expect(((await again.json()) as { code?: string }).code, username).toBe("PASSKEY_ALREADY_REGISTERED");
-    }
-    expect(await t.db.select().from(passkeyTable).where(eq(passkeyTable.credentialID, key.id))).toHaveLength(
-      1,
-    );
-  });
 });
 
-describe("round 2: refusals ahead of the password check", () => {
-  const raw = (sub: string, init: RequestInit, peer = NET_A) =>
-    t.app.request(`${ORIGIN}/v1/auth/sign-in/${sub}`, { method: "POST", ...init }, from(peer));
-  const multipart = () => {
-    const form = new FormData();
-    form.set("username", "dana");
-    form.set("password", SECRETS.first);
-    return form;
-  };
-
-  it("accepts on each forwarded route exactly the media types the library does, and never converts one", async () => {
-    await withOriginChecks(async () => {
-      const crossSite = {
-        origin: "https://evil.example",
-        "sec-fetch-site": "cross-site",
-        "sec-fetch-mode": "navigate",
-        "sec-fetch-dest": "document",
-      };
-      const refused: Array<[string, string, RequestInit]> = [
-        [
-          "username, urlencoded cross-site",
-          "username",
-          {
-            headers: { "content-type": "application/x-www-form-urlencoded", ...crossSite },
-            body: new URLSearchParams({ username: "dana", password: SECRETS.first }).toString(),
-          },
-        ],
-        ["username, multipart", "username", { body: multipart() }],
-        [
-          "email, multipart",
-          "email",
-          (() => {
-            const form = new FormData();
-            form.set("email", "dana@example.test");
-            form.set("password", SECRETS.first);
-            return { body: form };
-          })(),
-        ],
-      ];
-      for (const [what, sub, init] of refused) {
-        const res = await raw(sub, init);
-        expect(res.status, what).toBe(415);
-        expect(res.headers.getSetCookie(), what).toEqual([]);
-      }
-      expect(await t.db.select().from(authFailure)).toEqual([]);
-      // Email takes a form, and gets it as a form.
-      const original = t.auth.handler.bind(t.auth);
-      const seen: string[] = [];
-      const spy = vi.spyOn(t.auth, "handler").mockImplementation(async (req: Request) => {
-        seen.push(req.headers.get("content-type") ?? "");
-        return original(req);
-      });
-      try {
-        const form = await raw("email", {
-          headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
-          body: new URLSearchParams({ email: "dana@example.test", password: SECRETS.second }).toString(),
-        });
-        expect(form.status).toBe(401);
-      } finally {
-        spy.mockRestore();
-      }
-      expect(seen).toEqual(["application/x-www-form-urlencoded"]);
-    });
-  });
-
-  it("refuses, uncharged and as the library does, an Origin it would refuse with a Cookie, cross-site email posts and an untrusted callbackURL in the query", async () => {
-    await withOriginChecks(async () => {
-      const json = { "content-type": "application/json" };
-      const cases: Array<[string, string, Record<string, string>, unknown, string]> = [
-        [
-          "foreign Origin with a cookie",
-          "username",
-          { ...json, cookie: "x=1", origin: "https://evil.example" },
-          { username: "dana", password: "x" },
-          "INVALID_ORIGIN",
-        ],
-        [
-          "no Origin with a cookie",
-          "username",
-          { ...json, cookie: "x=1" },
-          { username: "dana", password: "x" },
-          "MISSING_OR_NULL_ORIGIN",
-        ],
-        [
-          "email, cross-site navigation",
-          "email",
-          { ...json, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" },
-          { email: "dana@example.test", password: "x" },
-          "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED",
-        ],
-        [
-          "email, fetch metadata and a foreign Origin",
-          "email",
-          {
-            ...json,
-            "sec-fetch-site": "cross-site",
-            "sec-fetch-mode": "cors",
-            origin: "https://evil.example",
-          },
-          { email: "dana@example.test", password: "x" },
-          "INVALID_ORIGIN",
-        ],
-        [
-          "email, a foreign Referer",
-          "email",
-          { ...json, referer: "https://evil.example/page" },
-          { email: "dana@example.test", password: "x" },
-          "INVALID_ORIGIN",
-        ],
-      ];
-      for (const [what, sub, headers, body, code] of cases) {
-        const res = await raw(sub, { headers, body: JSON.stringify(body) });
-        expect(res.status, what).toBe(403);
-        expect(((await res.json()) as { code?: string }).code, what).toBe(code);
-      }
-      const query = await t.app.request(
-        `${ORIGIN}/v1/auth/sign-in/username?callbackURL=${encodeURIComponent("https://evil.example/")}`,
-        { method: "POST", headers: json, body: JSON.stringify({ username: "dana", password: "x" }) },
-        from(NET_A),
-      );
-      expect(query.status).toBe(403);
-      expect(await t.db.select().from(authFailure)).toEqual([]);
-      // The library's own answers, for the same requests, match.
-      const direct = await t.auth.handler(
-        new Request(`${ORIGIN}/v1/auth/sign-in/username`, {
-          method: "POST",
-          headers: { ...json, cookie: "x=1", origin: "https://evil.example" },
-          body: JSON.stringify({ username: "dana", password: "x" }),
-        }),
-      );
-      expect(direct.status).toBe(403);
-      expect(((await direct.json()) as { code?: string }).code).toBe("INVALID_ORIGIN");
-    });
-  });
-
-  // A burst from A, held in flight at the password-work point, while B signs in.
-  async function rounds(count: number, burst: () => Promise<Response>) {
-    const statuses: number[] = [];
-    for (let round = 0; round < count; round++) {
-      let armed = true;
-      let entered: () => void = () => {};
-      let release: () => void = () => {};
-      const inside = new Promise<void>((resolve) => {
-        entered = resolve;
-      });
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      setPasswordWorkDelay(async () => {
-        if (!armed) return;
-        armed = false;
-        entered();
-        await gate;
-      });
-      try {
-        const as = Promise.all(Array.from({ length: 8 }, burst));
-        await Promise.race([inside, as]);
-        armed = false;
-        statuses.push(
-          (await forwarded("username", { username: "dana", password: SECRETS.first }, NET_B)).status,
-        );
-        release();
-        await as;
-      } finally {
-        setPasswordWorkDelay(undefined);
-      }
-    }
-    return statuses;
-  }
-
-  it("never lets parallel origin-refused attempts from one network delay another", async () => {
-    const statuses = await withOriginChecks(() =>
-      rounds(5, () =>
-        forwarded("username", { username: "dana", password: "anything" }, NET_A, {
-          cookie: "x=y",
-          origin: "https://evil.example",
-        }),
-      ),
-    );
-    expect(statuses).toEqual([200, 200, 200, 200, 200]);
-  });
-
-  it("makes a network whose attempts end in a refusal nobody mirrored back off, so it stops touching the pace", async () => {
-    const original = t.auth.handler.bind(t.auth);
-    const spy = vi.spyOn(t.auth, "handler").mockImplementation(async (req: Request) => {
-      const body = (await req
-        .clone()
-        .json()
-        .catch(() => null)) as { password?: string } | null;
-      if (body?.password === "anything") {
-        return new Response(JSON.stringify({ code: "UNMIRRORED", message: "refused" }), { status: 403 });
-      }
-      return original(req);
-    });
-    try {
-      const statuses = await rounds(5, () =>
-        forwarded("username", { username: "dana", password: "anything" }, NET_A),
-      );
-      // The first burst may hold the pace while in flight; after it, A waits on its own row.
-      expect(statuses.slice(1)).toEqual([200, 200, 200, 200]);
-    } finally {
-      spy.mockRestore();
-    }
-    const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((row) => row.key);
-    expect(keys).toEqual(["name:dana net:203.0.113.0/24"]);
-  });
-
-  it("keeps the pre-item rule with identifier-only keying: a refusal after the charge puts the row back", async () => {
-    const spy = vi
-      .spyOn(t.auth, "handler")
-      .mockImplementationOnce(async () => new Response(JSON.stringify({ code: "X" }), { status: 403 }));
-    try {
-      expect((await forwarded("username", { username: "dana", password: "x" }, "127.0.0.1")).status).toBe(
-        403,
-      );
-    } finally {
-      spy.mockRestore();
-    }
-    expect(await t.db.select().from(authFailure)).toEqual([]);
-  });
-
-  it("refuses an IdP session however the legacy cookie is written (quoted, repeated)", async () => {
-    const b = new Browser();
-    await signedIn(b);
-    const token = idpSessionToken(b);
-    const signed = decodeURIComponent((await signedCookie(token)) as string);
-    const before = await sessionByToken(token);
-    for (const cookie of [
-      `better-auth.session_token="${signed}"`,
-      ` better-auth.session_token = "${encodeURIComponent(signed)}" `,
-      `better-auth.session_token="${signed}"; better-auth.session_token=other.sig`,
-    ]) {
-      const got = await t.app.request("/v1/auth/get-session", { headers: { cookie } });
-      expect(await got.json(), cookie).toBeNull();
-      const out = await t.app.request("/v1/auth/sign-out", {
-        method: "POST",
-        headers: { cookie, origin: ORIGIN, "content-type": "application/json" },
-        body: "{}",
-      });
-      expect(out.status, cookie).toBe(403);
-      expect(await sessionByToken(token), cookie).toEqual(before);
-    }
-  });
-
-  it("answers a passkey registration that races past the duplicate check as the check does", async () => {
-    await createUser(t, { username: "otto", password: SECRETS.first, roles: ["dispatcher"] });
-    await createUser(t, { username: "pia", password: SECRETS.first, roles: ["dispatcher"] });
-    const key = createSoftwarePasskey();
-    const register = async (username: string) => {
-      const { headers } = await signInAs(t, username, SECRETS.first);
-      const options = await t.app.request("/v1/auth/passkey/generate-register-options", { headers });
-      const challenge = ((await options.json()) as { challenge: string }).challenge;
-      return t.app.request("/v1/auth/passkey/verify-registration", {
-        method: "POST",
-        headers: {
-          ...headers,
-          cookie: passkeyChallengeCookie(options),
-          origin: ORIGIN,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ name: "key", response: registrationResponse(key, challenge) }),
-      });
-    };
-    expect((await register("otto")).status).toBe(200);
-    setPasskeyDuplicateCheck(false);
-    try {
-      const raced = await register("pia");
-      expect(raced.status).toBe(400);
-      expect(((await raced.json()) as { code?: string }).code).toBe("PASSKEY_ALREADY_REGISTERED");
-    } finally {
-      setPasskeyDuplicateCheck(true);
-    }
-  });
-
+describe("known networks and account changes", () => {
   it("forgets a user's known networks when their username or email changes, and only then", async () => {
     const quinn = await createUser(t, {
       username: "quinn",
@@ -1545,9 +921,7 @@ describe("round 2: refusals ahead of the password check", () => {
       (await t.db.select().from(authKnownNetwork).where(eq(authKnownNetwork.userId, quinn.id))).length;
     const learn = async () => {
       advanceLimiter(3);
-      expect(
-        (await forwarded("username", { username: "quinn", password: SECRETS.first }, NET_A)).status,
-      ).toBe(200);
+      expect(await pageAttempt(NET_A, "quinn", SECRETS.first)).toBe(303);
     };
     await learn();
     await t.db
@@ -1873,7 +1247,6 @@ describe("on HTTPS", () => {
     const secure = appFor({
       PUBLIC_BASE_URL: httpsOrigin,
       RP_ID: "fleet.example.com",
-      RP_ORIGIN: httpsOrigin,
     });
     // The plugin seeds its resource row for API_RESOURCE when it first starts.
     await secure.authServer.$context;

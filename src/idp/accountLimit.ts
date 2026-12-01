@@ -4,7 +4,7 @@ import { type SQLWrapper, sql } from "drizzle-orm";
 // n = 1 waits 1 second. n >= 11 waits 900 seconds.
 export const BACKOFF_CAP_SECONDS = 15 * 60;
 export const USERNAME_KEY_MAX = 64;
-// RFC 5321 maximum mailbox length. A longer address is not a limiter key.
+// RFC 5321 maximum mailbox length: the longest email an account takes.
 export const EMAIL_KEY_MAX = 254;
 // Eligible once next_allowed_at is at least this far in the past. A caller who
 // retries at the deadline keeps the row inside 15 minutes, so it stays.
@@ -24,9 +24,10 @@ function firstRow(result: unknown): Record<string, unknown> | undefined {
 }
 
 // Real and unknown identifiers share this shape. The key does not say whether
-// an account exists. Authentication still resolves email and username to one user.
-export function signInFailureKey(kind: "username" | "email", normalized: string): string {
-  return kind === "username" ? `name:${normalized}` : `mail:${normalized}`;
+// an account exists. The only password path is /idp/sign-in, which takes a
+// username: there is no email identifier.
+export function signInFailureKey(normalized: string): string {
+  return `name:${normalized}`;
 }
 
 // A row as one charge left it and as it was before, so the charge can be put

@@ -40,7 +40,7 @@ export function corsFor(origins: readonly string[], exposeHeaders: readonly stri
       c.req.header("access-control-request-method") !== undefined;
     if (preflight) return c.body(null, 204, { vary: "Origin" });
     await next();
-    // better-auth names its session header here on its own sign-in answers.
+    // Some handlers name their own exposed headers; an unlisted origin gets none.
     c.header("access-control-expose-headers", undefined);
     c.header("vary", "Origin", { append: true });
   });

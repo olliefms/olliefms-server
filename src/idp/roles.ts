@@ -1,11 +1,11 @@
-import { covers, isScope, SCOPE, type Scope } from "../core/auth/public.js";
+import { isScope, SCOPE, type Scope } from "../core/auth/public.js";
 
-// Role names are only inputs to the session resolver in this
-// directory. Everything past principal resolution reads scopes.
+// Role names live only in this directory: they expand to an account's
+// entitlement (entitledScopes), which the authorization server grants from.
+// Everything past principal resolution reads scopes.
 
 export const ROLES = ["owner", "fleet_manager", "dispatcher", "driver"] as const;
 export type Role = (typeof ROLES)[number];
-export type Deny = { deny: string };
 
 // Every scope a person can hold, :self forms included: enrolling a truck device
 // needs the enroller to hold everything the device will.
@@ -178,21 +178,4 @@ export function roleScopes(role: string): Scope[] {
 // expanded.
 export function entitledScopes(roles: readonly string[], extra: readonly string[]): Scope[] {
   return [...new Set([...roles.flatMap(roleScopes), ...extra.filter(isScope)])];
-}
-
-// The stored or requested names that the held scopes cover, once each. A name
-// outside the catalog is dropped before it is compared.
-export function coveredScopes(held: readonly Scope[], names: readonly string[]): Scope[] {
-  return [...new Set(names.filter((name): name is Scope => isScope(name) && covers(held, name)))];
-}
-
-// The scopes a new session carries. A request is granted whole or not at all.
-export function narrowScopes(
-  entitled: readonly Scope[],
-  requested: readonly Scope[] | undefined,
-): Scope[] | Deny {
-  if (requested === undefined) return [...entitled];
-  if (requested.length === 0) return { deny: "empty_scopes" };
-  if (requested.some((s) => !covers(entitled, s))) return { deny: "scope_not_held" };
-  return [...new Set(requested)];
 }

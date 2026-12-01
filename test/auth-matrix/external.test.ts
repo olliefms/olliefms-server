@@ -16,7 +16,8 @@ import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { endPool } from "../helpers/db.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { oauthKit } from "../helpers/oauth.js";
 import { LocalIssuer } from "./localIssuer.js";
 import { OidcProviderIssuer } from "./oidcProvider.js";
 
@@ -53,7 +54,6 @@ function externalApp(
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: RESOURCE,
     RP_ID: "localhost",
-    RP_ORIGIN: RESOURCE,
     OIDC_ISSUER: issuer,
   });
   return buildApp({
@@ -141,7 +141,6 @@ describe("a real provider's tokens", () => {
       kind: "user",
       scopes: ["olliefms:events:read", "olliefms:trips:read"],
       scopePrefix: "olliefms:",
-      scopedDown: false,
       driverProfileId: null,
       expiresAt: new Date(exp * 1000).toISOString(),
       issuer: provider.issuer,
@@ -295,10 +294,9 @@ describe("refusals", () => {
   });
 
   it("refuses every legacy credential", async () => {
-    // A real session, minted by the built-in app on the same database.
-    await createUser(t, { username: "erin.owner", password: PASSWORD, roles: ["owner"] });
-    const { token: sessionToken, headers } = await signInAs(t, "erin.owner", PASSWORD);
-    expect((await t.app.request("/v1/me", { headers })).status).toBe(200);
+    // A real session, made by the built-in authorization server on the same database.
+    const erin = await createUser(t, { username: "erin.owner", password: PASSWORD, roles: ["owner"] });
+    const sessionToken = await oauthKit(t).issueSession(erin.id);
 
     // A bearer with the removed API keys' prefix is a token like any other bad
     // one. ext throws on any use of better-auth.
@@ -353,13 +351,18 @@ describe("refusals", () => {
       ["GET", `/v1/users/${id}/api-keys`],
       ["POST", `/v1/users/${id}/api-keys`],
       ["DELETE", `/v1/users/${id}/api-keys/k`],
+    ] as const) {
+      expect((await extLocal.request(path, { method, headers: h })).status, `${method} ${path}`).toBe(404);
+      expect((await extLocal.request(path, { method })).status, `anonymous ${method} ${path}`).toBe(401);
+    }
+    // Every /v1/auth path is retired (#18): 404 to everyone, signed in or not.
+    for (const [method, path] of [
       ["POST", "/v1/auth/api-key/create"],
-      // And the removed device-session routes.
       ["POST", "/v1/auth/device-sessions"],
       ["POST", "/v1/auth/unlock"],
     ] as const) {
       expect((await extLocal.request(path, { method, headers: h })).status, `${method} ${path}`).toBe(404);
-      expect((await extLocal.request(path, { method })).status, `anonymous ${method} ${path}`).toBe(401);
+      expect((await extLocal.request(path, { method })).status, `anonymous ${method} ${path}`).toBe(404);
     }
     const doc = (await (await extLocal.request("/openapi.json")).json()) as {
       paths: Record<string, unknown>;

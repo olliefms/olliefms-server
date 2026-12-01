@@ -172,7 +172,6 @@ const KEYED = " Accepts Idempotency-Key.";
 const SECRET = " The response holds a secret, shown once: Idempotency-Key is refused (400).";
 
 const listRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/idp/clients",
@@ -192,7 +191,6 @@ const listRoute = classifyRoute(
 );
 
 const getRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/idp/clients/{clientId}",
@@ -207,7 +205,6 @@ const getRoute = classifyRoute(
 );
 
 const createClientRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/idp/clients",
@@ -249,7 +246,6 @@ const createClientRoute = classifyRoute(
 
 const statusRoute = (verb: "disable" | "enable", summary: string, description: string) =>
   classifyRoute(
-    "open",
     createRoute({
       method: "post",
       path: `/v1/idp/clients/{clientId}/${verb}`,
@@ -298,7 +294,6 @@ const enableRoute = statusRoute(
 );
 
 const rotateRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/idp/clients/{clientId}/rotate-secret",
@@ -319,7 +314,6 @@ const rotateRoute = classifyRoute(
 );
 
 const removeRoute = classifyRoute(
-  "open",
   createRoute({
     method: "delete",
     path: "/v1/idp/clients/{clientId}",

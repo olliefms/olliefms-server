@@ -24,7 +24,7 @@ const tooLargeSchema = z.object({
 });
 
 export const userCredentialForbiddenResponse = {
-  description: "Credential management requires a full user session, or the caller lacks a scope",
+  description: "The caller lacks a scope, or does not cover the account (a device is always refused)",
   content: { "application/problem+json": { schema: userForbiddenSchema } },
 };
 

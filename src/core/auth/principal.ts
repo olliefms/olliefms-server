@@ -20,23 +20,10 @@ import { routeAuthFor } from "../../policy/credentials.js";
 import type { AppDeps } from "../http/deps.js";
 import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "./devices.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject } from "./directory.js";
-import { type IssuerVerifier, looksLikeJws } from "./issuer.js";
+import type { IssuerVerifier } from "./issuer.js";
 import type { Provisioner } from "./provisioning.js";
 import { covers, type Scope } from "./scopes.js";
 
-// kind is the credential presented. principalId is who the caller is, and what
-// events, idempotency keys and domain rows record. userId is the account behind
-// the credential, for the routes about that account. label and displayName come
-// from the principal directory, and label grants nothing. scopes is what the
-// caller holds now. A principal with none is still signed in.
-type Base = {
-  principalId: string;
-  label: "user";
-  displayName: string;
-  userId: string;
-  scopes: Scope[];
-  driverProfileId?: string;
-};
 // An access token from the one trusted issuer. principalId is the directory row
 // found by (issuer, subject). label is service when sub equals the client id
 // (client credentials), otherwise user, and is computed per request. There is
@@ -69,12 +56,14 @@ export type DevicePrincipal = {
   scopes: Scope[];
   expiresAt: Date;
 };
-// A built-in session, resolved by the built-in identity provider (src/idp).
-export type UserPrincipal = Base & { kind: "user"; sessionId: string; scopedDown: boolean };
-export type Principal = UserPrincipal | TokenPrincipal | DevicePrincipal | { kind: "anonymous" };
+// kind is the credential presented: an access token or a device bearer. A
+// session is never a /v1 credential, in either mode. principalId is who the
+// caller is, and what events, idempotency keys and domain rows record. scopes
+// is what the caller holds now.
+export type Principal = TokenPrincipal | DevicePrincipal | { kind: "anonymous" };
 
 // What /v1/me reports about a signed-in caller besides the principal. expiresAt is
-// that of the session, access token or device bearer presented.
+// that of the access token or device bearer presented.
 export type Caller = { username: string | null; expiresAt: Date };
 
 // Every kind that is signed in and holds scopes.
@@ -101,16 +90,11 @@ export type PrincipalEnv = {
 // credential is live and still holds every scope the stream opened with,
 // because events are filtered with that first principal. Callers check this on
 // the heartbeat, not per event. A device's scopes are stored at enrolment and
-// never change, so only its credential, device and principal are re-checked. A
-// built-in session is the built-in identity provider's to judge.
-export async function streamPrincipalLive(
-  deps: Pick<AppDeps, "db" | "builtin">,
-  principal: Principal,
-): Promise<boolean> {
+// never change, so only its credential, device and principal are re-checked.
+export async function streamPrincipalLive(deps: Pick<AppDeps, "db">, principal: Principal): Promise<boolean> {
   if (principal.kind === "token") return tokenPrincipalLive(deps.db, principal);
   if (principal.kind === "device") return deviceCredentialLive(deps.db, principal);
-  if (principal.kind !== "user" || !deps.builtin) return false;
-  return deps.builtin.sessionLive(principal);
+  return false;
 }
 
 // A token principal stays live until its token expires, with no leeway, while
@@ -134,8 +118,8 @@ export async function tokenPrincipalLive(db: Db, p: TokenPrincipal, now = Date.n
   return row !== undefined;
 }
 
-// The value of a Bearer authorization header, matched the way better-auth's
-// bearer plugin matches it, or null when the header is not one.
+// The value of a Bearer authorization header (the scheme in any case), or null
+// when the header is not one.
 export function bearerValue(header: string | undefined): string | null {
   if (header === undefined || header.slice(0, 7).toLowerCase() !== "bearer ") return null;
   return header.slice(7).trim();
@@ -144,7 +128,7 @@ export function bearerValue(header: string | undefined): string | null {
 type Resolved = { principal: Principal; caller?: Caller; authError?: Problem };
 
 // Either mode. An olldv_ bearer is a device's and nothing else's: it never
-// reaches the issuer's verifier or better-auth.
+// reaches an issuer's verifier.
 const isDeviceBearer = (bearer: string): boolean => bearer.startsWith(DEVICE_TOKEN_PREFIX);
 
 async function resolveDeviceBearer(db: Db, bearer: string): Promise<Resolved> {
@@ -237,16 +221,22 @@ async function resolveIssuerToken(
 }
 
 // Built-in mode: an access token from the built-in identity provider, through
-// the same verifier rules as an external issuer's. Its principal is stored
-// under the builtin marker, never under IDP_ISSUER, so the issuer it was
-// verified for maps to that marker here. Nothing is ever provisioned: every
-// built-in account already has its principal.
+// the same verifier rules as an external issuer's, and nothing else. No header
+// is anonymous; any other header that does not resolve to an active principal
+// is a refusal, kept in authError, as in external mode: a session token, an
+// olld_ value or a header that is not Bearer is a malformed token. Its
+// principal is stored under the builtin marker, never under IDP_ISSUER, so the
+// issuer it was verified for maps to that marker here. Nothing is ever
+// provisioned: every built-in account already has its principal.
 async function resolveBuiltinToken(
   deps: AppDeps,
   verifier: IssuerVerifier,
-  bearer: string,
+  header: string | undefined,
 ): Promise<Resolved> {
   const anonymous = { kind: "anonymous" } as const;
+  if (header === undefined) return { principal: anonymous };
+  const bearer = bearerValue(header);
+  if (!bearer) return { principal: anonymous, authError: invalidToken("malformed token") };
   const result = await verifier.verify(bearer);
   if (!result.ok) {
     return {
@@ -294,102 +284,42 @@ export function errorCodeOrName(err: unknown): string {
 }
 
 // issuer is set in external mode. builtinVerifier is set in built-in mode: the
-// built-in identity provider's tokens.
+// built-in identity provider's tokens. Either way, only the Authorization
+// header is read: cookies never are.
 export function resolvePrincipal(
   deps: AppDeps,
   issuer: IssuerMode | null,
   builtinVerifier: IssuerVerifier | null = null,
 ) {
-  // From the configured resource, never from the request. Both modes now have
-  // an authorization server to name.
+  if (!issuer && !builtinVerifier) throw new Error("an issuer or the built-in verifier is required");
+  // From the configured resource, never from the request. Both modes have an
+  // authorization server to name.
   const resourceMetadata = resourceMetadataUrl(deps.config.apiResource);
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     c.set("scopePrefix", deps.config.scopePrefix);
     c.set("resourceMetadata", resourceMetadata);
-    if (issuer) {
-      if (routeAuthFor(c.req.method, c.req.path)?.kind === "public") {
-        c.set("principal", { kind: "anonymous" });
-        return next();
-      }
-      let resolved: Resolved;
-      try {
-        const header = c.req.header("authorization");
-        const bearer = bearerValue(header);
-        resolved =
-          bearer !== null && isDeviceBearer(bearer)
-            ? await resolveDeviceBearer(deps.db, bearer)
-            : await resolveIssuerToken(deps, issuer, header, { method: c.req.method, path: c.req.path });
-      } catch (err) {
-        // Fails closed: a route that needs a caller answers 500, never anonymous.
-        console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
-        resolved = { principal: { kind: "anonymous" }, authError: internalError() };
-      }
-      c.set("principal", resolved.principal);
-      if (resolved.caller) c.set("caller", resolved.caller);
-      if (resolved.authError) c.set("authError", resolved.authError);
+    // A public route is not resolved at all: whatever it carries, nothing is
+    // judged or fetched.
+    if (routeAuthFor(c.req.method, c.req.path)?.kind === "public") {
+      c.set("principal", { kind: "anonymous" });
       return next();
     }
-    const header = c.req.header("authorization") ?? "";
-    let principal: Principal = { kind: "anonymous" };
-    let caller: Caller | undefined;
-    const bearer = bearerValue(header);
-    if (bearer !== null && isDeviceBearer(bearer)) {
-      let resolved: Resolved;
-      try {
-        resolved = await resolveDeviceBearer(deps.db, bearer);
-      } catch (err) {
-        console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
-        resolved = { principal, authError: internalError() };
-      }
-      c.set("principal", resolved.principal);
-      if (resolved.caller) c.set("caller", resolved.caller);
-      if (resolved.authError) c.set("authError", resolved.authError);
-      return next();
-    }
-    // A JWS is the built-in identity provider's access token, or refused. Either
-    // way it never reaches better-auth, whose own bearer values are never
-    // three-part: the forwarded /v1/auth/* routes refuse a token principal too.
-    if (bearer !== null && looksLikeJws(bearer)) {
-      if (!builtinVerifier) {
-        c.set("principal", principal);
-        c.set("authError", invalidToken("wrong issuer"));
-        return next();
-      }
-      let resolved: Resolved;
-      try {
-        resolved = await resolveBuiltinToken(deps, builtinVerifier, bearer);
-      } catch (err) {
-        console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
-        resolved = { principal, authError: internalError() };
-      }
-      c.set("principal", resolved.principal);
-      if (resolved.caller) c.set("caller", resolved.caller);
-      if (resolved.authError) c.set("authError", resolved.authError);
-      return next();
-    }
-    // The prefix of the removed API keys. Such a bearer is no credential: it is
-    // answered like any other unusable one and never handed to better-auth,
-    // which would look it up as a session token.
-    if (bearer?.startsWith("olld_")) {
-      c.set("principal", principal);
-      c.set("authError", unauthenticated("Sign in required"));
-      return next();
-    }
+    let resolved: Resolved;
     try {
-      // Built-in mode always has the built-in identity provider (buildApp checks).
-      const resolved = await deps.builtin?.resolveSession(c.req.raw.headers, deps.driverProfileIdFor);
-      if (resolved) {
-        caller = resolved.caller;
-        principal = resolved.principal;
-      }
+      const header = c.req.header("authorization");
+      const bearer = bearerValue(header);
+      if (bearer !== null && isDeviceBearer(bearer)) resolved = await resolveDeviceBearer(deps.db, bearer);
+      else if (issuer) {
+        resolved = await resolveIssuerToken(deps, issuer, header, { method: c.req.method, path: c.req.path });
+      } else resolved = await resolveBuiltinToken(deps, builtinVerifier as IssuerVerifier, header);
     } catch (err) {
-      // The code only: a query error carries its parameters.
+      // Fails closed: a route that needs a caller answers 500, never anonymous.
       console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
-      principal = { kind: "anonymous" };
-      caller = undefined;
+      resolved = { principal: { kind: "anonymous" }, authError: internalError() };
     }
-    c.set("principal", principal);
-    if (caller) c.set("caller", caller);
+    c.set("principal", resolved.principal);
+    if (resolved.caller) c.set("caller", resolved.caller);
+    if (resolved.authError) c.set("authError", resolved.authError);
     return next();
   });
 }
@@ -400,7 +330,7 @@ export function signInRequired(c: { get(key: "authError"): Problem | undefined }
   return c.get("authError") ?? unauthenticated("Sign in required");
 }
 
-// Any signed-in caller: a session, an access token or a device.
+// Any signed-in caller: an access token or a device.
 export const requireCaller = () =>
   createMiddleware<PrincipalEnv>(async (c, next) => {
     const p = c.get("principal");

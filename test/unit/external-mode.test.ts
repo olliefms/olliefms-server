@@ -21,9 +21,6 @@ vi.mock("better-auth/plugins", () => {
 vi.mock("better-auth/adapters/drizzle", () => {
   throw new Error(LOADED);
 });
-vi.mock("@better-auth/passkey", () => {
-  throw new Error(LOADED);
-});
 vi.mock("@better-auth/core", () => {
   throw new Error(LOADED);
 });
@@ -34,7 +31,6 @@ const ENV = {
   AUTH_SECRET: "x".repeat(32),
   PUBLIC_BASE_URL: "https://fleet.example.com",
   RP_ID: "fleet.example.com",
-  RP_ORIGIN: "https://fleet.example.com",
 };
 const external = loadConfig({ ...ENV, OIDC_ISSUER: ISSUER });
 
@@ -108,6 +104,31 @@ describe("external mode without the built-in identity provider", () => {
     expect(Object.keys(doc.paths).filter((p) => p.startsWith("/v1/auth") || p.startsWith("/idp"))).toEqual(
       [],
     );
+  });
+
+  it("answers every /v1/auth path 404 pointing at the protected-resource metadata, before reading anything", async () => {
+    const a = app();
+    for (const [method, path] of [
+      ["POST", "/v1/auth"],
+      ["GET", "/v1/auth"],
+      ["POST", "/v1/auth/sign-in"],
+      ["PUT", "/v1/auth/anything/deeper"],
+      ["DELETE", "/v1/auth/x"],
+    ] as const) {
+      for (const headers of [{}, { authorization: "Bearer a.b.c" }]) {
+        const res = await a.request(path, {
+          method,
+          headers: { ...headers, "content-type": "application/json" },
+          ...(method === "GET" ? {} : { body: "x".repeat(2 * 1024 * 1024) }),
+        });
+        expect(res.status, `${method} ${path}`).toBe(404);
+        expect(res.headers.get("www-authenticate")).toBeNull();
+        expect(await res.json()).toMatchObject({
+          type: "https://olliefms.org/problems/not-found",
+          detail: `No route for ${method} ${path}. Sign in at the authorization server (see /.well-known/oauth-protected-resource).`,
+        });
+      }
+    }
   });
 
   it("refuses the built-in commands with exit 4, and lists them as unavailable", async () => {

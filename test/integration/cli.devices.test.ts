@@ -11,7 +11,8 @@ import { LocalIssuer } from "../auth-matrix/localIssuer.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, SECRETS } from "../helpers/cli.js";
 import { enrol, sha256Hex, unlock, unlockRequest } from "../helpers/devices.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const RESOURCE = "http://localhost:3000";
 
@@ -23,7 +24,7 @@ beforeAll(async () => {
   t = await testApp();
   local = await LocalIssuer.start(RESOURCE);
   await createUser(t, { username: "ops", password: SECRETS.first, roles: ["owner"] });
-  ownerH = (await signInAs(t, "ops", SECRETS.first)).headers;
+  ownerH = (await accessTokenFor(t, "ops")).headers;
 });
 afterAll(async () => {
   await local?.stop();

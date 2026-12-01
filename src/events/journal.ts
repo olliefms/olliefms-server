@@ -26,7 +26,6 @@ function actorColumns(actor: NewEvent["actor"]) {
   // device's action.
   if (actor.kind === "device")
     return { actorKind: "device", actorId: actor.principalId, onBehalfOfUserId: null };
-  if (actor.kind === "user") return { actorKind: "user", actorId: actor.principalId, onBehalfOfUserId: null };
   // An access token records its audit label: user, or service for client credentials.
   return { actorKind: actor.label, actorId: actor.principalId, onBehalfOfUserId: null };
 }

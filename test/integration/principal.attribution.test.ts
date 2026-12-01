@@ -11,7 +11,8 @@ import { internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { json } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
 
@@ -72,8 +73,8 @@ beforeAll(async () => {
     subject: userId,
     displayName: "Pat Principal",
   });
-  headers = (await signInAs(t, "pat.principal", PASSWORD)).headers;
-  narrowed = (await signInAs(t, "pat.principal", PASSWORD, [SCOPE.maintenanceDelete])).headers;
+  headers = (await accessTokenFor(t, "pat.principal")).headers;
+  narrowed = (await accessTokenFor(t, "pat.principal", [SCOPE.maintenanceDelete])).headers;
 });
 afterAll(async () => {
   resetRegistry();

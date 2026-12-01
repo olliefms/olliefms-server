@@ -291,6 +291,9 @@ function statusRefusal(err: unknown): never {
       "this service account's client is disabled or gone; use olliefms idp service-account enable",
     );
   }
+  if (err.refusal === "user-disabled") {
+    throw refused("user-disabled", "the user is disabled; use olliefms user enable, which enables both");
+  }
   throw changedMeanwhile();
 }
 

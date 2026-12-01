@@ -7,8 +7,9 @@ import { entitledScopes, type Role } from "../../src/idp/roles.js";
 import { uuidv7 } from "../../src/ids.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { SECRETS } from "../helpers/cli.js";
-import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
+import { createUser, onWire } from "../helpers/fixtures.js";
 import { closeGate, GATE_FUNCTION, oauthKit } from "../helpers/oauth.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // An access token outlives a change to its account. Wherever one administers
 // accounts or creates something durable, what it may do is its scopes cut
@@ -74,7 +75,7 @@ beforeAll(async () => {
   await t.db.execute(GATE_FUNCTION);
   clientId = (await oauthKit(t).client({ authMethod: "none", firstParty: true })).clientId;
   await make("bea", ["owner"]);
-  bea = (await signInAs(t, "bea", SECRETS.first)).headers;
+  bea = (await accessTokenFor(t, "bea")).headers;
 });
 afterAll(async () => {
   await t.stop();
@@ -207,7 +208,7 @@ describe("a demoted fleet manager's old token", () => {
   it("a session needs nothing more: its scopes are its account's on every request", async () => {
     const gil = await make("gil", ["fleet_manager"]);
     const victim = await make("gus", ["driver"]);
-    const session = (await signInAs(t, "gil", SECRETS.first)).headers;
+    const session = (await accessTokenFor(t, "gil")).headers;
     expect((await setRoles(gil, ["driver"], bea)).status).toBe(200);
     const disable = await call("POST", `/v1/principals/${victim}/disable`, session);
     expect(disable.status).toBe(403);

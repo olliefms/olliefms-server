@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resetRegistry } from "../../src/actions/registry.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 import { registerWidgetActions } from "../helpers/widgets.js";
 
 let t: TestApp;
@@ -27,7 +28,7 @@ describe("system", () => {
   it("requires auth for the actions descriptor", async () => {
     expect((await t.app.request("/v1/system/actions")).status).toBe(401);
     await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] });
-    const h = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
+    const h = (await accessTokenFor(t, "olivia.owner")).headers;
     const body = await (await t.app.request("/v1/system/actions", { headers: h })).json();
     expect(body.actions[0]).toMatchObject({
       name: "poke_widget",

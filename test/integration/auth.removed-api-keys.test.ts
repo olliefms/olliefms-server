@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // API keys are gone. What is shaped like one is an unusable bearer, and the
 // routes that managed them are paths no route declares. External mode is covered
@@ -16,7 +17,7 @@ let session: { token: string; headers: Record<string, string> };
 beforeAll(async () => {
   t = await testApp();
   userId = (await createUser(t, { username: "olga.owner", password: PASSWORD, roles: ["owner"] })).id;
-  session = await signInAs(t, "olga.owner", PASSWORD);
+  session = await accessTokenFor(t, "olga.owner");
 });
 afterAll(async () => {
   await t.stop();
@@ -28,16 +29,23 @@ const answer = async (res: Response) => ({
   type: ((await res.json()) as { type: string }).type,
 });
 
+// An olld_ value is an ordinary invalid token (plan §7.2), as in external mode.
 const UNUSABLE = {
+  status: 401,
+  challenge:
+    'Bearer error="invalid_token", error_description="malformed token", ' +
+    'resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
+  type: "https://olliefms.org/problems/invalid_token",
+};
+// What a route that needs a caller answers when none is presented.
+const NO_CREDENTIAL = {
   status: 401,
   challenge: 'Bearer resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
   type: "https://olliefms.org/problems/unauthenticated",
 };
 
 describe("an olld_ bearer in built-in mode", () => {
-  it("is answered as any unusable bearer and never reaches better-auth", async () => {
-    const getSession = vi.spyOn(t.auth.api, "getSession");
-    const handler = vi.spyOn(t.auth, "handler");
+  it("is answered as an invalid token", async () => {
     const probes: Array<[string, string]> = [
       ["GET", "/v1/me"],
       ["GET", "/v1/events"],
@@ -45,31 +53,14 @@ describe("an olld_ bearer in built-in mode", () => {
       ["GET", `/v1/users/${userId}/credentials`],
       ["DELETE", `/v1/users/${userId}/credentials/${userId}`],
       ["POST", "/v1/devices"],
-      ["GET", "/v1/auth/get-session"],
-      ["GET", "/v1/auth/passkey/list-user-passkeys"],
-      ["GET", "/v1/auth/passkey/generate-register-options"],
-      ["POST", "/v1/auth/sign-out"],
-      ["POST", "/v1/auth/sign-in/username"],
       ["GET", "/v1/no-such-route"],
     ];
-    try {
-      for (const [method, path] of probes) {
-        for (const authorization of [`Bearer ${OLD_KEY}`, `bearer  ${OLD_KEY}`, "Bearer olld_"]) {
-          // A valid session cookie alongside does not rescue it.
-          const res = await t.app.request(path, {
-            method,
-            headers: { authorization, cookie: `better-auth.session_token=${session.token}` },
-          });
-          expect(await answer(res), `${method} ${path} ${authorization}`).toEqual(UNUSABLE);
-        }
+    for (const [method, path] of probes) {
+      for (const authorization of [`Bearer ${OLD_KEY}`, `bearer  ${OLD_KEY}`, "Bearer olld_"]) {
+        const res = await t.app.request(path, { method, headers: { authorization } });
+        expect(await answer(res), `${method} ${path} ${authorization}`).toEqual(UNUSABLE);
       }
-      expect(getSession).not.toHaveBeenCalled();
-      expect(handler).not.toHaveBeenCalled();
-    } finally {
-      getSession.mockRestore();
-      handler.mockRestore();
     }
-    // The refused sign-out above signed nobody out.
     expect((await t.app.request("/v1/me", { headers: session.headers })).status).toBe(200);
   });
 
@@ -99,6 +90,6 @@ describe("the removed API-key routes", () => {
     const res = await t.app.request(path, { method, headers: session.headers });
     expect(res.status).toBe(404);
     expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/not-found" });
-    expect(await answer(await t.app.request(path, { method }))).toEqual(UNUSABLE);
+    expect(await answer(await t.app.request(path, { method }))).toEqual(NO_CREDENTIAL);
   });
 });

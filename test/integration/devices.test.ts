@@ -29,7 +29,8 @@ import {
   unlock,
   unlockRequest,
 } from "../helpers/devices.js";
-import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
+import { createUser, onWire } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
 const PROBLEM = "https://olliefms.org/problems/";
@@ -73,7 +74,7 @@ beforeAll(async () => {
   });
   t = await testApp();
   ownerId = (await createUser(t, { username: "ops", password: PASSWORD, roles: ["owner"] })).id;
-  ownerH = (await signInAs(t, "ops", PASSWORD)).headers;
+  ownerH = (await accessTokenFor(t, "ops")).headers;
   // Every line the server logs, so a secret or token can be looked for in it.
   for (const level of ["log", "info", "warn", "error", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
@@ -102,7 +103,7 @@ async function person(roles: Role[], extraScopes?: Scope[], narrow?: Scope[]) {
     roles,
     ...(extraScopes ? { extraScopes } : {}),
   });
-  const { headers } = await signInAs(t, username, PASSWORD, narrow);
+  const { headers } = await accessTokenFor(t, username, narrow);
   return { id, headers: headers as H };
 }
 
@@ -268,7 +269,6 @@ describe("unlocking a device", () => {
       kind: "device",
       scopes: BUNDLE_WIRE,
       scopePrefix: "olliefms:",
-      scopedDown: false,
       driverProfileId: null,
       expiresAt: new Date(expires).toISOString(),
       issuer: null,
@@ -293,7 +293,8 @@ describe("unlocking a device", () => {
     const cases: Array<[string, string]> = [
       [uuidv7(), good.secret],
       [good.device.id, "wrong"],
-      [good.device.id, `${good.secret.slice(0, -1)}A`],
+      // One character off: never the secret itself, whatever its last character.
+      [good.device.id, `${good.secret.slice(0, -1)}${good.secret.endsWith("A") ? "B" : "A"}`],
       [good.device.id, good.secret.toUpperCase()],
       [revoked.device.id, revoked.secret],
       [disabled.device.id, disabled.secret],
@@ -376,8 +377,8 @@ describe("a device bearer", () => {
       await problem(res, 401, "invalid_token");
       expect(res.headers.get("www-authenticate")).toContain('error="invalid_token"');
     }
-    // The removed API keys' prefix is still an ordinary unusable bearer.
-    await problem(await me({ authorization: "Bearer olld_abc" }), 401, "unauthenticated");
+    // The removed API keys' prefix is an ordinary invalid token.
+    await problem(await me({ authorization: "Bearer olld_abc" }), 401, "invalid_token");
   });
 
   it("holds exactly its stored scopes: every other scoped route is 403", async () => {
@@ -424,9 +425,8 @@ describe("a device bearer", () => {
     await problem(await get(`/v1/users/${ownerId}/credentials`, headers), 403, "forbidden");
     await problem(await get("/v1/principals", headers), 403, "forbidden");
     await problem(await post(`/v1/principals/${ownerId}/disable`, headers), 403, "forbidden");
-    expect((await get("/v1/auth/passkey/list-user-passkeys", headers)).status).toBe(403);
-    expect((await get("/v1/auth/get-session", headers)).status).toBe(403);
-    expect((await post("/v1/auth/sign-out", headers, { body: "{}" })).status).toBe(403);
+    // /v1/auth is retired for everyone (#18).
+    expect((await get("/v1/auth/get-session", headers)).status).toBe(404);
   });
 
   it("keys idempotency by principal, records the truck, writes events as the device", async () => {

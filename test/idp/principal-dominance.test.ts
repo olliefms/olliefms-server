@@ -7,8 +7,9 @@ import { checkSigningKey } from "../../src/idp/keys.js";
 import type { Role } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
 import { oauthKit } from "../helpers/oauth.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // /v1/principals/{id}/disable|enable and the user credential routes judge a
 // built-in account as /v1/idp/users does: the caller covers every scope the
@@ -34,7 +35,7 @@ async function person(username: string, roles: Role[], extraScopes?: Scope[]) {
     roles,
     ...(extraScopes ? { extraScopes } : {}),
   });
-  return { id, headers: (await signInAs(t, username, SECRETS.first)).headers };
+  return { id, headers: (await accessTokenFor(t, username)).headers };
 }
 
 async function passkeyOf(userId: string) {
@@ -109,8 +110,8 @@ describe("principal disable and enable", () => {
 });
 
 describe("removing a user's credential", () => {
-  it("refuses an account the caller does not cover, and leaves a user's own passkey to them", async () => {
-    fleet.headers = (await signInAs(t, "fred", SECRETS.first)).headers;
+  it("refuses an account the caller does not cover, its own included", async () => {
+    fleet.headers = (await accessTokenFor(t, "fred")).headers;
     const theirs = await passkeyOf(fleet.id);
     const res = await call("DELETE", `/v1/users/${fleet.id}/credentials/${theirs}`, dispatcher.headers);
     expect(res.status).toBe(403);
@@ -119,12 +120,15 @@ describe("removing a user's credential", () => {
     expect(
       (await call("DELETE", `/v1/users/${dispatcher.id}/credentials/${own}`, dispatcher.headers)).status,
     ).toBe(204);
-    // Self-service needs no scope at all.
+    // A user's own account needs the scope too: a driver asks an administrator.
     const driver = await person("dree", ["driver"]);
     const drivers = await passkeyOf(driver.id);
-    expect(
-      (await call("DELETE", `/v1/users/${driver.id}/credentials/${drivers}`, driver.headers)).status,
-    ).toBe(204);
+    const self = await call("DELETE", `/v1/users/${driver.id}/credentials/${drivers}`, driver.headers);
+    expect(self.status).toBe(403);
+    expect(self.body).toMatchObject({
+      type: `${TYPE}insufficient_scope`,
+      requiredScope: "olliefms:users:write",
+    });
     expect((await call("DELETE", `/v1/users/${fleet.id}/credentials/${theirs}`, owner.headers)).status).toBe(
       204,
     );

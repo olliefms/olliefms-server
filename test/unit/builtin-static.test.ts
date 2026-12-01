@@ -5,7 +5,6 @@ import { loadConfig } from "../../src/config.js";
 import { BUILTIN_ROUTES } from "../../src/core/http/builtinRoutes.js";
 import { builtinUserCommands } from "../../src/idp/cli/builtin.js";
 import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
-import { FORWARDED_AUTH_ROUTES } from "../../src/idp/routes.js";
 import { honoPath } from "../../src/policy/credentials.js";
 import { stubApp } from "../helpers/stubApp.js";
 
@@ -18,7 +17,6 @@ const ENV = {
   AUTH_SECRET: "x".repeat(32),
   PUBLIC_BASE_URL: "https://fleet.example.com",
   RP_ID: "fleet.example.com",
-  RP_ORIGIN: "https://fleet.example.com",
 };
 
 function externalStub() {
@@ -37,34 +35,18 @@ const routesOf = (app: ReturnType<typeof buildApp>) =>
   new Set(app.routes.filter((r) => r.method !== "ALL").map((r) => `${r.method} ${r.path}`));
 
 describe("the core's list of the built-in routes", () => {
-  it("is every route the module mounts, and every sub-path it forwards", () => {
+  it("is every route the module mounts", () => {
     const external = routesOf(externalStub());
     // The authorization server's routes are outside /v1, where external mode has
     // nothing to answer but the app's 404: the core does not need to know them.
     const mounted = [...routesOf(stubApp())].filter(
       (r) => !external.has(r) && !AUTHORIZATION_SERVER.includes(r),
     );
-    const dispatcher = ["GET /v1/auth/*", "POST /v1/auth/*"];
-    const expected = [
-      ...mounted.filter((r) => !dispatcher.includes(r)),
-      ...FORWARDED_AUTH_ROUTES.map((r) => `${r.method} /v1/auth/${r.sub}`),
-    ];
-    expect(mounted).toEqual(expect.arrayContaining(dispatcher));
-    expect(BUILTIN_ROUTES.map((r) => `${r.method} ${honoPath(r.path)}`).sort()).toEqual(expected.sort());
+    expect(BUILTIN_ROUTES.map((r) => `${r.method} ${honoPath(r.path)}`).sort()).toEqual(mounted.sort());
   });
 
-  it("declares the forwarded routes as the module does", () => {
-    for (const route of FORWARDED_AUTH_ROUTES) {
-      const listed = BUILTIN_ROUTES.find(
-        (r) => r.method === route.method && r.path === `/v1/auth/${route.sub}`,
-      );
-      expect(listed, route.sub).toEqual({
-        method: route.method,
-        path: `/v1/auth/${route.sub}`,
-        access: route.access,
-        auth: route.auth,
-      });
-    }
+  it("names no /v1/auth route", () => {
+    expect(BUILTIN_ROUTES.filter((r) => r.path.startsWith("/v1/auth"))).toEqual([]);
   });
 });
 

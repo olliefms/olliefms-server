@@ -204,6 +204,13 @@
       "when": 1796149271921,
       "tag": "0028_oauth_client_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796163117387,
+      "tag": "0029_remove_legacy_sessions",
+      "breakpoints": true
     }
   ]
 }

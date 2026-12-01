@@ -36,7 +36,6 @@ const schema = z.object({
     .url()
     .transform((u) => u.replace(/\/+$/, "")),
   RP_ID: z.string().min(1),
-  RP_ORIGIN: z.string().url(),
   PORT: int(3000),
   AUTH_LOCAL_SIGNIN: bool.default(true),
   // Set and empty is a choice (plain scope names), so only unset takes the default.
@@ -537,7 +536,6 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     authSecret: e.AUTH_SECRET,
     publicBaseUrl: e.PUBLIC_BASE_URL,
     rpId: e.RP_ID,
-    rpOrigin: e.RP_ORIGIN,
     port: e.PORT,
     // Empty: no CORS headers.
     corsOrigins: corsOrigins(env.CORS_ORIGINS),

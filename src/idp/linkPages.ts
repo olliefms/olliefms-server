@@ -12,14 +12,14 @@ import { type AuditDraft, recordAudit } from "../cli/audit.js";
 import { errorChain } from "../cli/errors.js";
 import { effectiveStatus } from "../cli/output.js";
 import type { Config } from "../config.js";
-import { isReservedEmail, type PrincipalEnv, revokeUserCredentials } from "../core/auth/public.js";
+import { type PrincipalEnv, revokeUserCredentials } from "../core/auth/public.js";
 import type { Db, Tx } from "../db/client.js";
 import { passkey as passkeyTable, verification } from "../db/schema/auth.js";
 import { findActiveAccount } from "./account.js";
 import { clearIdentifier, signInFailureKey } from "./accountLimit.js";
 import { hashPassword, writePassword } from "./accountOps.js";
+import { passkeyRegistered } from "./accountStore.js";
 import { LINK_SCRIPT } from "./assets.js";
-import { passkeyRegistered } from "./betterAuth.js";
 import { findUser, passwordLimits, revocation } from "./cli/accounts.js";
 import { Csrf, originAllowed } from "./csrf.js";
 import { errorPage } from "./errors.js";
@@ -210,11 +210,8 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
         // As `user password set`: signed out everywhere (consents stay), which
         // also ends the user's other link.
         const removed = revocation(await revokeUserCredentials(tx, user.id));
-        // As `user unlock`: the limiter's rows for the account's names.
-        if (user.username) await clearIdentifier(tx, signInFailureKey("username", user.username));
-        if (user.email && !isReservedEmail(user.email)) {
-          await clearIdentifier(tx, signInFailureKey("email", user.email.toLowerCase()));
-        }
+        // As `user unlock`: the limiter's rows for the account's username.
+        if (user.username) await clearIdentifier(tx, signInFailureKey(user.username));
         await audit(tx, user, { purpose: "password-reset", linkId: link.id, ...removed });
         return true;
       },
@@ -356,8 +353,8 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
           if (!user) return "invalid";
           const link = await spendLink(tx, token, "passkey-enrol", user.id);
           if (!link) return "invalid";
-          // In exactly the form better-auth's passkey plugin writes, so the
-          // legacy routes and the sign-in page read it.
+          // In exactly the form better-auth's passkey plugin wrote, so passkeys
+          // registered before #18 and these read alike at the sign-in page.
           const [made] = await tx
             .insert(passkeyTable)
             .values({

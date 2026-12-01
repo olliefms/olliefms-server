@@ -6,7 +6,6 @@ const base = {
   AUTH_SECRET: "x".repeat(32),
   PUBLIC_BASE_URL: "https://fleet.example.com",
   RP_ID: "fleet.example.com",
-  RP_ORIGIN: "https://fleet.example.com",
 };
 
 const origins = (value: string) => loadConfig({ ...base, CORS_ORIGINS: value }).corsOrigins;

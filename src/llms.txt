@@ -13,13 +13,10 @@ default. The operator can change the prefix or make it empty, so read it from `s
 every scope with its description and status: `active` (a route requires it), `reserved` (no route requires it
 yet) or `backlog` (nothing planned).
 
-Some fields still use names without the prefix: `scopes` and `user.scopes` on POST /v1/auth/sign-in.
-
 In /openapi.json, `x-required-scopes` on an operation is any-of: one of the listed scopes is enough, and a scope
 without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without
-`x-required-scopes` is public. `x-own-session-without-scope: true` means a user session acting on its own account
-needs none of them (any other credential still does). An operation can refuse a caller for other reasons too:
-credential management needs a full user session.
+`x-required-scopes` is public. An operation can refuse a caller for other reasons too: a device on a route about
+people, for one.
 
 A missing scope is 403 `insufficient_scope`: `requiredScope` in the body (and in the `scope` parameter of
 `WWW-Authenticate`) names the scope to ask for, with the prefix, and `alsoAccepted` lists any other that would
@@ -46,8 +43,9 @@ excepted); `allowPrivileged` is needed for system:admin and users:write. The lis
 service, dynamic) and pages with `cursor`. Nothing here writes an event; each change writes an `admin_audit` row. An access token acts here with its
 account's authority now: its scopes cut down to what the account holds at the time of the change, the account
 active (else 403 `principal_disabled`), so a token minted before a demotion cannot use what was taken away; the
-same holds for principal disable and enable, the credential delete, and device enrol, rotate and revoke. A write
-made with only a session cookie is refused (403) unless its `Origin` is the API's own or a CORS origin.
+same holds for principal disable and enable, the credential delete, and device enrol, rotate and revoke. A user's
+own passkeys follow the same rules: listing them needs `users:read` and removing one `users:write`; a user without
+them asks an administrator for a passkey-enrol link (POST /v1/idp/users/{id}/links).
 
 ## Principals
 
@@ -71,14 +69,13 @@ enforces every request.
 
 The server runs in one of two modes, which /v1/system/version shows through its capabilities.
 
-- Built-in accounts (`idp.builtin` listed): sign in with POST /v1/auth/sign-in and send the session
-  token as `Authorization: Bearer <token>`. The server is also an authorization server at its issuer (see
+- Built-in accounts (`idp.builtin` listed): the server is an authorization server at its issuer (see
   /.well-known/oauth-protected-resource) with the authorization code flow (PKCE S256), refresh tokens with
   offline_access, userinfo, revocation and end-session (it ends only the asking browser's own session, at once for
   an unexpired id_token_hint naming it, else after the user confirms). The user signs in on the server's own
-  /idp/sign-in page (password or passkey) and consents there for a client that is not first party; a browser
-  session from POST /v1/auth/sign-in is not used there. Request every token with `resource` set to this server's
-  origin and the prefixed scopes you need, and send it as `Authorization: Bearer <token>`. A token holds only the
+  /idp/sign-in page (password or passkey) and consents there for a client that is not first party. There is no
+  other sign-in: /v1/auth answers 404, and no session or cookie is a credential for /v1. Request every token
+  with `resource` set to this server's origin and the prefixed scopes you need, and send it as `Authorization: Bearer <token>`. A token holds only the
   scopes the account and the client may have. There are no API keys. An integration uses a service account: a
   client the operator registered, which gets its token from POST /idp/oauth2/token with grant_type
   client_credentials, `resource` and its client secret; its token holds the scopes it was registered with. When
@@ -86,16 +83,15 @@ The server runs in one of two modes, which /v1/system/version shows through its 
   always asked to consent.
 - An external identity provider (`auth.oidc` listed, `idp.builtin` not): send that provider's OAuth access token (a JWT) as
   `Authorization: Bearer <token>`. Request it with `resource` set to this server's origin and the prefixed scopes
-  you need. An integration uses a service account at that provider (client credentials). Sessions and the
-  /v1/auth routes do not exist in this mode. Your account must be registered
+  you need. An integration uses a service account at that provider (client credentials). Your account must be registered
   here, unless the operator lets the server register it on first use. Also request `openid` and `email`: a server
   that matches accounts by verified email needs them.
 
-Errors are problem+json, with `type` ending in the names used here. No credential, or in built-in mode an
-unusable one, is 401 `unauthenticated` with a `WWW-Authenticate: Bearer` challenge. The challenge carries
+Errors are problem+json, with `type` ending in the names used here. No credential is 401 `unauthenticated` with a
+`WWW-Authenticate: Bearer` challenge; an unusable one (a session token or an `olld_` value included) is 401
+`invalid_token`. The challenge carries
 `resource_metadata`, the URL of /.well-known/oauth-protected-resource, which names the
-resource, the provider and the scopes. A wrong password on sign-in, or a wrong device secret on
-unlock, is 401 `unauthorized`. Browser clients on another origin work only from an origin the operator listed; send the token
+resource, the provider and the scopes. A wrong device secret on unlock is 401 `unauthorized`. Browser clients on another origin work only from an origin the operator listed; send the token
 in `Authorization`, never a cookie.
 
 A bad, expired or foreign token is 401 with `WWW-Authenticate: Bearer error="invalid_token"`: get a new token.

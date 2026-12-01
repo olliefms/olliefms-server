@@ -13,9 +13,7 @@ import { covers, type Scope } from "./scopes.js";
 // account's rows share locked, so no role or status change commits between
 // the judgement and the write. An account that is not active has none.
 //
-// A session's scopes are already its account's, read on every request; the
-// same cut costs nothing and closes the window between that read and the
-// write. A device holds the scopes stored at enrolment, which never change.
+// A device holds the scopes stored at enrolment, which never change.
 // External mode: the external issuer's token is the authority, unchanged.
 //
 // Ordinary data routes still trust the token's scopes until it expires.

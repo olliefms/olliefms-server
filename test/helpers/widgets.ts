@@ -23,7 +23,7 @@ export const widgetPolicy: Policy<Widget, null> = {
   canRead: (p, row) =>
     p.kind !== "anonymous" &&
     (p.kind === "device" ? false : p.scopes.includes(SCOPE.maintenanceDelete) || row.owner === p.principalId),
-  fieldMask: (p) => (p.kind === "user" || p.kind === "token" ? scopeMask(p.scopes, base, gated) : new Set()),
+  fieldMask: (p) => (p.kind === "token" ? scopeMask(p.scopes, base, gated) : new Set()),
   canAct: (p, action, row) => {
     if (p.kind === "anonymous" || p.kind === "device") return deny("no user");
     if (action === "poke" && row && row.owner !== p.principalId && !p.scopes.includes(SCOPE.systemAdmin))

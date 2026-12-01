@@ -10,16 +10,18 @@ import { problemHandler } from "../../src/http/problems.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW, deny, isDeny, type Policy } from "../../src/policy/types.js";
 
+// A person's access token from another client, so it is not the same value as token().
 const user = (scopes: Scope[], driverProfileId?: string): Principal => ({
-  kind: "user",
+  kind: "token",
   principalId: "p1",
   label: "user",
+  issuer: "https://idp.example.test",
+  subject: "u1",
+  clientId: "fleet-mobile",
   displayName: "u1",
-  userId: "u1",
-  sessionId: "s1",
   scopes,
-  scopedDown: false,
   ...(driverProfileId ? { driverProfileId } : {}),
+  expiresAt: new Date(Date.now() + 60_000),
 });
 const token = (scopes: Scope[], driverProfileId?: string): Principal => ({
   kind: "token",

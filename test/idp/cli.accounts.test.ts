@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { account, adminAudit, events, user as userTable } from "../../src/db/schema/index.js";
-import { from, type TestApp, testApp } from "../helpers/app.js";
-import { auditDuring, cli, json, removeAllUsers, SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createAccountStore } from "../../src/idp/accountStore.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { auditDuring, cli, removeAllUsers, SECRETS } from "../helpers/cli.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor, passwordAttempt } from "../helpers/tokens.js";
 
 let t: TestApp;
 let dir: string;
@@ -34,8 +36,11 @@ const find = async (username: string) =>
 
 const users = () => t.db.select().from(userTable);
 
-const signIn = (username: string, password: string) =>
-  t.app.request("/v1/auth/sign-in", json({ username, password }), from("127.0.0.1"));
+// A password sign-in at the authorization server's page: 200 when it signs in.
+const signIn = async (username: string, password: string) => {
+  const { res } = await passwordAttempt(t, username, password);
+  return { status: res.status === 303 ? 200 : res.status };
+};
 
 const createOwner = (extra: string[] = [], username = "ops", password: string = SECRETS.first) =>
   cli(t, ["create-owner", "--username", username, "--password-file", "-", ...extra], { stdin: password });
@@ -67,7 +72,7 @@ describe("create-owner", () => {
       result: "ok",
       detail: { username: "ops", userId: owner?.id, roles: ["owner"], created: true },
     });
-    const signedIn = await signInAs(t, "ops", SECRETS.first);
+    const signedIn = await accessTokenFor(t, "ops");
     const me = await t.app.request("/v1/me", { headers: signedIn.headers });
     expect(((await me.json()) as { scopes: string[] }).scopes).toContain("olliefms:system:admin");
   });
@@ -258,7 +263,7 @@ describe("passwords", () => {
   it("stores better-auth's hash format", async () => {
     await createOwner();
     const [row] = await t.db.select().from(account);
-    const ctx = await t.auth.$context;
+    const ctx = await createAccountStore(t.db, t.config, { quiet: true }).$context;
     expect(await ctx.password.verify({ hash: row?.password ?? "", password: SECRETS.first })).toBe(true);
     expect(row).toMatchObject({ providerId: "credential", accountId: row?.userId });
   });
@@ -418,7 +423,7 @@ describe("user list and show", () => {
 
   it("shows a user by username or id", async () => {
     const bob = await find("bob");
-    await signInAs(t, "bob", SECRETS.first);
+    await accessTokenFor(t, "bob");
     const { rows } = await auditDuring(t, async () => {
       for (const ref of ["bob", bob?.id ?? "", bob?.id.toUpperCase() ?? ""]) {
         const res = await cli(t, ["user", "show", ref, "--json"]);

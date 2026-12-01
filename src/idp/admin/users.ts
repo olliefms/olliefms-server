@@ -201,7 +201,6 @@ const refusals = {
 };
 
 const listRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/idp/users",
@@ -219,7 +218,6 @@ const listRoute = classifyRoute(
 );
 
 const getRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/idp/users/{id}",
@@ -234,7 +232,6 @@ const getRoute = classifyRoute(
 );
 
 const createUserRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/idp/users",
@@ -262,7 +259,6 @@ const createUserRoute = classifyRoute(
 
 const statusRoute = (verb: "disable" | "enable", summary: string, description: string) =>
   classifyRoute(
-    "open",
     createRoute({
       method: "post",
       path: `/v1/idp/users/{id}/${verb}`,
@@ -302,7 +298,6 @@ const enableRoute = statusRoute(
 );
 
 const rolesRoute = classifyRoute(
-  "open",
   createRoute({
     method: "put",
     path: "/v1/idp/users/{id}/roles",
@@ -323,7 +318,6 @@ const rolesRoute = classifyRoute(
 );
 
 const scopesRoute = classifyRoute(
-  "open",
   createRoute({
     method: "put",
     path: "/v1/idp/users/{id}/scopes",
@@ -348,7 +342,6 @@ const scopesRoute = classifyRoute(
 );
 
 const passwordRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/idp/users/{id}/password",
@@ -371,7 +364,6 @@ const passwordRoute = classifyRoute(
 );
 
 const linkRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/idp/users/{id}/links",

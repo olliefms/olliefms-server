@@ -63,7 +63,7 @@ async function sign(
 const freshApp = () =>
   buildApp({
     db: t.db,
-    builtin: createBuiltinAccounts({ db: t.db, config: t.config, auth: t.auth, authServer: authServer() }),
+    builtin: createBuiltinAccounts({ db: t.db, config: t.config, authServer: authServer() }),
     config: t.config,
     version: "test",
     driverProfileIdFor: async () => null,
@@ -332,7 +332,6 @@ describe("an access token from the built-in issuer", () => {
       kind: "user",
       // Catalog scopes only, with the prefix; openid and offline_access are dropped.
       scopes: ["olliefms:me:read", "olliefms:trips:read"],
-      scopedDown: false,
       issuer: ISSUER,
     });
   });
@@ -419,25 +418,15 @@ describe("an access token from the built-in issuer", () => {
     }
   });
 
-  it("never reaches the legacy better-auth instance, and manages no credential", async () => {
-    const getSession = vi.spyOn(t.auth.api, "getSession");
-    const handler = vi.spyOn(t.auth, "handler");
+  it("finds no legacy route: /v1/auth answers 404 to a valid token", async () => {
     const token = await sign({ sub: userId, scope: "olliefms:users:write olliefms:users:read" });
-    try {
-      for (const [method, path] of [
-        ["GET", "/v1/auth/get-session"],
-        ["POST", "/v1/auth/sign-out"],
-        ["GET", "/v1/auth/passkey/list-user-passkeys"],
-        ["DELETE", `/v1/users/${userId}/credentials/01900000-0000-7000-8000-000000000000`],
-      ] as const) {
-        const res = await t.app.request(path, { method, headers: { ...bearer(token), origin: RESOURCE } });
-        expect(res.status, `${method} ${path}`).toBe(403);
-      }
-      expect(getSession).not.toHaveBeenCalled();
-      expect(handler).not.toHaveBeenCalled();
-    } finally {
-      getSession.mockRestore();
-      handler.mockRestore();
+    for (const [method, path] of [
+      ["GET", "/v1/auth/get-session"],
+      ["POST", "/v1/auth/sign-out"],
+      ["GET", "/v1/auth/passkey/list-user-passkeys"],
+    ] as const) {
+      const res = await t.app.request(path, { method, headers: { ...bearer(token), origin: RESOURCE } });
+      expect(res.status, `${method} ${path}`).toBe(404);
     }
   });
 });

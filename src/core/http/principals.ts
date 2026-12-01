@@ -94,7 +94,6 @@ const read = { kind: "scoped", scopes: [SCOPE.usersRead] } as const;
 const write = { kind: "scoped", scopes: [SCOPE.usersWrite] } as const;
 
 const listRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/principals",
@@ -119,7 +118,6 @@ const listRoute = classifyRoute(
 );
 
 const getRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/principals/{id}",
@@ -167,7 +165,6 @@ const statusRoute = (verb: "disable" | "enable", summary: string, description: s
   });
 
 const disableRoute = classifyRoute(
-  "open",
   statusRoute(
     "disable",
     "Disable a principal",
@@ -180,12 +177,12 @@ const disableRoute = classifyRoute(
 );
 
 const enableRoute = classifyRoute(
-  "open",
   statusRoute(
     "enable",
     "Enable a principal",
-    "Sets the principal active, signing a disabled built-in account out first. It does not re-enable a " +
-      "disabled built-in user or an account disabled at the identity provider. " +
+    "Sets the principal active, signing a disabled built-in account out first. A built-in account whose " +
+      "user is disabled is refused (409): enable the user, which enables both. It does not re-enable an " +
+      "account disabled at the identity provider. " +
       OWNER_RULE,
   ),
   write,
@@ -225,6 +222,11 @@ function refusalProblem(err: unknown): never {
   if (err.refusal === "device-revoked") throw deviceRevoked();
   if (err.refusal === "last-owner") throw lastOwner();
   if (err.refusal === "service-client-disabled") throw serviceClientDisabled();
+  if (err.refusal === "user-disabled") {
+    throw conflict(
+      "This principal's user is disabled; enable both with olliefms user enable or POST /v1/idp/users/{id}/enable",
+    );
+  }
   throw conflict("The principal changed while this ran; try again");
 }
 

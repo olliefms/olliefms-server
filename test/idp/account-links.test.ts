@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   account,
@@ -12,9 +12,8 @@ import {
   verification,
 } from "../../src/db/schema/auth.js";
 import { oauthConsent, oauthRefreshToken } from "../../src/db/schema/idp.js";
-import { adminAudit, principal as principalTable } from "../../src/db/schema/index.js";
+import { principal as principalTable } from "../../src/db/schema/index.js";
 import { setLimiterClock } from "../../src/idp/accountLimit.js";
-import { createSessionIssuer } from "../../src/idp/betterAuth.js";
 import { type ClientSpec, registerClient } from "../../src/idp/clients.js";
 import { Csrf } from "../../src/idp/csrf.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
@@ -23,6 +22,8 @@ import { hashSecret } from "../../src/idp/secrets.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, SECRETS } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
+import { closeGate, GATE_FUNCTION, oauthKit } from "../helpers/oauth.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 import {
   authenticationResponse,
   createSoftwarePasskey,
@@ -274,7 +275,7 @@ describe("the password reset page", () => {
   });
 
   it("sets the password, signs the user out everywhere, clears the limiter and spends the link", async () => {
-    const legacy = await createSessionIssuer(t.auth)(danaId, null);
+    const session = await oauthKit(t).issueSession(danaId);
     await t.db.insert(oauthRefreshToken).values({
       token: hashSecret(randomBytes(16).toString("hex")),
       clientId: firstParty,
@@ -298,7 +299,7 @@ describe("the password reset page", () => {
     const { result: res, rows } = await auditDuring(t, () => redeemReset(token, SECRETS.second));
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe("/idp/account/done?purpose=password-reset");
-    expect(await t.db.select().from(sessionTable).where(eq(sessionTable.token, legacy))).toEqual([]);
+    expect(await t.db.select().from(sessionTable).where(eq(sessionTable.token, session))).toEqual([]);
     expect(await t.db.select().from(oauthRefreshToken).where(eq(oauthRefreshToken.userId, danaId))).toEqual(
       [],
     );
@@ -603,13 +604,12 @@ describe("passkey enrolment links", () => {
     ]);
     expect(await linkRows()).toEqual([]);
 
-    // The legacy routes list it for the user's own session.
-    const legacy = await createSessionIssuer(t.auth)(danaId, null);
-    const listed = await t.app.request("/v1/auth/passkey/list-user-passkeys", {
-      headers: { authorization: `Bearer ${legacy}` },
+    // The admin API lists it for an administrator.
+    const listed = await t.app.request(`/v1/users/${danaId}/credentials`, {
+      headers: (await accessTokenFor(t, "olive")).headers,
     });
-    expect(((await listed.json()) as Array<{ credentialID: string }>).map((p) => p.credentialID)).toContain(
-      key.id,
+    expect(((await listed.json()) as { items: Array<{ id: string }> }).items.map((p) => p.id)).toContain(
+      row?.id,
     );
 
     // And #15's sign-in page signs in with it.
@@ -690,6 +690,52 @@ describe("passkey enrolment links", () => {
     expect(await linkRows()).toHaveLength(1);
     await t.db.delete(passkeyTable);
     await cli(t, ["user", "sessions", "revoke", "dana"]);
+  });
+
+  // Ported from the removed /v1/auth passkey registration (#18): a second
+  // registration of one credential that passed the check meets the unique
+  // index, and is answered as the check answers it.
+  it("answers a registration that races past the duplicate check as the check does", async () => {
+    const GATE = 7_401_777;
+    const key = createSoftwarePasskey();
+    const link = await enrolLink();
+    await t.db.execute(GATE_FUNCTION);
+    await t.db.execute(
+      sql.raw(
+        `create trigger passkey_gate before insert on passkey for each row execute function test_gate('${GATE}')`,
+      ),
+    );
+    const gate = await closeGate(t.pool, GATE);
+    let opened = false;
+    try {
+      const raced = enrol(link.token, key);
+      await gate.waiting();
+      // The other registration commits while this one waits at its insert.
+      const other = await t.pool.connect();
+      try {
+        await other.query("begin");
+        await other.query("set local session_replication_role = replica");
+        await other.query(
+          `insert into passkey (id, user_id, public_key, credential_id, counter, device_type, backed_up)
+           values (gen_random_uuid(), $1, 'key', $2, 0, 'singleDevice', false)`,
+          [danaId, key.id],
+        );
+        await other.query("commit");
+      } finally {
+        other.release();
+      }
+      await gate.open();
+      opened = true;
+      const { res } = await raced;
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("already registered");
+      expect(await linkRows()).toHaveLength(1);
+    } finally {
+      if (!opened) await gate.open();
+      await t.db.execute(sql.raw("drop trigger passkey_gate on passkey"));
+      await t.db.delete(passkeyTable);
+      await cli(t, ["user", "sessions", "revoke", "dana"]);
+    }
   });
 
   it("does not consume anything for a spent link's challenge", async () => {

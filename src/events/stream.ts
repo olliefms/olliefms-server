@@ -5,6 +5,7 @@ import {
   errorCodeOrName,
   type PrincipalEnv,
   requireScope,
+  signInRequired,
   streamPrincipalLive,
 } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
@@ -90,7 +91,6 @@ function writeFrame(stream: SSEStreamingApi, e: EventRow) {
 const ListQuery = listParamsSchema.merge(Filter);
 
 const listEventsRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/events",
@@ -113,7 +113,6 @@ const listEventsRoute = classifyRoute(
 );
 
 const streamEventsRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/events/stream",
@@ -157,9 +156,11 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     // A stream gets no leeway on exp. A token accepted only by the leeway is
     // refused here, so the client is told to get a new one.
     const principal = c.get("principal");
-    // An access token or a device bearer: each authorises the stream until it expires.
-    const expiry = principal.kind === "token" || principal.kind === "device" ? principal.expiresAt : null;
-    if (expiry !== null && Date.now() >= expiry.getTime()) {
+    // An access token or a device bearer: each authorises the stream until it
+    // expires. Every signed-in caller has one; the route needs a caller.
+    if (principal.kind === "anonymous") throw signInRequired(c);
+    const expiry = principal.expiresAt;
+    if (Date.now() >= expiry.getTime()) {
       throw invalidToken("token expired");
     }
     // HEAD runs this GET handler. Validate the cursor before the early return
@@ -197,8 +198,8 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // An access token authorises the stream until its exp, and a device
       // bearer until its expiry, with no leeway. The client reconnects with a
       // new one and Last-Event-ID.
-      const expiresAt = expiry === null ? null : expiry.getTime();
-      const expired = () => expiresAt !== null && Date.now() >= expiresAt;
+      const expiresAt = expiry.getTime();
+      const expired = () => Date.now() >= expiresAt;
       let buffering = true;
       let stop = false;
       // Tracks every event id already delivered. Live rows arrive in id order,
@@ -259,7 +260,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // early) only schedules the next one.
       const schedule = () => {
         if (stop) return;
-        const untilExpiry = expiresAt === null ? Number.POSITIVE_INFINITY : expiresAt - Date.now();
+        const untilExpiry = expiresAt - Date.now();
         if (untilExpiry <= heartbeatMs) {
           heartbeat = setTimeout(
             () => {

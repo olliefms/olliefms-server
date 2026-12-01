@@ -1,12 +1,10 @@
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
-import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { passkey as passkeyTable, session as sessionTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
-import { createSoftwarePasskey, passkeyChallengeCookie, registrationResponse } from "../helpers/webauthn.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // Every other test calls app.request, which never touches @hono/node-server.
 // The server hands the app its own Request objects and its own URL parsing, and
@@ -17,11 +15,10 @@ const PASSWORD = "correct horse battery";
 let t: TestApp;
 let server: ReturnType<typeof serve>;
 let port: number;
-let userId: string;
 
 beforeAll(async () => {
   t = await testApp();
-  userId = (await createUser(t, { username: "http.owner", password: PASSWORD, roles: ["owner"] })).id;
+  await createUser(t, { username: "http.owner", password: PASSWORD, roles: ["owner"] });
   port = await new Promise<number>((resolve) => {
     server = serve({ fetch: t.app.fetch, port: 0, hostname: "127.0.0.1" }, (info: AddressInfo) =>
       resolve(info.port),
@@ -52,51 +49,20 @@ const rawStatus = (path: string) =>
     req.end();
   });
 
-const sessions = async () =>
-  (await t.db.select({ id: sessionTable.id }).from(sessionTable).where(eq(sessionTable.userId, userId)))
-    .length;
-
 describe("the server over real HTTP", () => {
-  it("registers a passkey and issues no session for createSession", async () => {
-    const signIn = await post("/v1/auth/sign-in", { username: "http.owner", password: PASSWORD });
-    expect(signIn.status).toBe(200);
-    const headers = { authorization: `Bearer ${((await signIn.json()) as { token: string }).token}` };
-    const before = await sessions();
-    const options = await fetch(url("/v1/auth/passkey/generate-register-options"), { headers });
-    expect(options.status).toBe(200);
-    const { challenge } = (await options.json()) as { challenge: string };
-    const res = await post(
-      "/v1/auth/passkey/verify-registration",
-      {
-        name: "laptop",
-        createSession: true,
-        response: registrationResponse(createSoftwarePasskey(), challenge),
-      },
-      { ...headers, cookie: passkeyChallengeCookie(options) },
-    );
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(await res.json()).not.toHaveProperty("session");
-    expect(res.headers.get("set-auth-token")).toBeNull();
-    expect(await sessions()).toBe(before);
-    expect(
-      await t.db.select({ id: passkeyTable.id }).from(passkeyTable).where(eq(passkeyTable.userId, userId)),
-    ).toHaveLength(1);
-  });
-
   // A proxy that matches paths sees a backslash as an ordinary character. If the
   // server read it as a slash, a request could skip a per-path rule such as the
   // sign-in rate limit in nginx.conf.example.
   it("refuses a backslash in the path rather than reading it as a slash", async () => {
-    expect(await rawStatus("/v1/auth/ok")).toBe(200);
-    expect(await rawStatus("/v1\\auth/ok")).toBe(400);
-    expect(await rawStatus("/v1/auth\\ok")).toBe(400);
+    expect(await rawStatus("/v1/system/health")).toBe(200);
+    expect(await rawStatus("/v1\\system/health")).toBe(400);
+    expect(await rawStatus("/v1/system\\health")).toBe(400);
   });
 
   // A stream holds a subscriber and a heartbeat that re-checks the principal.
   // Only the real server reports that a client has gone away.
   it("releases an event stream when the client disconnects", async () => {
-    const signIn = await post("/v1/auth/sign-in", { username: "http.owner", password: PASSWORD });
-    const { token } = (await signIn.json()) as { token: string };
+    const { token } = await accessTokenFor(t, "http.owner");
     const baseline = t.eventBus.subscriberCount();
     const client = new AbortController();
     const stream = await fetch(url("/v1/events/stream"), {
@@ -109,17 +75,15 @@ describe("the server over real HTTP", () => {
     await vi.waitFor(() => expect(t.eventBus.subscriberCount()).toBe(baseline));
   });
 
-  it("caps an unauthenticated auth body and leaves an unlisted auth path unreachable", async () => {
-    const large = await post("/v1/auth/sign-in/username", {
-      username: "http.owner",
-      password: "x".repeat(70 * 1024),
+  it("caps an unauthenticated body, and answers a retired /v1/auth path 404 without reading it", async () => {
+    const large = await post("/v1/devices/00000000-0000-7000-8000-000000000001/unlock", {
+      secret: "x".repeat(70 * 1024),
     });
     expect(large.status).toBe(413);
-    const signUp = await post("/v1/auth/sign-up/email", {
-      name: "x",
-      email: "x@example.test",
-      password: PASSWORD,
+    const retired = await post("/v1/auth/sign-in/username", {
+      username: "http.owner",
+      password: "x".repeat(2 * 1024 * 1024),
     });
-    expect(signUp.status).toBe(401);
+    expect(retired.status).toBe(404);
   });
 });

@@ -37,14 +37,15 @@ describe("requireScope", () => {
     app.onError(problemHandler);
     app.use("*", async (c, next) => {
       c.set("principal", {
-        kind: "user",
+        kind: "token",
         principalId: "p1",
         label: "user",
+        issuer: "https://idp.example.test",
+        subject: "u1",
+        clientId: "fleet-web",
         displayName: "u1",
-        userId: "u1",
-        sessionId: "s1",
         scopes: held,
-        scopedDown: false,
+        expiresAt: new Date(Date.now() + 60_000),
       });
       await next();
     });

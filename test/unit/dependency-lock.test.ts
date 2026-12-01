@@ -12,12 +12,7 @@ const copies = (name: string) =>
     (path) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`),
   );
 
-const BETTER_AUTH = [
-  "better-auth",
-  "@better-auth/core",
-  "@better-auth/passkey",
-  "@better-auth/oauth-provider",
-];
+const BETTER_AUTH = ["better-auth", "@better-auth/core", "@better-auth/oauth-provider"];
 
 describe("the better-auth dependency set", () => {
   // The guards in this server wrap better-auth internals: createSession's
@@ -48,9 +43,9 @@ describe("the better-auth dependency set", () => {
     expect(copies(name)).toEqual([`node_modules/${name}`]);
   });
 
-  // The IdP's own passkey sign-in verifies with the same library the passkey
-  // plugin registers with, so both read the stored credential alike.
-  it("pins @simplewebauthn/server to the one copy the passkey plugin uses", () => {
+  // The IdP's passkey sign-in and the enrolment link verify with one copy, so
+  // both read the stored credential alike.
+  it("pins @simplewebauthn/server to one copy", () => {
     const name = "@simplewebauthn/server";
     expect(manifest.dependencies[name]).toMatch(/^\d+\.\d+\.\d+$/);
     expect(lock.packages[`node_modules/${name}`]?.version).toBe(manifest.dependencies[name]);
@@ -59,5 +54,11 @@ describe("the better-auth dependency set", () => {
 
   it.each(["better-call", "@better-auth/core"])("installs exactly one copy of %s", (name) => {
     expect(copies(name)).toEqual([`node_modules/${name}`]);
+  });
+
+  // The legacy /v1/auth passkey plugin went with #18; nothing imports it.
+  it("does not install @better-auth/passkey", () => {
+    expect(manifest.dependencies["@better-auth/passkey"]).toBeUndefined();
+    expect(copies("@better-auth/passkey")).toEqual([]);
   });
 });

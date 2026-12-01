@@ -24,7 +24,6 @@ export function cliEnv(url: string, extra: Record<string, string> = {}): Record<
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
-    RP_ORIGIN: "http://localhost:3000",
     ...extra,
   };
 }

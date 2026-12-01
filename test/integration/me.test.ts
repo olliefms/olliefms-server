@@ -1,19 +1,17 @@
 import { eq } from "drizzle-orm";
+import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
-import {
-  principal as principalTable,
-  session as sessionTable,
-  user as userTable,
-} from "../../src/db/schema/index.js";
+import { principal as principalTable, user as userTable } from "../../src/db/schema/index.js";
 import { roleScopes } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
-import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
+import { createUser, onWire } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
-const DAY = 86_400_000;
+const ISSUER = "http://localhost:3000/idp";
 
 type Me = { scopes: string[]; expiresAt: string | null; displayName: string };
 
@@ -25,14 +23,8 @@ async function me(t: TestApp, headers: Record<string, string>): Promise<Me> {
   return (await res.json()) as Me;
 }
 
-async function sessionExpiry(t: TestApp, token: string): Promise<string> {
-  const [row] = await t.db
-    .select({ expiresAt: sessionTable.expiresAt })
-    .from(sessionTable)
-    .where(eq(sessionTable.token, token));
-  if (!row) throw new Error("no session row");
-  return row.expiresAt.toISOString();
-}
+// An access token's exp, as /v1/me reports it.
+const expiryOf = (token: string) => new Date((decodeJwt(token).exp ?? 0) * 1000).toISOString();
 
 describe.each([
   ["the default prefix", {}, "olliefms:"],
@@ -52,13 +44,13 @@ describe.each([
     t = await testApp(env);
     userId = (await createUser(t, { username: "dana.dispatch", password: PASSWORD, roles: ["dispatcher"] }))
       .id;
-    ({ token, headers } = await signInAs(t, "dana.dispatch", PASSWORD));
+    ({ token, headers } = await accessTokenFor(t, "dana.dispatch"));
   });
   afterAll(async () => {
     await t.stop();
   });
 
-  it("reports a full session on /v1/me", async () => {
+  it("reports a token with the whole entitlement on /v1/me", async () => {
     expect(await me(t, headers)).toEqual({
       id: userId,
       username: "dana.dispatch",
@@ -66,36 +58,23 @@ describe.each([
       kind: "user",
       scopes: wire(roleScopes("dispatcher")),
       scopePrefix: prefix,
-      scopedDown: false,
       driverProfileId: null,
-      expiresAt: await sessionExpiry(t, token),
-      issuer: null,
+      expiresAt: expiryOf(token),
+      issuer: ISSUER,
     });
   });
 
-  it("reports only a narrowed session's scopes, in catalog order", async () => {
+  it("reports only a narrowed token's scopes, in catalog order", async () => {
     const asked = [SCOPE.stopsWriteSelf, SCOPE.tripsRead, SCOPE.meRead];
-    const narrowed = await signInAs(t, "dana.dispatch", PASSWORD, asked);
+    const narrowed = await accessTokenFor(t, "dana.dispatch", asked);
     const body = await me(t, narrowed.headers);
-    expect(body).toMatchObject({ kind: "user", scopedDown: true, scopePrefix: prefix });
+    expect(body).toMatchObject({ kind: "user", scopePrefix: prefix });
+    expect(body).not.toHaveProperty("scopedDown");
     expect(body.scopes).toEqual([`${prefix}me:read`, `${prefix}trips:read`, `${prefix}stops:write:self`]);
   });
 
-  it("answers a user who holds no scope", async () => {
-    const { id } = await createUser(t, { username: "nia.nothing", password: PASSWORD, roles: [] });
-    const nobody = await signInAs(t, "nia.nothing", PASSWORD);
-    expect(await me(t, nobody.headers)).toMatchObject({
-      id,
-      kind: "user",
-      scopes: [],
-      scopePrefix: prefix,
-      scopedDown: false,
-      issuer: null,
-    });
-  });
-
-  it("reports everything about a narrowed session, its own expiry included", async () => {
-    const narrowed = await signInAs(t, "dana.dispatch", PASSWORD, [SCOPE.tripsRead, SCOPE.meRead]);
+  it("reports everything about a narrowed token, its own expiry included", async () => {
+    const narrowed = await accessTokenFor(t, "dana.dispatch", [SCOPE.tripsRead, SCOPE.meRead]);
     expect(await me(t, narrowed.headers)).toEqual({
       id: userId,
       username: "dana.dispatch",
@@ -103,10 +82,9 @@ describe.each([
       kind: "user",
       scopes: [`${prefix}me:read`, `${prefix}trips:read`],
       scopePrefix: prefix,
-      scopedDown: true,
       driverProfileId: null,
-      expiresAt: await sessionExpiry(t, narrowed.token),
-      issuer: null,
+      expiresAt: expiryOf(narrowed.token),
+      issuer: ISSUER,
     });
   });
 
@@ -116,7 +94,7 @@ describe.each([
   });
 
   it("names the missing scope in a 403 by its wire name", async () => {
-    const narrowed = await signInAs(t, "dana.dispatch", PASSWORD, [SCOPE.meRead]);
+    const narrowed = await accessTokenFor(t, "dana.dispatch", [SCOPE.meRead]);
     for (const path of ["/v1/events", "/v1/events/stream"]) {
       const res = await t.app.request(path, { headers: narrowed.headers });
       expect(res.status, path).toBe(403);
@@ -178,7 +156,7 @@ describe("/v1/me details", () => {
 
   const signedIn = async (username: string) => {
     const { id } = await createUser(t, { username, password: PASSWORD, roles: ["driver"] });
-    return { id, ...(await signInAs(t, username, PASSWORD)) };
+    return { id, ...(await accessTokenFor(t, username)) };
   };
 
   it("names the linked driver profile", async () => {
@@ -189,15 +167,15 @@ describe("/v1/me details", () => {
 
   it("displays the principal's name, not one read from the user row", async () => {
     const user = await signedIn("una.named");
-    const narrowed = await signInAs(t, "una.named", PASSWORD, [SCOPE.meRead]);
+    const narrowed = await accessTokenFor(t, "una.named", [SCOPE.meRead]);
     await t.db
       .update(userTable)
       .set({ username: null, name: "Una Renamed" })
       .where(eq(userTable.id, user.id));
     for (const headers of [user.headers, narrowed.headers]) {
       const body = await me(t, headers);
-      expect(body).toMatchObject({ displayName: "una.named" });
-      expect(body).not.toHaveProperty("username");
+      // Both from the principal directory, which this change of the user row does not touch.
+      expect(body).toMatchObject({ displayName: "una.named", username: "una.named" });
     }
     await t.db
       .update(principalTable)
@@ -208,18 +186,9 @@ describe("/v1/me details", () => {
     }
   });
 
-  it("reports the expiry this request extended the session to", async () => {
-    const user = await signedIn("exa.tended");
-    const soon = new Date(Date.now() + 10 * DAY);
-    await t.db.update(sessionTable).set({ expiresAt: soon }).where(eq(sessionTable.userId, user.id));
-    const { expiresAt } = await me(t, user.headers);
-    expect(expiresAt).toBe(await sessionExpiry(t, user.token));
-    expect(new Date(expiresAt ?? 0).getTime()).toBeGreaterThan(Date.now() + 29 * DAY);
-  });
-
   it("reports a truck device as itself, with its truck and an empty roster", async () => {
     await createUser(t, { username: "dev.enroller", password: PASSWORD, roles: ["owner"] });
-    const user = await signInAs(t, "dev.enroller", PASSWORD);
+    const user = await accessTokenFor(t, "dev.enroller");
     const truckId = "00000000-0000-7000-8000-0000000000aa";
     const { device, secret } = await enrol(t.app, user.headers, { truckId, name: "tablet" });
     const { token, expiresAt } = await unlock(t.app, device.id, secret);
@@ -229,7 +198,6 @@ describe("/v1/me details", () => {
       kind: "device",
       scopes: onWire(TRUCK_DEVICE_SCOPES),
       scopePrefix: "olliefms:",
-      scopedDown: false,
       driverProfileId: null,
       expiresAt,
       issuer: null,

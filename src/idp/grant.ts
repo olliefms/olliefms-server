@@ -11,8 +11,8 @@ import { entitledScopes } from "./roles.js";
 
 // The scope rule of the built-in authorization server: a code or token carries
 // requested ∩ the user's entitlement now ∩ the client's allowed scopes, and
-// nothing at all while the account is not active or the IdP session is a
-// narrowed one. The plugin does not know the rule; src/idp/authServer.ts and
+// nothing at all while the account is not active or the IdP session is not
+// usable. The plugin does not know the rule; src/idp/authServer.ts and
 // src/idp/oauthRoutes.ts apply it on every path that mints a code or a token:
 //
 //   authorize    oauthRoutes: unknown and client-disallowed scopes dropped,
@@ -83,9 +83,7 @@ export async function entitlementOf(store: Store, userId: string): Promise<Scope
 }
 
 // Whether a session may stand behind a grant: it exists, belongs to the user,
-// is an IdP session (kind "idp", never narrowed), and is within its idle and
-// absolute lifetime. A legacy session, narrowed or not, is never an IdP
-// session, although its token signed under the IdP cookie name verifies.
+// is an IdP session (kind "idp"), and is within its idle and absolute lifetime.
 export async function fullSessionOf(store: Store, sessionId: string, userId: string): Promise<boolean> {
   const [row] = await store
     .select({ id: sessionTable.id })

@@ -435,9 +435,8 @@ export function mountAuthorizationServer(
     return c.json({ ...doc, grant_types_supported: grantTypes }, 200, { "cache-control": DISCOVERY_CACHE });
   };
 
-  declareRoute("ALL", "/idp/*", "open");
-  for (const route of AUTHORIZATION_SERVER_ROUTES)
-    declareRoute(route.method, route.path, "open", { kind: "public" });
+  declareRoute("ALL", "/idp/*");
+  for (const route of AUTHORIZATION_SERVER_ROUTES) declareRoute(route.method, route.path, { kind: "public" });
 
   app.use(
     "/idp/*",
@@ -471,9 +470,9 @@ export function mountAuthorizationServer(
         return errorPage(branding, "invalid_request", { detail: `repeated parameter ${key}` });
       }
     }
-    // The browser's IdP session, judged before the plugin sees it: a legacy
-    // session's token under the IdP cookie name is refused (and the cookie
-    // cleared), and one past its idle or absolute lifetime is forwarded as no
+    // The browser's IdP session, judged before the plugin sees it: a session
+    // that is not an IdP session under the IdP cookie name is refused (and the
+    // cookie cleared; the database admits none since migration 0029), and one past its idle or absolute lifetime is forwarded as no
     // session at all, so the plugin asks the user to sign in.
     const current = await resolveIdpSession(db, lookup, c.req.raw.headers);
     if (current.state === "refused") {
@@ -730,7 +729,7 @@ async function narrowRefresh(
   });
   if (!assessed.ok || !client) return { refusal: "the authorization is no longer valid" };
   // The session the grant was made in, if it still exists, must be an IdP
-  // session: never a legacy one, narrowed or not.
+  // session (kind "idp", which the database now requires of every session).
   if (row.sessionId && (await notIdpSession(db, row.sessionId))) {
     return { refusal: "the authorization is no longer valid" };
   }
@@ -742,9 +741,9 @@ async function narrowRefresh(
 
 async function notIdpSession(db: Db, sessionId: string): Promise<boolean> {
   const [row] = await db
-    .select({ scopes: sessionTable.scopes, kind: sessionTable.kind })
+    .select({ kind: sessionTable.kind })
     .from(sessionTable)
     .where(eq(sessionTable.id, sessionId))
     .limit(1);
-  return row !== undefined && (row.scopes !== null || row.kind !== IDP_SESSION_KIND);
+  return row !== undefined && row.kind !== IDP_SESSION_KIND;
 }

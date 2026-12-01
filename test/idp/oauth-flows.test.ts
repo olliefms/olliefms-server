@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { session as sessionTable, user as userTable, verification } from "../../src/db/schema/auth.js";
 import { oauthConsent, oauthRefreshToken } from "../../src/db/schema/idp.js";
 import { adminAudit } from "../../src/db/schema/index.js";
-import { createSessionIssuer } from "../../src/idp/betterAuth.js";
 import { type ClientSpec, registerClient } from "../../src/idp/clients.js";
 import { AuthorizationCodeValue, narrowAuthorizationCode } from "../../src/idp/grant.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
@@ -29,7 +28,6 @@ const LOGOUT = "https://app.example.com/bye";
 const TYPE = "https://olliefms.org/problems/";
 
 let t: TestApp;
-let ownerId: string;
 let dispatcherId: string;
 let driverId: string;
 let firstParty: string; // public, skips consent
@@ -37,8 +35,7 @@ let thirdParty: string; // public, asks consent
 let confidential: { id: string; secret: string }; // client_secret_basic, first party
 let limited: string; // may ask for trips:read only
 
-const issueSession = async (userId: string, scopes: string[] | null = null) => {
-  if (scopes !== null) return createSessionIssuer(t.auth)(userId, scopes);
+const issueSession = async (userId: string) => {
   const ctx = await (t.authServer as NonNullable<TestApp["authServer"]>).$context;
   const session = await ctx.internalAdapter.createSession(userId);
   return session.token as string;
@@ -165,7 +162,7 @@ const me = (token: string) => t.app.request("/v1/me", { headers: { authorization
 
 beforeAll(async () => {
   t = await testApp({ CORS_ORIGINS: "https://app.example.com" });
-  ownerId = (await createUser(t, { username: "olive", password: SECRETS.first, roles: ["owner"] })).id;
+  await createUser(t, { username: "olive", password: SECRETS.first, roles: ["owner"] });
   dispatcherId = (
     await createUser(t, {
       username: "dana",
@@ -426,16 +423,6 @@ describe("what a session may authorize", () => {
     expect(res.status).toBe(302);
     return res.headers.get("location") ?? "";
   }
-
-  it("refuses a narrowed legacy session, though its cookie verifies", async () => {
-    // Refused before the plugin sees it, as any legacy session is: no code, no
-    // redirect, and the cookie is cleared.
-    const cookie = idpCookie(await issueSession(ownerId, ["trips:read"]));
-    const { res, location } = await authorize({ clientId: firstParty, scope: "olliefms:trips:read", cookie });
-    expect(res.status).toBe(400);
-    expect(location).toBe("");
-    expect(res.headers.get("set-cookie")).toContain("olliefms-idp.session_token=;");
-  });
 
   it("refuses a request the entitlement covers no API scope of", async () => {
     const cookie = idpCookie(await issueSession(driverId));

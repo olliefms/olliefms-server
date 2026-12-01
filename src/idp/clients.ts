@@ -1,7 +1,8 @@
-import { asc, eq, inArray, like } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, like } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { verification } from "../db/schema/auth.js";
 import {
+  type OauthClientKind,
   oauthAccessToken,
   oauthClient,
   oauthClientResource,
@@ -11,15 +12,20 @@ import {
 import { AuthorizationCodeValue, OIDC_SCOPES } from "./grant.js";
 import { hashSecret, newClientId, newClientSecret } from "./secrets.js";
 
-// The authorization server's clients, registered by an admin: `olliefms idp
-// client …` and IDP_CLIENTS_FILE (src/idp/clientsFile.ts). The plugin's own
-// client endpoints are disabled; its rows are written here.
+// The authorization server's clients, of three kinds (oauth_client.kind):
+// - interactive, registered by an admin: `olliefms idp client …`, the admin
+//   API and IDP_CLIENTS_FILE (src/idp/clientsFile.ts);
+// - service, a service account: `olliefms idp service-account …` and the admin
+//   API (src/idp/serviceAccounts.ts), each with a principal of its own;
+// - dynamic, a public client that registered itself (IDP_DCR, src/idp/dcr.ts).
+// The plugin's own client endpoints are disabled; every row is written here.
 //
-// Every client uses the authorization code grant with PKCE (S256), may refresh
-// with offline_access, is linked to the API resource and to nothing else, and
-// may end its sessions (RP-initiated logout). The client credentials grant is
-// for service accounts, which a later item registers. A confidential client's
-// secret is stored hashed (src/idp/secrets.ts) and shown once.
+// An interactive or dynamic client uses the authorization code grant with
+// PKCE (S256), may refresh with offline_access, and may end its sessions
+// (RP-initiated logout). A service account uses the client credentials grant
+// only, and is confidential. Every client is linked to the API resource and to
+// nothing else. A confidential client's secret is stored hashed
+// (src/idp/secrets.ts) and shown once.
 
 export const AUTH_METHODS = ["none", "client_secret_basic", "client_secret_post"] as const;
 export type AuthMethod = (typeof AUTH_METHODS)[number];
@@ -34,7 +40,21 @@ export type ClientSpec = {
   scopes: string[] | null;
   // Consent is not asked for: a client of the operator's own.
   firstParty: boolean;
+  // Absent: interactive. A dynamic client is public and never first-party.
+  kind?: "interactive" | "dynamic";
 };
+
+// A service account's client: the client credentials grant, for exactly the
+// scopes listed (wire names, catalog scopes only).
+export type ServiceSpec = {
+  kind: "service";
+  name: string;
+  authMethod: "client_secret_basic" | "client_secret_post";
+  scopes: string[];
+  description: string | null;
+};
+
+const kindOf = (spec: ClientSpec | ServiceSpec): OauthClientKind => spec.kind ?? "interactive";
 
 export class ClientSpecProblem extends Error {}
 
@@ -59,8 +79,13 @@ export function checkRedirectUri(value: string): { loopback: boolean } {
   throw new ClientSpecProblem("a redirect URI must be https, or http on localhost, 127.0.0.1 or [::1]");
 }
 
-// What the plugin reads from a client row.
-function columns(spec: ClientSpec) {
+// What the plugin reads from a client row, and its kind.
+function columns(spec: ClientSpec | ServiceSpec) {
+  if (spec.kind === "service") return serviceColumns(spec);
+  const kind = kindOf(spec);
+  if (kind === "dynamic" && (spec.authMethod !== "none" || spec.firstParty)) {
+    throw new ClientSpecProblem("a self-registered client is public and asks for consent");
+  }
   const loopback = spec.redirectUris.map((uri) => checkRedirectUri(uri).loopback);
   for (const uri of spec.postLogoutRedirectUris) checkRedirectUri(uri);
   if (!spec.redirectUris.length) throw new ClientSpecProblem("a client needs at least one redirect URI");
@@ -80,6 +105,31 @@ function columns(spec: ClientSpec) {
     clientCredentialsScopes: [],
     subjectType: "public",
     dpopBoundAccessTokens: false,
+    kind,
+    description: null,
+  };
+}
+
+function serviceColumns(spec: ServiceSpec) {
+  if (!spec.scopes.length) throw new ClientSpecProblem("a service account needs at least one scope");
+  const scopes = [...new Set(spec.scopes)];
+  return {
+    name: spec.name,
+    redirectUris: [] as string[],
+    postLogoutRedirectUris: [] as string[],
+    tokenEndpointAuthMethod: spec.authMethod,
+    applicationType: null,
+    scopes,
+    skipConsent: false,
+    enableEndSession: false,
+    grantTypes: ["client_credentials"],
+    responseTypes: [] as string[],
+    requirePKCE: true,
+    clientCredentialsScopes: scopes,
+    subjectType: "public",
+    dpopBoundAccessTokens: false,
+    kind: "service" as const,
+    description: spec.description,
   };
 }
 
@@ -91,7 +141,7 @@ export type Registered = { clientId: string; clientSecret: string | null };
 export async function registerClient(
   tx: Tx,
   apiResource: string,
-  spec: ClientSpec,
+  spec: ClientSpec | ServiceSpec,
   given: { clientId?: string; clientSecret?: string } = {},
 ): Promise<Registered> {
   const clientId = given.clientId ?? newClientId();
@@ -119,6 +169,9 @@ export type ClientRecord = {
   firstParty: boolean;
   disabled: boolean;
   createdAt: Date | null;
+  kind: OauthClientKind;
+  description: string | null;
+  lastUsedAt: Date | null;
 };
 
 const RECORD = {
@@ -131,6 +184,9 @@ const RECORD = {
   firstParty: oauthClient.skipConsent,
   disabled: oauthClient.disabled,
   createdAt: oauthClient.createdAt,
+  kind: oauthClient.kind,
+  description: oauthClient.description,
+  lastUsedAt: oauthClient.lastUsedAt,
 };
 
 const present = (row: {
@@ -143,6 +199,9 @@ const present = (row: {
   firstParty: boolean | null;
   disabled: boolean | null;
   createdAt: Date | null;
+  kind: OauthClientKind;
+  description: string | null;
+  lastUsedAt: Date | null;
 }): ClientRecord => ({
   ...row,
   authMethod: row.authMethod ?? "client_secret_basic",
@@ -151,9 +210,11 @@ const present = (row: {
   disabled: row.disabled === true,
 });
 
-// A client as the CLI and the admin API show it. Never the secret or its hash.
+// A client as the CLI and the admin API show it. Never the secret or its hash,
+// nor a service account's description (shown by its own presenters).
 export const presentClient = (c: ClientRecord) => ({
   clientId: c.clientId,
+  kind: c.kind,
   name: c.name,
   type: c.authMethod === "none" ? ("public" as const) : ("confidential" as const),
   authMethod: c.authMethod,
@@ -163,11 +224,47 @@ export const presentClient = (c: ClientRecord) => ({
   firstParty: c.firstParty,
   status: c.disabled ? ("disabled" as const) : ("enabled" as const),
   createdAt: c.createdAt,
+  lastUsedAt: c.lastUsedAt,
 });
 
-// Never the secret's hash.
-export async function listClients(db: Db | Tx): Promise<ClientRecord[]> {
-  return (await db.select(RECORD).from(oauthClient).orderBy(asc(oauthClient.createdAt))).map(present);
+// Never the secret's hash. Oldest first.
+export async function listClients(
+  db: Db | Tx,
+  options: { kind?: OauthClientKind } = {},
+): Promise<ClientRecord[]> {
+  return (
+    await db
+      .select(RECORD)
+      .from(oauthClient)
+      .where(options.kind ? eq(oauthClient.kind, options.kind) : undefined)
+      .orderBy(asc(oauthClient.createdAt), asc(oauthClient.id))
+  ).map(present);
+}
+
+// One page, ordered by the row's id (a UUIDv7, so in creation order), after
+// the row whose id is given. limit + 1 rows, for the caller's page().
+export async function pageClients(
+  db: Db | Tx,
+  options: { kind?: OauthClientKind; after?: string; limit: number },
+): Promise<Array<ClientRecord & { id: string }>> {
+  const rows = await db
+    .select({ ...RECORD, id: oauthClient.id })
+    .from(oauthClient)
+    .where(
+      and(
+        options.kind ? eq(oauthClient.kind, options.kind) : undefined,
+        options.after ? gt(oauthClient.id, options.after) : undefined,
+      ),
+    )
+    .orderBy(asc(oauthClient.id))
+    .limit(options.limit + 1);
+  return rows.map((row) => ({ ...present(row), id: row.id }));
+}
+
+// One client, unlocked, or undefined.
+export async function readClient(db: Db | Tx, clientId: string): Promise<ClientRecord | undefined> {
+  const [row] = await db.select(RECORD).from(oauthClient).where(eq(oauthClient.clientId, clientId));
+  return row ? present(row) : undefined;
 }
 
 // The client row, locked for the change, or undefined.

@@ -3,7 +3,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { decodeProtectedHeader } from "jose";
+import { decodeJwt, decodeProtectedHeader } from "jose";
 import type { Config, IdpConfig } from "../config.js";
 import {
   declareRoute,
@@ -306,6 +306,36 @@ export async function forward(
 
 const searchOf = (c: Context) => new URL(c.req.url).search;
 
+// The client a token this server just signed was issued to.
+function issuedTo(token: string): string | null {
+  try {
+    const clientId = decodeJwt(token).client_id;
+    return typeof clientId === "string" ? clientId : null;
+  } catch {
+    return null;
+  }
+}
+
+// When a client last got a token (oauth_client.last_used_at), written at most
+// once a minute per client. Bookkeeping: a failure is logged and never fails
+// the issuance.
+export async function noteUsed(db: Db, clientId: string | null): Promise<void> {
+  if (clientId === null) return;
+  try {
+    await db
+      .update(oauthClient)
+      .set({ lastUsedAt: sql`now()` })
+      .where(
+        and(
+          eq(oauthClient.clientId, clientId),
+          or(isNull(oauthClient.lastUsedAt), sql`${oauthClient.lastUsedAt} < now() - interval '1 minute'`),
+        ),
+      );
+  } catch (err) {
+    console.error(`idp: last use of a client not recorded (${(err as { code?: string }).code ?? "error"})`);
+  }
+}
+
 const JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 function signingKid(token: string): string | undefined {
@@ -492,6 +522,7 @@ export function mountAuthorizationServer(
     }
     // The key set this process serves holds the key that signed it.
     keys.noteSigned(signingKid(body.access_token));
+    await noteUsed(db, issuedTo(body.access_token));
     return res;
   });
 

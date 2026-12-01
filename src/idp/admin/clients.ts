@@ -37,6 +37,11 @@ import { adminCaller, adminChange, judgedRead, problemResponse, refuseIdempotenc
 const Client = z
   .object({
     clientId: z.string(),
+    kind: z.enum(["interactive", "service", "dynamic"]).openapi({
+      description:
+        "interactive: registered by an admin for the code flow; service: a service account " +
+        "(client_credentials); dynamic: a public client that registered itself (IDP_DCR)",
+    }),
     name: z.string().nullable(),
     type: z.enum(["public", "confidential"]),
     authMethod: z.string(),
@@ -49,6 +54,11 @@ const Client = z
     firstParty: z.boolean().openapi({ description: "Consent is not asked for" }),
     status: z.enum(["enabled", "disabled"]),
     createdAt: z.string().datetime().nullable(),
+    lastUsedAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({ description: "When a token was last issued to it, to the minute; null for never" }),
   })
   .openapi("IdpClient");
 
@@ -228,7 +238,11 @@ const removeRoute = classifyRoute(
 );
 
 type Presented = ReturnType<typeof presentClient>;
-const wire = (c: Presented) => ({ ...c, createdAt: c.createdAt?.toISOString() ?? null });
+const wire = (c: Presented) => ({
+  ...c,
+  createdAt: c.createdAt?.toISOString() ?? null,
+  lastUsedAt: c.lastUsedAt?.toISOString() ?? null,
+});
 
 // ensureResource: the authorization server's instance resolved, which seeds
 // the API resource a client is linked to.
@@ -250,6 +264,9 @@ export function mountIdpClients(
     const client = clientId === null ? undefined : await lockClient(tx, clientId);
     if (!client) throw notFound("Client not found");
     draft.target = client.clientId;
+    if (client.kind === "service") {
+      throw refused("service-account", "This client is a service account, changed only with its principal");
+    }
     return client;
   };
 

@@ -649,6 +649,8 @@ Invariants:
 
 Explicit: `oauth_client.disabled`. States Enabled and Disabled. Code: `src/idp/clients.ts`, `src/idp/clientsFile.ts`, `src/idp/cli/idp.ts`.
 
+`oauth_client.kind` (migration `0028`) never changes: `interactive` (registered by an admin for the code flow), `service` (a service account, below), or `dynamic` (a public client that registered itself, below). Checks hold that exactly a `service` client has the `client_credentials` grant, that it is confidential (`client_secret_basic` or `client_secret_post`), and that a `dynamic` client is public (`none`) and never skips consent. `last_used_at` is set when a token is issued to the client, by any grant, at most once a minute; a failure to write it is logged and never fails the issuance.
+
 | From | Event | To | Effect |
 | --- | --- | --- | --- |
 | (none) | `olliefms idp client add` | Enabled | the client and its link to `API_RESOURCE`; a confidential client's secret printed once, its SHA-256 stored; audited |
@@ -658,6 +660,8 @@ Explicit: `oauth_client.disabled`. States Enabled and Disabled. Code: `src/idp/c
 | Disabled | `idp client enable` | Enabled | its unspent codes deleted again, so a code minted while the disable committed is never spent after the enable; nothing restored; consents kept |
 | any | `idp client rotate-secret` [confidential] | same | the new secret's hash replaces the old; the old secret is refused at once; grants stay |
 | any | `idp client remove` | (none) | the client with its refresh tokens, access-token rows, unspent codes, consents and resource link |
+| any | `idp client remove`, `disable`, `enable` or `rotate-secret` naming a service account | same | refused (exit 4, `service-account`; over HTTP the service-account routes apply): its principal changes with it |
+| any | `IDP_CLIENTS_FILE` names a `service` or `dynamic` client | same | boot fails and the file changes nothing |
 
 Every client uses the code grant with PKCE (`requirePKCE` stored true), may refresh with `offline_access`, has no client-credentials scopes (service accounts arrive later), may end sessions it started, and authenticates at the token endpoint by exactly its registered method (another is `invalid_client` and consumes nothing). Redirect URIs match exactly, except that a native client's http loopback redirect may change its port. An access token already issued to a disabled or removed client runs out.
 

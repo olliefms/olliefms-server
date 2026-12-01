@@ -168,6 +168,7 @@ describe("discovery", () => {
     await t.db
       .update(oauthClient)
       .set({
+        kind: "service",
         grantTypes: ["client_credentials"],
         clientCredentialsScopes: ["olliefms:trips:read"],
       })

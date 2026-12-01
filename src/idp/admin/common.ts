@@ -57,6 +57,7 @@ export function problemOf(err: CliError): Problem {
     case "account-inactive":
     case "local-sign-in-disabled":
     case "public-client":
+    case "service-account":
       return refusalProblem(409, reason, "Conflict", err.message);
     case "reserved-email":
     case "owner-only-scope":

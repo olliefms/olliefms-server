@@ -17,6 +17,7 @@ import {
   sessionUserInactive,
   signInRequired,
 } from "./auth/principal.js";
+import { mountPrincipalAdmin } from "./auth/principalAdmin.js";
 import { withMintedBy, withSignInDevice } from "./auth/provenance.js";
 import { isOwnershipSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
@@ -383,6 +384,7 @@ export function buildApp(deps: AppDeps) {
   });
   mountActions(app, bound);
   mountEventRoutes(app, bound);
+  mountPrincipalAdmin(app, bound);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

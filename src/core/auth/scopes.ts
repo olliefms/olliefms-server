@@ -126,7 +126,9 @@ export type ScopeDef = {
 const DEFINITIONS: Record<Scope, ScopeDef> = {
   // Platform and identity
   [SCOPE.systemAdmin]: {
-    description: "Instance settings, key rotation, OAuth clients, owner transfer and dataset maintenance",
+    description:
+      "Instance settings, key rotation, OAuth clients, owner transfer, dataset maintenance, and disabling " +
+      "or enabling an owner",
     reach: "instance",
     reserved: "P16",
   },

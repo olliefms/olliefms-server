@@ -17,6 +17,9 @@ export const BUILTIN_ISSUER = "builtin";
 // What anything showing an issuer shows. A built-in one has none to show yet.
 export const shownIssuer = (issuer: string): string | null => (issuer === BUILTIN_ISSUER ? null : issuer);
 
+// The built-in issuer's URL. A later item makes it IDP_ISSUER.
+export const builtinIssuerUrl = (publicBaseUrl: string) => `${publicBaseUrl}/idp`;
+
 export type PrincipalRecord = typeof principal.$inferSelect;
 
 // The join from a column holding a user id to that account's principal. It reads

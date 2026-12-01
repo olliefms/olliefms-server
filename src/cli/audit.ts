@@ -30,8 +30,8 @@ const DETAIL_FIELDS = {
   "principal add": ["principalId", "issuer", "subject", "kind"],
   "principal relink": ["principalId", "fromIssuer", "fromSubject", "toIssuer", "toSubject", "map"],
   "principal unlink": ["principalId", "fromIssuer", "fromSubject"],
-  "principal disable": ["principalId", "previousStatus"],
-  "principal enable": ["principalId", "previousStatus"],
+  "principal disable": ["principalId", "previousStatus", "revoked", "apiKeysRemaining"],
+  "principal enable": ["principalId", "previousStatus", "revoked", "apiKeysRemaining"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditedCommand = keyof typeof DETAIL_FIELDS;

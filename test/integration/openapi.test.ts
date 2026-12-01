@@ -29,6 +29,10 @@ describe("openapi.json", () => {
         "/v1/users/{id}/credentials/{credId}",
         "/v1/users/{id}/api-keys",
         "/v1/users/{id}/api-keys/{keyId}",
+        "/v1/principals",
+        "/v1/principals/{id}",
+        "/v1/principals/{id}/disable",
+        "/v1/principals/{id}/enable",
       ]),
     );
     expect(doc.paths["/v1/events/stream"].get.responses["200"].content).toHaveProperty("text/event-stream");

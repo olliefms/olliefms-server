@@ -4,13 +4,15 @@ import { ROLES, type Role } from "../../auth/roles.js";
 import { USERNAME_RE } from "../../auth/users.js";
 import { isReservedEmail } from "../../core/auth/email.js";
 import { isScope, SCOPE, SCOPE_CATALOG, type Scope } from "../../core/auth/scopes.js";
+import { UUID_RE } from "../../ids.js";
 import { refused, usage } from "../errors.js";
 import { stripControls } from "../output.js";
 
 // Argument checks. A bad value is a usage error and is not repeated back, since
 // it may be a secret typed in the wrong place.
 
-export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export { UUID_RE };
+
 const NAME_MAX = 200;
 
 export function usernameArg(value: string | undefined): string {

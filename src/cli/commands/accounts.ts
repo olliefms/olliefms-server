@@ -2,6 +2,7 @@ import { APIError } from "better-auth";
 import { eq, sql } from "drizzle-orm";
 import { createAuth } from "../../auth/betterAuth.js";
 import type { RevokedCounts } from "../../auth/deviceSessions.js";
+import { describeRevoked } from "../../auth/revokeUser.js";
 import { type CreateUserInput, createUserAccount } from "../../auth/users.js";
 import type { Config } from "../../config.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../core/auth/directory.js";
@@ -148,26 +149,23 @@ export type Revocation = {
 
 // What a sign-out-everywhere removed, and the API keys it left in place.
 export async function revocation(tx: Tx, userId: string, counts: RevokedCounts): Promise<Revocation> {
-  return {
-    revoked: {
-      sessions: counts.sessions,
-      deviceSessions: counts.devices,
-      passkeys: counts.passkeys,
-      apiKeys: counts.apiKeys,
-    },
-    apiKeysRemaining: await apiKeyCount(tx, userId),
-  };
+  return { revoked: describeRevoked(counts), apiKeysRemaining: await apiKeyCount(tx, userId) };
 }
 
-export const apiKeyLine = (count: number, status: string) =>
+// refusedWhile says why keys do not work when status is not active.
+export const apiKeyLine = (count: number, status: string, refusedWhile = "the user is not active") =>
   `API keys remaining: ${count}${
-    count === 0 ? "" : status === "active" ? " (still usable)" : " (refused while the user is not active)"
+    count === 0 ? "" : status === "active" ? " (still usable)" : ` (refused while ${refusedWhile})`
   }`;
 
-export const revocationLines = ({ revoked, apiKeysRemaining }: Revocation, status: string) => [
+export const revocationLines = (
+  { revoked, apiKeysRemaining }: Revocation,
+  status: string,
+  refusedWhile?: string,
+) => [
   `sessions removed: ${revoked.sessions}`,
   `device sessions revoked: ${revoked.deviceSessions}`,
   `passkeys removed with revoked devices: ${revoked.passkeys}`,
   `API keys removed with revoked devices: ${revoked.apiKeys}`,
-  apiKeyLine(apiKeysRemaining, status),
+  apiKeyLine(apiKeysRemaining, status, refusedWhile),
 ];

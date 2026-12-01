@@ -1,9 +1,10 @@
 import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
 import { z } from "zod";
 import { activeOwnerExists, lockOwners } from "../../auth/ownerProtection.js";
+import { isDevicePrincipal, StatusRefused, setPrincipalStatus } from "../../auth/principalStatus.js";
 import type { Config } from "../../config.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, type PrincipalRecord } from "../../core/auth/directory.js";
-import { DEVICE_ISSUER, lockBootstrapShared, UNLINKED_ISSUER } from "../../core/auth/provisioning.js";
+import { lockBootstrapShared, matchableIssuers, UNLINKED_ISSUER } from "../../core/auth/provisioning.js";
 import type { Tx } from "../../db/client.js";
 import {
   type PrincipalStatus,
@@ -14,6 +15,7 @@ import { type AuditDraft, audited, auditedEach } from "../audit.js";
 import { errorChain, failed, notFound, refused, usage } from "../errors.js";
 import { table } from "../output.js";
 import type { Command } from "../runner.js";
+import { revocation, revocationLines } from "./accounts.js";
 import { nameArg, UUID_RE } from "./args.js";
 import {
   configuredIssuer,
@@ -123,7 +125,7 @@ const list: Command = {
           and(
             issuer !== undefined ? eq(principalTable.issuer, issuer) : undefined,
             orphaned
-              ? notInArray(principalTable.issuer, [configuredIssuer(config), DEVICE_ISSUER])
+              ? notInArray(principalTable.issuer, matchableIssuers(config.oidc?.issuer ?? null))
               : undefined,
             status !== undefined ? eq(principalTable.status, status as PrincipalStatus) : undefined,
             kind !== undefined ? eq(principalTable.kind, kind as (typeof KINDS)[number]) : undefined,
@@ -264,22 +266,34 @@ async function changePrincipals<T>(
     const now = rows.get(before.id);
     // The users locked above were chosen by the pair read before the lock.
     if (!now || now.issuer !== before.issuer || now.subject !== before.subject) {
-      throw failed("a principal changed while this ran; run it again");
+      throw changedMeanwhile();
     }
   }
   const ownersBefore = builtinMode && (await activeOwnerExists(tx));
   const result = await change(rows);
   if (ownersBefore && !(await activeOwnerExists(tx))) {
-    throw refused("last-owner", "that would leave no active owner");
+    throw lastOwnerRefusal();
   }
   return result;
 }
 
+const deviceRefusal = () =>
+  refused("device-principal", "device principals are not relinked, unlinked, disabled or enabled");
+const lastOwnerRefusal = () => refused("last-owner", "that would leave no active owner");
+const changedMeanwhile = () => failed("a principal changed while this ran; run it again");
+
 const refuseDevice = (row: PrincipalRecord) => {
-  if (row.kind === "device" || row.issuer === DEVICE_ISSUER) {
-    throw refused("device-principal", "device principals are not relinked, unlinked, disabled or enabled");
-  }
+  if (isDevicePrincipal(row)) throw deviceRefusal();
 };
+
+// How the CLI reports what setPrincipalStatus refuses.
+function statusRefusal(err: unknown): never {
+  if (!(err instanceof StatusRefused)) throw err;
+  if (err.refusal === "not-found") throw noSuchPrincipal();
+  if (err.refusal === "device") throw deviceRefusal();
+  if (err.refusal === "last-owner") throw lastOwnerRefusal();
+  throw changedMeanwhile();
+}
 
 type Target = { issuer: string; subject: string };
 
@@ -308,7 +322,7 @@ async function relinkOne(tx: Tx, row: PrincipalRecord, to: Target): Promise<Row 
       }
       throw err;
     });
-  if (!updated) throw failed("a principal changed while this ran; run it again");
+  if (!updated) throw changedMeanwhile();
   return updated;
 }
 
@@ -480,32 +494,38 @@ function statusCommand(status: PrincipalStatus): Command {
     summary:
       status === "disabled"
         ? "The local kill switch: every credential of the principal is refused from its next request, and " +
-          "its streams end. Only the principal's status is written; a built-in user's own status is left alone."
-        : "Set a principal active again. Only the principal's status is written: a built-in account also " +
-          "needs its user active (`olliefms user enable`).",
+          "its streams end. A built-in account is signed out too; API keys stay and are refused. The " +
+          "user's own status is left alone."
+        : "Set a principal active again, signing a disabled built-in account out first. The user's own " +
+          "status is left alone (`olliefms user enable`), and so is any account at an identity provider.",
     args: [1, 1],
     prepare(input, { config }) {
       const id = principalRef(input.positionals[0]);
       return async ({ db }) => {
         const draft: AuditDraft = { target: id, detail: { principalId: id } };
-        const row = await audited(db, `principal ${verb}`, draft, (tx) =>
-          changePrincipals(tx, config, [id], [], async (rows) => {
-            const before = rows.get(id);
-            if (!before) throw noSuchPrincipal();
-            draft.detail.previousStatus = before.status;
-            refuseDevice(before);
-            const [updated] = await tx
-              .update(principalTable)
-              .set({ status, updatedAt: new Date() })
-              .where(eq(principalTable.id, id))
-              .returning(COLUMNS);
-            if (!updated) throw noSuchPrincipal();
-            return updated;
-          }),
-        );
+        const done = await audited(db, `principal ${verb}`, draft, async (tx) => {
+          const change = await setPrincipalStatus(tx, {
+            principalId: id,
+            status,
+            builtinMode: config.oidc === null,
+            locked: (before) => {
+              draft.detail.previousStatus = before.status;
+            },
+          }).catch(statusRefusal);
+          const { account } = change;
+          const removed = account && (await revocation(tx, account.userId, account.revoked));
+          Object.assign(draft.detail, removed);
+          return { row: change.principal, removed, userActive: account?.userStatus === "active" };
+        });
+        // Whether the API keys left behind work now, and if not, why.
+        const keys = status === "active" && done.userActive ? "active" : "disabled";
+        const why = status === "disabled" ? "the principal is disabled" : "the user is not active";
         return {
-          data: { principal: present(row, config) },
-          text: [`${verb}d principal ${row.id}`],
+          data: { principal: present(done.row, config), ...done.removed },
+          text: [
+            `${verb}d principal ${done.row.id}`,
+            ...(done.removed ? revocationLines(done.removed, keys, why) : []),
+          ],
           warnings: config.oidc && status === "disabled" ? [EXTERNAL_OWNER_WARNING] : [],
         };
       };

@@ -10,9 +10,10 @@ const BASE = "https://olliefms.org/problems/";
 
 // Slugs are kebab-case, except the identity-provider and RFC 6750 problem types
 // (invalid_token, insufficient_scope, dependency_unavailable,
-// principal_not_provisioned, principal_disabled, principal_ambiguous). Those
-// are snake_case: they are the error contract, and the RFC 6750 codes also
-// appear in WWW-Authenticate.
+// principal_not_provisioned, principal_disabled, principal_ambiguous) and the
+// principal admin refusals (cannot_disable_self, last_owner). Those are
+// snake_case: they are the error contract, and the RFC 6750 codes also appear in
+// WWW-Authenticate.
 
 // resourceMetadata is the URL of the protected-resource document, set by the
 // credential resolver while that document is served.
@@ -145,6 +146,18 @@ export const principalAmbiguous = () =>
 // A good token for a principal that is disabled here.
 export const principalDisabled = () =>
   new Problem(403, "principal_disabled", "Forbidden", "This principal is disabled");
+export const cannotDisableSelf = () =>
+  new Problem(409, "cannot_disable_self", "Conflict", "A principal cannot disable itself");
+export const lastOwner = () =>
+  new Problem(
+    409,
+    "last_owner",
+    "Conflict",
+    "That would disable the last active owner. First give another user the owner role with the " +
+      "olliefms CLI on the server host: `olliefms user role add <user> owner`",
+  );
+export const devicePrincipal = () =>
+  new Problem(409, "device-principal", "Conflict", "Device principals are not disabled or enabled here");
 export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);

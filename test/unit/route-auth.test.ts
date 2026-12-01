@@ -35,6 +35,10 @@ const orOwn = (scope: Scope): Published => ({ scopes: [wire(scope)], ownSession:
 const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/events": any(SCOPE.eventsRead),
   "GET /v1/events/stream": any(SCOPE.eventsRead),
+  "GET /v1/principals": any(SCOPE.usersRead),
+  "GET /v1/principals/{id}": any(SCOPE.usersRead),
+  "POST /v1/principals/{id}/disable": any(SCOPE.usersWrite),
+  "POST /v1/principals/{id}/enable": any(SCOPE.usersWrite),
   "DELETE /v1/users/{id}/api-keys/{keyId}": orOwn(SCOPE.usersWrite),
   "DELETE /v1/users/{id}/credentials/{credId}": orOwn(SCOPE.usersWrite),
   "GET /v1/users/{id}/api-keys": orOwn(SCOPE.usersRead),

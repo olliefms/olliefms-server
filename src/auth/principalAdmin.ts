@@ -14,7 +14,7 @@ import { conflict, devicePrincipal, lastOwner, notFound, Problem } from "../http
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { assertCanSetPrincipalStatus, type Instance, presentPrincipal } from "../policy/principals.js";
-import { isSignedIn, type PrincipalEnv, requireScope, signInRequired } from "./principal.js";
+import { isSignedIn, type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "./principal.js";
 import { StatusRefused, setPrincipalStatus } from "./principalStatus.js";
 import { describeRevoked, NOTHING_REVOKED } from "./revokeUser.js";
 
@@ -212,15 +212,30 @@ function refusalProblem(err: unknown): never {
   throw conflict("The principal changed while this ran; try again");
 }
 
+// The kind of credential that acted, and which key when it is an API key. Never
+// the credential itself.
+const actingCredential = (p: SignedIn) => ({
+  credentialKind: p.kind,
+  ...(p.kind === "apikey" ? { apiKeyId: p.apiKeyId } : {}),
+});
+
 // One disable or enable call, and its one admin_audit row: in the transaction of
 // the change, or on its own once a refusal has rolled that back. A replayed
 // response writes none, and neither does a failure that is not a refusal. No
-// event. The row holds ids, statuses, counts and the problem type only.
+// event. The row holds ids, statuses, counts, the credential kind and the
+// problem type only.
 async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: PrincipalStatus, given: string) {
   const p = caller(c);
   const id = UUID_RE.test(given) ? given.toLowerCase() : null;
-  const command = status === "disabled" ? "principal disable" : "principal enable";
-  const detail: Record<string, unknown> = id === null ? {} : { principalId: id };
+  const verb = status === "disabled" ? "disable" : "enable";
+  const command = `principal ${verb}`;
+  // What an Idempotency-Key is matched on: one spelling for each principal, so a
+  // retry that changes the id's case replays.
+  const path = id === null ? c.req.path : `/v1/principals/${id}/${verb}`;
+  const detail: Record<string, unknown> = {
+    ...(id === null ? {} : { principalId: id }),
+    ...actingCredential(p),
+  };
   const record = (store: Pick<Db, "insert">, result: "ok" | "refused", extra = {}) =>
     store.insert(adminAudit).values({
       command,
@@ -237,7 +252,7 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
       c.req.header("idempotency-key"),
       p,
       "POST",
-      c.req.path,
+      path,
       async (tx) => {
         if (id === null) throw noSuchPrincipal();
         const change = await setPrincipalStatus(tx, {

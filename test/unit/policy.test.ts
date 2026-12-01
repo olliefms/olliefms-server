@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { Principal } from "../../src/auth/principal.js";
 import { roleScopes } from "../../src/auth/roles.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { fields, internal, present } from "../../src/policy/present.js";
 import { scopeMask } from "../../src/policy/scopeMask.js";
 import { assertMaskExcludesSensitive, SENSITIVE_FIELDS } from "../../src/policy/sensitive.js";
+import { assertCanChangeUserCredentials } from "../../src/policy/users.js";
 
 type Trip = { id: string; status: string; notes: string; internal_notes: string };
 
@@ -92,5 +94,44 @@ describe("revenue and driver money field masks", () => {
   it("does not change the base set it was given", () => {
     scopeMask([SCOPE.ratesRead], LOAD_BASE, GATED);
     expect([...LOAD_BASE].sort()).toEqual(["id", "status"]);
+  });
+});
+
+describe("changing an owner's credentials", () => {
+  const base = { principalId: "p", label: "user" as const, displayName: "x", userId: "u1" };
+  const session = (scopes: Scope[]): Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> => ({
+    ...base,
+    kind: "user",
+    sessionId: "s",
+    scopes,
+    scopedDown: false,
+  });
+  const key = (scopes: Scope[]): Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> => ({
+    ...base,
+    kind: "apikey",
+    apiKeyId: "k",
+    scopes,
+    scopedDown: true,
+  });
+  const check = (p: ReturnType<typeof session>, userId: string, owner: boolean) => () =>
+    assertCanChangeUserCredentials(p, { userId, owner }, "olliefms:");
+
+  it("asks nothing more for a user who is not an owner", () => {
+    expect(check(session([SCOPE.usersWrite]), "u2", false)).not.toThrow();
+    expect(check(key([]), "u1", false)).not.toThrow();
+  });
+
+  it("asks for system:admin by name for an owner", () => {
+    const others = ALL_SCOPES.filter((s) => s !== SCOPE.systemAdmin);
+    for (const p of [session(others), key(others)]) {
+      expect(check(p, "u2", true)).toThrow("olliefms:system:admin");
+    }
+    expect(check(session([SCOPE.systemAdmin]), "u2", true)).not.toThrow();
+    expect(check(key([SCOPE.systemAdmin]), "u2", true)).not.toThrow();
+  });
+
+  it("exempts a user session on its own account, and not an API key on it", () => {
+    expect(check(session([]), "u1", true)).not.toThrow();
+    expect(check(key([SCOPE.usersWrite]), "u1", true)).toThrow("olliefms:system:admin");
   });
 });

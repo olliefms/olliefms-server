@@ -26,9 +26,10 @@ import {
 } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
-import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
+import { assertCanChangeUserCredentials, assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { findActiveAccount } from "./account.js";
 import { chargeFailure, deviceFailureKey, pruneExpiredFailures, resetFailures } from "./accountLimit.js";
+import { lockHoldsOwnerRole } from "./ownerProtection.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser, sessionDeviceId } from "./principal.js";
@@ -484,23 +485,29 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const { credId } = c.req.valid("param");
     const userId = canonicalUserId(c.req.valid("param").id);
     assertCanWriteUser(p, userId, c.get("scopePrefix"));
-    const removed = await deps.db.transaction(async (tx) => {
-      // Same first lock as unlock. The cascade runs only after it.
-      const [locked] = await tx
-        .select({ id: deviceSessions.id })
-        .from(deviceSessions)
-        .where(and(eq(deviceSessions.id, credId), eq(deviceSessions.userId, userId)))
-        .for("update");
-      if (locked) {
-        await revokeDeviceTree(tx, locked.id);
-        return "device" as const;
-      }
-      const pk = await tx
-        .delete(passkeyTable)
-        .where(and(eq(passkeyTable.id, credId), eq(passkeyTable.userId, userId)))
-        .returning({ id: passkeyTable.id });
-      return pk.length ? ("passkey" as const) : ("missing" as const);
-    });
+    const removed = await deps.db.transaction(
+      async (tx) => {
+        // The user row first, as every writer that locks both does.
+        const owner = await lockHoldsOwnerRole(tx, userId);
+        assertCanChangeUserCredentials(p, { userId, owner }, c.get("scopePrefix"));
+        // Same first device lock as unlock. The cascade runs only after it.
+        const [locked] = await tx
+          .select({ id: deviceSessions.id })
+          .from(deviceSessions)
+          .where(and(eq(deviceSessions.id, credId), eq(deviceSessions.userId, userId)))
+          .for("update");
+        if (locked) {
+          await revokeDeviceTree(tx, locked.id);
+          return "device" as const;
+        }
+        const pk = await tx
+          .delete(passkeyTable)
+          .where(and(eq(passkeyTable.id, credId), eq(passkeyTable.userId, userId)))
+          .returning({ id: passkeyTable.id });
+        return pk.length ? ("passkey" as const) : ("missing" as const);
+      },
+      { isolationLevel: "read committed" },
+    );
     if (removed === "missing") throw notFound("Credential not found");
     return c.body(null, 204);
   });

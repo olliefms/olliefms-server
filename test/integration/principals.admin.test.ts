@@ -486,6 +486,7 @@ describe("disabling and enabling in built-in mode", () => {
     });
     expect(rows[0]?.detail).toEqual({
       principalId: fleet.id,
+      credentialKind: "user",
       previousStatus: "active",
       revoked: { sessions, deviceSessions: 1, passkeys: 0, apiKeys: 0 },
     });
@@ -787,6 +788,29 @@ describe("Idempotency-Key", () => {
     ]);
   });
 
+  it.each([
+    ["upper case first", (id: string) => [id.toUpperCase(), id]],
+    ["lower case first", (id: string) => [id, id.toUpperCase()]],
+  ])("replays a retry that spells the id in another case, %s", async (_name, spellings) => {
+    const ops = await owner();
+    const bob = await driver();
+    const headers = { ...ops.headers, "idempotency-key": "k-case" };
+    const [one = "", other = ""] = spellings(bob.id);
+    expect(one).not.toBe(other);
+    const { result, rows } = await auditDuring(t, async () => {
+      const first = await disable(one, headers);
+      await enable(bob.id, ops.headers);
+      return [first, await disable(other, headers)];
+    });
+    const [first, replay] = await Promise.all(
+      result.map(async (r) => ({ status: r.status, body: await r.json() })),
+    );
+    expect(first).toMatchObject({ status: 200, body: { status: "disabled" } });
+    expect(replay).toEqual(first);
+    expect(await statusOf(bob.id)).toBe("active");
+    expect(rows.map((r) => r.command)).toEqual(["principal disable", "principal enable"]);
+  });
+
   it("does not keep a refused call's key", async () => {
     const ops = await owner();
     const second = await owner("second");
@@ -817,8 +841,47 @@ describe("audit", () => {
       },
       { command: "principal enable", target: null, result: "refused", detail: { refusal: "not-found" } },
     ]);
-    expect(rows[1]?.detail).toEqual({ refusal: "not-found" });
+    expect(rows[1]?.detail).toEqual({ credentialKind: "user", refusal: "not-found" });
     expect(await t.db.select().from(events)).toEqual([]);
+  });
+
+  it("records the kind of credential that acted, and which API key", async () => {
+    const ops = await owner();
+    const bob = await driver();
+    const key = await apiKey(ops.id, ops.headers, [SCOPE.usersWrite]);
+    const [stored] = await keysOf(ops.id);
+    const admin = await externalCaller("admin");
+    const { rows } = await auditDuring(t, async () => {
+      expect((await disable(bob.id, ops.headers)).status).toBe(200);
+      expect((await enable(bob.id, key)).status).toBe(200);
+      expect((await disable(ops.id, key)).status).toBe(409);
+      expect((await disable(bob.id, admin.headers, ext)).status).toBe(200);
+    });
+    const revoked = expect.any(Object);
+    expect(rows.map((r) => r.detail)).toEqual([
+      { principalId: bob.id, credentialKind: "user", previousStatus: "active", revoked },
+      {
+        principalId: bob.id,
+        credentialKind: "apikey",
+        apiKeyId: stored?.id,
+        previousStatus: "disabled",
+        revoked,
+      },
+      {
+        principalId: ops.id,
+        credentialKind: "apikey",
+        apiKeyId: stored?.id,
+        previousStatus: "active",
+        refusal: "cannot_disable_self",
+      },
+      { principalId: bob.id, credentialKind: "token", previousStatus: "active", revoked },
+    ]);
+    // Neither the credential presented nor an address.
+    const written = JSON.stringify(rows);
+    for (const secret of [key.authorization, ops.headers.authorization, admin.headers.authorization]) {
+      expect(written).not.toContain(secret?.slice("Bearer ".length));
+    }
+    expect(written).not.toContain("@");
   });
 
   it("writes none for a read, or for a caller refused before the operation", async () => {

@@ -68,6 +68,7 @@ Owner protection (`src/auth/ownerProtection.ts`). An owner is a user whose roles
 - **U1.** No CLI command or API route takes away the last active owner in built-in mode. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove`, `user role add` when it names `owner`, and in built-in mode the `principal` commands and the principal disable and enable routes (section 13) take the transaction lock `OWNER_LOCK` before any user row. `user disable`, `user role set|remove`, `principal relink|unlink|disable` and the disable route refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
 - **U2.** `create-owner` creates a user only when no user, active or not, holds `owner`, checked under `OWNER_LOCK`. Concurrent runs create one.
 - **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. A `role add … owner` and a `create-owner` run one after the other: a `create-owner` that comes second creates nothing, and a `role add` that comes second adds another owner. `user enable` does not take the lock, as it neither grants nor removes the role.
+- **U4.** Over HTTP, creating an API key for a user who holds `owner`, active or not, or deleting that user's API key, device session or passkey, needs `system:admin`, held by that name, as well as `users:write`, unless the caller is a user session on its own account (`assertCanChangeUserCredentials`, `src/policy/users.ts`). The refusal is 403 `insufficient_scope` naming `system:admin`, whether or not the credential named exists. Reads need only what they did. The two delete routes read the role from the user row in the transaction of the delete, read committed, with the row locked `for share` before any device lock, so a grant or removal of the role in progress is waited for. Creation reads it before better-auth's insert, without a lock: a role granted between the two leaves a key whose stored scopes the caller held.
 - Every transaction that takes the lock runs at read committed, whatever the database's default, so what it reads after the lock is current.
 - A change made directly in the database is not guarded, and neither is `setStatus`: it knows nothing about roles. A caller that can disable an owner through it has to take `OWNER_LOCK` and check first. `user disable` does (U1) before it writes either status, and `setPrincipalStatus` (`src/auth/principalStatus.ts`) does for principals.
 
@@ -145,7 +146,7 @@ Unlock runs as: pre-check without locks → prune limiter → transaction 1 (loc
 | Active(19) | unlock, charged, wrong PIN | | Revoked | transaction 2 re-locks, re-checks `n ≥ 20`, cascades |
 | Active(n) | unlock, charged, wrong PIN | otherwise | Active(n+1) | |
 | Active(n) | unlock, charged, correct PIN | not revoked, owner's user and principal active (re-checked under the device lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
-| any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
+| any | `DELETE /v1/users/{id}/credentials/{credId}` | Full session; the user's own, or `users:write`, and for an owner's also U4 (section 1) | Revoked | cascade |
 | any | an ancestor device revoked | | Revoked | cascade |
 | any non-revoked | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Revoked | cascade, for every device of the user (`revokeUserCredentials`, `src/auth/revokeUser.ts`) |
 | any non-revoked | principal disable (CLI or API), or enable of a disabled one | a built-in principal | Revoked | the same cascade, for every device of its user |
@@ -221,8 +222,8 @@ Implicit: `apikey` row (`enabled`, `expires_at`, `metadata.scopes`) plus the own
 
 | From | Event | Guard | To |
 | --- | --- | --- | --- |
-| (none) | `POST /v1/users/{id}/api-keys` | Full session; owner's user and principal active; every requested scope covered by both the owner's entitlement and the caller's scopes. With none requested, the owner scopes the caller covers | Usable |
-| any | `DELETE /v1/users/{id}/api-keys/{keyId}` | | Deleted |
+| (none) | `POST /v1/users/{id}/api-keys` | Full session; the user's own, or `users:write`, and for a user holding `owner` also U4 (section 1); owner's user and principal active; every requested scope covered by both the owner's entitlement and the caller's scopes. With none requested, the owner scopes the caller covers | Usable |
+| any | `DELETE /v1/users/{id}/api-keys/{keyId}` | Full session; the user's own, or `users:write`, and for a user holding `owner` also U4 (section 1) | Deleted |
 | any | minting device revoked, including by the admin CLI | | Deleted (cascade) |
 | Usable | time passes `expires_at` | | Expired |
 | Usable | owner's user or principal made inactive | | Dormant |
@@ -423,7 +424,7 @@ Invariants:
 
 - **A1.** Triggers refuse UPDATE, DELETE, and TRUNCATE from ordinary use (migration `0017`). The table owner (the role that ran the migrations) or a superuser can still disable or drop them, so the table is not tamper-proof.
 - **A2.** A change and its row commit together or not at all.
-- **A3.** `detail` holds only the fields listed per command in `src/cli/audit.ts`; an API row holds the principal id, `previousStatus`, the revocation counts (`revoked`) and `refusal`. No password, hash, token or email address is recorded; a word containing `@` in free text such as `--reason` is replaced. Free text is otherwise stored as typed, up to 500 characters.
+- **A3.** `detail` holds only the fields listed per command in `src/cli/audit.ts`; an API row holds the principal id, `previousStatus`, the revocation counts (`revoked`), `refusal`, the kind of credential that acted (`credentialKind`: `user` for a session, `apikey` or `token`) and, for an API key, its id (`apiKeyId`). No password, hash, token or email address is recorded; a word containing `@` in free text such as `--reason` is replaced. Free text is otherwise stored as typed, up to 500 characters.
 - **A4.** `target` is the user id. For a user that was not found it is the typed reference only if that is a UUID, otherwise null, so a secret typed in the wrong place is not stored. A refused `create-owner` or `user add` records the requested username. For a `principal` command, an API call and `provisioning link`, `target` is the principal id (null for a refused `principal add`, and for an API call naming something that is not an id), and a subject that contains `@` is recorded as `[address]`.
 
 ---
@@ -473,7 +474,7 @@ There is no deleted state.
 
 **Changing the status** (`setPrincipalStatus`, `src/auth/principalStatus.ts`, for the CLI and the API) runs in one read committed transaction and locks, in this order: `OWNER_LOCK` (built-in mode), the user row of a built-in principal, the principal row, then that user's devices. An owner, for this, is a built-in principal whose user holds the `owner` role, active or not, read from the locked row; only built-in mode knows one. A principal relinked between the first read and its lock is not changed (409 `conflict`; the CLI asks to run it again).
 
-The API (`src/auth/principalAdmin.ts`) needs `users:write`, an API key included, and answers in this order: 404 `not-found`; 409 `device-principal`; 409 `cannot_disable_self`; 403 `insufficient_scope` naming `system:admin` for an owner the caller may not change; 409 `last_owner`. With an external issuer there is no owner guard: the server cannot know who holds `system:admin`. A change that changes nothing is 200. It accepts `Idempotency-Key` (section 7) and writes no event.
+The API (`src/auth/principalAdmin.ts`) needs `users:write`, an API key included, and answers in this order: 404 `not-found`; 409 `device-principal`; 409 `cannot_disable_self`; 403 `insufficient_scope` naming `system:admin` for an owner the caller may not change; 409 `last_owner`. With an external issuer there is no owner guard: the server cannot know who holds `system:admin`. A change that changes nothing is 200. It accepts `Idempotency-Key` (section 7), matched on the path with the principal id in lower case, so a retry that changes the id's case replays. It writes no event.
 
 **Resolving an unmapped subject** (`Provisioner`, `src/core/auth/provisioning.ts`), external mode only, for a token that passed every verifier check, on a route that is declared and not public:
 

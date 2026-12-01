@@ -203,7 +203,11 @@ give another account the `owner` role (`user add --role owner` or
 3. Check the user's API keys: the CLI keeps them, and they work again once the
    user is active. `user show` counts them. Delete any you cannot account for
    with `DELETE /v1/users/{id}/api-keys/{keyId}`
-   (`GET /v1/users/{id}/api-keys` lists them).
+   (`GET /v1/users/{id}/api-keys` lists them). Over HTTP, creating or
+   deleting the credentials of a user who holds `owner` (API keys, device
+   sessions and passkeys) takes `system:admin`, so another owner, unless it is
+   that user's own session; `users:write` alone is refused (403
+   `insufficient_scope`).
 4. `olliefms user enable <user>`.
 
 The order matters because a request already in flight when credentials are
@@ -471,10 +475,11 @@ other principal, the last administrator's included. `olliefms principal enable`
 on the host recovers.
 
 Every disable or enable call by a caller holding `users:write` writes one
-`admin_audit` row, refused calls included, with `os_user` `(api)` and the
-caller's principal id in `actor_principal_id`; a response replayed under an
-`Idempotency-Key` writes none. A call refused before that, for no credential or
-no `users:write`, writes none. No event is written.
+`admin_audit` row, refused calls included, with `os_user` `(api)`, the
+caller's principal id in `actor_principal_id` and, in `detail`, the kind of
+credential it presented (`credentialKind`, with `apiKeyId` for an API key); a
+response replayed under an `Idempotency-Key` writes none. A call refused before
+that, for no credential or no `users:write`, writes none. No event is written.
 
 ### Browser clients (CORS)
 

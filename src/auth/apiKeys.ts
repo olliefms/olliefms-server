@@ -8,8 +8,9 @@ import { payloadTooLargeResponse, userCredentialForbiddenResponse } from "../htt
 import { forbidden, notFound } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
-import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
+import { assertCanChangeUserCredentials, assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { findActiveAccount } from "./account.js";
+import { holdsOwnerRole, lockHoldsOwnerRole } from "./ownerProtection.js";
 import { type PrincipalEnv, requireUser } from "./principal.js";
 import { entitledScopes } from "./roles.js";
 
@@ -117,6 +118,10 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const body = c.req.valid("json");
     const owner = await findActiveAccount(deps.db, userId);
     if (!owner) throw notFound("User not found");
+    // Not locked: better-auth inserts the key outside any transaction of ours. A
+    // role granted after this read gives the key nothing the caller lacks, as
+    // its scopes are stored and bounded by the caller's below.
+    assertCanChangeUserCredentials(p, { userId, owner: holdsOwnerRole(owner.roles) }, c.get("scopePrefix"));
     const ownerScopes = entitledScopes(owner.roles, owner.extraScopes ?? []);
     const requested = body.scopes ?? defaultScopes(ownerScopes, p.scopes);
     if (requested.some((s) => !covers(ownerScopes, s))) {
@@ -160,10 +165,17 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const { keyId } = c.req.valid("param");
     const userId = canonicalUserId(c.req.valid("param").id);
     assertCanWriteUser(p, userId, c.get("scopePrefix"));
-    const deleted = await deps.db
-      .delete(apikeyTable)
-      .where(and(eq(apikeyTable.id, keyId), eq(apikeyTable.referenceId, userId)))
-      .returning({ id: apikeyTable.id });
+    const deleted = await deps.db.transaction(
+      async (tx) => {
+        const owner = await lockHoldsOwnerRole(tx, userId);
+        assertCanChangeUserCredentials(p, { userId, owner }, c.get("scopePrefix"));
+        return tx
+          .delete(apikeyTable)
+          .where(and(eq(apikeyTable.id, keyId), eq(apikeyTable.referenceId, userId)))
+          .returning({ id: apikeyTable.id });
+      },
+      { isolationLevel: "read committed" },
+    );
     if (!deleted.length) throw notFound("API key not found");
     return c.body(null, 204);
   });

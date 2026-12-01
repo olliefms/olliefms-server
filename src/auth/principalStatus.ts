@@ -5,7 +5,7 @@ import type { Tx } from "../db/client.js";
 import { type PrincipalStatus, principal as principalTable, user as userTable } from "../db/schema/index.js";
 import { UUID_RE } from "../ids.js";
 import type { RevokedCounts } from "./deviceSessions.js";
-import { lockOwners, OWNER_ROLE, removesLastActiveOwner } from "./ownerProtection.js";
+import { holdsOwnerRole, lockOwners, removesLastActiveOwner } from "./ownerProtection.js";
 import { NOTHING_REVOKED, revokeUserCredentials } from "./revokeUser.js";
 
 // changed: the principal was relinked while this ran, so nothing was judged.
@@ -74,7 +74,7 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
   request.locked?.(row);
   if (isDevicePrincipal(row)) throw new StatusRefused("device");
   // From the locked user row: active or not, a holder of the role is an owner.
-  const owner = builtinMode && user?.roles.includes(OWNER_ROLE) === true;
+  const owner = builtinMode && user !== undefined && holdsOwnerRole(user.roles);
   request.authorize?.({ principal: row, owner });
   if (user && owner && status === "disabled") {
     const active = user.status === "active" && row.status === "active";

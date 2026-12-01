@@ -1,4 +1,4 @@
-import { and, arrayContains, ne, sql } from "drizzle-orm";
+import { and, arrayContains, eq, ne, sql } from "drizzle-orm";
 import { builtinPrincipalOf } from "../core/auth/directory.js";
 import type { Tx } from "../db/client.js";
 import { principal as principalTable, user as userTable } from "../db/schema/index.js";
@@ -11,6 +11,23 @@ import type { Role } from "./roles.js";
 export const OWNER_LOCK = 0x6f6c6c69656f;
 
 export const OWNER_ROLE: Role = "owner";
+
+// Active or not, a holder of the role is an owner.
+export const holdsOwnerRole = (roles: readonly string[]) => roles.includes(OWNER_ROLE);
+
+// Whether the user holds the owner role. The row stays share locked until the
+// transaction ends, so the role is neither granted nor taken away before the
+// caller's write commits. A change to it in progress is waited for, and the
+// transaction must be read committed to see it. Take this before any device
+// lock. It does not block an insert that references the user.
+export async function lockHoldsOwnerRole(tx: Tx, userId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ roles: userTable.roles })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .for("share");
+  return row !== undefined && holdsOwnerRole(row.roles);
+}
 
 // status is "active" only when the user and its principal both are.
 export type Standing = { roles: readonly string[]; status: string };

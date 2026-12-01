@@ -145,10 +145,12 @@ export async function recordAudit(
   });
 }
 
-// A refusal's own row, written after the change rolled back. When it cannot be
-// written, the refusal still answers: the failure is logged by its code only
-// (a database error's message can hold what the command was given), never in
-// the refusal's place.
+// A refusal's own row for the HTTP routes, written after the change rolled
+// back. When it cannot be written, the refusal still answers: the failure is
+// logged by its code only (a database error's message can hold what was
+// given), never in the refusal's place. The CLI's audited does not use it: a
+// host command whose refusal went unrecorded fails (exit 1), so the operator
+// sees it (test/integration/cli.safety.test.ts).
 export async function recordRefusal(
   store: Pick<Db, "insert">,
   command: AuditedCommand,
@@ -188,7 +190,7 @@ export async function auditedEach<T>(
   } catch (err) {
     if (isRefusal(err)) {
       for (const draft of drafts) {
-        await recordRefusal(db, command, draft, err.reason);
+        await recordAudit(db, command, draft, { result: "refused", refusal: err.reason });
       }
     }
     throw err;
@@ -216,7 +218,7 @@ export async function audited<T>(
     );
   } catch (err) {
     if (isRefusal(err)) {
-      await recordRefusal(db, command, draft, err.reason);
+      await recordAudit(db, command, draft, { result: "refused", refusal: err.reason });
     }
     throw err;
   }

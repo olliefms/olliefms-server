@@ -30,7 +30,7 @@ const answer = async (res: Response) => ({
 
 const UNUSABLE = {
   status: 401,
-  challenge: "Bearer",
+  challenge: 'Bearer resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
   type: "https://olliefms.org/problems/unauthenticated",
 };
 

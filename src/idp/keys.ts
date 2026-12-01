@@ -1,0 +1,129 @@
+import { symmetricEncrypt } from "better-auth/crypto";
+import { generateExportedKeyPair, resolveSigningKey } from "better-auth/plugins";
+import { and, gt, isNull, ne, or } from "drizzle-orm";
+import type { Config, IdpConfig, IdpSigningAlgorithm } from "../config.js";
+import type { Db, Tx } from "../db/client.js";
+import { jwks } from "../db/schema/idp.js";
+import { type AuthServer, jwtPluginOptions, keyGraceSeconds } from "./authServer.js";
+
+// The authorization server's signing keys (table jwks, written by better-auth's
+// jwt plugin and by `olliefms idp key rotate`). A key is
+//   signing:   expires_at is null or in the future; the newest such key signs;
+//   published: expires_at has passed, but not by the grace period, so tokens it
+//              signed still verify;
+//   gone:      past that, it is no longer published or trusted.
+// The row is kept. The private key is encrypted with AUTH_SECRET.
+
+type KeyRow = typeof jwks.$inferSelect;
+
+const isPublished = (row: KeyRow, now: number, graceSeconds: number) =>
+  row.expiresAt === null || row.expiresAt.getTime() + graceSeconds * 1000 > now;
+
+// The public half of each published key, as the JWKS document and the core's
+// verifier see it. Never a private member: the stored public JWK holds none,
+// and only the members a public key has are copied.
+export function publicJwks(rows: readonly KeyRow[], now: number, graceSeconds: number) {
+  const PUBLIC_MEMBERS = ["kty", "crv", "n", "e", "x", "y"] as const;
+  return rows
+    .filter((row) => isPublished(row, now, graceSeconds))
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .map((row) => {
+      const stored = JSON.parse(row.publicKey) as Record<string, unknown>;
+      const jwk: Record<string, unknown> = {};
+      for (const member of PUBLIC_MEMBERS)
+        if (typeof stored[member] === "string") jwk[member] = stored[member];
+      if (row.crv && jwk.crv === undefined) jwk.crv = row.crv;
+      return { ...jwk, kid: row.id, alg: row.alg, use: "sig" };
+    });
+}
+
+export async function publishedKeys(db: Db, idp: IdpConfig, now = Date.now()) {
+  return publicJwks(await db.select().from(jwks), now, keyGraceSeconds(idp));
+}
+
+async function context(auth: AuthServer) {
+  return { context: await auth.$context };
+}
+
+// What a new key is encrypted with: AUTH_SECRET, as better-auth holds it.
+// Resolved before a transaction opens, because resolving it the first time
+// writes (the plugin seeds its resource) on another connection.
+export type KeySecret = { secret: Awaited<AuthServer["$context"]>["secretConfig"] };
+
+export async function keySecret(auth: AuthServer): Promise<KeySecret> {
+  return { secret: (await auth.$context).secretConfig };
+}
+
+// A new key for IDP_SIGNING_ALG, stored the way the jwt plugin stores one, in
+// the caller's transaction.
+async function insertKey(tx: Tx, key: KeySecret, config: Config): Promise<KeyRow> {
+  const options = jwtPluginOptions(config);
+  const { publicWebKey, privateWebKey, alg } = await generateExportedKeyPair(options);
+  const privateKey = JSON.stringify(
+    await symmetricEncrypt({ key: key.secret, data: JSON.stringify(privateWebKey) }),
+  );
+  const crv = typeof publicWebKey.crv === "string" ? publicWebKey.crv : null;
+  const [row] = await tx
+    .insert(jwks)
+    .values({
+      publicKey: JSON.stringify(publicWebKey),
+      privateKey,
+      alg,
+      crv,
+      createdAt: new Date(),
+    })
+    .returning();
+  if (!row) throw new Error("the new signing key is missing");
+  return row;
+}
+
+export type Rotation = { kid: string; alg: IdpSigningAlgorithm; retired: string[] };
+
+// A new signing key, and every other key that could still sign retired now. A
+// retired key stays published for the grace period, so tokens it signed keep
+// verifying until they expire. Runs in the caller's transaction.
+export async function rotateSigningKey(tx: Tx, key: KeySecret, config: Config): Promise<Rotation> {
+  const created = await insertKey(tx, key, config);
+  const now = new Date();
+  const retired = await tx
+    .update(jwks)
+    .set({ expiresAt: now })
+    .where(and(ne(jwks.id, created.id), or(isNull(jwks.expiresAt), gt(jwks.expiresAt, now))))
+    .returning({ id: jwks.id });
+  return {
+    kid: created.id,
+    alg: created.alg as IdpSigningAlgorithm,
+    retired: retired.map((row) => row.id),
+  };
+}
+
+export class SigningKeyProblem extends Error {}
+
+// At boot: the key the server will sign with, made on first boot. Boot fails
+// when it cannot sign as configured: the current key has another algorithm than
+// IDP_SIGNING_ALG (the plugin would keep signing with it), or AUTH_SECRET no
+// longer decrypts it. Either way `olliefms idp key rotate` makes a usable key.
+export async function checkSigningKey(auth: AuthServer, config: Config): Promise<{ kid: string }> {
+  const idp = config.idp;
+  if (!idp) throw new Error("the authorization server needs built-in mode");
+  let key: { alg: string; kid: string } | null;
+  try {
+    // It reads only ctx.context (the adapter and the secret), as the plugin
+    // does when it signs outside a request.
+    const ctx = (await context(auth)) as unknown as Parameters<typeof resolveSigningKey>[0];
+    key = await resolveSigningKey(ctx, jwtPluginOptions(config));
+  } catch {
+    throw new SigningKeyProblem(
+      "the built-in identity provider's signing key cannot be used: AUTH_SECRET does not decrypt it " +
+        "(was it changed?). Run `olliefms idp key rotate` to make a new key",
+    );
+  }
+  if (!key) throw new SigningKeyProblem("the built-in identity provider has no signing key");
+  if (key.alg !== idp.signingAlg) {
+    throw new SigningKeyProblem(
+      `IDP_SIGNING_ALG is ${idp.signingAlg} but the built-in identity provider's signing key is ` +
+        `${key.alg}. Run \`olliefms idp key rotate\` to make a ${idp.signingAlg} key`,
+    );
+  }
+  return { kid: key.kid };
+}

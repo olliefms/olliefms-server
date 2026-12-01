@@ -30,13 +30,23 @@ function externalStub() {
   });
 }
 
+const AUTHORIZATION_SERVER_ROUTES = [
+  "GET /idp/.well-known/openid-configuration",
+  "GET /.well-known/oauth-authorization-server/idp",
+  "GET /idp/jwks",
+];
+
 const routesOf = (app: ReturnType<typeof buildApp>) =>
   new Set(app.routes.filter((r) => r.method !== "ALL").map((r) => `${r.method} ${r.path}`));
 
 describe("the core's list of the built-in routes", () => {
   it("is every route the module mounts, and every sub-path it forwards", () => {
     const external = routesOf(externalStub());
-    const mounted = [...routesOf(stubApp())].filter((r) => !external.has(r));
+    // The authorization server's routes are outside /v1, where external mode has
+    // nothing to answer but the app's 404: the core does not need to know them.
+    const mounted = [...routesOf(stubApp())].filter(
+      (r) => !external.has(r) && !AUTHORIZATION_SERVER_ROUTES.includes(r),
+    );
     const dispatcher = ["GET /v1/auth/*", "POST /v1/auth/*"];
     const expected = [
       ...mounted.filter((r) => !dispatcher.includes(r)),
@@ -74,10 +84,15 @@ describe("the CLI's list of the built-in commands", () => {
 });
 
 describe("capabilities", () => {
-  it("are the same as before the split, in both modes, and never idp.builtin", async () => {
+  it("name OpenID Connect in both modes, and idp.builtin in built-in mode only", async () => {
     const of = async (app: ReturnType<typeof buildApp>) =>
       ((await (await app.request("/v1/system/version")).json()) as { capabilities: string[] }).capabilities;
-    expect(await of(stubApp())).toEqual(["auth.device-credentials", "events.stream"]);
+    expect(await of(stubApp())).toEqual([
+      "auth.device-credentials",
+      "auth.oidc",
+      "events.stream",
+      "idp.builtin",
+    ]);
     expect(await of(externalStub())).toEqual(["auth.device-credentials", "auth.oidc", "events.stream"]);
   });
 });

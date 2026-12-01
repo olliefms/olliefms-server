@@ -224,6 +224,94 @@ function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig
   };
 }
 
+// The built-in identity provider's settings, built-in mode only. Every IDP_*
+// name the server reads; any other is a boot error, so a misspelled one is not
+// silently ignored.
+const IDP_SETTINGS = ["IDP_ISSUER", "IDP_SIGNING_ALG", "IDP_ACCESS_TOKEN_TTL", "IDP_CLIENTS_FILE"] as const;
+export const IDP_SIGNING_ALGORITHMS = ["RS256", "ES256"] as const;
+export type IdpSigningAlgorithm = (typeof IDP_SIGNING_ALGORITHMS)[number];
+// The authorization server is mounted at this path, so the issuer's path is it.
+export const IDP_ISSUER_PATH = "/idp";
+export const DEFAULT_IDP_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
+const MIN_IDP_ACCESS_TOKEN_TTL_SECONDS = 60;
+const MAX_IDP_ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
+
+export type IdpConfig = {
+  // The iss of every token the built-in identity provider signs, compared
+  // exactly. Its path is /idp.
+  issuer: string;
+  signingAlg: IdpSigningAlgorithm;
+  accessTokenTtlSeconds: number;
+  // Null: no seed file.
+  clientsFile: string | null;
+};
+
+function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string): IdpConfig {
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("IDP_") && !(IDP_SETTINGS as readonly string[]).includes(name)) {
+      fail(name, "unknown setting");
+    }
+  }
+  const derived = `${publicBaseUrl}${IDP_ISSUER_PATH}`;
+  const issuer = isSet(env.IDP_ISSUER) ? (env.IDP_ISSUER as string) : derived;
+  let url: URL;
+  try {
+    url = new URL(issuer);
+  } catch {
+    return fail("IDP_ISSUER", "must be an absolute URL");
+  }
+  // The rules of an external issuer, except that plain http is also accepted on
+  // the server's own public origin: a server PUBLIC_BASE_URL already serves over
+  // http is no safer for its issuer being refused.
+  const problem = issuerUrlProblem(issuer);
+  const ownOrigin = url.origin === new URL(publicBaseUrl).origin && url.protocol === "http:";
+  if (problem && !(ownOrigin && issuerUrlProblem(issuer.replace(/^http:/, "https:")) === null)) {
+    fail("IDP_ISSUER", problem);
+  }
+  const path = url.pathname;
+  // The server answers the issuer's endpoints at /idp, so a proxy may change
+  // the origin but not the path. Without a trailing slash: iss is compared exactly.
+  if (path !== IDP_ISSUER_PATH || !issuer.endsWith(IDP_ISSUER_PATH)) {
+    fail(
+      "IDP_ISSUER",
+      `must be an origin followed by ${IDP_ISSUER_PATH}, such as https://fleet.example.com${IDP_ISSUER_PATH}; ` +
+        "set it when PUBLIC_BASE_URL has a path",
+    );
+  }
+
+  let signingAlg: IdpSigningAlgorithm = "RS256";
+  if (isSet(env.IDP_SIGNING_ALG)) {
+    const raw = env.IDP_SIGNING_ALG as string;
+    if (!(IDP_SIGNING_ALGORITHMS as readonly string[]).includes(raw)) {
+      fail("IDP_SIGNING_ALG", `must be one of ${IDP_SIGNING_ALGORITHMS.join(", ")}`);
+    }
+    signingAlg = raw as IdpSigningAlgorithm;
+  }
+
+  let accessTokenTtlSeconds = DEFAULT_IDP_ACCESS_TOKEN_TTL_SECONDS;
+  if (isSet(env.IDP_ACCESS_TOKEN_TTL)) {
+    const raw = env.IDP_ACCESS_TOKEN_TTL as string;
+    const n = Number(raw);
+    if (!/^\d+$/.test(raw) || n < MIN_IDP_ACCESS_TOKEN_TTL_SECONDS || n > MAX_IDP_ACCESS_TOKEN_TTL_SECONDS) {
+      fail(
+        "IDP_ACCESS_TOKEN_TTL",
+        `must be a whole number of seconds, ${MIN_IDP_ACCESS_TOKEN_TTL_SECONDS} to ${MAX_IDP_ACCESS_TOKEN_TTL_SECONDS}`,
+      );
+    }
+    accessTokenTtlSeconds = n;
+  }
+
+  let clientsFile: string | null = null;
+  if (isSet(env.IDP_CLIENTS_FILE)) {
+    const raw = env.IDP_CLIENTS_FILE as string;
+    if (raw.trim() !== raw || CONTROL.test(raw)) {
+      fail("IDP_CLIENTS_FILE", "must be a path with no surrounding whitespace or control characters");
+    }
+    clientsFile = raw;
+  }
+  return { issuer, signingAlg, accessTokenTtlSeconds, clientsFile };
+}
+
 // How an unmapped (issuer, sub) is handled, external mode only. See
 // src/core/auth/provisioning.ts.
 function provisioningConfig(env: NodeJS.ProcessEnv): ProvisioningConfig {
@@ -287,16 +375,16 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     throw new Error(`Invalid configuration: ${first?.path.join(".")}: ${first?.message}`);
   }
   const e = parsed.data;
-  // Checked whenever it is given. A value taken from PUBLIC_BASE_URL is checked
-  // only in external mode, where it is the default audience: built-in mode does
-  // not use it yet, and a PUBLIC_BASE_URL with a path keeps booting there.
-  const explicitResource = isSet(env.API_RESOURCE);
-  const apiResource = explicitResource
-    ? origin("API_RESOURCE", env.API_RESOURCE as string)
-    : e.PUBLIC_BASE_URL;
+  // The audience of every access token, in either mode, so it is an origin
+  // however it was set. It defaults to PUBLIC_BASE_URL.
+  const apiResource = origin(
+    "API_RESOURCE",
+    isSet(env.API_RESOURCE) ? (env.API_RESOURCE as string) : e.PUBLIC_BASE_URL,
+  );
   const oidc = issuerConfig(env, apiResource);
-  if (oidc && !explicitResource) origin("API_RESOURCE", apiResource);
   const provisioning = oidc ? provisioningConfig(env) : null;
+  // External mode refuses every IDP_* setting (issuerConfig).
+  const idp = oidc ? null : idpConfig(env, e.PUBLIC_BASE_URL);
   return {
     databaseUrl: e.DATABASE_URL,
     authSecret: e.AUTH_SECRET,
@@ -313,6 +401,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     oidc,
     // Set exactly when oidc is.
     provisioning,
+    // Built-in mode only: the built-in identity provider. Null exactly when oidc is set.
+    idp,
     // Both modes: device credentials do not depend on the identity provider.
     deviceCredentialMinutes: deviceCredentialMinutes(env),
   };

@@ -121,7 +121,8 @@ describe.each([
       const res = await t.app.request(path, { headers: narrowed.headers });
       expect(res.status, path).toBe(403);
       expect(res.headers.get("www-authenticate")).toBe(
-        `Bearer error="insufficient_scope", scope="${prefix}events:read"`,
+        `Bearer error="insufficient_scope", scope="${prefix}events:read", ` +
+          'resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
       );
       expect(await res.json()).toEqual({
         type: "https://olliefms.org/problems/insufficient_scope",

@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "../../src/config.js";
+
+const base = {
+  DATABASE_URL: "postgres://u:p@h/db",
+  AUTH_SECRET: "x".repeat(32),
+  PUBLIC_BASE_URL: "https://fleet.example.com",
+  RP_ID: "fleet.example.com",
+  RP_ORIGIN: "https://fleet.example.com",
+};
+
+const fails = (env: Record<string, string>, pattern: RegExp) =>
+  expect(() => loadConfig(env)).toThrow(pattern);
+
+describe("the built-in identity provider's settings", () => {
+  it("default the issuer to PUBLIC_BASE_URL + /idp, RS256 and 15 minutes", () => {
+    expect(loadConfig(base).idp).toEqual({
+      issuer: "https://fleet.example.com/idp",
+      signingAlg: "RS256",
+      accessTokenTtlSeconds: 900,
+      clientsFile: null,
+    });
+  });
+
+  it("are absent in external mode", () => {
+    expect(loadConfig({ ...base, OIDC_ISSUER: "https://id.example.com" }).idp).toBeNull();
+  });
+
+  it("take an issuer on another origin, with the path /idp", () => {
+    expect(loadConfig({ ...base, IDP_ISSUER: "https://auth.example.com/idp" }).idp?.issuer).toBe(
+      "https://auth.example.com/idp",
+    );
+  });
+
+  it.each([
+    "https://fleet.example.com/idp/",
+    "https://fleet.example.com/",
+    "https://fleet.example.com",
+    "https://fleet.example.com/auth",
+    "https://fleet.example.com/x/idp",
+    "https://fleet.example.com/idp?x=1",
+    "https://fleet.example.com/idp#x",
+    "https://user:pw@fleet.example.com/idp",
+    "http://fleet.example.net/idp",
+    "ftp://fleet.example.com/idp",
+    "not a url",
+  ])("refuses the issuer %j", (value) => {
+    fails({ ...base, IDP_ISSUER: value }, /^Invalid configuration: IDP_ISSUER: /);
+  });
+
+  it("allows plain http on a loopback host, or on the server's own http origin", () => {
+    expect(loadConfig({ ...base, IDP_ISSUER: "http://localhost:4000/idp" }).idp?.issuer).toBe(
+      "http://localhost:4000/idp",
+    );
+    const lan = {
+      ...base,
+      PUBLIC_BASE_URL: "http://192.168.1.10:3000",
+      RP_ORIGIN: "http://192.168.1.10:3000",
+    };
+    expect(loadConfig(lan).idp?.issuer).toBe("http://192.168.1.10:3000/idp");
+    fails({ ...lan, IDP_ISSUER: "http://192.168.1.11:3000/idp" }, /IDP_ISSUER/);
+  });
+
+  it("refuses a default issuer when PUBLIC_BASE_URL has a path", () => {
+    fails(
+      {
+        ...base,
+        PUBLIC_BASE_URL: "https://fleet.example.com/app",
+        API_RESOURCE: "https://fleet.example.com",
+      },
+      /IDP_ISSUER/,
+    );
+  });
+
+  it("refuses an API_RESOURCE that is not an origin in built-in mode too", () => {
+    fails({ ...base, PUBLIC_BASE_URL: "https://fleet.example.com/app" }, /API_RESOURCE/);
+  });
+
+  it("take ES256", () => {
+    expect(loadConfig({ ...base, IDP_SIGNING_ALG: "ES256" }).idp?.signingAlg).toBe("ES256");
+  });
+
+  it.each(["HS256", "none", "EdDSA", "rs256", "PS256"])("refuse the algorithm %j", (value) => {
+    fails({ ...base, IDP_SIGNING_ALG: value }, /^Invalid configuration: IDP_SIGNING_ALG: /);
+  });
+
+  it("take an access-token lifetime from a minute to an hour", () => {
+    expect(loadConfig({ ...base, IDP_ACCESS_TOKEN_TTL: "60" }).idp?.accessTokenTtlSeconds).toBe(60);
+    expect(loadConfig({ ...base, IDP_ACCESS_TOKEN_TTL: "3600" }).idp?.accessTokenTtlSeconds).toBe(3600);
+  });
+
+  it.each(["59", "3601", "1.5", "-60", "15m", "86400"])("refuse the lifetime %j", (value) => {
+    fails({ ...base, IDP_ACCESS_TOKEN_TTL: value }, /^Invalid configuration: IDP_ACCESS_TOKEN_TTL: /);
+  });
+
+  it("keep a clients file path as given", () => {
+    expect(loadConfig({ ...base, IDP_CLIENTS_FILE: "/etc/olliefms/clients.json" }).idp?.clientsFile).toBe(
+      "/etc/olliefms/clients.json",
+    );
+    fails({ ...base, IDP_CLIENTS_FILE: " /x" }, /IDP_CLIENTS_FILE/);
+  });
+
+  it.each(["IDP_DCR", "IDP_ISSUER_URL", "IDP_ANYTHING"])("refuse the unknown name %s", (name) => {
+    fails({ ...base, [name]: "x" }, new RegExp(`^Invalid configuration: ${name}: unknown setting`));
+  });
+
+  it("never quote the value", () => {
+    try {
+      loadConfig({ ...base, IDP_ISSUER: "https://secret-host.example.com/nope" });
+      expect.unreachable();
+    } catch (err) {
+      expect(String(err)).not.toContain("secret-host");
+    }
+  });
+});

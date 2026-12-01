@@ -64,25 +64,33 @@ function externalStub(issuer: string, env: Record<string, string> = {}) {
 }
 
 describe("the committed openapi.json", () => {
-  it("declares one bearer scheme and no identity provider", () => {
-    expect(committed.components.securitySchemes).toEqual({ bearer: BEARER });
+  it("declares the bearer scheme and the built-in identity provider, by its example issuer", () => {
+    expect(committed.components.securitySchemes).toEqual({
+      bearer: BEARER,
+      oidc: {
+        type: "openIdConnect",
+        openIdConnectUrl: "https://fleet.example.com/idp/.well-known/openid-configuration",
+      },
+    });
     expect(committed.security).toBeUndefined();
-    expect(JSON.stringify(committed)).not.toMatch(/openIdConnect|oauth2/);
+    expect(JSON.stringify(committed)).not.toMatch(/oauth2/);
   });
 
-  it("requires it on each protected operation and on no public one", () => {
+  it("requires them on each protected operation and on no public one", () => {
     let protectedCount = 0;
     for (const [key, operation] of operations(committed)) {
-      if (operation["x-required-scopes"] === undefined) {
+      const scopes = operation["x-required-scopes"];
+      if (scopes === undefined) {
         expect(operation.security, key).toBeUndefined();
       } else {
         protectedCount++;
-        expect(operation.security, key).toEqual([{ bearer: [] }]);
+        const alternatives = scopes.length === 0 ? [{ oidc: [] }] : scopes.map((s) => ({ oidc: [s] }));
+        expect(operation.security, key).toEqual([{ bearer: [] }, ...alternatives]);
       }
     }
     expect(protectedCount).toBeGreaterThan(0);
     expect(committed.paths["/v1/system/version"]?.get?.security).toBeUndefined();
-    expect(committed.paths["/v1/me"]?.get?.security).toEqual([{ bearer: [] }]);
+    expect(committed.paths["/v1/me"]?.get?.security).toEqual([{ bearer: [] }, { oidc: [] }]);
   });
 
   it("documents the 401 and 403 problems of each protected operation", () => {

@@ -51,6 +51,10 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
 
 // Mounted or forwarded routes the document does not describe.
 const PUBLIC_UNDOCUMENTED = [
+  "GET /.well-known/oauth-authorization-server/idp",
+  "GET /.well-known/oauth-protected-resource",
+  "GET /idp/.well-known/openid-configuration",
+  "GET /idp/jwks",
   "GET /llms.txt",
   "GET /openapi.json",
   "GET /v1/auth/error",

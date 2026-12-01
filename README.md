@@ -157,7 +157,7 @@ id.
 | `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
 
 `--issuer` takes the configured `OIDC_ISSUER`, or the built-in issuer's URL
-(`PUBLIC_BASE_URL` followed by `/idp`), or any other https issuer (http on a
+(`IDP_ISSUER`; `PUBLIC_BASE_URL` followed by `/idp` while `OIDC_ISSUER` is set), or any other https issuer (http on a
 loopback host), with a warning that its principals match no token until it is
 configured. The stored markers `builtin`, `device` and `unlinked` are refused.
 Device principals cannot be added, relinked or unlinked.
@@ -267,6 +267,40 @@ sessions they unlocked, the passkeys they registered and their PIN limiter
 rows are deleted, and `/v1/auth/device-sessions` and `/v1/auth/unlock` are
 gone. Enrol each tablet again as a truck device. Stop servers running the
 older version before migrating.
+
+## Built-in authorization server
+
+In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
+OpenID Connect authorization server at `IDP_ISSUER`. Its discovery document is
+served at `{IDP_ISSUER}/.well-known/openid-configuration` and at
+`/.well-known/oauth-authorization-server/idp` (RFC 8414), its public keys at
+`{IDP_ISSUER}/jwks`. The API accepts the access tokens it signs (JWT,
+`typ: at+jwt`, `aud` = `API_RESOURCE`) through the same rules as an external
+provider's, alongside built-in sessions.
+
+The endpoints that issue codes and tokens (authorize, token, userinfo,
+revocation, end-session) are not open yet: they answer 404 until every token
+they issue is limited to what the user and the client may hold, and the
+sign-in and consent pages exist. Discovery already names them.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `IDP_ISSUER` | `PUBLIC_BASE_URL` + `/idp` | The `iss` of every token it signs. An origin followed by `/idp`, no trailing slash; https, or http on a loopback host or on the server's own http origin. Set it when `PUBLIC_BASE_URL` has a path |
+| `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
+| `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
+| `IDP_CLIENTS_FILE` | unset | A seed file of OAuth clients (read once clients can be registered) |
+
+Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
+modes.
+
+The signing key is made on first boot and stored with its private half
+encrypted by `AUTH_SECRET`. `olliefms idp key rotate` makes a new one for
+`IDP_SIGNING_ALG` and retires the others; a retired key stays published until
+every token it signed has expired, so nothing is signed out. Running servers
+see the new key within a minute. Boot refuses a key that does not match
+`IDP_SIGNING_ALG`, or one `AUTH_SECRET` no longer decrypts (it was changed):
+run `idp key rotate`, then start the server. The command writes an
+`admin_audit` row with the key ids, never key material.
 
 ## External identity provider
 
@@ -430,8 +464,8 @@ retires a principal so nothing links it.
 
 ### Discovery
 
-In external mode `GET /.well-known/oauth-protected-resource` (RFC 9728, no
-sign-in, cacheable for 5 minutes) says where to get a token:
+`GET /.well-known/oauth-protected-resource` (RFC 9728, no sign-in, cacheable
+for 5 minutes) says where to get a token:
 
 ```json
 {
@@ -442,20 +476,21 @@ sign-in, cacheable for 5 minutes) says where to get a token:
 }
 ```
 
-`resource` is `API_RESOURCE`, `authorization_servers` is `OIDC_ISSUER`, and
-`scopes_supported` lists every scope in `GET /v1/system/version` that is not
-`backlog` (shortened here). In built-in mode the document is not served yet
-(404).
+`resource` is `API_RESOURCE`, `authorization_servers` is `OIDC_ISSUER`, or
+`IDP_ISSUER` in built-in mode, and `scopes_supported` lists every scope in
+`GET /v1/system/version` that is not `backlog` (shortened here). Every
+`WWW-Authenticate` challenge names the document in `resource_metadata`.
 
-`GET /v1/system/version` lists the capability `auth.oidc` in external mode, and
-`auth.device-credentials` in both.
+`GET /v1/system/version` lists the capabilities `auth.oidc` and
+`auth.device-credentials` in both modes, and `idp.builtin` in built-in mode.
 
 `/openapi.json` declares an HTTP `bearer` security scheme, required by every
-operation that needs a caller. In external mode the served document also
+operation that needs a caller. The served document also
 declares an `openIdConnect` scheme, `oidc`, naming the provider's discovery
-document, and lists for each operation the scopes that admit a caller, each as
-an alternative. The committed `openapi.json` is the built-in one and names no
-provider.
+document (in built-in mode, the built-in issuer's), and lists for each
+operation the scopes that admit a caller, each as an alternative. The
+committed `openapi.json` is the built-in one, with `https://fleet.example.com`
+as its example origin.
 
 ### Errors
 
@@ -499,7 +534,7 @@ stay with the CLI.
 A principal is shown as `id`, `kind`, `issuer`, `subject`, `status`,
 `displayName`, `username`, `name`, `email`, `emailVerified`, `orphaned`,
 `createdAt` and `lastSeenAt` (not recorded yet, so null). `issuer` is a URL: for
-a built-in account in built-in mode, `PUBLIC_BASE_URL` followed by `/idp`. It
+a built-in account in built-in mode, `IDP_ISSUER`. It
 is null for a device, for an unlinked principal (whose `subject` is null too),
 and for a built-in account while `OIDC_ISSUER` is set. `email` is null unless
 there is a real address. `orphaned` means what it does for

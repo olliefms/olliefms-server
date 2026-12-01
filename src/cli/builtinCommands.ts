@@ -90,6 +90,13 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
     synopsis: "<user>",
     summary: "Sign a user out everywhere: every session.",
   },
+  {
+    name: "idp key rotate",
+    synopsis: "",
+    summary:
+      "Make a new signing key for IDP_SIGNING_ALG and retire the others. A retired key stays published " +
+      "until every token it signed has expired. Also the fix when AUTH_SECRET or IDP_SIGNING_ALG changed.",
+  },
 ];
 
 // Refused before prepare runs, so prepare is never called.

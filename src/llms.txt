@@ -25,9 +25,9 @@ A missing scope is 403 `insufficient_scope`: `requiredScope` in the body (and in
 `WWW-Authenticate`) names the scope to ask for, with the prefix, and `alsoAccepted` lists any other that would
 also do.
 
-In /openapi.json every operation that needs a caller requires the `bearer` security scheme. With an external
-identity provider, the served document also declares an `openIdConnect` scheme with each accepted scope as an
-alternative.
+In /openapi.json every operation that needs a caller requires the `bearer` security scheme. The served document
+also declares an `openIdConnect` scheme (the external identity provider, or the built-in one) with each accepted
+scope as an alternative.
 
 ## Principals
 
@@ -51,9 +51,12 @@ enforces every request.
 
 The server runs in one of two modes, which /v1/system/version shows through its capabilities.
 
-- Built-in accounts (`auth.oidc` not listed): sign in with POST /v1/auth/sign-in and send the session
-  token as `Authorization: Bearer <token>`. There are no API keys, and no machine credential in this mode yet.
-- An external identity provider (`auth.oidc` listed): send that provider's OAuth access token (a JWT) as
+- Built-in accounts (`idp.builtin` listed): sign in with POST /v1/auth/sign-in and send the session
+  token as `Authorization: Bearer <token>`. The server is also an authorization server at its issuer (see
+  /.well-known/oauth-protected-resource); its access tokens are accepted as `Authorization: Bearer <token>`, but
+  its authorize and token endpoints are not open yet. There are no API keys, and no machine credential in this
+  mode yet.
+- An external identity provider (`auth.oidc` listed, `idp.builtin` not): send that provider's OAuth access token (a JWT) as
   `Authorization: Bearer <token>`. Request it with `resource` set to this server's origin and the prefixed scopes
   you need. An integration uses a service account at that provider (client credentials). Sessions and the
   /v1/auth routes do not exist in this mode. Your account must be registered
@@ -61,8 +64,8 @@ The server runs in one of two modes, which /v1/system/version shows through its 
   that matches accounts by verified email needs them.
 
 Errors are problem+json, with `type` ending in the names used here. No credential, or in built-in mode an
-unusable one, is 401 `unauthenticated` with a `WWW-Authenticate: Bearer` challenge. With an external provider
-the challenge carries `resource_metadata`, the URL of /.well-known/oauth-protected-resource, which names the
+unusable one, is 401 `unauthenticated` with a `WWW-Authenticate: Bearer` challenge. The challenge carries
+`resource_metadata`, the URL of /.well-known/oauth-protected-resource, which names the
 resource, the provider and the scopes. A wrong password on sign-in, or a wrong device secret on
 unlock, is 401 `unauthorized`. Browser clients on another origin work only from an origin the operator listed; send the token
 in `Authorization`, never a cookie.

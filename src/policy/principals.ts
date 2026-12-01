@@ -1,4 +1,4 @@
-import { BUILTIN_ISSUER, builtinIssuerUrl, type PrincipalRecord } from "../core/auth/directory.js";
+import { BUILTIN_ISSUER, type PrincipalRecord } from "../core/auth/directory.js";
 import { hidePlaceholderAddresses, isRealEmail } from "../core/auth/email.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import { matchableIssuers, SENTINEL_ISSUERS, UNLINKED_ISSUER } from "../core/auth/provisioning.js";
@@ -27,7 +27,8 @@ export type PrincipalView = {
 
 // This server, as far as showing an issuer needs it. externalIssuer is
 // OIDC_ISSUER, or null in built-in mode.
-export type Instance = { externalIssuer: string | null; publicBaseUrl: string };
+// builtinIssuer: the built-in issuer's URL (src/core/auth/directory.ts).
+export type Instance = { externalIssuer: string | null; builtinIssuer: string };
 
 const SHOWN = fields<PrincipalView>()(
   "id",
@@ -52,8 +53,8 @@ export const principalFieldMask = (p: SignedIn) =>
 
 // A URL, or null: for a marker, and for a built-in account while an external
 // issuer is trusted. The built-in marker is never shown.
-function shownIssuerOf(stored: string, { externalIssuer, publicBaseUrl }: Instance): string | null {
-  if (stored === BUILTIN_ISSUER) return externalIssuer === null ? builtinIssuerUrl(publicBaseUrl) : null;
+function shownIssuerOf(stored: string, { externalIssuer, builtinIssuer }: Instance): string | null {
+  if (stored === BUILTIN_ISSUER) return externalIssuer === null ? builtinIssuer : null;
   return (SENTINEL_ISSUERS as readonly string[]).includes(stored) ? null : stored;
 }
 

@@ -1,8 +1,13 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
-import { shownIssuer } from "./core/auth/directory.js";
-import { discoveryUrl, remoteIssuerVerifier } from "./core/auth/issuer.js";
+import { BUILTIN_ISSUER } from "./core/auth/directory.js";
+import {
+  builtinIssuerVerifier,
+  discoveryUrl,
+  type IssuerVerifier,
+  remoteIssuerVerifier,
+} from "./core/auth/issuer.js";
 import { toWire } from "./core/auth/prefix.js";
 import {
   type IssuerMode,
@@ -114,10 +119,14 @@ const Me = z.object({
         "When the presented credential expires: an access token's exp, a device bearer's expiry, or a " +
         "session's expiry. A session's expiry may be extended as it is used.",
     }),
-  issuer: z.string().nullable().openapi({
-    description:
-      "The identity provider that issued the principal. Null for a built-in account and for a device.",
-  }),
+  issuer: z
+    .string()
+    .nullable()
+    .openapi({
+      description:
+        "The identity provider that issued the access token presented: the external issuer, or the built-in " +
+        "one (IDP_ISSUER). Null for a built-in session and for a device.",
+    }),
 });
 
 const meRoute = classifyRoute(
@@ -147,9 +156,7 @@ const meRoute = classifyRoute(
 function issuerModeFor(deps: AppDeps): IssuerMode | null {
   const { oidc, provisioning, scopePrefix } = deps.config;
   if (!oidc || !provisioning) {
-    if (deps.issuerVerifier || deps.userinfo) {
-      throw new Error("an issuer verifier or userinfo source was given but OIDC_ISSUER is not set");
-    }
+    if (deps.userinfo) throw new Error("a userinfo source was given but OIDC_ISSUER is not set");
     return null;
   }
   const verifier = deps.issuerVerifier ?? remoteIssuerVerifier(oidc, { scopePrefix });
@@ -177,6 +184,11 @@ export function buildApp(deps: AppDeps) {
   if (!external && !builtin) {
     throw new Error("built-in mode (OIDC_ISSUER unset) needs the built-in identity provider");
   }
+  // Built-in mode: the built-in identity provider's tokens, verified by the same
+  // rules as an external issuer's, with its keys read in process.
+  const builtinVerifier: IssuerVerifier | null = builtin
+    ? (deps.issuerVerifier ?? builtinIssuerVerifier(deps.config, builtin.issuer))
+    : null;
   const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
       if (!result.success) return validation(result.error.issues).respond(c);
@@ -187,13 +199,13 @@ export function buildApp(deps: AppDeps) {
   // First, so a preflight is never limited, resolved or guarded, and every
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
-  mountCors(app, deps.config.corsOrigins, builtin?.exposeHeaders ?? []);
+  mountCors(app, deps.config.corsOrigins, builtin?.exposeHeaders ?? [], builtin?.corsPaths ?? []);
   // The smaller auth cap is registered first, so an anonymous auth body never
   // reaches the wider limit that covers the authenticated routes.
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
   app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
-  app.use("/v1/*", resolvePrincipal(bound, issuerMode));
+  app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
   // Credential routes require a full session. A known auth path whose method
   // is not the one that path declared is refused. An unknown path or method
   // requires a signed-in caller and then falls through to 404 or 405.
@@ -231,6 +243,7 @@ export function buildApp(deps: AppDeps) {
   builtin?.mountSignIn(app);
   mountSystemRoutes(app, bound, external, builtin?.capabilities ?? []);
   builtin?.mountAccountRoutes(app);
+  builtin?.mountAuthorizationServer(app);
   mountDevices(app, bound);
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");
@@ -247,7 +260,8 @@ export function buildApp(deps: AppDeps) {
       scopedDown: p.kind === "user" ? p.scopedDown : false,
       driverProfileId: p.kind === "device" ? null : (p.driverProfileId ?? null),
       expiresAt: caller.expiresAt.toISOString(),
-      issuer: p.kind === "token" ? shownIssuer(p.issuer) : null,
+      // The issuer's URL: a built-in token's principal stores a marker instead.
+      issuer: p.kind === "token" ? (p.issuer === BUILTIN_ISSUER ? builtinIssuerOf(bound) : p.issuer) : null,
       // No roster exists until trucks and rosters do.
       ...(p.kind === "device" ? { truck: { id: p.truckId }, roster: [] } : {}),
     });
@@ -260,7 +274,7 @@ export function buildApp(deps: AppDeps) {
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
     routeAuthOf,
     bound.config.scopePrefix,
-    external && bound.config.oidc ? discoveryUrl(bound.config.oidc.issuer) : undefined,
+    discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
   );
   declareRoute("GET", "/openapi.json", "open", { kind: "public" });
   app.get("/openapi.json", (c) => c.json(openApiDocument));
@@ -268,11 +282,26 @@ export function buildApp(deps: AppDeps) {
   return app;
 }
 
-function mountCors(app: OpenAPIHono<PrincipalEnv>, origins: string[] | undefined, extra: readonly string[]) {
+// IDP_ISSUER in built-in mode, where the app is built with one.
+function builtinIssuerOf(deps: AppDeps): string {
+  const idp = deps.config.idp;
+  if (!idp)
+    throw new Error("built-in mode (OIDC_ISSUER unset) needs the built-in identity provider's settings");
+  return idp.issuer;
+}
+
+function mountCors(
+  app: OpenAPIHono<PrincipalEnv>,
+  origins: string[] | undefined,
+  extra: readonly string[],
+  extraPaths: readonly string[],
+) {
+  // Declared whether or not CORS is on: the paths are the same in every configuration.
+  for (const path of extraPaths) declareRoute("ALL", path, "open");
   if (!origins?.length) return;
   // Built-in mode: the identity provider names the headers it adds, such as the
   // new session token better-auth hands back.
   const exposed = extra.length ? [...EXPOSE_HEADERS, ...extra] : EXPOSE_HEADERS;
   const handler = corsFor(origins, exposed);
-  for (const path of CORS_PATHS) app.use(path, handler);
+  for (const path of [...CORS_PATHS, ...extraPaths]) app.use(path, handler);
 }

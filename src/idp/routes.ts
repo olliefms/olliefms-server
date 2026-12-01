@@ -118,11 +118,14 @@ async function refuseInactivePasskeyAuthentication(deps: IdpDeps, res: Response)
 // The better-auth routes on the allowlist, built-in mode only.
 export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDeps) {
   app.on(["GET", "POST"], "/v1/auth/*", async (c) => {
-    // A refused credential (a JWS) never reaches better-auth, nor does a device's.
+    // A refused credential (a JWS) never reaches better-auth, nor does a device's
+    // or an access token's.
     const authError = c.get("authError");
     if (authError) throw authError;
-    if (c.get("principal").kind === "device")
-      throw forbidden("A device credential cannot use account routes");
+    const kind = c.get("principal").kind;
+    if (kind === "device") throw forbidden("A device credential cannot use account routes");
+    // An access token is no session: the account routes are a session's own.
+    if (kind === "token") throw forbidden("An access token cannot use account routes");
     const sub = c.req.path.slice("/v1/auth/".length);
     const method = c.req.method.toUpperCase();
     const listed = FORWARDED_AUTH_ROUTES.find((route) => route.sub === sub && route.method === method);

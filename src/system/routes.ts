@@ -122,14 +122,16 @@ export function mountSystemRoutes(
   mountResourceMetadata(app, deps);
 }
 
-// The protected-resource metadata of RFC 9728, external mode only: where to get
-// a token for this API, and what to ask for. Like /openapi.json it is not in the
-// OpenAPI document. API_RESOURCE is an origin, so there is no path-suffixed form.
+// The protected-resource metadata of RFC 9728: where to get a token for this
+// API (the external issuer, or the built-in one), and what to ask for. Like
+// /openapi.json it is not in the OpenAPI document. API_RESOURCE is an origin, so
+// there is no path-suffixed form.
 function mountResourceMetadata(app: OpenAPIHono<PrincipalEnv>, { config }: AppDeps) {
-  if (!config.oidc) return;
+  const issuer = config.oidc?.issuer ?? config.idp?.issuer;
+  if (!issuer) throw new Error("no issuer to name in the protected-resource metadata");
   const metadata = {
     resource: config.apiResource,
-    authorization_servers: [config.oidc.issuer],
+    authorization_servers: [issuer],
     scopes_supported: supportedScopeNames(config.scopePrefix),
     bearer_methods_supported: ["header"],
   };

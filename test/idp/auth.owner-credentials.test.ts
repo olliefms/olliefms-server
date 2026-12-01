@@ -82,7 +82,8 @@ async function held(userId: string) {
 async function refusedForScope(res: Response, label?: string) {
   expect(res.status, label).toBe(403);
   expect(res.headers.get("www-authenticate"), label).toBe(
-    'Bearer error="insufficient_scope", scope="olliefms:system:admin"',
+    'Bearer error="insufficient_scope", scope="olliefms:system:admin", ' +
+      'resource_metadata="http://localhost:3000/.well-known/oauth-protected-resource"',
   );
   expect(await res.json()).toMatchObject({
     type: "https://olliefms.org/problems/insufficient_scope",

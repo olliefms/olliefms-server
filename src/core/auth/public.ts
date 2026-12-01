@@ -17,6 +17,7 @@ export {
   assertCanReadUser,
   assertCanWriteUser,
 } from "../../policy/users.js";
+export { supportedScopeNames } from "../../system/scopeList.js";
 export type { BuiltinAccounts, ForwardedRoute, OwnerGuard } from "./builtin.js";
 export { revokeUserCredentials } from "./builtinAccount.js";
 export {
@@ -27,6 +28,8 @@ export {
   setStatus,
 } from "./directory.js";
 export { isReservedEmail } from "./email.js";
+export type { IssuerAlgorithm } from "./issuerConfig.js";
+export { toWire } from "./prefix.js";
 export {
   type Caller,
   type PrincipalEnv,

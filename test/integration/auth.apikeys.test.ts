@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { roleScopes } from "../../src/auth/roles.js";
 import { apikey as apikeyTable, user as userTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
@@ -46,6 +47,53 @@ describe("api keys", () => {
       body: JSON.stringify({ name: "bad", scopes: ["users:write"] }),
     });
     expect(res.status).toBe(403);
+  });
+  it.each(["*", "trips:*", "loads:settle", "olliefms:trips:read"])(
+    "rejects the requested scope %s with 400",
+    async (scope) => {
+      const res = await t.app.request(`/v1/users/${userId}/api-keys`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ name: "bad", scopes: [scope] }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/validation" });
+    },
+  );
+  it("stores an unnarrowed request as a concrete list", async () => {
+    const res = await t.app.request(`/v1/users/${userId}/api-keys`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ name: "concrete" }),
+    });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as { id: string };
+    const [row] = await t.db.select().from(apikeyTable).where(eq(apikeyTable.id, created.id));
+    const metadata: unknown = JSON.parse(row?.metadata ?? "null");
+    expect([...(metadata as { scopes: string[] }).scopes].sort()).toEqual(roleScopes("dispatcher").sort());
+  });
+  it("grants nothing to a key stored with a wildcard, even an owner's", async () => {
+    const owner = await createUser(t, {
+      username: "wild.owner",
+      password: "correct horse battery",
+      roles: ["owner"],
+    });
+    const ownerHeaders = (await signInAs(t, "wild.owner", "correct horse battery")).headers;
+    const res = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
+      method: "POST",
+      headers: { ...ownerHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ name: "old" }),
+    });
+    const created = (await res.json()) as { id: string; key: string };
+    // A key minted before the catalog stored ["*"]. The API no longer can.
+    await t.db
+      .update(apikeyTable)
+      .set({ metadata: JSON.stringify({ scopes: ["*"] }) })
+      .where(eq(apikeyTable.id, created.id));
+    const asKey = { authorization: `Bearer ${created.key}` };
+    const me = await (await t.app.request("/v1/me", { headers: asKey })).json();
+    expect(me).toMatchObject({ id: owner.id, scopes: [], scopedDown: true });
+    expect((await t.app.request(`/v1/users/${owner.id}/api-keys`, { headers: asKey })).status).toBe(403);
   });
   it("refuses a garbage bearer key without 500ing", async () => {
     const res = await t.app.request("/v1/me", { headers: { authorization: "Bearer olld_nonsense" } });
@@ -126,8 +174,7 @@ describe("api keys: owner minting a key for another user", () => {
       await t.app.request("/v1/me", { headers: { authorization: `Bearer ${driverKey}` } })
     ).json();
     expect(me).toMatchObject({ id: driverId, scopedDown: false });
-    expect((me as { scopes: string[] }).scopes).not.toContain("*");
-    expect((me as { scopes: string[] }).scopes).toContain("trips:read");
+    expect([...(me as { scopes: string[] }).scopes].sort()).toEqual(roleScopes("driver").sort());
   });
 
   it("owner can list and delete a driver's key; the key then stops working", async () => {

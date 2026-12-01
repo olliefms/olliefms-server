@@ -4,6 +4,7 @@ API contract: openapi.json (regenerate with `npm run openapi`). Agent-facing ove
 
 Rules that are structural, not advisory:
 - Access decisions live only in policies. Handlers return presented rows only.
+- Scope strings are declared only in src/core/auth/scopes.ts; a new scope needs a catalog entry, bundle, route declaration and regenerated docs/scopes.md (`npm run scopes`).
 - registerAction adds a scoped POST route. Its handler runs in one transaction, the same one that records its Idempotency-Key response, and writes an event only when it calls writeEvent. writeEvent holds a lock until commit so event ids commit in order: call it last. Production boot registers no actions. Sign-in, unlock, credential revoke, and API-key create and delete write their rows and do not write events.
 - Boot order: migrate, seed install_id when it is missing, create auth, await the events LISTEN, build the app, then bind HTTP in src/index.ts. There is no job runner and no recovery pass.
 - State machines, their invariants, and transition tables: docs/STATE_MACHINES.md. A change to any of them updates that file.
@@ -11,7 +12,7 @@ Rules that are structural, not advisory:
 - Within API major 1, only additive changes once `/v1` reaches GA; renames and removals then go to `/v2`. While pre-release (pre-GA), breaking changes to `/v1` are permitted when backed by an ADR or plan issue.
 - The previous olliefms (v2) is a behavioural reference, not code to port.
 
-Commands: npm test · npm run typecheck · npm run lint · npm run db:generate · npm run openapi
+Commands: npm test · npm run typecheck · npm run lint · npm run db:generate · npm run openapi · npm run scopes
 Tests need Docker (testcontainers Postgres with pgvector).
 
 Action input schemas are made `.strict()` automatically by the registry

@@ -65,6 +65,7 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           413: payloadTooLargeResponse("1 MiB"),
         },
       }),
+      { kind: "scoped", scopes: [a.scope] },
     );
     app.openapi(route, async (c) => {
       const principal = c.get("principal");

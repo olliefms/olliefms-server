@@ -1,10 +1,11 @@
 import type { Role } from "../../src/auth/roles.js";
 import { createUserAccount } from "../../src/auth/users.js";
+import type { Scope } from "../../src/core/auth/scopes.js";
 import { from, type TestApp } from "./app.js";
 
 export async function createUser(
   t: TestApp,
-  u: { username: string; password: string; roles: Role[]; email?: string; extraScopes?: string[] },
+  u: { username: string; password: string; roles: Role[]; email?: string; extraScopes?: Scope[] },
 ) {
   return createUserAccount(t.auth, t.db, {
     username: u.username,

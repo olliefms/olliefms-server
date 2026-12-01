@@ -1,6 +1,7 @@
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
+import { hasScope, isScope, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import {
   apikey as apikeyTable,
@@ -9,7 +10,7 @@ import {
   user as userTable,
 } from "../db/schema/index.js";
 import { forbidden, unauthorized } from "../http/problems.js";
-import { effectiveScopes, hasScope, type Role, type Scope, scopesEqual } from "./roles.js";
+import { effectiveScopes, type Role, scopesEqual } from "./roles.js";
 
 type Base = { userId: string; roles: Role[]; scopes: Scope[]; driverProfileId?: string };
 export type Principal =
@@ -50,12 +51,15 @@ export function principalFromUser(
 export function principalFromApiKey(
   user: UserRow,
   keyId: string,
-  narrowed: Scope[] | null,
+  narrowed: string[] | null,
   driverProfileId: string | null,
 ): Principal & { kind: "apikey" } {
   const roles = user.roles as Role[];
   const ownerScopes = effectiveScopes(roles, user.extraScopes ?? []);
-  const scopes = narrowed ? narrowed.filter((s) => hasScope(ownerScopes, s)) : ownerScopes;
+  // A stored wildcard or unknown name grants nothing, whatever the owner holds.
+  const scopes = narrowed
+    ? narrowed.filter((s): s is Scope => isScope(s) && hasScope(ownerScopes, s))
+    : ownerScopes;
   return {
     kind: "apikey",
     userId: user.id,
@@ -164,7 +168,7 @@ export function resolvePrincipal(deps: AppDeps) {
           });
           if (row?.status === "active") {
             const userRow = row as unknown as UserRow;
-            const narrowed = (verified.key.metadata as { scopes?: Scope[] } | null)?.scopes ?? null;
+            const narrowed = (verified.key.metadata as { scopes?: string[] } | null)?.scopes ?? null;
             username = (row as unknown as { username?: string }).username;
             principal = principalFromApiKey(
               userRow,

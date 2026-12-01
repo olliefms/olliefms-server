@@ -2,6 +2,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
+import { ALL_SCOPES, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { apikey as apikeyTable, user as userTable } from "../db/schema/index.js";
 import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";
@@ -9,7 +10,7 @@ import { canonicalUserId } from "../ids.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
 import { type PrincipalEnv, requireUser } from "./principal.js";
-import { effectiveScopes, hasScope, type Role } from "./roles.js";
+import { effectiveScopes, type Role } from "./roles.js";
 
 // requireUser is mounted as ALL on these paths. Declared so boot accepts them.
 declareRoute("ALL", "/v1/users/:id/api-keys", "open");
@@ -22,7 +23,7 @@ const API_KEY_EXPIRES_IN_DAYS_MAX = 365;
 
 const CreateBody = z.object({
   name: z.string().min(1).max(API_KEY_NAME_MAX),
-  scopes: z.array(z.string().regex(/^[a-z-]+:([a-z-]+|\*)$|^\*$/)).optional(),
+  scopes: z.array(z.enum(ALL_SCOPES as [Scope, ...Scope[]])).optional(),
   expiresInDays: z.number().int().min(1).max(API_KEY_EXPIRES_IN_DAYS_MAX).optional(),
 });
 
@@ -53,6 +54,7 @@ const listApiKeysRoute = classifyRoute(
       },
     },
   }),
+  { kind: "scoped", scopes: [SCOPE.usersRead], orOwnSession: true },
 );
 
 const deleteApiKeyRoute = classifyRoute(
@@ -69,6 +71,7 @@ const deleteApiKeyRoute = classifyRoute(
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
+  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
 );
 
 export const createApiKeyRoute = classifyRoute(
@@ -88,14 +91,14 @@ export const createApiKeyRoute = classifyRoute(
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
+  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
 );
 
 // When no scopes are requested, default to the owner's own scopes bounded by
 // what the caller currently holds, so a scoped-down caller can't mint a key
 // wider than their present session even for themselves.
-function defaultScopes(ownerScopes: string[], callerScopes: string[]): string[] {
-  if (!ownerScopes.includes("*")) return ownerScopes.filter((s) => hasScope(callerScopes, s));
-  return callerScopes.includes("*") ? ["*"] : [...callerScopes];
+function defaultScopes(ownerScopes: Scope[], callerScopes: Scope[]): Scope[] {
+  return ownerScopes.filter((s) => hasScope(callerScopes, s));
 }
 
 export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {

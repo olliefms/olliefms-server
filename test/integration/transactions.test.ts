@@ -19,7 +19,7 @@ beforeAll(async () => {
   registerAction({
     resource: "widgets",
     name: "explode",
-    scope: "widgets:write",
+    scope: "maintenance:delete",
     summary: "Writes a row and an event, then throws",
     input: z.object({}),
     output: z.object({ id: z.string() }),

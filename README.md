@@ -18,6 +18,12 @@ row. A direct sign-in body that fails schema validation still returns that
 validation error, and it is not charged. The default is true. Passkey routes
 stay available.
 
+`OIDC_SCOPE_PREFIX` is the prefix on scope names as an identity provider or
+client sees them. Unset means `olliefms:`, and an empty value means plain
+names. Any other value must match `^[a-z0-9][a-z0-9._-]*:$`, or the server
+does not start. No route reads it yet. The scopes are listed in
+`docs/scopes.md`.
+
 ## Self-hosting
 
 `docker compose up` starts Postgres, the API, and a Caddy proxy. The proxy
@@ -101,6 +107,7 @@ npm run typecheck
 npm run lint
 npm run build
 npm run openapi    # writes openapi.json to the repo root
+npm run scopes     # writes docs/scopes.md
 npm run db:generate
 ```
 

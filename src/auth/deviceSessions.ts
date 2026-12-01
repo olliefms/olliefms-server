@@ -3,6 +3,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import bcrypt from "bcryptjs";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
+import { SCOPE } from "../core/auth/scopes.js";
 import {
   apikey as apikeyTable,
   deviceSessions,
@@ -132,6 +133,7 @@ export const enrolRoute = classifyRoute(
       403: credentialForbiddenResponse,
     },
   }),
+  { kind: "authenticated" },
 );
 
 const UnlockBody = z.object({
@@ -182,6 +184,7 @@ export const unlockRoute = classifyRoute(
       },
     },
   }),
+  { kind: "public" },
 );
 
 const CredentialItem = z.object({
@@ -208,6 +211,7 @@ const listCredentialsRoute = classifyRoute(
       },
     },
   }),
+  { kind: "scoped", scopes: [SCOPE.usersRead], orOwnSession: true },
 );
 
 const deleteCredentialRoute = classifyRoute(
@@ -225,6 +229,7 @@ const deleteCredentialRoute = classifyRoute(
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
+  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
 );
 
 // The optional enrol field is a passkey this user already owns. Anything else

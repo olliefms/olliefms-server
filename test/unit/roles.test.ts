@@ -1,34 +1,184 @@
 import { describe, expect, it } from "vitest";
-import { effectiveScopes, hasScope, narrowRoles, roleScopes } from "../../src/auth/roles.js";
+import { principalFromApiKey } from "../../src/auth/principal.js";
+import { effectiveScopes, narrowRoles, ROLES, roleScopes } from "../../src/auth/roles.js";
+import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
+import { ALL_SCOPES, isScope, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 
-describe("roles", () => {
-  it("owner and fleet_manager are superusers", () => {
-    expect(roleScopes("owner")).toEqual(["*"]);
-    expect(roleScopes("fleet_manager")).toEqual(["*"]);
+const bundles: Array<[string, readonly Scope[]]> = [
+  ...ROLES.map((role): [string, readonly Scope[]] => [role, roleScopes(role)]),
+  ["truck device", TRUCK_DEVICE_SCOPES],
+];
+
+const DISPATCHER: Scope[] = [
+  "me:read",
+  "me:write",
+  "notifications:read",
+  "notifications:write",
+  "devices:read",
+  "events:read",
+  "loads:read",
+  "loads:write",
+  "loads:invoice",
+  "loads:cancel",
+  "rates:read",
+  "rates:write",
+  "customers:read",
+  "customers:write",
+  "trips:read",
+  "trips:write",
+  "stops:read",
+  "stops:write",
+  "check-calls:read",
+  "check-calls:write",
+  "drivers:read",
+  "drivers:write",
+  "assets:read",
+  "assets:write",
+  "positions:read",
+  "facilities:read",
+  "facilities:write",
+  "terminals:read",
+  "blobs:read",
+  "blobs:write",
+  "expenses:read",
+  "expenses:write",
+  "expenses:review",
+  "maintenance:read",
+  "maintenance:write",
+  "compliance:read",
+  "fuel:read",
+  "fuel:write",
+  "tolls:read",
+  "tolls:write",
+  "scale-tickets:read",
+  "scale-tickets:write",
+];
+
+const DRIVER: Scope[] = [
+  "trips:read",
+  "stops:write",
+  "check-calls:read",
+  "check-calls:write",
+  "blobs:read",
+  "blobs:write",
+  "expenses:read",
+  "expenses:write",
+  "notifications:read",
+  "notifications:write",
+  "me:read",
+  "me:write",
+];
+
+const TRUCK: Scope[] = [
+  "me:read",
+  "trips:read:self",
+  "stops:read:self",
+  "stops:write:self",
+  "check-calls:read:self",
+  "check-calls:write:self",
+  "positions:write:self",
+  "blobs:read:self",
+  "blobs:write:self",
+];
+
+const sorted = (scopes: readonly string[]) => [...scopes].sort();
+
+describe("role bundles", () => {
+  it.each(bundles)("%s names only catalog scopes, once each, with no wildcard", (_name, scopes) => {
+    expect(scopes.filter((s) => !isScope(s))).toEqual([]);
+    expect(scopes.filter((s) => s.includes("*"))).toEqual([]);
+    expect(new Set(scopes).size).toBe(scopes.length);
   });
-  it("dispatcher cannot manage users or settle loads", () => {
-    const s = roleScopes("dispatcher");
-    expect(hasScope(s, "trips:write")).toBe(true);
-    expect(hasScope(s, "users:read")).toBe(false);
-    expect(hasScope(s, "loads:settle")).toBe(false);
-    expect(hasScope(s, "assets:delete")).toBe(false);
+
+  // A scope added to the catalog and not to the owner list fails here.
+  it("owner holds every scope a person can hold, :self forms included", () => {
+    const withheld: Scope[] = [
+      "loads:read:self",
+      "positions:write",
+      "hos:read",
+      "hos:write",
+      "hos:read:self",
+    ];
+    const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
+    expect(roleScopes("owner")).toHaveLength(81);
+    expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
+
+  it("fleet_manager is owner without system:admin", () => {
+    expect(roleScopes("fleet_manager")).toHaveLength(80);
+    expect(sorted(roleScopes("fleet_manager"))).toEqual(
+      sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin)),
+    );
+  });
+
+  it("dispatcher holds the operational scopes and no :self scope", () => {
+    expect(sorted(roleScopes("dispatcher"))).toEqual(sorted(DISPATCHER));
+    expect(roleScopes("dispatcher").filter((s) => s.endsWith(":self"))).toEqual([]);
+    expect(roleScopes("dispatcher")).not.toContain(SCOPE.devicesWrite);
+  });
+
   it("driver bundle is fixed", () => {
-    const s = roleScopes("driver");
-    expect(hasScope(s, "trips:read")).toBe(true);
-    expect(hasScope(s, "check-calls:write")).toBe(true);
-    expect(hasScope(s, "trips:write")).toBe(false);
+    expect(sorted(roleScopes("driver"))).toEqual(sorted(DRIVER));
   });
-  it("effective scopes union roles and extras", () => {
-    const s = effectiveScopes(["dispatcher", "driver"], ["loads:settle"]);
-    expect(hasScope(s, "loads:settle")).toBe(true);
-    expect(hasScope(s, "me:read")).toBe(true);
+
+  it("truck device bundle is fixed", () => {
+    expect(TRUCK_DEVICE_SCOPES).toHaveLength(9);
+    expect(sorted(TRUCK_DEVICE_SCOPES)).toEqual(sorted(TRUCK));
   });
-  it("wildcards match", () => {
-    expect(hasScope(["assets:*"], "assets:couple")).toBe(true);
-    expect(hasScope(["*"], "anything:at-all")).toBe(true);
+
+  // Enrolling a truck device needs the enroller to hold everything the device will.
+  it.each(["owner", "fleet_manager"] as const)("%s holds the whole truck device bundle", (role) => {
+    expect(TRUCK_DEVICE_SCOPES.filter((s) => !roleScopes(role).includes(s))).toEqual([]);
   });
-  it("narrowRoles accepts subsets and rejects escalation", () => {
+
+  it("places every grantable scope in a bundle and no other scope", () => {
+    const held = new Set(bundles.flatMap(([, scopes]) => [...scopes]));
+    const ungrantable = ALL_SCOPES.filter((s) => {
+      const def = SCOPE_CATALOG[s];
+      return def.backlog || def.heldByNone || def.serviceAccountsOnly;
+    });
+    expect(ungrantable.filter((s) => held.has(s))).toEqual([]);
+    expect(sorted(ALL_SCOPES.filter((s) => !held.has(s)))).toEqual(sorted(ungrantable));
+  });
+
+  it("returns a copy a caller cannot widen", () => {
+    roleScopes("driver").push(SCOPE.systemAdmin);
+    expect(roleScopes("driver")).not.toContain(SCOPE.systemAdmin);
+  });
+});
+
+describe("effectiveScopes", () => {
+  it("unions roles and extras without duplicates", () => {
+    const s = effectiveScopes(["dispatcher", "driver"], [SCOPE.usersRead, SCOPE.tripsRead]);
+    expect(sorted(s)).toEqual(sorted([...DISPATCHER, "users:read"]));
+  });
+
+  it("drops stored wildcards and unknown names without expanding them", () => {
+    const stored = ["*", "assets:*", "users:*", "loads:settle", "toString", "olliefms:users:read"];
+    expect(effectiveScopes([], stored)).toEqual([]);
+    expect(sorted(effectiveScopes(["driver"], stored))).toEqual(sorted(DRIVER));
+  });
+});
+
+describe("stored wildcards", () => {
+  const owner = { id: "u1", roles: ["owner"], extraScopes: ["*", "users:*"], status: "active" };
+
+  it("grant a stored * key nothing, even for an owner", () => {
+    const p = principalFromApiKey(owner, "key1", ["*"], null);
+    expect(p.scopes).toEqual([]);
+    expect(p.scopedDown).toBe(true);
+  });
+
+  it("grant x:* nothing as a key scope or an extra scope", () => {
+    expect(principalFromApiKey(owner, "key1", ["users:*"], null).scopes).toEqual([]);
+    const driver = { ...owner, roles: ["driver"], extraScopes: ["users:*"] };
+    expect(principalFromApiKey(driver, "key1", ["users:read"], null).scopes).toEqual([]);
+    expect(sorted(principalFromApiKey(driver, "key1", null, null).scopes)).toEqual(sorted(DRIVER));
+  });
+});
+
+describe("narrowRoles", () => {
+  it("accepts subsets and rejects escalation", () => {
     expect(narrowRoles(["owner", "driver"], ["driver"])).toEqual(["driver"]);
     expect(narrowRoles(["owner", "driver"], undefined)).toEqual(["owner", "driver"]);
     expect(narrowRoles(["driver"], ["owner"])).toEqual({ deny: "role_not_held" });

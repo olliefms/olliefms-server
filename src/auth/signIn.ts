@@ -73,6 +73,7 @@ export const signInRoute = classifyRoute(
       },
     },
   }),
+  { kind: "public" },
 );
 
 const busy = () => tooManyRequests("Too many failed sign-in attempts; try again later");

@@ -1,3 +1,4 @@
+import type { Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import type { Auth } from "./betterAuth.js";
 import type { Role } from "./roles.js";
@@ -10,7 +11,7 @@ export type CreateUserInput = {
   email?: string;
   displayName?: string;
   roles: Role[];
-  extraScopes?: string[];
+  extraScopes?: Scope[];
 };
 
 export async function createUserAccount(auth: Auth, _db: Db, input: CreateUserInput) {

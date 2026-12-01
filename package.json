@@ -16,7 +16,8 @@
     "lint": "biome check .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "db:generate": "drizzle-kit generate",
-    "openapi": "tsx scripts/emit-openapi.ts && biome format --write openapi.json"
+    "openapi": "tsx scripts/emit-openapi.ts && biome format --write openapi.json",
+    "scopes": "tsx scripts/emit-scopes.ts"
   },
   "dependencies": {
     "@better-auth/api-key": "^1.7.20",

@@ -1,8 +1,8 @@
 import type { Principal } from "../auth/principal.js";
-import { hasScope } from "../auth/roles.js";
+import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { forbidden, unauthorized } from "../http/problems.js";
 
-function canManageUserWith(p: Principal, userId: string, scope: string): boolean {
+function canManageUserWith(p: Principal, userId: string, scope: Scope): boolean {
   if (p.kind === "device" || p.kind === "anonymous") return false;
   // A user session may manage its own account. An API key must hold the scope
   // even for that same user, so a narrowed key cannot revoke sessions or keys
@@ -12,11 +12,11 @@ function canManageUserWith(p: Principal, userId: string, scope: string): boolean
 }
 
 export function canReadUser(p: Principal, userId: string): boolean {
-  return canManageUserWith(p, userId, "users:read");
+  return canManageUserWith(p, userId, SCOPE.usersRead);
 }
 
 export function canWriteUser(p: Principal, userId: string): boolean {
-  return canManageUserWith(p, userId, "users:write");
+  return canManageUserWith(p, userId, SCOPE.usersWrite);
 }
 
 export function assertCanReadUser(

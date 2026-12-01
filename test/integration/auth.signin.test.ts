@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { roleScopes } from "../../src/auth/roles.js";
 import { session as sessionTable } from "../../src/db/schema/index.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
@@ -38,18 +39,21 @@ describe("sign-in", () => {
     const s = await signInAs(t, "jim.phillips", "correct horse battery");
     const me = await t.app.request("/v1/me", { headers: s.headers });
     expect(me.status).toBe(200);
-    expect(await me.json()).toMatchObject({
+    const body = (await me.json()) as { scopes: string[] };
+    expect(body).toMatchObject({
       username: "jim.phillips",
       roles: ["owner", "driver"],
       scopedDown: false,
-      scopes: ["*"],
     });
+    expect([...body.scopes].sort()).toEqual(
+      [...new Set([...roleScopes("owner"), ...roleScopes("driver")])].sort(),
+    );
   });
   it("scopes a session down to a subset of roles", async () => {
     const s = await signInAs(t, "jim.phillips", "correct horse battery", ["driver"]);
     const me = await (await t.app.request("/v1/me", { headers: s.headers })).json();
     expect(me).toMatchObject({ roles: ["driver"], scopedDown: true });
-    expect((me as { scopes: string[] }).scopes).not.toContain("*");
+    expect((me as { scopes: string[] }).scopes).not.toContain("system:admin");
   });
   it("refuses roles the user does not hold", async () => {
     const res = await signIn(t.app, "127.0.0.1", {

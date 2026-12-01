@@ -101,6 +101,7 @@ const listEventsRoute = classifyRoute(
       },
     },
   }),
+  { kind: "authenticated" },
 );
 
 const streamEventsRoute = classifyRoute(
@@ -119,6 +120,7 @@ const streamEventsRoute = classifyRoute(
       },
     },
   }),
+  { kind: "authenticated" },
 );
 
 export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {

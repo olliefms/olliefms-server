@@ -20,6 +20,7 @@ import { Provisioner } from "./core/auth/provisioning.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import "./core/http/builtinRoutes.js";
+import { cookieOriginGuard } from "./core/http/cookieOrigin.js";
 import type { AppDeps } from "./core/http/deps.js";
 import { mountDevices } from "./core/http/devices.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
@@ -206,6 +207,9 @@ export function buildApp(deps: AppDeps) {
   app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
   app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
+  // A session cookie's write from another site's page is refused on every /v1
+  // route but the forwarded /v1/auth/* ones, which keep their own checks.
+  app.use("/v1/*", cookieOriginGuard(deps.config));
   // Credential routes require a full session. A known auth path whose method
   // is not the one that path declared is refused. An unknown path or method
   // requires a signed-in caller and then falls through to 404 or 405.

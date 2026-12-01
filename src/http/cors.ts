@@ -5,7 +5,7 @@ import { createMiddleware } from "hono/factory";
 export const CORS_PATHS = ["/v1/*", "/openapi.json", "/llms.txt", "/.well-known/*"] as const;
 
 // The methods the API's routes use.
-const ALLOW_METHODS = ["GET", "HEAD", "POST", "DELETE"];
+const ALLOW_METHODS = ["GET", "HEAD", "POST", "PUT", "DELETE"];
 // The request headers a client sets.
 const ALLOW_HEADERS = ["Authorization", "Content-Type", "Idempotency-Key", "Last-Event-ID"];
 // The response headers a client reads.

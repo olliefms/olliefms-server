@@ -8,7 +8,7 @@ import type { AccessTokenRequest, ClientCredentialsRequest, IssuerFixture } from
 const REDIRECT_URI = "http://127.0.0.1:9/callback";
 // Registered clients and their secrets. Each uses client_secret_basic (§7.4).
 const WEB = { id: "fleet-web", secret: "fleet-web-secret" };
-const SERVICES = ["svc-reports", "svc-sync"];
+const SERVICES = ["svc-reports", "svc-sync", "svc-admin"];
 const serviceSecret = (id: string) => `${id}-secret`;
 
 const basic = (id: string, secret: string) =>
@@ -32,12 +32,19 @@ export class OidcProviderIssuer implements IssuerFixture {
   private down = false;
   private rotation = 0;
   private scopes: string[] = [];
+  private accounts: Record<string, Record<string, unknown>> = {};
 
-  // scopes: the wire names the resource server offers.
-  static async start(resource: string, scopes: string[]): Promise<OidcProviderIssuer> {
+  // scopes: the wire names the resource server offers. accounts: claims a
+  // subject's ID token and access tokens carry besides sub (none by default).
+  static async start(
+    resource: string,
+    scopes: string[],
+    accounts: Record<string, Record<string, unknown>> = {},
+  ): Promise<OidcProviderIssuer> {
     const fixture = new OidcProviderIssuer();
     fixture.resource = resource;
     fixture.scopes = scopes;
+    fixture.accounts = accounts;
     fixture.server = createServer((req, res) => fixture.handle(req, res));
     await new Promise<void>((resolve) => fixture.server.listen(0, "127.0.0.1", resolve));
     const { port } = fixture.server.address() as AddressInfo;
@@ -70,7 +77,20 @@ export class OidcProviderIssuer implements IssuerFixture {
       ],
       jwks: { keys: [await privateJwk(`provider-key-${this.rotation}`)] },
       cookies: { keys: [randomBytes(16).toString("hex")] },
-      findAccount: async (_ctx, sub) => ({ accountId: sub, claims: async () => ({ sub }) }),
+      findAccount: async (_ctx, sub) => ({
+        accountId: sub,
+        claims: async () => ({ ...this.accounts[sub], sub }),
+      }),
+      claims: {
+        openid: ["sub"],
+        profile: ["preferred_username", "name"],
+        email: ["email", "email_verified"],
+      },
+      // A user's profile in their access tokens too, as some issuers allow.
+      extraTokenClaims: (_ctx, token) =>
+        "accountId" in token && typeof token.accountId === "string"
+          ? this.accounts[token.accountId]
+          : undefined,
       features: {
         devInteractions: { enabled: true },
         clientCredentials: { enabled: true },
@@ -135,7 +155,7 @@ export class OidcProviderIssuer implements IssuerFixture {
       client_id: WEB.id,
       response_type: "code",
       redirect_uri: REDIRECT_URI,
-      scope: ["openid", ...request.scopes].join(" "),
+      scope: ["openid", ...(request.openidScopes ?? []), ...request.scopes].join(" "),
       resource: this.resource,
       code_challenge: challenge,
       code_challenge_method: "S256",

@@ -2,8 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
-import { type AppDeps, buildApp } from "../../src/app.js";
-import { loadConfig } from "../../src/config.js";
+import type { AppDeps } from "../../src/app.js";
 import { BUILTIN_ISSUER, setStatus } from "../../src/core/auth/directory.js";
 import { isSignedIn } from "../../src/core/auth/principal.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
@@ -16,6 +15,11 @@ import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { endPool } from "../helpers/db.js";
+import {
+  type ExternalApp as App,
+  externalApp as external,
+  provision as provisionPrincipal,
+} from "../helpers/external.js";
 import { createUser } from "../helpers/fixtures.js";
 import { oauthKit } from "../helpers/oauth.js";
 import { LocalIssuer } from "./localIssuer.js";
@@ -36,8 +40,6 @@ const HEARTBEAT_MS = 300;
 
 type Note = { id: string };
 
-type App = ReturnType<typeof buildApp>;
-
 let t: TestApp;
 let provider: OidcProviderIssuer;
 let local: LocalIssuer;
@@ -45,39 +47,16 @@ let ext: App;
 let extLocal: App;
 const touched: string[] = [];
 
-function externalApp(
+const externalApp = (
   issuer: string,
   options: Partial<Pick<AppDeps, "db" | "driverProfileIdFor" | "sseHeartbeatMs">> = {},
-): App {
-  const config = loadConfig({
-    DATABASE_URL: t.url,
-    AUTH_SECRET: "t".repeat(40),
-    PUBLIC_BASE_URL: RESOURCE,
-    RP_ID: "localhost",
-    OIDC_ISSUER: issuer,
-  });
-  return buildApp({
-    db: t.db,
-    config,
-    version: "test",
-    driverProfileIdFor: async () => null,
-    eventBus: t.eventBus,
-    ...options,
-  });
-}
+): App => external(t, issuer, {}, options);
 
-async function provision(
+const provision = (
   issuer: string,
   subject: string,
   over: Partial<typeof principalTable.$inferInsert> = {},
-): Promise<string> {
-  const [row] = await t.db
-    .insert(principalTable)
-    .values({ kind: "user", issuer, subject, status: "active", displayName: subject, ...over })
-    .returning({ id: principalTable.id });
-  if (!row) throw new Error("no principal");
-  return row.id;
-}
+): Promise<string> => provisionPrincipal(t, issuer, subject, over);
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 

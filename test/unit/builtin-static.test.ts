@@ -4,6 +4,7 @@ import { unavailableBuiltinCommands } from "../../src/cli/builtinCommands.js";
 import { loadConfig } from "../../src/config.js";
 import { BUILTIN_ROUTES } from "../../src/core/http/builtinRoutes.js";
 import { builtinUserCommands } from "../../src/idp/cli/builtin.js";
+import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
 import { FORWARDED_AUTH_ROUTES } from "../../src/idp/routes.js";
 import { honoPath } from "../../src/policy/credentials.js";
 import { stubApp } from "../helpers/stubApp.js";
@@ -30,11 +31,7 @@ function externalStub() {
   });
 }
 
-const AUTHORIZATION_SERVER_ROUTES = [
-  "GET /idp/.well-known/openid-configuration",
-  "GET /.well-known/oauth-authorization-server/idp",
-  "GET /idp/jwks",
-];
+const AUTHORIZATION_SERVER = AUTHORIZATION_SERVER_ROUTES.map((r) => `${r.method} ${r.path}`);
 
 const routesOf = (app: ReturnType<typeof buildApp>) =>
   new Set(app.routes.filter((r) => r.method !== "ALL").map((r) => `${r.method} ${r.path}`));
@@ -45,7 +42,7 @@ describe("the core's list of the built-in routes", () => {
     // The authorization server's routes are outside /v1, where external mode has
     // nothing to answer but the app's 404: the core does not need to know them.
     const mounted = [...routesOf(stubApp())].filter(
-      (r) => !external.has(r) && !AUTHORIZATION_SERVER_ROUTES.includes(r),
+      (r) => !external.has(r) && !AUTHORIZATION_SERVER.includes(r),
     );
     const dispatcher = ["GET /v1/auth/*", "POST /v1/auth/*"];
     const expected = [

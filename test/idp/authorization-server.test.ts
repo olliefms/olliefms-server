@@ -1,5 +1,6 @@
 import { signJWT } from "better-auth/plugins";
 import { eq, ne } from "drizzle-orm";
+import { decodeJwt, decodeProtectedHeader, SignJWT } from "jose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
@@ -8,13 +9,15 @@ import { adminAudit, jwks } from "../../src/db/schema/index.js";
 import { createAuthServer, jwtPluginOptions } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
+import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cli, cliEnv } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
 
-// The built-in authorization server as stage A of #14 leaves it: discovery and
-// keys served, every issuing endpoint closed, and the core trusting the tokens
-// it signs through the same verifier rules as an external issuer's.
+// The built-in authorization server's surface: discovery and keys served, only
+// the allow-listed endpoints reachable, and the core trusting the tokens it
+// signs through the same verifier rules as an external issuer's. The flows
+// themselves are in oauth-flows.test.ts.
 
 const ORIGIN = "https://app.example.com";
 const ISSUER = "http://localhost:3000/idp";
@@ -242,6 +245,11 @@ describe("every other endpoint", () => {
     "/verify-password",
   ];
 
+  // Mounted, and forwarded to the plugin after the server's own checks.
+  const mounted = new Set(AUTHORIZATION_SERVER_ROUTES.map((r) => `${r.method} ${r.path}`));
+  const isMounted = (method: string, path: string) =>
+    mounted.has(`${method} /idp${path}`) || (method === "HEAD" && mounted.has(`GET /idp${path}`));
+
   it("is 404 under /idp, whoever asks, and never reaches better-auth", async () => {
     const handler = vi.spyOn(authServer(), "handler");
     const session = await t.app.request("/v1/auth/sign-in", {
@@ -254,6 +262,7 @@ describe("every other endpoint", () => {
     try {
       for (const path of PATHS) {
         for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
+          if (isMounted(method, path)) continue;
           for (const headers of callers) {
             const res = await t.app.request(`/idp${path}`, {
               method,
@@ -311,6 +320,38 @@ describe("an access token from the built-in issuer", () => {
       `Bearer error="invalid_token", error_description="${reason}", resource_metadata="${METADATA}"`,
     );
     expect(await res.json()).toMatchObject({ type: `${TYPE}invalid_token` });
+  });
+
+  it("allows 60 s of clock skew on exp and nbf, and no more", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    for (const [claims, status] of [
+      [{ iat: now - 930, exp: now - 30 }, 200],
+      [{ iat: now - 990, exp: now - 90 }, 401],
+      [{ nbf: now + 30 }, 200],
+      [{ nbf: now + 90 }, 401],
+    ] as const) {
+      const res = await me(await sign({ sub: userId, ...claims }));
+      expect(res.status, JSON.stringify(claims)).toBe(status);
+    }
+  });
+
+  it("refuses a tampered payload, alg none, and HS256 keyed with the public key", async () => {
+    const good = await sign({ sub: userId });
+    const [header, , signature] = good.split(".");
+    const forged = Buffer.from(
+      JSON.stringify({ ...decodeJwt(good), scope: "olliefms:system:admin" }),
+    ).toString("base64url");
+    expect((await me(`${header}.${forged}.${signature}`)).status).toBe(401);
+    const { kid } = decodeProtectedHeader(good);
+    const none = Buffer.from(JSON.stringify({ alg: "none", typ: "at+jwt", kid })).toString("base64url");
+    expect((await me(`${none}.${good.split(".")[1]}.`)).status).toBe(401);
+    // The classic confusion: the RSA public key (its modulus) as an HMAC secret.
+    const { keys } = (await (await t.app.request("/idp/jwks")).json()) as { keys: Array<{ n: string }> };
+    const secret = Buffer.from(keys[0]?.n ?? "", "base64url");
+    const hs = await new SignJWT(decodeJwt(good))
+      .setProtectedHeader({ alg: "HS256", typ: "at+jwt", kid: kid ?? "" })
+      .sign(secret);
+    expect((await me(hs)).status).toBe(401);
   });
 
   it("refuses a token that is not at+jwt", async () => {

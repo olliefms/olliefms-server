@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createAuthServer, DISABLED_IDP_PATHS, IDP_ISSUANCE_PATHS } from "../../src/idp/authServer.js";
+import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
 import { stubBuiltinConfig } from "../../src/idp/stubConfig.js";
 
 // The authorization server's better-auth instance, constructed with nothing
@@ -100,6 +101,16 @@ describe("the authorization server's endpoint surface", () => {
       expect(issuance.has(path) !== disabled.has(path), path).toBe(true);
     }
     expect([...issuance, ...disabled].filter((p) => !paths.includes(p))).toEqual([]);
+  });
+
+  it("forwards exactly the issuance paths, and no other plugin path", () => {
+    // The app's routes under /idp/oauth2 are the ones forwarded to the plugin.
+    const forwarded = new Set(
+      AUTHORIZATION_SERVER_ROUTES.filter((r) => r.path.startsWith("/idp/oauth2/")).map((r) =>
+        r.path.slice("/idp".length),
+      ),
+    );
+    expect([...forwarded].sort()).toEqual([...IDP_ISSUANCE_PATHS].sort());
   });
 
   it("disables them inside better-auth too", () => {

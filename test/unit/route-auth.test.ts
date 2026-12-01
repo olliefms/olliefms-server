@@ -3,6 +3,7 @@ import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
 import { DEFAULT_SCOPE_PREFIX, fromWire, toWire } from "../../src/core/auth/prefix.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
+import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
 import { FORWARDED_AUTH_ROUTES } from "../../src/idp/routes.js";
 import {
   AUTH_DISPATCHER_PATH,
@@ -51,10 +52,9 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
 
 // Mounted or forwarded routes the document does not describe.
 const PUBLIC_UNDOCUMENTED = [
-  "GET /.well-known/oauth-authorization-server/idp",
+  // The authorization server's routes: OAuth endpoints, documents and pages.
+  ...AUTHORIZATION_SERVER_ROUTES.map((r) => `${r.method} ${r.path}`),
   "GET /.well-known/oauth-protected-resource",
-  "GET /idp/.well-known/openid-configuration",
-  "GET /idp/jwks",
   "GET /llms.txt",
   "GET /openapi.json",
   "GET /v1/auth/error",

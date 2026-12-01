@@ -441,6 +441,21 @@ describe("OIDC_PROVISIONING=link-verified-email", () => {
     expect(await allPrincipals()).toHaveLength(5);
   });
 
+  it("never links across Unicode case mapping (a Kelvin sign is not a k)", async () => {
+    const kelvin = "bob@\u212Api.example.com";
+    const ascii = "bob@kpi.example.com";
+    const victim = await insertPrincipal({ subject: "victim", email: ascii, emailVerified: true });
+    expect((await me(link(), await sign("attacker-1", verified(kelvin)))).status).toBe(200);
+    const odd = await insertPrincipal({ subject: "odd", email: kelvin, emailVerified: true });
+    await t.db.update(principalTable).set({ emailVerified: false }).where(eq(principalTable.id, victim.id));
+    expect((await me(link(), await sign("attacker-2", verified(ascii)))).status).toBe(200);
+    expect(await linkAudits()).toEqual([]);
+    for (const row of [victim, odd]) {
+      const [now] = await t.db.select().from(principalTable).where(eq(principalTable.id, row.id));
+      expect(now).toMatchObject({ issuer: OLD_ISSUER, subject: row.subject });
+    }
+  });
+
   it("links by a verified address from userinfo when the token has none", async () => {
     const old = await insertPrincipal({ subject: "o", email: "fay@example.com", emailVerified: true });
     local.userinfoClaims.set("fay-new", {

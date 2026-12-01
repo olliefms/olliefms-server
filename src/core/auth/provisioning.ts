@@ -47,13 +47,21 @@ export const MAX_EMAIL_LENGTH = 254;
 const MAX_DISPLAY_LENGTH = 200;
 const CONTROL = /[\p{Cc}‪-‮⁦-⁩]/u;
 
-// An address to link by or store: a string, trimmed and lowercased whole, with
-// one @ between a non-empty local part and domain, no space or control
+// A-Z to a-z and nothing else. Unicode case mapping is not used: it folds
+// distinct characters together (the Kelvin sign K lowercases to k), which would
+// let an address someone else verified match a principal's.
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+const ASCII_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const ASCII_LOWER = "abcdefghijklmnopqrstuvwxyz";
+const PRINTABLE_ASCII = /^[\x21-\x7e]+$/;
+
+// An address to store: a string, trimmed and lowercased whole (ASCII letters),
+// with one @ between a non-empty local part and domain, no space or control
 // character, not over-long, and not in the reserved .invalid domain. No
 // provider-specific folding (dots, plus tags). Anything else is null.
 export function normaliseEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const email = value.trim().toLowerCase();
+  const email = asciiLower(value.trim());
   if (email.length === 0 || email.length > MAX_EMAIL_LENGTH) return null;
   if (/\s/.test(email) || CONTROL.test(email)) return null;
   const at = email.indexOf("@");
@@ -72,11 +80,13 @@ export function displayField(value: unknown): string | null {
 
 type Profile = { email: unknown; emailVerified: unknown; preferredUsername: unknown; name: unknown };
 
-// A verified address from one source: the address and email_verified === true,
-// exactly. A string "true" is not true.
+// A verified address to link by, from one source: email_verified === true,
+// exactly (a string "true" is not true), and an address of printable ASCII
+// only, so no two different addresses compare equal.
 function verifiedEmail(profile: Profile | undefined): string | null {
   if (profile?.emailVerified !== true) return null;
-  return normaliseEmail(profile.email);
+  const email = normaliseEmail(profile.email);
+  return email !== null && PRINTABLE_ASCII.test(email) ? email : null;
 }
 
 type Display = { displayName: string; username: string | null; name: string | null };
@@ -111,7 +121,9 @@ function linkableWhere(issuer: string, email: string) {
   return and(
     eq(principal.kind, "user"),
     eq(principal.emailVerified, true),
-    sql`${principal.email} is not null and lower(${principal.email}) = ${email}`,
+    // ASCII letters only, as normaliseEmail lowercases: never lower(), which
+    // applies Unicode case mapping.
+    sql`${principal.email} is not null and translate(${principal.email}, ${ASCII_UPPER}, ${ASCII_LOWER}) = ${email}`,
     notInArray(principal.issuer, [issuer, DEVICE_ISSUER, UNLINKED_ISSUER]),
   );
 }
@@ -224,6 +236,7 @@ export class Provisioner {
     const machine = token.subject === token.clientId;
     let userinfo: UserinfoProfile | undefined;
     let userinfoTried = false;
+    let userinfoUnavailable = false;
     // Best effort, for display only. Never under off, never for a machine token
     // (client credentials have no person to describe), and a failure is ignored.
     const displayLookup = async () => {
@@ -231,6 +244,7 @@ export class Provisioner {
       userinfoTried = true;
       const result = await this.options.userinfo?.lookup(accessToken, token.subject);
       if (result?.kind === "profile") userinfo = result.profile;
+      if (result?.kind === "unavailable") userinfoUnavailable = true;
     };
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -258,11 +272,15 @@ export class Provisioner {
       // 4. link-verified-email. A machine token is never linked.
       if (settings.mode === "link-verified-email" && !machine) {
         let candidate = verifiedEmail(token.profile);
-        if (candidate === null && this.options.userinfo && !userinfoTried) {
-          userinfoTried = true;
-          const result = await this.options.userinfo.lookup(accessToken, token.subject);
-          if (result.kind === "unavailable") return { kind: "unavailable" };
-          if (result.kind === "profile") userinfo = result.profile;
+        if (candidate === null && this.options.userinfo) {
+          if (!userinfoTried) {
+            userinfoTried = true;
+            const result = await this.options.userinfo.lookup(accessToken, token.subject);
+            if (result.kind === "profile") userinfo = result.profile;
+            if (result.kind === "unavailable") userinfoUnavailable = true;
+          }
+          // Linking needs the answer, so an earlier display lookup that got none counts too.
+          if (userinfoUnavailable) return { kind: "unavailable" };
         }
         candidate ??= verifiedEmail(userinfo);
         if (candidate !== null) {

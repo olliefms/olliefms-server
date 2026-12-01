@@ -295,8 +295,10 @@ Linking takes the token's `email` when its `email_verified` is exactly `true`.
 Otherwise, unless `OIDC_USERINFO=off`, it asks the userinfo endpoint (the
 token as the credential, no redirects followed, 10 seconds, 16 KiB, JSON only,
 its `sub` must be the token's), whose `email_verified` must be exactly `true`
-too. The address is trimmed and lowercased and nothing else; addresses in the
-`.invalid` domain never link. It links only a principal of kind `user` whose
+too. The address is trimmed and its ASCII letters lowercased, and nothing
+else; an address with any character outside printable ASCII never links
+(Unicode case mapping would let distinct addresses match), nor does one in
+the `.invalid` domain. It links only a principal of kind `user` whose
 own email is verified and equal, whose issuer is not the configured one, and
 which is not unlinked. A client-credentials token is never linked. Linking
 keeps the principal's id and status (a disabled principal stays disabled),
@@ -332,6 +334,10 @@ There is only ever one trusted issuer, so a switch is deliberate:
    `olliefms principal relink <principal> --issuer <new> --subject <sub>`, or
    all at once with `principal relink --map FILE`. Each keeps its id, so its
    history and links are untouched.
+
+A disabled or unlinked principal blocks only itself. Under `create` or
+`link-verified-email`, a person whose new subject is not linked to it gets a
+new principal, so disable people at the provider as well.
 
 Instead of step 3, `OIDC_PROVISIONING=link-verified-email` links each person
 on first sight by verified email, with the risk above. `principal unlink`

@@ -4,10 +4,11 @@ import { createAuth } from "../../auth/betterAuth.js";
 import type { RevokedCounts } from "../../auth/deviceSessions.js";
 import { type CreateUserInput, createUserAccount } from "../../auth/users.js";
 import type { Config } from "../../config.js";
+import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../core/auth/directory.js";
 import type { Db, Tx } from "../../db/client.js";
-import { apikey as apikeyTable, user as userTable } from "../../db/schema/index.js";
+import { apikey as apikeyTable, type PrincipalStatus, user as userTable } from "../../db/schema/index.js";
 import type { AuditDraft } from "../audit.js";
-import { errorChain, notFound, refused } from "../errors.js";
+import { errorChain, failed, notFound, refused } from "../errors.js";
 import type { UserRecord } from "../output.js";
 import { UUID_RE } from "./args.js";
 
@@ -25,10 +26,11 @@ export const USER_COLUMNS = {
   updatedAt: userTable.updatedAt,
 };
 
-// An id first, then a username. With lock, the row is held until commit, so two
-// commands cannot overwrite each other's change. "no key update" still lets a
-// sign-in or unlock insert rows that reference the user, which a full row lock
-// would block while this transaction waits for that unlock's device.
+// An id first, then a username, with the user's principal. With lock, both rows
+// are held until commit, the user's first, so two commands cannot overwrite each
+// other's change. "no key update" still lets a sign-in or unlock insert rows that
+// reference the user, which a full row lock would block while this transaction
+// waits for that unlock's device.
 export async function findUser(
   store: Db | Tx,
   ref: string,
@@ -41,7 +43,9 @@ export async function findUser(
   for (const condition of conditions) {
     const query = store.select(USER_COLUMNS).from(userTable).where(condition).limit(1);
     const [row] = options.lock ? await query.for("no key update") : await query;
-    if (row) return row;
+    if (!row) continue;
+    const principal = await findPrincipalBySubject(store, BUILTIN_ISSUER, row.id, options);
+    return { ...row, principalId: principal?.id ?? null, principalStatus: principal?.status ?? null };
   }
   return undefined;
 }
@@ -75,9 +79,21 @@ export async function updateUser(
   id: string,
   change: Partial<{ roles: string[]; extraScopes: string[]; status: string }>,
 ): Promise<UserRecord> {
-  const [row] = await tx.update(userTable).set(change).where(eq(userTable.id, id)).returning(USER_COLUMNS);
-  if (!row) throw noSuchUser();
-  return row;
+  await tx.update(userTable).set(change).where(eq(userTable.id, id));
+  const user = await findUser(tx, id);
+  if (!user) throw noSuchUser();
+  return user;
+}
+
+// Writes the user's status and its principal's, in that order. The caller holds
+// both rows, from lockUser.
+export async function setAccountStatus(tx: Tx, user: UserRecord, status: PrincipalStatus) {
+  if (user.principalId === null) {
+    throw failed("this user has no principal; the database was changed outside olliefms");
+  }
+  const updated = await updateUser(tx, user.id, { status });
+  await setStatus(tx, user.principalId, status);
+  return { ...updated, principalStatus: status };
 }
 
 const usernameTaken = () => refused("username-taken", "that username is already taken");
@@ -104,7 +120,7 @@ export async function createAccount(tx: Tx, config: Config, input: CreateUserInp
   if (input.email && (await taken(sql`lower(${userTable.email}) = ${input.email.toLowerCase()}`))) {
     throw emailTaken();
   }
-  const created = await createUserAccount(authOn(tx, config), tx, input).catch((err: unknown) => {
+  const created = await createUserAccount(tx, config, input).catch((err: unknown) => {
     throw duplicate(err);
   });
   const user = await findUser(tx, created.id);

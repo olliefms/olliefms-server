@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
+import { findActiveAccount } from "./auth/account.js";
 import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth, SessionWriter } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
@@ -20,7 +21,7 @@ import type { Config } from "./config.js";
 import { toWire } from "./core/auth/prefix.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import type { Db } from "./db/client.js";
-import { session as sessionTable, user as userTable } from "./db/schema/index.js";
+import { session as sessionTable } from "./db/schema/index.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { annotateScopes } from "./http/openapiScopes.js";
@@ -154,12 +155,7 @@ async function refuseInactivePasskeyAuthentication(deps: AppDeps, res: Response)
         ? body.session.userId
         : undefined;
   if (!userId) return res;
-  const [row] = await deps.db
-    .select({ status: userTable.status })
-    .from(userTable)
-    .where(eq(userTable.id, userId))
-    .limit(1);
-  if (row?.status === "active") return res;
+  if (await findActiveAccount(deps.db, userId)) return res;
   const token =
     typeof body?.session?.token === "string"
       ? body.session.token
@@ -177,7 +173,7 @@ export type AppDeps = {
   auth: Auth;
   config: Config;
   version: string;
-  driverProfileIdFor: (userId: string) => Promise<string | null>;
+  driverProfileIdFor: (principalId: string) => Promise<string | null>;
   issueSession: (
     userId: string,
     scopes: string[] | null,
@@ -190,9 +186,11 @@ export type AppDeps = {
 };
 
 const Me = z.object({
-  id: z.string(),
+  id: z.string().openapi({ description: "The principal id" }),
   username: z.string().optional(),
-  displayName: z.string().openapi({ description: "The username, else the name, else the id" }),
+  displayName: z.string().openapi({
+    description: "The principal's display name, set from the username, else the name, else the id",
+  }),
   kind: z.enum(["user", "service", "device"]),
   scopes: z.array(z.string()).openapi({
     description:
@@ -212,7 +210,7 @@ const Me = z.object({
         "expiry may be extended as it is used.",
     }),
   issuer: z.string().nullable().openapi({
-    description: "The identity provider that issued the principal. Null until principals have issuers.",
+    description: "The identity provider that issued the principal. Null for a built-in account.",
   }),
 });
 
@@ -333,11 +331,11 @@ export function buildApp(deps: AppDeps) {
     if ((p.kind !== "user" && p.kind !== "apikey") || !caller) throw unauthorized();
     const { scopePrefix } = bound.config;
     return c.json({
-      id: p.userId,
+      id: p.principalId,
       ...(caller.username ? { username: caller.username } : {}),
-      displayName: caller.username || caller.name || p.userId,
+      displayName: p.displayName,
       // Sessions and API keys both act as the user.
-      kind: "user" as const,
+      kind: p.label,
       scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
       scopePrefix,
       scopedDown: p.scopedDown,

@@ -23,8 +23,9 @@ function actorColumns(actor: NewEvent["actor"]) {
   }
   if (actor.kind === "device")
     return { actorKind: "device", actorId: actor.deviceId, onBehalfOfUserId: null };
-  if (actor.kind === "user") return { actorKind: "user", actorId: actor.userId, onBehalfOfUserId: null };
-  return { actorKind: "apikey", actorId: actor.apiKeyId, onBehalfOfUserId: actor.userId };
+  if (actor.kind === "user") return { actorKind: "user", actorId: actor.principalId, onBehalfOfUserId: null };
+  // The column keeps its name within API major 1. It holds a principal id.
+  return { actorKind: "apikey", actorId: actor.apiKeyId, onBehalfOfUserId: actor.principalId };
 }
 
 // Event ids are a resume cursor (Last-Event-ID, since, list cursors), so an id

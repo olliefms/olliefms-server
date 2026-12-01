@@ -11,13 +11,15 @@ export async function createUser(
   t: TestApp,
   u: { username: string; password: string; roles: Role[]; email?: string; extraScopes?: Scope[] },
 ) {
-  return createUserAccount(t.auth, t.db, {
-    username: u.username,
-    password: u.password,
-    roles: u.roles,
-    ...(u.email !== undefined ? { email: u.email } : {}),
-    ...(u.extraScopes !== undefined ? { extraScopes: u.extraScopes } : {}),
-  });
+  return t.db.transaction((tx) =>
+    createUserAccount(tx, t.config, {
+      username: u.username,
+      password: u.password,
+      roles: u.roles,
+      ...(u.email !== undefined ? { email: u.email } : {}),
+      ...(u.extraScopes !== undefined ? { extraScopes: u.extraScopes } : {}),
+    }),
+  );
 }
 
 export async function signInAs(t: TestApp, username: string, password: string, scopes?: Scope[]) {

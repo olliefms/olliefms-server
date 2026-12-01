@@ -53,13 +53,22 @@ recreated.
 
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
-gain access if roles return. To cut access off, set the user's `status` to
-anything other than `active`. `olliefms user disable <user>` does that, and
-also deletes their sessions and revokes their devices; API keys stay and are
-refused until `olliefms user enable <user>`, which signs a disabled user out
-everywhere again before making them active. Changing `status` in the database
-instead deletes nothing, so setting it back to `active` there restores every
-credential. No HTTP API sets it yet.
+gain access if roles return. To cut access off, run
+`olliefms user disable <user>`. It also deletes their sessions and revokes
+their devices; API keys stay and are refused until
+`olliefms user enable <user>`, which signs a disabled user out everywhere again
+before making them active. No HTTP API disables a user yet.
+
+Each user has a principal, the identity that events and other records name, and
+each of the two has a status. A user can sign in and use a credential only while
+both are active, and `disable` and `enable` write both. Changing the user's
+`status` in the database instead deletes nothing: any value other than `active`
+cuts access off, and setting it back restores every credential, unless the
+principal is disabled too. Upgrading creates a principal for every existing
+user, active only if the user was, so re-enable a user who was already inactive
+with `olliefms user enable`, not in the database. Adding principals takes
+nothing from active users: their sessions, devices, passwords, passkeys and API
+keys keep working.
 
 A response stored under an `Idempotency-Key` is replayed only to a caller that
 holds every scope the first caller held, with the same driver link. Any other
@@ -89,8 +98,8 @@ the person on the host.
 | --- | --- |
 | `create-owner --username U [--name N] [--email E] [--password-file F \| --prompt] [--if-none]` | Create the first owner. Refused when any user, active or disabled, holds `owner`; with `--if-none` that is a silent success. |
 | `user add --username U --role R... [--scope S...] [--name N] [--email E [--email-verified]] [--password-file F] [--allow-privileged]` | Create a user. Repeat `--role` and `--scope` for each value. Roles: `owner`, `fleet_manager`, `dispatcher`, `driver`. |
-| `user list [--status active\|disabled] [--role R]` | List users. `disabled` matches every status other than `active`. |
-| `user show <user>` | One user, with counts of their credentials. |
+| `user list [--status active\|disabled] [--role R]` | List users. `active` means the user and the principal are both active; `disabled` matches every other user. |
+| `user show <user>` | One user, with counts of their credentials. When the user's status and the principal's differ, both are shown. |
 | `user disable <user> [--reason T]` | Disable and sign out everywhere. The reason goes in the audit row, so put no secrets in it. |
 | `user enable <user>` | Sign out everywhere and set the user active. API keys that stayed work again. |
 | `user role set\|add\|remove <user> <role>...` | Change roles. Applies to the user's next request. |

@@ -3,12 +3,13 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import { ALL_SCOPES, covers, SCOPE, type Scope } from "../core/auth/scopes.js";
-import { apikey as apikeyTable, user as userTable } from "../db/schema/index.js";
+import { apikey as apikeyTable } from "../db/schema/index.js";
 import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
+import { findActiveAccount } from "./account.js";
 import { type PrincipalEnv, requireUser } from "./principal.js";
 import { entitledScopes } from "./roles.js";
 
@@ -114,8 +115,8 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const p = c.get("principal");
     assertCanWriteUser(p, userId);
     const body = c.req.valid("json");
-    const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, userId) });
-    if (owner?.status !== "active") throw notFound("User not found");
+    const owner = await findActiveAccount(deps.db, userId);
+    if (!owner) throw notFound("User not found");
     const ownerScopes = entitledScopes(owner.roles, owner.extraScopes ?? []);
     const requested = body.scopes ?? defaultScopes(ownerScopes, p.scopes);
     if (requested.some((s) => !covers(ownerScopes, s))) {

@@ -1,3 +1,4 @@
+import { isReservedEmail } from "../core/auth/email.js";
 import type { CliError } from "./errors.js";
 
 type Writer = { write(chunk: string): unknown };
@@ -20,16 +21,6 @@ const PLACEHOLDER_ADDRESS = /(?<![^\s@])[^\s@]*@(?:[^\s@.]+\.)*invalid(?![a-z0-9
 const TERMINAL_CONTROL = /[\p{Cc}‪-‮⁦-⁩]/gu;
 
 export const stripControls = (text: string) => text.replace(TERMINAL_CONTROL, "");
-
-export function isReservedEmail(email: string): boolean {
-  const at = email.lastIndexOf("@");
-  if (at === -1) return false;
-  const domain = email
-    .slice(at + 1)
-    .toLowerCase()
-    .replace(/\.+$/, "");
-  return domain === "invalid" || domain.endsWith(".invalid");
-}
 
 const clean = (text: string) => stripControls(text).replace(PLACEHOLDER_ADDRESS, "(hidden)");
 
@@ -56,9 +47,20 @@ export type UserRecord = {
   status: string;
   createdAt: Date;
   updatedAt: Date;
+  // Of the user's builtin principal. Null only after a change made in the database.
+  principalId: string | null;
+  principalStatus: string | null;
 };
 
-// The fields of a user the CLI shows. A placeholder address is no address.
+// Active only when the user and its principal both are. Otherwise the user's own
+// value when that is not active, so an unusual stored one shows.
+export function effectiveStatus(user: Pick<UserRecord, "status" | "principalStatus">): string {
+  if (user.status !== "active") return user.status;
+  return user.principalStatus === "active" ? "active" : "disabled";
+}
+
+// The fields of a user the CLI shows. A placeholder address is no address. status
+// is the effective one, and the two it comes from are shown when they differ.
 export function presentUser(user: UserRecord) {
   return {
     id: user.id,
@@ -68,7 +70,10 @@ export function presentUser(user: UserRecord) {
     emailVerified: user.emailVerified,
     roles: user.roles,
     extraScopes: user.extraScopes ?? [],
-    status: user.status,
+    status: effectiveStatus(user),
+    ...(user.status === user.principalStatus
+      ? {}
+      : { userStatus: user.status, principalStatus: user.principalStatus }),
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };

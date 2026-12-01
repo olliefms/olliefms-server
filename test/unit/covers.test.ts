@@ -36,7 +36,16 @@ describe("requireScope", () => {
     const app = new Hono<PrincipalEnv>();
     app.onError(problemHandler);
     app.use("*", async (c, next) => {
-      c.set("principal", { kind: "user", userId: "u1", sessionId: "s1", scopes: held, scopedDown: false });
+      c.set("principal", {
+        kind: "user",
+        principalId: "p1",
+        label: "user",
+        displayName: "u1",
+        userId: "u1",
+        sessionId: "s1",
+        scopes: held,
+        scopedDown: false,
+      });
       await next();
     });
     app.get("/", requireScope(required), (c) => c.text("ok"));

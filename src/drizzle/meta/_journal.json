@@ -127,6 +127,13 @@
       "when": 1796083958833,
       "tag": "0017_admin_audit_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796090778937,
+      "tag": "0018_principals",
+      "breakpoints": true
     }
   ]
 }

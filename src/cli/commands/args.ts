@@ -2,9 +2,10 @@ import { z } from "zod";
 import { EMAIL_KEY_MAX } from "../../auth/accountLimit.js";
 import { ROLES, type Role } from "../../auth/roles.js";
 import { USERNAME_RE } from "../../auth/users.js";
+import { isReservedEmail } from "../../core/auth/email.js";
 import { isScope, SCOPE, SCOPE_CATALOG, type Scope } from "../../core/auth/scopes.js";
 import { refused, usage } from "../errors.js";
-import { isReservedEmail, stripControls } from "../output.js";
+import { stripControls } from "../output.js";
 
 // Argument checks. A bad value is a usage error and is not repeated back, since
 // it may be a secret typed in the wrong place.

@@ -1,20 +1,34 @@
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
+import { builtinPrincipalOf } from "../core/auth/directory.js";
 import { toWire } from "../core/auth/prefix.js";
 import { covers, hasScope, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import {
   apikey as apikeyTable,
   deviceSessions,
+  principal as principalTable,
   session as sessionTable,
   user as userTable,
 } from "../db/schema/index.js";
 import { forbidden, unauthorized } from "../http/problems.js";
+import { accountActive, findActiveAccount } from "./account.js";
 import { coveredScopes, entitledScopes, scopesEqual } from "./roles.js";
 
-// scopes is what the caller holds now. A principal with none is still signed in.
-type Base = { userId: string; scopes: Scope[]; driverProfileId?: string };
+// kind is the credential presented. principalId is who the caller is, and what
+// events, idempotency keys and domain rows record. userId is the account behind
+// the credential, for the routes about that account. label and displayName come
+// from the principal directory, and label grants nothing. scopes is what the
+// caller holds now. A principal with none is still signed in.
+type Base = {
+  principalId: string;
+  label: "user";
+  displayName: string;
+  userId: string;
+  scopes: Scope[];
+  driverProfileId?: string;
+};
 export type Principal =
   | (Base & { kind: "user"; sessionId: string; scopedDown: boolean })
   | (Base & { kind: "apikey"; apiKeyId: string; scopedDown: boolean })
@@ -24,30 +38,39 @@ export type Principal =
 
 // What /v1/me reports about a signed-in caller besides the principal. expiresAt is
 // that of the session or API key presented, and null for a key that does not expire.
-export type Caller = { username: string | null; name: string; expiresAt: Date | null };
+export type Caller = { username: string | null; expiresAt: Date | null };
 
 // resolvePrincipal sets all three. caller is absent for an anonymous request.
 export type PrincipalEnv = { Variables: { principal: Principal; caller?: Caller; scopePrefix: string } };
 
-type UserRow = {
+// An active account: the user, and the principal it resolves to.
+type AccountRow = {
   id: string;
   roles: string[];
   extraScopes: string[] | null;
-  status: string;
+  principalId: string;
+  displayName: string;
 };
 // scopes is the list a narrowed sign-in asked for, or null for a session that
 // was not narrowed.
 type SessionRow = { id: string; scopes: string[] | null };
 
+const identityOf = (account: AccountRow) => ({
+  principalId: account.principalId,
+  label: "user" as const,
+  displayName: account.displayName,
+  userId: account.id,
+});
+
 export function principalFromUser(
-  user: UserRow,
+  account: AccountRow,
   session: SessionRow,
   driverProfileId: string | null,
 ): Principal & { kind: "user" } {
-  const entitled = entitledScopes(user.roles, user.extraScopes ?? []);
+  const entitled = entitledScopes(account.roles, account.extraScopes ?? []);
   return {
     kind: "user",
-    userId: user.id,
+    ...identityOf(account),
     sessionId: session.id,
     // Recomputed on every resolve, so a demotion reaches a narrowed session too.
     // An empty list is a narrowed session with nothing, not an unrestricted one.
@@ -60,17 +83,17 @@ export function principalFromUser(
 }
 
 export function principalFromApiKey(
-  user: UserRow,
+  account: AccountRow,
   keyId: string,
   narrowed: string[] | null,
   driverProfileId: string | null,
 ): Principal & { kind: "apikey" } {
-  const ownerScopes = entitledScopes(user.roles, user.extraScopes ?? []);
+  const ownerScopes = entitledScopes(account.roles, account.extraScopes ?? []);
   // A stored wildcard or unknown name grants nothing, whatever the owner holds.
   const scopes = narrowed ? coveredScopes(ownerScopes, narrowed) : ownerScopes;
   return {
     kind: "apikey",
-    userId: user.id,
+    ...identityOf(account),
     apiKeyId: keyId,
     scopes,
     scopedDown: narrowed !== null && !scopesEqual(scopes, ownerScopes),
@@ -111,24 +134,29 @@ export async function sessionDeviceRevoked(db: Db, sessionId: string): Promise<b
   return !row.deviceId || row.revokedAt !== null;
 }
 
+// The columns of an AccountRow, for a query that joins the user to its principal.
+const ACCOUNT_COLUMNS = {
+  id: userTable.id,
+  roles: userTable.roles,
+  extraScopes: userTable.extraScopes,
+  principalId: principalTable.id,
+  displayName: principalTable.displayName,
+};
+
 // The scopes an open stream's session holds now, or null when it is not live: a
-// missing or expired session, a revoked device, or a user who is not active.
+// missing or expired session, a revoked device, or a user or principal that is
+// not active.
 async function currentSessionScopes(db: Db, sessionId: string): Promise<Scope[] | null> {
   const [row] = await db
-    .select({
-      userId: userTable.id,
-      roles: userTable.roles,
-      extraScopes: userTable.extraScopes,
-      status: userTable.status,
-      scopes: sessionTable.scopes,
-    })
+    .select({ ...ACCOUNT_COLUMNS, scopes: sessionTable.scopes })
     .from(sessionTable)
     .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
+    .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
     .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
     .where(
       and(
         eq(sessionTable.id, sessionId),
-        eq(userTable.status, "active"),
+        accountActive,
         gt(sessionTable.expiresAt, new Date()),
         or(
           isNull(sessionTable.deviceSessionId),
@@ -138,11 +166,7 @@ async function currentSessionScopes(db: Db, sessionId: string): Promise<Scope[] 
     )
     .limit(1);
   if (!row) return null;
-  return principalFromUser(
-    { id: row.userId, roles: row.roles, extraScopes: row.extraScopes, status: row.status },
-    { id: sessionId, scopes: row.scopes },
-    null,
-  ).scopes;
+  return principalFromUser(row, { id: sessionId, scopes: row.scopes }, null).scopes;
 }
 
 // The column holds the metadata as JSON text. Older better-auth versions encoded
@@ -155,38 +179,29 @@ function storedMetadata(text: string | null): unknown {
 }
 
 // The same for an API key: null for a missing, disabled or expired key, or an
-// owner who is not active.
+// owner whose user or principal is not active.
 async function currentApiKeyScopes(db: Db, keyId: string): Promise<Scope[] | null> {
   const [row] = await db
-    .select({
-      userId: userTable.id,
-      roles: userTable.roles,
-      extraScopes: userTable.extraScopes,
-      status: userTable.status,
-      metadata: apikeyTable.metadata,
-    })
+    .select({ ...ACCOUNT_COLUMNS, metadata: apikeyTable.metadata })
     .from(apikeyTable)
     .innerJoin(userTable, sql`${userTable.id} = ${apikeyTable.referenceId}::uuid`)
+    .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
     .where(
       and(
         eq(apikeyTable.id, keyId),
-        eq(userTable.status, "active"),
+        accountActive,
         or(isNull(apikeyTable.enabled), eq(apikeyTable.enabled, true)),
         or(isNull(apikeyTable.expiresAt), gt(apikeyTable.expiresAt, new Date())),
       ),
     )
     .limit(1);
   if (!row) return null;
-  return principalFromApiKey(
-    { id: row.userId, roles: row.roles, extraScopes: row.extraScopes, status: row.status },
-    keyId,
-    keyScopes(storedMetadata(row.metadata)),
-    null,
-  ).scopes;
+  return principalFromApiKey(row, keyId, keyScopes(storedMetadata(row.metadata)), null).scopes;
 }
 
 // One indexed read for an open SSE stream. Session id and API-key id are
-// primary keys; the user and device joins are primary keys too. A stream stays
+// primary keys; the user and device joins are primary keys too, and the principal
+// join uses the unique (issuer, subject) index. A stream stays
 // open only while its credential is live and still holds every scope the stream
 // opened with, because events are filtered with that first principal. Callers
 // check this on the heartbeat, not per event.
@@ -203,11 +218,12 @@ export async function streamPrincipalLive(db: Db, principal: Principal): Promise
 // disabled account. The signed-out body is the same one a revoked device gets.
 export async function sessionUserInactive(db: Db, sessionId: string): Promise<boolean> {
   const [row] = await db
-    .select({ status: userTable.status })
+    .select({ id: sessionTable.id })
     .from(sessionTable)
     .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
-    .where(eq(sessionTable.id, sessionId));
-  return row?.status !== "active";
+    .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
+    .where(and(eq(sessionTable.id, sessionId), accountActive));
+  return row === undefined;
 }
 
 export function resolvePrincipal(deps: AppDeps) {
@@ -219,26 +235,26 @@ export function resolvePrincipal(deps: AppDeps) {
       if (header.startsWith("Bearer olld_")) {
         const verified = await deps.auth.api.verifyApiKey({ body: { key: header.slice(7) } });
         if (verified.valid && verified.key) {
-          const row = await deps.db.query.user.findFirst({
-            where: eq(userTable.id, verified.key.referenceId),
-          });
-          if (row?.status === "active") {
-            const userRow = row as unknown as UserRow;
+          const account = await findActiveAccount(deps.db, verified.key.referenceId);
+          if (account) {
             const narrowed = keyScopes(verified.key.metadata);
-            caller = { username: row.username, name: row.name, expiresAt: verified.key.expiresAt };
+            caller = { username: account.username, expiresAt: verified.key.expiresAt };
             principal = principalFromApiKey(
-              userRow,
+              account,
               verified.key.id,
               narrowed,
-              await deps.driverProfileIdFor(userRow.id),
+              await deps.driverProfileIdFor(account.principalId),
             );
           }
         }
       } else {
         const s = await deps.auth.api.getSession({ headers: c.req.raw.headers });
-        if (s && (s.user as UserRow).status === "active") {
+        if (s) {
+          // No row unless the user and its principal are both active.
           const [row] = await deps.db
             .select({
+              ...ACCOUNT_COLUMNS,
+              username: userTable.username,
               scopes: sessionTable.scopes,
               // The row, so an expiry getSession has just extended is the one reported.
               expiresAt: sessionTable.expiresAt,
@@ -247,18 +263,18 @@ export function resolvePrincipal(deps: AppDeps) {
               revokedAt: deviceSessions.revokedAt,
             })
             .from(sessionTable)
+            .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
+            .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
             .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
-            .where(eq(sessionTable.id, s.session.id));
+            .where(and(eq(sessionTable.id, s.session.id), accountActive));
           const deviceRevoked = !!row?.deviceSessionId && (!row.deviceId || row.revokedAt !== null);
           if (row && !deviceRevoked) {
-            const userRow = s.user as unknown as UserRow;
-            const { username } = s.user as unknown as { username?: string | null };
-            caller = { username: username ?? null, name: s.user.name, expiresAt: row.expiresAt };
+            caller = { username: row.username, expiresAt: row.expiresAt };
             principal = principalFromUser(
-              userRow,
+              row,
               // Read from the row, not from the session better-auth returned.
               { id: s.session.id, scopes: row.scopes },
-              await deps.driverProfileIdFor(userRow.id),
+              await deps.driverProfileIdFor(row.principalId),
             );
           }
         }

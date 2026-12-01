@@ -20,7 +20,9 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 10. [SSE stream](#10-sse-stream)
 11. [Boot](#11-boot)
 12. [Admin CLI and its audit](#12-admin-cli-and-its-audit)
-13. [Findings](#13-findings)
+13. [Principal](#13-principal)
+14. [Credential resolution](#14-credential-resolution)
+15. [Findings](#15-findings)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -35,36 +37,42 @@ Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.
 | Active | `status = 'active'` |
 | Inactive | any other value; the CLI writes `disabled` |
 
-| From | Event | To | Effect |
+A user is one half of a built-in **account**; the other half is its principal (section 13), which has its own status. The account is **active** only when both are active (`src/auth/account.ts`). Every credential below needs an active account, so either status alone cuts it off. The CLI shows an account as active or not, and shows both statuses when the two values differ.
+
+| From (user, principal) | Event | To | Effect |
 | --- | --- | --- | --- |
-| (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active | |
-| Active, Inactive | CLI `user disable` [not the last active owner] | Inactive (`disabled`) | In one transaction: every session deleted and every device session revoked with its cascade (section 4). API keys stay and stop resolving. |
-| Inactive | CLI `user enable` | Active | In one transaction: every session deleted and every device session revoked with its cascade (section 4), as for `user disable`, so a session or device session committed after the disable is removed. Restores nothing. API keys, and passkeys no device created, stay and work again. |
-| Active | CLI `user enable` | Active | Nothing is removed. |
-| Active | status changed in the database | Inactive | Nothing is deleted. Every credential below stops resolving. |
-| Inactive | status changed back in the database | Active | Every credential that was not deleted or revoked works again. |
+| (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active, active | One transaction writes the user and the principal. |
+| any | CLI `user disable` [not the last active owner] | `disabled`, disabled | In one transaction: both statuses written, every session deleted and every device session revoked with its cascade (section 4). API keys stay and stop resolving. |
+| account not active | CLI `user enable` | Active, active | In one transaction: both statuses written, every session deleted and every device session revoked with its cascade (section 4), as for `user disable`, so a session or device session committed after the disable is removed. Restores nothing. API keys, and passkeys no device created, stay and work again. This also re-enables an account only one half of which was disabled. |
+| Active, active | CLI `user enable` | unchanged | Nothing is removed. |
+| Active, any | user status changed in the database | Inactive, same | Nothing is deleted. Every credential below stops resolving. |
+| Inactive, any | user status changed back in the database | Active, same | Credentials that were not deleted or revoked work again only if the principal is active too. |
+| any, active or disabled | `setStatus` (section 13) | same, as set | Nothing is deleted. |
+
+Migration `0018` gave every existing user a principal that is active only when the user's status was `active`. So for a user who was not active at the upgrade, changing `user.status` back in the database is not enough; `user enable` restores both.
 
 Invariants, enforced at each use, not at the transition:
 
-- An inactive user resolves to the anonymous principal for sessions (`resolvePrincipal`, `src/auth/principal.ts`) and API keys.
+- An account that is not active resolves to the anonymous principal for sessions (`resolvePrincipal`, `src/auth/principal.ts`) and API keys.
 - Unlock answers 401 without charging the limiter (`src/auth/deviceSessions.ts`, both pre-checks).
 - Password sign-in verifies the password, keeps the charge, and answers 401 (`signInHandler`; `throttleForwardedSignIn` deletes the forwarded session).
 - Passkey authentication deletes the minted session and answers 401 (`refuseInactivePasskeyAuthentication`, `src/app.ts`).
+- No API key is created for it (404, as for no user).
 - Open SSE streams end at the next heartbeat (`streamPrincipalLive`).
 
 A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/auth/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. In the server, role names are read only in `src/auth/`; policies, route guards and field masks read scopes. The admin CLI also takes them as input and stores them. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled. The admin CLI does both (section 12).
 
-Owner protection (`src/auth/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner is also Active.
+Owner protection (`src/auth/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner also has an active account, both statuses. An owner whose principal alone is disabled is not active, so it does not cover for another owner.
 
 - **U1.** No CLI command takes away the last active owner. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove` and `user role add` when it names `owner` take the transaction lock `OWNER_LOCK` before any user row. `user disable` and `user role set|remove` refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
 - **U2.** `create-owner` creates a user only when no user, active or not, holds `owner`, checked under `OWNER_LOCK`. Concurrent runs create one.
 - **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. A `role add … owner` and a `create-owner` run one after the other: a `create-owner` that comes second creates nothing, and a `role add` that comes second adds another owner. `user enable` does not take the lock, as it neither grants nor removes the role.
 - Every transaction that takes the lock runs at read committed, whatever the database's default, so what it reads after the lock is current.
-- A change made directly in the database is not guarded.
+- A change made directly in the database is not guarded, and neither is `setStatus`: it knows nothing about roles. A caller that can disable an owner through it has to take `OWNER_LOCK` and check first. No route or command calls it that way yet: the CLI applies U1 before it writes either status.
 
 ## 2. Session
 
-Implicit. A `session` row plus its `scopes`, `device_session_id`, `expires_at`, and the owner's status. Created by better-auth (password sign-in, forwarded sign-in, passkey authentication) or by unlock (`createSessionIssuer`, device path). `scopes` is NULL for a session that was not narrowed, otherwise the non-empty list the narrowing asked for (a check constraint refuses an empty array; the column has no default).
+Implicit. A `session` row plus its `scopes`, `device_session_id`, `expires_at`, and the owner's account status (both the user's and the principal's, section 1). Created by better-auth (password sign-in, forwarded sign-in, passkey authentication) or by unlock (`createSessionIssuer`, device path). `scopes` is NULL for a session that was not narrowed, otherwise the non-empty list the narrowing asked for (a check constraint refuses an empty array; the column has no default).
 
 States:
 
@@ -74,21 +82,21 @@ States:
 | Scoped | `scopes IS NOT NULL` | user principal with the listed scopes the current entitlement covers, possibly none, `scopedDown = true` |
 | Device-bound | `device_session_id` set, device not revoked | user principal; credential routes refused |
 | Orphaned | `device_session_id` set, device revoked or missing | anonymous |
-| Dormant | owner inactive | anonymous |
+| Dormant | owner's user or principal not active | anonymous |
 | Expired | `expires_at <= now` | anonymous (better-auth) |
 | Deleted | no row | anonymous; *terminal* |
 
 | From | Event | Guard | To |
 | --- | --- | --- | --- |
-| (none) | `POST /v1/auth/sign-in` | password ok, active; `scopes` absent, or non-empty with every one covered by the entitlement | Full (absent) or Scoped. An empty or uncovered list is a 403 that undoes the limiter charge and writes no row; any other body field, `roles` included, is a 400 |
-| (none) | forwarded `sign-in/username` / `sign-in/email` | password ok, active | Full |
-| (none) | `passkey/verify-authentication` | active | Full |
-| (none) | `POST /v1/auth/unlock` | PIN ok, device not revoked, active | Device-bound (scopes = device scopes, NULL included) |
+| (none) | `POST /v1/auth/sign-in` | password ok, account active (user and principal); `scopes` absent, or non-empty with every one covered by the entitlement | Full (absent) or Scoped. An empty or uncovered list is a 403 that undoes the limiter charge and writes no row; any other body field, `roles` included, is a 400 |
+| (none) | forwarded `sign-in/username` / `sign-in/email` | password ok, account active | Full |
+| (none) | `passkey/verify-authentication` | account active | Full |
+| (none) | `POST /v1/auth/unlock` | PIN ok, device not revoked, account active | Device-bound (scopes = device scopes, NULL included) |
 | any of the above | sign-in under a device-unlocked caller | signing-in user owns the device | Device-bound (ownership stamp, `databaseHooks.session.create.before`) |
 | Device-bound | device or an ancestor revoked | | Deleted (the cascade deletes the row) |
 | any | `sign-out` | | Deleted |
 | any | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Deleted (every session of the user) |
-| Full, Scoped | owner made inactive | | Dormant |
+| Full, Scoped, Device-bound | owner's user or principal made inactive | | Dormant |
 | Scoped | the entitlement stops covering a listed scope | | Scoped, without that scope at resolution; the row is unchanged, and the scope returns if the entitlement does |
 | any | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL`, or bound to a device the migration revokes (section 3) | Deleted |
 | any live | time passes `expires_at` | | Expired |
@@ -101,7 +109,7 @@ Invariants:
 - **S4.** Credential management (enrol, API-key create and delete, passkey routes, credential delete) needs a Full session: not scoped, not device-bound, not an API key (`canManageCredentials`, `src/policy/credentials.ts`).
 - **S5.** `scopedDown` is read from the column (`scopes IS NOT NULL`), never inferred from the effective set. A session narrowed to the whole entitlement stays Scoped.
 
-Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable` leaves a Dormant session, which `user enable` deletes. A full session's request that overlapped a revocation can likewise enrol a device, register a passkey or create an API key afterwards. `user sessions revoke` run later, or `user enable` of a disabled user, removes the sessions and devices, with what those devices created. A passkey no device created stays until `user passkey reset`, and such an API key until it is deleted over HTTP. A request still running when `user enable` commits is not covered.
+Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable`, or a principal disabled by `setStatus`, leaves a Dormant session, which `user enable` deletes. A full session's request that overlapped a revocation can likewise enrol a device, register a passkey or create an API key afterwards. `user sessions revoke` run later, or `user enable` of a disabled user, removes the sessions and devices, with what those devices created. A passkey no device created stays until `user passkey reset`, and such an API key until it is deleted over HTTP. A request still running when `user enable` commits is not covered.
 
 ## 3. Device session
 
@@ -128,13 +136,13 @@ Unlock runs as: pre-check without locks → prune limiter → transaction 1 (loc
 | (none) | `POST /v1/auth/device-sessions` | Full session; parent device (if any) not revoked, locked | Active(0) | secret returned once, PIN bcrypt-hashed |
 | any | unlock | unknown id, wrong secret, or revoked | same | dummy bcrypt, 401, no charge |
 | Locked | unlock | | same | 423, no charge |
-| any non-revoked | unlock | owner inactive | same | 401, no charge |
+| any non-revoked | unlock | owner's user or principal not active | same | 401, no charge |
 | Exhausted | unlock | | Revoked | cascade (section 4), 401 |
 | Active, Locked expired | unlock | Backoff | same | 429, no charge |
 | Active(n) | unlock, charged, wrong PIN | `n+1 ∈ {5,10,15}` | Locked(n+1) | `locked_until = now + 15 min` |
 | Active(19) | unlock, charged, wrong PIN | | Revoked | transaction 2 re-locks, re-checks `n ≥ 20`, cascades |
 | Active(n) | unlock, charged, wrong PIN | otherwise | Active(n+1) | |
-| Active(n) | unlock, charged, correct PIN | not revoked, owner active (re-checked under lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
+| Active(n) | unlock, charged, correct PIN | not revoked, owner's user and principal active (re-checked under the device lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
 | any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
 | any | an ancestor device revoked | | Revoked | cascade |
 | any non-revoked | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Revoked | cascade, for every device of the user (`revokeUserCredentials`, `src/auth/revokeUser.ts`) |
@@ -198,23 +206,23 @@ Known and tracked: ADV-10, failed sign-ins letting someone lock a real user out 
 
 ## 6. API key
 
-Implicit: `apikey` row (`enabled`, `expires_at`, `metadata.scopes`) plus the owner's status. Code: `src/auth/apiKeys.ts`, `resolvePrincipal`.
+Implicit: `apikey` row (`enabled`, `expires_at`, `metadata.scopes`) plus the owner's account status (user and principal, section 1). Code: `src/auth/apiKeys.ts`, `resolvePrincipal`.
 
 | State | Condition |
 | --- | --- |
-| Usable | row exists, enabled, not expired, owner active |
+| Usable | row exists, enabled, not expired, owner's user and principal active |
 | Disabled | `enabled = false` (better-auth; no route sets it) |
 | Expired | `expires_at ≤ now` |
-| Dormant | owner inactive |
+| Dormant | owner's user or principal not active |
 | Deleted | no row; *terminal* |
 
 | From | Event | Guard | To |
 | --- | --- | --- | --- |
-| (none) | `POST /v1/users/{id}/api-keys` | Full session; owner active; every requested scope covered by both the owner's entitlement and the caller's scopes. With none requested, the owner scopes the caller covers | Usable |
+| (none) | `POST /v1/users/{id}/api-keys` | Full session; owner's user and principal active; every requested scope covered by both the owner's entitlement and the caller's scopes. With none requested, the owner scopes the caller covers | Usable |
 | any | `DELETE /v1/users/{id}/api-keys/{keyId}` | | Deleted |
 | any | minting device revoked, including by the admin CLI | | Deleted (cascade) |
 | Usable | time passes `expires_at` | | Expired |
-| Usable | owner made inactive | | Dormant |
+| Usable | owner's user or principal made inactive | | Dormant |
 
 Invariants:
 
@@ -267,7 +275,7 @@ Invariants:
 
 - **I1.** An action with a key commits at most once per key per 24 hours. Its writes and its stored response commit together.
 - **I2.** No committed row claims a request is running, so a crash cannot strand a key.
-- **I3.** Keys are scoped per principal kind and user (`user:<id>`, `apikey:<id>`). All of a user's sessions share one row per key, so a retry after a token refresh does not run again. All of that user's API keys share another. A session and an API key do not share a row: each runs the action once.
+- **I3.** Keys are scoped per credential kind and principal (`user:<principal id>`, `apikey:<principal id>`). A built-in principal has its user's id, so rows written before principals existed still match. All of a principal's sessions share one row per key, so a retry after a token refresh does not run again. All of its API keys share another. A session and an API key do not share a row: each runs the action once.
 - **I4.** A request waits at most `keyWaitMs` (5 s) for another request with the same key. The timeout covers only the key row; the action runs under the session's own `lock_timeout`.
 - **I5.** A stored response was masked and reach-checked for the caller that ran the action, and a replay does neither again. `principal_fingerprint` records that caller's effective scopes (sorted) and `driverProfileId`. The response is replayed only to a caller that holds every recorded scope by that exact name and has the same `driverProfileId`, no link matching only no link. A caller that has gained scopes still gets it, as first recorded. A row with no fingerprint (written before the column, migration `0015`) is never replayed.
 
@@ -288,6 +296,7 @@ Invariants:
   - Cost: event-writing transactions serialize from their first `writeEvent` until commit, so write the event last in an action. Throughput, the unenforced write-last rule, and a lock-free alternative are on #19.
 - **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, unlock, credential revoke, API-key create and delete, and the admin CLI write no events.
 - **E4.** An event's visibility is decided per entity kind (`registerEventVisibility`). An unregistered kind is visible to no one. Production registers none yet (tracked on #7).
+- **E5.** For a session, `actor_id` is the principal id (`actor_kind = 'user'`). For an API key, `actor_id` is the key id and `on_behalf_of_user_id` is the principal id; the column keeps its name within API major 1. Neither has a foreign key. A built-in principal has its user's id, so older rows name the same principal.
 
 ## 9. Events listener connection
 
@@ -330,7 +339,7 @@ Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, p
 | Live | rows are written as the bus delivers them; a heartbeat re-checks the principal every 25 s |
 | Ended | unsubscribed, timer cleared; *terminal* |
 
-Opening a stream needs `events:read` (401 anonymous, 403 without it), as does `GET /v1/events`. Events are filtered with the principal the stream opened with, so the re-check also re-resolves that credential's current scopes (the user's roles and extra scopes with `session.scopes`, or the key's metadata with its owner) and ends the stream if any opening scope is no longer held by that exact name. Gained scopes are not picked up until the client reconnects.
+Opening a stream needs `events:read` (401 anonymous, 403 without it), as does `GET /v1/events`. Events are filtered with the principal the stream opened with, so the re-check also re-resolves that credential's current scopes (the user's roles and extra scopes with `session.scopes`, or the key's metadata with its owner), requiring the owner's user and principal both active, and ends the stream if any opening scope is no longer held by that exact name. Gained scopes are not picked up until the client reconnects.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -340,7 +349,7 @@ Opening a stream needs `events:read` (401 anonymous, 403 without it), as does `G
 | Replaying | full page of hidden rows | Replaying (next page) |
 | Draining | buffer written | Live |
 | any | client abort | Ended |
-| any | heartbeat or between-page check: principal not live (session gone or expired, device revoked, key gone, disabled or expired, user inactive) | Ended |
+| any | heartbeat or between-page check: principal not live (session gone or expired, device revoked, key gone, disabled or expired, user or principal not active) | Ended |
 | any | heartbeat or between-page check: a scope the stream opened with is no longer held, or the key's metadata does not parse | Ended |
 | any | bus gap (since #15) | Ended (client resumes with `Last-Event-ID`) |
 
@@ -349,7 +358,7 @@ Invariants:
 - **T1.** No live frame is written after the buffer overflowed, so `Last-Event-ID` never moves past a row the stream dropped.
 - **T2.** Each event id is written at most once per stream.
 - **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. A stream opened without a cursor that has not written a frame gives its client nothing to resume from, so it still loses the gap's events (#19).
-- **T4.** A stream ends within one heartbeat of its principal losing access: through a credential, user status, or any scope it opened with. No query is added per event.
+- **T4.** A stream ends within one heartbeat of its principal losing access: through a credential, user status, principal status, or any scope it opened with. No query is added per event.
 
 Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
 
@@ -368,6 +377,8 @@ Invariants:
 - **B1.** Migrations run one instance at a time.
 - **B2.** `install_id` is written once and never replaced.
 
+Migration `0018` creates the `principal` table, copies every user into it (section 13), and then adds the key from `user.id` to `principal.id`. It locks `user` against writes from the copy until it commits, and changes no user, session, device or API key. A server or CLI from before it, run against the migrated database, can no longer create a user, and its `user disable` and `user enable` write the user's status only.
+
 The admin CLI does not boot: it seeds nothing and starts no listener. Before any command it compares the migration journal with `drizzle.__drizzle_migrations` (`src/cli/migrations.ts`) and exits 5 when a migration is pending, or when the database records one newer than the build. `--migrate` applies pending ones with `runMigrations`, under the same lock (B1).
 
 ---
@@ -375,6 +386,8 @@ The admin CLI does not boot: it seeds nothing and starts no listener. Before any
 ## 12. Admin CLI and its audit
 
 `olliefms` (`src/cli/`) changes users and their credentials from the host. Whoever can run it is the actor: there is no sign-in. `admin_audit` (`src/db/schema/adminAudit.ts`) records each mutating command: command, target, the OS user the process ran as, `ok` or `refused`, and a detail object.
+
+A command that changes a user locks the user row and then the principal row, both `for no key update`, and holds them to commit. Any transaction that writes both takes them in that order. `user disable` and `user enable` write both statuses in that transaction. `previousStatus` in the audit detail is the account's status as the CLI shows it. A user with no builtin principal, which only a change made in the database can produce, is shown as not active, and `disable` and `enable` fail without changing anything.
 
 Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommitted → rolled back.
 
@@ -394,7 +407,54 @@ Invariants:
 
 ---
 
-## 13. Findings
+## 13. Principal
+
+Explicit: `principal.status` (`src/db/schema/principal.ts`). One row per identity, keyed by `(issuer, subject)`. Code: `src/core/auth/directory.ts`.
+
+A built-in account's principal has `issuer = 'builtin'`, `subject` = the user id as text, and the user's id as its own id. `builtin` is a stored sentinel, not a URL: migration `0018` needed no configuration to write it, a change of public URL orphans nobody, and no OIDC `iss`, which is a URL, can collide with it. It is never sent to a client or printed. Other principals will have ids of their own, so code finds an account's principal by `(issuer, subject)` and never assumes the two ids are equal.
+
+| State | Condition |
+| --- | --- |
+| Active | `status = 'active'` |
+| Disabled | `status = 'disabled'` |
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | migration `0018`, user status `active` | Active | one per existing user |
+| (none) | migration `0018`, any other user status | Disabled | |
+| (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active | in the transaction that creates the user |
+| any | CLI `user disable` | Disabled | with the user's status and the sign-out (section 1) |
+| any | CLI `user enable` | Active | with the user's status (section 1) |
+| Active | `setStatus(id, 'disabled')` | Disabled | Nothing is deleted. Its credentials stop resolving at once. Not owner-guarded (section 1) |
+| Disabled | `setStatus(id, 'active')` | Active | Credentials that were not deleted or revoked work again, if the user is active too |
+
+There is no deleted state.
+
+Invariants:
+
+- **R1.** `(issuer, subject)` is unique. `kind` is `user`, `service` or `device`, and `status` is `active` or `disabled`, all held by constraints.
+- **R2.** Every user has a built-in principal. Migration `0018` and `createUserAccount`, the only paths that create a user, write it. The key from `user.id` to `principal.id` is deferred to commit, so a user without a principal of its id cannot be committed. A user whose `(builtin, id)` row is missing, which takes a change in the database, resolves to nobody.
+- **R3.** Principals are never deleted. No code deletes one, and the database refuses to delete one a user references.
+- **R4.** Email is never a key and is not unique. It is NULL, and unverified, unless it is a real address: a placeholder in the `.invalid` domain is never copied (`src/core/auth/email.ts`).
+- **R5.** The built-in issuer is never emitted. Anything that shows an issuer shows null for it (`shownIssuer`).
+- **R6.** A principal has no roles. `kind`, and the `label` a resolved principal carries, are for audit and filtering and grant nothing.
+- **R7.** `display_name` (the username, else the name, else the id), `username`, `name` and `email` are copied when the account is created. Nothing syncs them afterwards.
+
+`last_seen_at` is not written yet.
+
+## 14. Credential resolution
+
+`resolvePrincipal` (`src/auth/principal.ts`) turns a request into one principal. Its `kind` is the credential presented; `principalId` is who it is, and is what events (section 8), idempotency keys (section 7), `/v1/me` and the driver profile lookup use. `userId` is the account, for the routes about that account.
+
+| Presented | Needs | Resolves to |
+| --- | --- | --- |
+| `Authorization: Bearer olld_…` | a usable key (section 6) and an active account | `apikey` principal |
+| any other session bearer or cookie | a live session (section 2), its device not revoked, and an active account | `user` principal |
+| none, or anything that fails, including an error while resolving | | `anonymous`: protected routes answer 401 |
+
+An **active account** is the user's `status = 'active'` and the status `active` on the principal found by `(builtin, user id)` (`src/auth/account.ts`). The same condition guards device unlock, the three password sign-in routes, passkey authentication, `get-session` and the passkey routes, API-key creation for an owner, and the SSE re-check (section 10). A disabled principal answers as an inactive user does: 401, or 403 on the credential routes that tell a signed-in but inactive user so.
+
+## 15. Findings
 
 Each finding was confirmed by a test that failed before its fix and passes after: F1–F8 on c4cc30c, F9 on #14's first version. Ranked by impact once Phase 1b registers actions; current production reachability is given separately.
 

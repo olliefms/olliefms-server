@@ -12,6 +12,9 @@ import { stubApp } from "../helpers/stubApp.js";
 
 const user = (over: Partial<Extract<Principal, { kind: "user" }>> = {}): Principal => ({
   kind: "user",
+  principalId: "principal-1",
+  label: "user",
+  displayName: "user-1",
   userId: "user-1",
   sessionId: "session-1",
   scopes: ["users:write"],
@@ -114,6 +117,9 @@ describe("canManageCredentials", () => {
         canManageCredentials(
           {
             kind: "apikey",
+            principalId: "principal-1",
+            label: "user",
+            displayName: "user-1",
             userId: "user-1",
             apiKeyId: "key-1",
             scopes: ["users:write"],

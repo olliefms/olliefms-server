@@ -4,6 +4,7 @@ import { roleScopes } from "../../src/auth/roles.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 import {
   apikey as apikeyTable,
+  principal as principalTable,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
@@ -211,20 +212,25 @@ describe("/v1/me details", () => {
     expect(await me(t, user.headers)).toMatchObject({ driverProfileId: "driver-1" });
   });
 
-  it("displays the username, else the name, else the id", async () => {
+  it("displays the principal's name, not one read from the user row", async () => {
     const user = await signedIn("una.named");
-    const set = (values: { username?: null; name: string }) =>
-      t.db.update(userTable).set(values).where(eq(userTable.id, user.id));
-    await set({ name: "Una Named" });
-    expect(await me(t, user.headers)).toMatchObject({ displayName: "una.named" });
-    await set({ username: null, name: "Una Named" });
-    const named = await me(t, user.headers);
-    expect(named).toMatchObject({ displayName: "Una Named" });
-    expect(named).not.toHaveProperty("username");
     const key = await createKey(t, user.id, user.headers);
-    expect(await me(t, bearer(key.key))).toMatchObject({ displayName: "Una Named" });
-    await set({ name: "" });
-    expect(await me(t, user.headers)).toMatchObject({ displayName: user.id });
+    await t.db
+      .update(userTable)
+      .set({ username: null, name: "Una Renamed" })
+      .where(eq(userTable.id, user.id));
+    for (const headers of [user.headers, bearer(key.key)]) {
+      const body = await me(t, headers);
+      expect(body).toMatchObject({ displayName: "una.named" });
+      expect(body).not.toHaveProperty("username");
+    }
+    await t.db
+      .update(principalTable)
+      .set({ displayName: "Una in the directory" })
+      .where(eq(principalTable.id, user.id));
+    for (const headers of [user.headers, bearer(key.key)]) {
+      expect(await me(t, headers)).toMatchObject({ displayName: "Una in the directory" });
+    }
   });
 
   it("reports the expiry this request extended the session to", async () => {

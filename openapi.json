@@ -1205,14 +1205,15 @@
                   "type": "object",
                   "properties": {
                     "id": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The principal id"
                     },
                     "username": {
                       "type": "string"
                     },
                     "displayName": {
                       "type": "string",
-                      "description": "The username, else the name, else the id"
+                      "description": "The principal's display name, set from the username, else the name, else the id"
                     },
                     "kind": {
                       "type": "string",
@@ -1241,7 +1242,7 @@
                     },
                     "issuer": {
                       "type": ["string", "null"],
-                      "description": "The identity provider that issued the principal. Null until principals have issuers."
+                      "description": "The identity provider that issued the principal. Null for a built-in account."
                     }
                   },
                   "required": [

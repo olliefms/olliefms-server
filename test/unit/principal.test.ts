@@ -3,7 +3,13 @@ import { principalFromApiKey, principalFromUser } from "../../src/auth/principal
 import { roleScopes } from "../../src/auth/roles.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 
-const user = { id: "u1", roles: ["owner", "driver"], extraScopes: [], status: "active" };
+const user = {
+  id: "u1",
+  principalId: "p1",
+  displayName: "Una",
+  roles: ["owner", "driver"],
+  extraScopes: [],
+};
 const as = (roles: string[], extraScopes: string[] = []) => ({ ...user, roles, extraScopes });
 const sorted = (scopes: readonly string[]) => [...scopes].sort();
 const entitled = (...roles: Array<Parameters<typeof roleScopes>[0]>) =>
@@ -13,6 +19,7 @@ describe("principalFromUser", () => {
   it("holds the whole entitlement when the session is not narrowed, and no role", () => {
     const p = principalFromUser(user, { id: "s1", scopes: null }, null);
     expect(p).toMatchObject({ kind: "user", userId: "u1", sessionId: "s1", scopedDown: false });
+    expect(p).toMatchObject({ principalId: "p1", label: "user", displayName: "Una" });
     expect(sorted(p.scopes)).toEqual(entitled("owner", "driver"));
     expect(p).not.toHaveProperty("roles");
   });
@@ -79,6 +86,7 @@ describe("principalFromApiKey", () => {
   it("bounds the stored scopes by the owner's current entitlement", () => {
     const p = principalFromApiKey(as(["driver"]), "k1", [SCOPE.tripsReadSelf, SCOPE.usersWrite], null);
     expect(p).toMatchObject({ kind: "apikey", scopes: [SCOPE.tripsReadSelf], scopedDown: true });
+    expect(p).toMatchObject({ principalId: "p1", label: "user", displayName: "Una", userId: "u1" });
     expect(p).not.toHaveProperty("roles");
   });
 

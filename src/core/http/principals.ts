@@ -261,8 +261,13 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
           locked: (before) => {
             detail.previousStatus = before.status;
           },
-          authorize: ({ principal, owner }) =>
-            assertCanSetPrincipalStatus(current, status, { id: principal.id, owner }, c.get("scopePrefix")),
+          authorize: ({ principal, owner, entitled }) =>
+            assertCanSetPrincipalStatus(
+              current,
+              status,
+              { id: principal.id, owner, entitled },
+              c.get("scopePrefix"),
+            ),
         }).catch(refusalProblem);
         await record(tx, "ok", { revoked: describeRevoked(change.revoked ?? NOTHING_REVOKED) });
         return { status: 200, body: presentPrincipal(current, change.principal, instance) };

@@ -16,7 +16,7 @@ import { notFound, principalDisabled } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
 import { entitlementOf } from "./authority.js";
 import type { IdpDeps } from "./deps.js";
-import { lockHoldsOwnerRole } from "./ownerProtection.js";
+import { lockEntitlement } from "./ownerProtection.js";
 
 // A built-in account's credentials, built-in mode only. Passkeys are the only
 // kind: device credentials belong to trucks (/v1/devices), not to a user.
@@ -97,8 +97,8 @@ export function mountUserCredentials(app: OpenAPIHono<PrincipalEnv>, deps: IdpDe
         const current = withEntitlement(p, entitled);
         assertCanWriteUser(current, userId, c.get("scopePrefix"));
         // Then the target's user row, as every writer that locks it does.
-        const owner = await lockHoldsOwnerRole(tx, userId);
-        assertCanChangeUserCredentials(current, { userId, owner }, c.get("scopePrefix"));
+        const { owner, entitled: held } = await lockEntitlement(tx, userId);
+        assertCanChangeUserCredentials(current, { userId, owner, entitled: held }, c.get("scopePrefix"));
         return tx
           .delete(passkeyTable)
           .where(and(eq(passkeyTable.id, credId), eq(passkeyTable.userId, userId)))

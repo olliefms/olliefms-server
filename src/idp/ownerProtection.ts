@@ -1,10 +1,10 @@
 import { and, arrayContains, eq, ne, sql } from "drizzle-orm";
-import { builtinPrincipalOf, type OwnerGuard } from "../core/auth/public.js";
+import { builtinPrincipalOf, type OwnerGuard, type Scope } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
 import { passkey as passkeyTable, user as userTable } from "../db/schema/auth.js";
 import { principal as principalTable } from "../db/schema/index.js";
 import { accountActive } from "./account.js";
-import type { Role } from "./roles.js";
+import { entitledScopes, type Role } from "./roles.js";
 
 // Every change that can create the first owner or remove an active one takes
 // this transaction lock first, before any row lock. The count it then reads
@@ -22,12 +22,22 @@ export const holdsOwnerRole = (roles: readonly string[]) => roles.includes(OWNER
 // transaction must be read committed to see it. Take this before any device
 // lock. It does not block an insert that references the user.
 export async function lockHoldsOwnerRole(tx: Tx, userId: string): Promise<boolean> {
+  return (await lockEntitlement(tx, userId)).owner;
+}
+
+// The same lock, with every scope the user's roles and extra scopes give: what
+// a caller changing the account must cover. A missing user holds nothing.
+export async function lockEntitlement(
+  tx: Tx,
+  userId: string,
+): Promise<{ owner: boolean; entitled: Scope[] }> {
   const [row] = await tx
-    .select({ roles: userTable.roles })
+    .select({ roles: userTable.roles, extraScopes: userTable.extraScopes })
     .from(userTable)
     .where(eq(userTable.id, userId))
     .for("share");
-  return row !== undefined && holdsOwnerRole(row.roles);
+  if (!row) return { owner: false, entitled: [] };
+  return { owner: holdsOwnerRole(row.roles), entitled: entitledScopes(row.roles, row.extraScopes ?? []) };
 }
 
 // status is "active" only when the user and its principal both are.
@@ -91,17 +101,21 @@ export async function ownerStanding(
   user: { id: string; status: string },
   principalStatus: string,
   next: string,
-): Promise<{ owner: boolean; lastActiveOwner: boolean }> {
-  const [row] = await tx.select({ roles: userTable.roles }).from(userTable).where(eq(userTable.id, user.id));
+): Promise<{ owner: boolean; lastActiveOwner: boolean; entitled: Scope[] }> {
+  const [row] = await tx
+    .select({ roles: userTable.roles, extraScopes: userTable.extraScopes })
+    .from(userTable)
+    .where(eq(userTable.id, user.id));
   const owner = row !== undefined && holdsOwnerRole(row.roles);
-  if (!row || !owner || next !== "disabled") return { owner, lastActiveOwner: false };
+  const entitled = row ? entitledScopes(row.roles, row.extraScopes ?? []) : [];
+  if (!row || !owner || next !== "disabled") return { owner, lastActiveOwner: false, entitled };
   const active = user.status === "active" && principalStatus === "active";
   const before = { roles: row.roles, status: active ? "active" : "disabled" };
   const lastActiveOwner = await removesLastActiveOwner(tx, user.id, before, {
     roles: row.roles,
     status: next,
   });
-  return { owner, lastActiveOwner };
+  return { owner, lastActiveOwner, entitled };
 }
 
 export const ownerGuard: OwnerGuard = { lockOwners, standing: ownerStanding, activeOwnerExists };

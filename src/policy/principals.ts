@@ -2,7 +2,7 @@ import { BUILTIN_ISSUER, type PrincipalRecord } from "../core/auth/directory.js"
 import { hidePlaceholderAddresses, isRealEmail } from "../core/auth/email.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import { matchableIssuers, SENTINEL_ISSUERS, UNLINKED_ISSUER } from "../core/auth/provisioning.js";
-import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { covers, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { PrincipalKind, PrincipalStatus } from "../db/schema/index.js";
 import { cannotDisableSelf, insufficientScope } from "../http/problems.js";
 import { fields, internal, present } from "./present.js";
@@ -85,15 +85,21 @@ export const presentPrincipal = (p: SignedIn, row: PrincipalRecord, instance: In
 
 // What disabling or enabling asks beyond the route's users:write. Throws the
 // refusal. owner says the target holds the owner role, which only built-in mode
-// can know; changing one also needs system:admin.
+// can know; changing one also needs system:admin. entitled is a built-in
+// account's scopes, also built-in mode only: the caller must cover each, as on
+// /v1/idp/users (the dominance rule, src/policy/accounts.ts). With an external
+// issuer the server cannot know what an account holds, so neither applies.
 export function assertCanSetPrincipalStatus(
   p: SignedIn,
   status: PrincipalStatus,
-  target: { id: string; owner: boolean },
+  target: { id: string; owner: boolean; entitled: readonly Scope[] | null },
   prefix: string,
 ): void {
   if (status === "disabled" && target.id === p.principalId) throw cannotDisableSelf();
   if (target.owner && !hasScope(p.scopes, SCOPE.systemAdmin)) {
     throw insufficientScope(SCOPE.systemAdmin, prefix);
+  }
+  for (const scope of target.entitled ?? []) {
+    if (!covers(p.scopes, scope)) throw insufficientScope(scope, prefix);
   }
 }

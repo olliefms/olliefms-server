@@ -17,13 +17,15 @@ export type OwnerGuard = {
   lockOwners(tx: Tx): Promise<void>;
   // After the user row and the principal row are locked. owner: the user holds
   // the owner role, active or not. lastActiveOwner: setting the principal to
-  // next would leave no active owner where there was one.
+  // next would leave no active owner where there was one. entitled: every
+  // scope the account's roles and extra scopes give, read from the locked
+  // row, which a caller changing it must cover (src/policy/accounts.ts).
   standing(
     tx: Tx,
     user: { id: string; status: string },
     principalStatus: PrincipalStatus,
     next: PrincipalStatus,
-  ): Promise<{ owner: boolean; lastActiveOwner: boolean }>;
+  ): Promise<{ owner: boolean; lastActiveOwner: boolean; entitled: readonly Scope[] }>;
   // Whether any owner is active now, the user and its principal both. The
   // caller holds the owner lock.
   activeOwnerExists(tx: Tx): Promise<boolean>;

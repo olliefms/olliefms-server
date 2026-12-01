@@ -12,6 +12,7 @@ import { deleteDeviceCredentials } from "./devices.js";
 import { BUILTIN_ISSUER, findPrincipal, type PrincipalRecord, setStatus } from "./directory.js";
 import { DEVICE_ISSUER } from "./provisioning.js";
 import type { RevokedCounts } from "./revokeUser.js";
+import type { Scope } from "./scopes.js";
 
 // changed: the principal was relinked while this ran, so nothing was judged.
 // device-revoked: enabling the principal of a revoked device, which stays revoked.
@@ -36,7 +37,13 @@ export type StatusRequest = {
   locked?: (before: PrincipalRecord) => void;
   // The caller's own rules, judged under the locks before anything is written.
   // It throws to refuse. The host CLI has none.
-  authorize?: (target: { principal: PrincipalRecord; owner: boolean }) => void;
+  // entitled: a built-in account's scopes, from its locked user row, in
+  // built-in mode; null for any other principal, or with an external issuer.
+  authorize?: (target: {
+    principal: PrincipalRecord;
+    owner: boolean;
+    entitled: readonly Scope[] | null;
+  }) => void;
 };
 
 export type StatusChange = {
@@ -77,9 +84,9 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
   const standing =
     owners && user !== undefined
       ? await owners.standing(tx, user, row.status, status)
-      : { owner: false, lastActiveOwner: false };
-  const { owner } = standing;
-  request.authorize?.({ principal: row, owner });
+      : { owner: false, lastActiveOwner: false, entitled: null };
+  const { owner, entitled } = standing;
+  request.authorize?.({ principal: row, owner, entitled });
   const signOut = status === "disabled" || row.status === "disabled";
   if (isDevicePrincipal(row)) {
     const [device] = await tx

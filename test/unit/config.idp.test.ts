@@ -22,6 +22,7 @@ describe("the built-in identity provider's settings", () => {
       instanceName: "olliefms",
       logoFile: null,
       bootstrapOwner: null,
+      dcr: null,
     });
   });
 
@@ -153,7 +154,7 @@ describe("the built-in identity provider's settings", () => {
     fails({ ...base, IDP_CLIENTS_FILE: " /x" }, /IDP_CLIENTS_FILE/);
   });
 
-  it.each(["IDP_DCR", "IDP_ISSUER_URL", "IDP_ANYTHING"])("refuse the unknown name %s", (name) => {
+  it.each(["IDP_DCR_ON", "IDP_ISSUER_URL", "IDP_ANYTHING"])("refuse the unknown name %s", (name) => {
     fails({ ...base, [name]: "x" }, new RegExp(`^Invalid configuration: ${name}: unknown setting`));
   });
 
@@ -164,5 +165,57 @@ describe("the built-in identity provider's settings", () => {
     } catch (err) {
       expect(String(err)).not.toContain("secret-host");
     }
+  });
+});
+
+describe("IDP_DCR and IDP_DCR_SCOPES", () => {
+  it("are off by default, and on take the scopes as prefixed catalog names", () => {
+    expect(loadConfig({ ...base, IDP_DCR: "off" }).idp?.dcr).toBeNull();
+    expect(
+      loadConfig({ ...base, IDP_DCR: "on", IDP_DCR_SCOPES: "trips:read, olliefms:stops:read  trips:read" })
+        .idp?.dcr,
+    ).toEqual({ scopes: ["olliefms:trips:read", "olliefms:stops:read"] });
+  });
+
+  it("refuse any other value, scopes without DCR, and DCR without scopes", () => {
+    fails({ ...base, IDP_DCR: "yes" }, /^Invalid configuration: IDP_DCR: must be on or off/);
+    fails(
+      { ...base, IDP_DCR_SCOPES: "trips:read" },
+      /^Invalid configuration: IDP_DCR_SCOPES: is set but IDP_DCR is not on/,
+    );
+    fails(
+      { ...base, IDP_DCR: "off", IDP_DCR_SCOPES: "trips:read" },
+      /IDP_DCR_SCOPES: is set but IDP_DCR is not on/,
+    );
+    fails({ ...base, IDP_DCR: "on" }, /^Invalid configuration: IDP_DCR_SCOPES: is required with IDP_DCR=on/);
+    fails({ ...base, IDP_DCR: "on", IDP_DCR_SCOPES: " , " }, /IDP_DCR_SCOPES: is required with IDP_DCR=on/);
+  });
+
+  it("refuse a privileged, unknown, OpenID Connect, backlog or service-account-only name", () => {
+    for (const name of [
+      "system:admin",
+      "devices:write",
+      "webhooks:write",
+      "olliefms:users:write",
+      "nope:read",
+      "openid",
+      "trips:*",
+      "hos:read",
+      "positions:write",
+    ]) {
+      fails(
+        { ...base, IDP_DCR: "on", IDP_DCR_SCOPES: `trips:read ${name}` },
+        /^Invalid configuration: IDP_DCR_SCOPES: /,
+      );
+    }
+  });
+
+  it("are refused in external mode", () => {
+    const external = { ...base, OIDC_ISSUER: "https://id.example.com" };
+    fails({ ...external, IDP_DCR: "on" }, /IDP_DCR: configures the built-in identity provider/);
+    fails(
+      { ...external, IDP_DCR_SCOPES: "trips:read" },
+      /IDP_DCR_SCOPES: configures the built-in identity provider/,
+    );
   });
 });

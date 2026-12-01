@@ -149,6 +149,47 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
     synopsis: "<client>",
     summary: "Give a confidential client a new secret, printed once. The old secret stops working at once.",
   },
+  {
+    name: "idp service-account create",
+    synopsis:
+      "--name N --scope S... [--allow-privileged] [--description T] " +
+      "[--auth-method client_secret_basic|client_secret_post]",
+    summary:
+      "Register a service account: an OAuth client using client_credentials, for exactly the scopes listed, " +
+      "and its principal, together. system:admin and users:write need --allow-privileged. The secret is " +
+      "printed once.",
+  },
+  {
+    name: "idp service-account list",
+    synopsis: "[--status enabled|disabled]",
+    summary: "List the service accounts with their scopes, principal and last use, never their secrets.",
+  },
+  {
+    name: "idp service-account disable",
+    synopsis: "<client>",
+    summary:
+      "Disable a service account: its client gets no new token and its principal is disabled, so a token " +
+      "already issued is refused at once.",
+  },
+  {
+    name: "idp service-account enable",
+    synopsis: "<client>",
+    summary: "Enable a service account: its client and its principal, even one disabled on its own.",
+  },
+  {
+    name: "idp service-account rotate-secret",
+    synopsis: "<client>",
+    summary:
+      "Give a service account a new secret, printed once. The old secret stops working at once; tokens " +
+      "already issued run out.",
+  },
+  {
+    name: "idp service-account delete",
+    synopsis: "<client>",
+    summary:
+      "Delete a service account's client. Its principal is disabled and unlinked, and kept for history; " +
+      "its tokens stop working at once.",
+  },
 ];
 
 // Refused before prepare runs, so prepare is never called.

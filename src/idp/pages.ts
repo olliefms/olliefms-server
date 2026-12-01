@@ -47,6 +47,7 @@ import {
   ERROR_PAGE,
   findClient,
   forward,
+  mayRedirectTo,
   PASSKEY_OPTIONS_PAGE,
   sessionLookup,
   trustedRedirect,
@@ -163,10 +164,31 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
     const trusted = await trustedRedirect(db, query.get("client_id"), query.get("redirect_uri"));
     if (!trusted) return null;
     const source = formActionSource(trusted.redirectUri);
-    return { client: trusted.client, formAction: source ? [source] : [] };
+    return { client: trusted.client, redirectUri: trusted.redirectUri, formAction: source ? [source] : [] };
   };
 
   // ---- Sign-in -----------------------------------------------------------
+
+  // Where a sign-in continues. Off this server, for a dynamic client, only
+  // once the user just signed in has consented to it (src/idp/oauthRoutes.ts,
+  // mayRedirectTo); otherwise our error page, still setting the new session.
+  const continueTo = async (location: string, setCookies: string[], client: ClientRow) => {
+    if (client.kind !== "dynamic" || new URL(location, issuerOrigin).origin === issuerOrigin) {
+      return seeOther(location, setCookies);
+    }
+    const signedIn = await session(
+      new Headers({ cookie: setCookies.map((line) => line.split(";")[0]).join("; ") }),
+    );
+    const userId = signedIn.state === "ok" ? signedIn.session.userId : null;
+    if (await mayRedirectTo(db, client, userId)) return seeOther(location, setCookies);
+    const headers = new Headers();
+    for (const cookie of setCookies) headers.append("set-cookie", cookie);
+    const error = new URL(location).searchParams.get("error");
+    return errorPage(branding, errorCodeOf(error), {
+      detail: "sign-in: dynamic client before consent",
+      headers,
+    });
+  };
 
   const csrfCookieLine = (value: string) =>
     `${cookies.csrf}=${value}; Path=/; HttpOnly; SameSite=Lax${cookies.secure ? "; Secure" : ""}`;
@@ -317,7 +339,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
             .where(eq(userTable.username, username))
             .limit(1);
           if (user) await resetSignIn(db, charge, user.id);
-          return seeOther(location, res.headers.getSetCookie());
+          return continueTo(location, res.headers.getSetCookie(), next.client);
         }
         if (res.status === 401) return wrong();
         await undoSignIn(db, charge, res.status);
@@ -344,7 +366,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
       // A passkey never consults the password limiter: the owner keeps a way in.
       const res = await callInstance(SIGN_IN_PASSKEY_PATH, { response, oauth_query: oauthQuery }, headers);
       const location = await redirectOf(res);
-      if (location) return seeOther(location, res.headers.getSetCookie());
+      if (location) return continueTo(location, res.headers.getSetCookie(), next.client);
       if (res.status === 401 || res.status === 400) return again("Passkey sign-in failed.", 401);
       return fail("server_error", `passkey sign-in: instance answered ${res.status}`);
     }
@@ -391,9 +413,18 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
     const scopes = assessed.grant.scopes.map(describeScope);
     const name = next.client.name ?? next.client.clientId;
+    // A client that registered itself (IDP_DCR) chose its own name: say so, and
+    // show what it cannot fake, its id and where the code will go.
+    const unverified =
+      next.client.kind === "dynamic"
+        ? html`<p class="notice">This application registered itself with this server; its name is not verified.
+Client <code>${next.client.clientId}</code> will receive the answer at <strong>${new URL(next.redirectUri).host}</strong>.</p>
+`
+        : "";
     const body = html`<p><strong>${name}</strong> asks to act for you.${
       next.client.skipConsent ? html` It is an application of this server's operator.` : ""
     }</p>
+${unverified}
 <p>It will be able to:</p>
 <ul class="scopes">
 ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code></li>\n`)}
@@ -571,7 +602,12 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     if (clientId && (!client || client.disabled || !client.enableEndSession)) {
       return fail("invalid_client", "end-session: client");
     }
-    const target = logoutTarget(client, param("post_logout_redirect_uri"), param("state"));
+    // A client that registered itself chose its post-logout address: the
+    // browser goes there only with that client's own ID token as the hint.
+    const mayRedirect = client?.kind !== "dynamic" || hint !== null;
+    const target = mayRedirect
+      ? logoutTarget(client, param("post_logout_redirect_uri"), param("state"))
+      : null;
 
     if (current.state === "none") {
       // Nothing to end. The client still gets its registered address back.
@@ -600,7 +636,7 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     const ask = new URLSearchParams();
     if (clientId) ask.set("client_id", clientId);
     const uri = param("post_logout_redirect_uri");
-    if (uri) ask.set("post_logout_redirect_uri", uri);
+    if (uri && mayRedirect) ask.set("post_logout_redirect_uri", uri);
     const state = param("state");
     if (state !== null) ask.set("state", state);
     const asking = new Headers(raw.headers);

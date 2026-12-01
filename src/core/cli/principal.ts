@@ -285,6 +285,12 @@ function statusRefusal(err: unknown): never {
   if (err.refusal === "not-found") throw noSuchPrincipal();
   if (err.refusal === "device-revoked") throw revokedDeviceRefusal();
   if (err.refusal === "last-owner") throw lastOwnerRefusal();
+  if (err.refusal === "service-client-disabled") {
+    throw refused(
+      "service-client-disabled",
+      "this service account's client is disabled or gone; use olliefms idp service-account enable",
+    );
+  }
   throw changedMeanwhile();
 }
 

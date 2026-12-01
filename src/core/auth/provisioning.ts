@@ -1,7 +1,12 @@
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { Db, Tx } from "../../db/client.js";
 import { adminAudit, type PrincipalKind, principal } from "../../db/schema/index.js";
-import { BUILTIN_ISSUER, findPrincipalBySubject, type PrincipalRecord } from "./directory.js";
+import {
+  BUILTIN_ISSUER,
+  findPrincipalBySubject,
+  type PrincipalRecord,
+  UNLINKED_ISSUER,
+} from "./directory.js";
 import { isReservedEmail } from "./email.js";
 import type { TokenProfile, VerifiedToken } from "./issuer.js";
 import type { ProvisioningConfig } from "./provisioningConfig.js";
@@ -13,10 +18,11 @@ import type { UserinfoProfile, UserinfoResult, UserinfoSource } from "./userinfo
 // here reads a role or grants a scope: a principal is who someone is, and the
 // token says what they may do.
 
-// The issuer of a device principal, and of a principal unlinked by the CLI.
-// Neither is a URL, so no token's iss equals one.
+// The issuer of a device principal, and (src/core/auth/directory.ts) of a
+// principal unlinked by the CLI or retired with its service account. Neither
+// is a URL, so no token's iss equals one.
 export const DEVICE_ISSUER = "device";
-export const UNLINKED_ISSUER = "unlinked";
+export { UNLINKED_ISSUER };
 // Stored issuers that are not an issuer: never accepted as an argument, never
 // matched by a token, never a link target.
 export const SENTINEL_ISSUERS = [BUILTIN_ISSUER, DEVICE_ISSUER, UNLINKED_ISSUER] as const;

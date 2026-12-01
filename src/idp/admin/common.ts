@@ -49,6 +49,7 @@ export function problemOf(err: CliError): Problem {
     case "user-not-found":
       return notFound("User not found");
     case "client-not-found":
+    case "service-account-not-found":
       return notFound("Client not found");
     case "last-owner":
       return lastOwner();
@@ -57,11 +58,14 @@ export function problemOf(err: CliError): Problem {
     case "account-inactive":
     case "local-sign-in-disabled":
     case "public-client":
+    case "service-account":
+    case "service-principal-missing":
       return refusalProblem(409, reason, "Conflict", err.message);
     case "reserved-email":
     case "owner-only-scope":
     case "unavailable-scope":
     case "privileged-scope":
+    case "no-scope":
       return refusalProblem(422, reason, "Unprocessable Content", err.message);
     default:
       return conflict(err.message);
@@ -124,7 +128,7 @@ export async function adminChange(
 // (src/core/auth/authority.ts). First in the transaction: it takes the owner
 // lock, then share locks the caller's own rows.
 export async function callerNow(tx: Tx, p: AdminCaller, scope: Scope, prefix: string): Promise<AdminCaller> {
-  const entitled = await entitlementOf(tx, p.principalId);
+  const entitled = await entitlementOf(tx, p.principalId, prefix);
   if (entitled === null) throw principalDisabled();
   const current = withEntitlement(p, entitled);
   assertStillHolds(current, scope, prefix);

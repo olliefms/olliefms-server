@@ -69,11 +69,17 @@ function clientArg(value: string | undefined): string {
   return value;
 }
 
-// The client, locked, or a not-found refusal (audited without a target).
+// The client, locked, or a not-found refusal (audited without a target). A
+// service account is changed only with its principal, by the service-account
+// commands: removing or disabling its client alone would leave the principal
+// behind, active.
 async function lockedClient(tx: Parameters<typeof lockClient>[0], clientId: string, draft: AuditDraft) {
   const client = await lockClient(tx, clientId);
   if (!client) throw notFound("client-not-found", "no such client");
   draft.target = client.clientId;
+  if (client.kind === "service") {
+    throw refused("service-account", "this client is a service account; use olliefms idp service-account");
+  }
   return client;
 }
 
@@ -173,13 +179,15 @@ const clientList: Command = {
         data: { clients },
         text: clients.length
           ? table([
-              ["CLIENT", "NAME", "TYPE", "STATUS", "FIRST PARTY", "REDIRECT URIS"],
+              ["CLIENT", "KIND", "NAME", "TYPE", "STATUS", "FIRST PARTY", "LAST USED", "REDIRECT URIS"],
               ...clients.map((c) => [
                 c.clientId,
+                c.kind,
                 c.name ?? "",
                 c.type,
                 c.status,
                 c.firstParty ? "yes" : "no",
+                c.lastUsedAt?.toISOString() ?? "never",
                 list(c.redirectUris),
               ]),
             ])

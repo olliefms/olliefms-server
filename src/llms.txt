@@ -40,7 +40,10 @@ disable it (409 `cannot_disable_self`); the last active owner is never disabled 
 Disable writes the user's and the principal's status and signs out with consents. A link (`purpose`
 `password-reset` or `passkey-enrol`) is answered once with `no-store`; its route refuses `Idempotency-Key`; the
 token is in the URL's fragment. /v1/idp/clients needs `system:admin` on every route; a client secret is answered
-once. Nothing here writes an event; each change writes an `admin_audit` row. An access token acts here with its
+once. POST /v1/idp/clients with `kind: "service"` registers a service account (a client_credentials client and its
+principal) for an explicit scope list, every one of which the caller must hold (a service-account-only scope
+excepted); `allowPrivileged` is needed for system:admin and users:write. The list filters by `kind` (interactive,
+service, dynamic) and pages with `cursor`. Nothing here writes an event; each change writes an `admin_audit` row. An access token acts here with its
 account's authority now: its scopes cut down to what the account holds at the time of the change, the account
 active (else 403 `principal_disabled`), so a token minted before a demotion cannot use what was taken away; the
 same holds for principal disable and enable, the credential delete, and device enrol, rotate and revoke. A write
@@ -76,7 +79,11 @@ The server runs in one of two modes, which /v1/system/version shows through its 
   /idp/sign-in page (password or passkey) and consents there for a client that is not first party; a browser
   session from POST /v1/auth/sign-in is not used there. Request every token with `resource` set to this server's
   origin and the prefixed scopes you need, and send it as `Authorization: Bearer <token>`. A token holds only the
-  scopes the account and the client may have. There are no API keys, and no machine credential in this mode yet.
+  scopes the account and the client may have. There are no API keys. An integration uses a service account: a
+  client the operator registered, which gets its token from POST /idp/oauth2/token with grant_type
+  client_credentials, `resource` and its client secret; its token holds the scopes it was registered with. When
+  discovery lists a `registration_endpoint`, a public client may register itself there (RFC 7591), and its user is
+  always asked to consent.
 - An external identity provider (`auth.oidc` listed, `idp.builtin` not): send that provider's OAuth access token (a JWT) as
   `Authorization: Bearer <token>`. Request it with `resource` set to this server's origin and the prefixed scopes
   you need. An integration uses a service account at that provider (client credentials). Sessions and the

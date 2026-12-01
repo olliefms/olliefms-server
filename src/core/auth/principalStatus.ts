@@ -10,13 +10,21 @@ import type { OwnerGuard } from "./builtin.js";
 import { lockBuiltinUser, revokeUserCredentials } from "./builtinAccount.js";
 import { deleteDeviceCredentials } from "./devices.js";
 import { BUILTIN_ISSUER, findPrincipal, type PrincipalRecord, setStatus } from "./directory.js";
+import { fromWire } from "./prefix.js";
 import { DEVICE_ISSUER } from "./provisioning.js";
 import type { RevokedCounts } from "./revokeUser.js";
-import type { Scope } from "./scopes.js";
+import { SCOPE_CATALOG, type Scope } from "./scopes.js";
 
 // changed: the principal was relinked while this ran, so nothing was judged.
 // device-revoked: enabling the principal of a revoked device, which stays revoked.
-export type StatusRefusal = "not-found" | "changed" | "device-revoked" | "last-owner";
+// service-client-disabled: enabling a service principal whose client is
+// disabled or gone.
+export type StatusRefusal =
+  | "not-found"
+  | "changed"
+  | "device-revoked"
+  | "last-owner"
+  | "service-client-disabled";
 
 export class StatusRefused extends Error {
   constructor(readonly refusal: StatusRefusal) {
@@ -35,10 +43,15 @@ export type StatusRequest = {
   owners: OwnerGuard | undefined;
   // Called with the locked row before anything is judged, for the audit record.
   locked?: (before: PrincipalRecord) => void;
+  // The scope prefix, to read a built-in service principal's registered
+  // scopes (OwnerGuard.serviceClient) for authorize. Without it, as for the
+  // host CLI, they are not read.
+  prefix?: string;
   // The caller's own rules, judged under the locks before anything is written.
   // It throws to refuse. The host CLI has none.
-  // entitled: a built-in account's scopes, from its locked user row, in
-  // built-in mode; null for any other principal, or with an external issuer.
+  // entitled: a built-in account's scopes, from its locked user row, or a
+  // built-in service principal's client's scopes, in built-in mode; null for
+  // any other principal, or with an external issuer.
   authorize?: (target: {
     principal: PrincipalRecord;
     owner: boolean;
@@ -85,7 +98,24 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
     owners && user !== undefined
       ? await owners.standing(tx, user, row.status, status)
       : { owner: false, lastActiveOwner: false, entitled: null };
-  const { owner, entitled } = standing;
+  const { owner } = standing;
+  let { entitled } = standing;
+  if (owners && user === undefined && row.issuer === BUILTIN_ISSUER && row.kind === "service") {
+    const client = await owners.serviceClient(tx, row.subject);
+    // No half-enabled service account: its client is enabled with it, by
+    // `idp service-account enable`.
+    if (status === "active" && !client?.enabled) throw new StatusRefused("service-client-disabled");
+    // Disabled or not: re-enabling a privileged service account needs a
+    // caller that covers it. A service-account-only scope, which no person
+    // holds, is not asked of the caller.
+    if (request.prefix !== undefined) {
+      const prefix = request.prefix;
+      entitled = (client?.scopes ?? []).flatMap((wire) => {
+        const scope = fromWire(wire, prefix);
+        return scope && !SCOPE_CATALOG[scope].serviceAccountsOnly ? [scope] : [];
+      });
+    }
+  }
   request.authorize?.({ principal: row, owner, entitled });
   const signOut = status === "disabled" || row.status === "disabled";
   if (isDevicePrincipal(row)) {

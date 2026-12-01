@@ -76,6 +76,35 @@ const DETAIL_FIELDS = {
   "idp client disable": ["clientId", "changed", "refreshTokens", "codes", "credentialKind"],
   "idp client enable": ["clientId", "changed", "codes", "credentialKind"],
   "idp client rotate-secret": ["clientId", "credentialKind"],
+  // Never a secret, and never the description, which is free text.
+  "idp service-account create": [
+    "name",
+    "clientId",
+    "principalId",
+    "scopes",
+    "allowPrivileged",
+    "authMethod",
+    "descriptionSet",
+    "credentialKind",
+  ],
+  "idp service-account disable": [
+    "clientId",
+    "name",
+    "principalId",
+    "changed",
+    "principalBefore",
+    "credentialKind",
+  ],
+  "idp service-account enable": [
+    "clientId",
+    "name",
+    "principalId",
+    "changed",
+    "principalBefore",
+    "credentialKind",
+  ],
+  "idp service-account rotate-secret": ["clientId", "credentialKind"],
+  "idp service-account delete": ["clientId", "name", "principalId", "scopes", "credentialKind"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditedCommand = keyof typeof DETAIL_FIELDS;

@@ -13,6 +13,7 @@ import {
   type ProvisioningMode,
   type UserinfoMode,
 } from "./core/auth/provisioningConfig.js";
+import { isScope, SCOPE, SCOPE_CATALOG } from "./core/auth/scopes.js";
 import { parseCidr } from "./core/http/clientAddress.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
@@ -237,6 +238,8 @@ const IDP_SETTINGS = [
   "IDP_LOGO_FILE",
   "IDP_BOOTSTRAP_OWNER_USERNAME",
   "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE",
+  "IDP_DCR",
+  "IDP_DCR_SCOPES",
 ] as const;
 export const IDP_SIGNING_ALGORITHMS = ["RS256", "ES256"] as const;
 export type IdpSigningAlgorithm = (typeof IDP_SIGNING_ALGORITHMS)[number];
@@ -262,6 +265,10 @@ export type IdpConfig = {
   // The first owner, created at boot only while the IdP has no users at all
   // (src/idp/bootstrap.ts). The username's form is checked there. Null: none.
   bootstrapOwner: { username: string; passwordFile: string } | null;
+  // Dynamic client registration (IDP_DCR=on), with the API scopes a client
+  // that registers itself may ask for (IDP_DCR_SCOPES), prefixed; OpenID
+  // Connect scopes are allowed besides. Null: off.
+  dcr: { scopes: string[] } | null;
 };
 
 export const DEFAULT_IDP_INSTANCE_NAME = "olliefms";
@@ -285,7 +292,50 @@ export function hostWithinRpId(host: string, rpId: string): boolean {
   return h === rp || h.endsWith(`.${rp}`);
 }
 
-function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string): IdpConfig {
+// IDP_DCR and IDP_DCR_SCOPES. A self-registered client is a stranger's: it
+// may never ask a person for system:admin or users:write, nor for a scope no
+// person holds or none may be given.
+const DCR_NEVER = new Set<string>([
+  SCOPE.systemAdmin,
+  SCOPE.usersWrite,
+  SCOPE.devicesWrite,
+  SCOPE.webhooksWrite,
+]);
+
+function dcrConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["dcr"] {
+  let on = false;
+  if (isSet(env.IDP_DCR)) {
+    if (env.IDP_DCR !== "on" && env.IDP_DCR !== "off") fail("IDP_DCR", "must be on or off");
+    on = env.IDP_DCR === "on";
+  }
+  if (!on) {
+    if (isSet(env.IDP_DCR_SCOPES)) fail("IDP_DCR_SCOPES", "is set but IDP_DCR is not on");
+    return null;
+  }
+  const names = isSet(env.IDP_DCR_SCOPES)
+    ? (env.IDP_DCR_SCOPES as string).split(/[\s,]+/).filter(Boolean)
+    : [];
+  if (!names.length)
+    fail("IDP_DCR_SCOPES", "is required with IDP_DCR=on: the API scopes such a client may ask for");
+  const scopes = names.map((value) => {
+    const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+    if (!isScope(name))
+      return fail("IDP_DCR_SCOPES", "names a scope that is not in the catalog (docs/scopes.md)");
+    const def = SCOPE_CATALOG[name];
+    // Account administration, and devices and webhooks: credentials or
+    // outbound effects that outlive the OAuth grant.
+    if (DCR_NEVER.has(name)) {
+      return fail("IDP_DCR_SCOPES", `${name} is never offered to a client that registered itself`);
+    }
+    if (def.backlog || def.retired || def.serviceAccountsOnly) {
+      return fail("IDP_DCR_SCOPES", `${name} is not a scope a person can grant`);
+    }
+    return `${prefix}${name}`;
+  });
+  return { scopes: [...new Set(scopes)] };
+}
+
+function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, prefix: string): IdpConfig {
   for (const name of Object.keys(env)) {
     if (name.startsWith("IDP_") && !(IDP_SETTINGS as readonly string[]).includes(name)) {
       fail(name, "unknown setting");
@@ -381,7 +431,17 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string):
   if (!hostWithinRpId(url.hostname, rpId)) {
     fail("IDP_ISSUER", "its host must be RP_ID or a subdomain of RP_ID, or passkey sign-in cannot work");
   }
-  return { issuer, signingAlg, accessTokenTtlSeconds, clientsFile, instanceName, logoFile, bootstrapOwner };
+  const dcr = dcrConfig(env, prefix);
+  return {
+    issuer,
+    signingAlg,
+    accessTokenTtlSeconds,
+    clientsFile,
+    instanceName,
+    logoFile,
+    bootstrapOwner,
+    dcr,
+  };
 }
 
 // How an unmapped (issuer, sub) is handled, external mode only. See
@@ -471,7 +531,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
   const oidc = issuerConfig(env, apiResource);
   const provisioning = oidc ? provisioningConfig(env) : null;
   // External mode refuses every IDP_* setting (issuerConfig).
-  const idp = oidc ? null : idpConfig(env, e.PUBLIC_BASE_URL, e.RP_ID);
+  const idp = oidc ? null : idpConfig(env, e.PUBLIC_BASE_URL, e.RP_ID, e.OIDC_SCOPE_PREFIX);
   return {
     databaseUrl: e.DATABASE_URL,
     authSecret: e.AUTH_SECRET,

@@ -101,6 +101,11 @@
           "clientId": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": ["interactive", "service", "dynamic"],
+            "description": "interactive: registered by an admin for the code flow; service: a service account (client_credentials); dynamic: a public client that registered itself (IDP_DCR)"
+          },
           "name": {
             "type": ["string", "null"]
           },
@@ -141,10 +146,29 @@
           "createdAt": {
             "type": ["string", "null"],
             "format": "date-time"
+          },
+          "lastUsedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When a token was last issued to it, to the minute; null for never"
+          },
+          "principalId": {
+            "type": ["string", "null"],
+            "description": "A service account only: its principal, null when it is missing"
+          },
+          "principalStatus": {
+            "type": ["string", "null"],
+            "enum": ["active", "disabled", null],
+            "description": "A service account only: its principal's status"
+          },
+          "description": {
+            "type": ["string", "null"],
+            "description": "A service account only"
           }
         },
         "required": [
           "clientId",
+          "kind",
           "name",
           "type",
           "authMethod",
@@ -153,7 +177,8 @@
           "scopes",
           "firstParty",
           "status",
-          "createdAt"
+          "createdAt",
+          "lastUsedAt"
         ]
       },
       "Device": {
@@ -3001,6 +3026,37 @@
         "tags": ["idp"],
         "operationId": "idp.clients.list",
         "summary": "List the authorization server's clients, never their secrets",
+        "description": "In creation order, a page at a time; kind filters.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["interactive", "service", "dynamic"]
+            },
+            "required": false,
+            "name": "kind",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Clients",
@@ -3014,9 +3070,37 @@
                       "items": {
                         "$ref": "#/components/schemas/IdpClient"
                       }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
                     }
                   },
-                  "required": ["items"]
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad query or cursor (validation, invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
                 }
               }
             }
@@ -3093,57 +3177,106 @@
       "post": {
         "tags": ["idp"],
         "operationId": "idp.clients.create",
-        "summary": "Register a client for the authorization code flow with PKCE",
-        "description": "Confidential (client_secret_basic or client_secret_post) unless authMethod is none. A confidential client's secret is returned once and only its hash is stored. firstParty skips consent. The response holds a secret, shown once: Idempotency-Key is refused (400).",
+        "summary": "Register a client for the authorization code flow with PKCE, or a service account",
+        "description": "kind interactive (the default): confidential (client_secret_basic or client_secret_post) unless authMethod is none; firstParty skips consent. kind service: a service account, an OAuth client using client_credentials for exactly the scopes listed, and its principal, together; system:admin and users:write need allowPrivileged, and the caller must hold every scope listed except a service-account-only one (403 insufficient_scope naming the first it lacks). A secret is returned once and only its hash is stored. The response holds a secret, shown once: Idempotency-Key is refused (400).",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "redirectUris": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "maxLength": 2000
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": ["interactive"],
+                        "description": "Default interactive"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "redirectUris": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "minItems": 1,
+                        "maxItems": 20
+                      },
+                      "postLogoutRedirectUris": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "maxItems": 20
+                      },
+                      "authMethod": {
+                        "type": "string",
+                        "enum": ["none", "client_secret_basic", "client_secret_post"],
+                        "description": "Default client_secret_basic"
+                      },
+                      "scopes": {
+                        "type": ["array", "null"],
+                        "items": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "maxItems": 100,
+                        "description": "Prefixed catalog names and OpenID Connect scopes; null or absent for any"
+                      },
+                      "firstParty": {
+                        "type": "boolean"
+                      }
                     },
-                    "minItems": 1,
-                    "maxItems": 20
+                    "required": ["name", "redirectUris"],
+                    "additionalProperties": false
                   },
-                  "postLogoutRedirectUris": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "maxLength": 2000
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": ["service"]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "scopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "minItems": 1,
+                        "maxItems": 100,
+                        "description": "Catalog names, prefixed or short; no OpenID Connect scope, no wildcard"
+                      },
+                      "authMethod": {
+                        "type": "string",
+                        "enum": ["client_secret_basic", "client_secret_post"],
+                        "description": "Default client_secret_basic"
+                      },
+                      "description": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      "allowPrivileged": {
+                        "type": "boolean",
+                        "description": "Needed for system:admin and users:write"
+                      }
                     },
-                    "maxItems": 20
-                  },
-                  "authMethod": {
-                    "type": "string",
-                    "enum": ["none", "client_secret_basic", "client_secret_post"],
-                    "description": "Default client_secret_basic"
-                  },
-                  "scopes": {
-                    "type": ["array", "null"],
-                    "items": {
-                      "type": "string",
-                      "maxLength": 200
-                    },
-                    "maxItems": 100,
-                    "description": "Prefixed catalog names and OpenID Connect scopes; null or absent for any"
-                  },
-                  "firstParty": {
-                    "type": "boolean"
+                    "required": ["kind", "name", "scopes"],
+                    "additionalProperties": false
                   }
-                },
-                "required": ["name", "redirectUris"],
-                "additionalProperties": false
+                ]
               }
             }
           }
@@ -3161,6 +3294,10 @@
                     },
                     "clientSecret": {
                       "type": ["string", "null"]
+                    },
+                    "principalId": {
+                      "type": "string",
+                      "description": "A service account only"
                     }
                   },
                   "required": ["client", "clientSecret"]
@@ -3227,7 +3364,7 @@
             }
           },
           "403": {
-            "description": "insufficient_scope naming system:admin, or a device credential (forbidden)",
+            "description": "insufficient_scope naming system:admin, or a scope a service account is to have that the caller lacks; or a device credential (forbidden)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3279,7 +3416,7 @@
             }
           },
           "422": {
-            "description": "invalid-client (a redirect URI this server refuses) or unknown-scope",
+            "description": "invalid-client (a redirect URI this server refuses), unknown-scope, unavailable-scope or privileged-scope",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3439,7 +3576,7 @@
         "tags": ["idp"],
         "operationId": "idp.clients.remove",
         "summary": "Remove a client",
-        "description": "With its refresh tokens, unspent codes and consents. Access tokens it holds run out. A client IDP_CLIENTS_FILE names comes back at the next boot. Accepts Idempotency-Key.",
+        "description": "With its refresh tokens, unspent codes and consents. Access tokens it holds run out. A client IDP_CLIENTS_FILE names comes back at the next boot. A service account's principal is disabled, unlinked and kept, so its tokens stop working at once. A service account's principal changes with it, and the caller must hold every scope it has (service-account-only ones excepted). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -3604,7 +3741,7 @@
         "tags": ["idp"],
         "operationId": "idp.clients.disable",
         "summary": "Disable a client",
-        "description": "Refused at authorize and token from now on. Its refresh tokens and unspent codes are removed; access tokens already issued run out. Consents stay. Accepts Idempotency-Key.",
+        "description": "Refused at authorize and token from now on. Its refresh tokens and unspent codes are removed; access tokens already issued run out, except a service account's, whose principal is disabled so they are refused at once. Consents stay. A service account's principal changes with it, and the caller must hold every scope it has (service-account-only ones excepted). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -3640,6 +3777,20 @@
                         }
                       },
                       "required": ["codes"]
+                    },
+                    "principal": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": ["active", "disabled"]
+                        }
+                      },
+                      "required": ["id", "status"],
+                      "description": "A service account only: its principal, changed with it"
                     }
                   },
                   "required": ["client", "changed", "dropped"]
@@ -3731,7 +3882,7 @@
             }
           },
           "409": {
-            "description": "idempotency-in-progress",
+            "description": "idempotency-in-progress, or service-principal-missing",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3797,7 +3948,7 @@
         "tags": ["idp"],
         "operationId": "idp.clients.enable",
         "summary": "Enable a client",
-        "description": "Its unspent codes are removed again, so none minted while it was being disabled is spent after; refresh tokens are not restored. Consents stay. Accepts Idempotency-Key.",
+        "description": "Its unspent codes are removed again, so none minted while it was being disabled is spent after; refresh tokens are not restored. Consents stay. A service account's principal is enabled too. A service account's principal changes with it, and the caller must hold every scope it has (service-account-only ones excepted). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -3833,6 +3984,20 @@
                         }
                       },
                       "required": ["codes"]
+                    },
+                    "principal": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": ["active", "disabled"]
+                        }
+                      },
+                      "required": ["id", "status"],
+                      "description": "A service account only: its principal, changed with it"
                     }
                   },
                   "required": ["client", "changed", "dropped"]
@@ -3924,7 +4089,7 @@
             }
           },
           "409": {
-            "description": "idempotency-in-progress",
+            "description": "idempotency-in-progress, or service-principal-missing",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3989,8 +4154,8 @@
       "post": {
         "tags": ["idp"],
         "operationId": "idp.clients.rotateSecret",
-        "summary": "Give a confidential client a new secret",
-        "description": "The old secret stops working at once; grants stay. The response holds a secret, shown once: Idempotency-Key is refused (400).",
+        "summary": "Give a confidential client or a service account a new secret",
+        "description": "The old secret stops working at once; grants stay. A service account's principal changes with it, and the caller must hold every scope it has (service-account-only ones excepted). The response holds a secret, shown once: Idempotency-Key is refused (400).",
         "parameters": [
           {
             "schema": {

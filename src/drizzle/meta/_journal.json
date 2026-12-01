@@ -197,6 +197,13 @@
       "when": 1796139412812,
       "tag": "0027_account_links",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796149271921,
+      "tag": "0028_oauth_client_kind",
+      "breakpoints": true
     }
   ]
 }

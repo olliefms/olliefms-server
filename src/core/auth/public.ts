@@ -8,6 +8,8 @@
 export {
   type AccountView,
   assertCanChangeAccount,
+  assertCanManageServiceAccount,
+  assertCanRegisterFirstParty,
   assertNotSelf,
   presentAccount,
 } from "../../policy/accounts.js";
@@ -36,12 +38,15 @@ export {
   BUILTIN_ISSUER,
   builtinPrincipalOf,
   createBuiltinPrincipal,
+  createServicePrincipal,
   findPrincipalBySubject,
+  type PrincipalRecord,
+  retireServicePrincipal,
   setStatus,
 } from "./directory.js";
 export { isReservedEmail } from "./email.js";
 export type { IssuerAlgorithm } from "./issuerConfig.js";
-export { toWire } from "./prefix.js";
+export { fromWire, toWire } from "./prefix.js";
 export {
   type Caller,
   type PrincipalEnv,

@@ -4,6 +4,7 @@ import type { Tx } from "../db/client.js";
 import { passkey as passkeyTable, user as userTable } from "../db/schema/auth.js";
 import { principal as principalTable } from "../db/schema/index.js";
 import { accountActive } from "./account.js";
+import { serviceClient } from "./authority.js";
 import { entitledScopes, type Role } from "./roles.js";
 
 // Every change that can create the first owner or remove an active one takes
@@ -118,7 +119,12 @@ export async function ownerStanding(
   return { owner, lastActiveOwner, entitled };
 }
 
-export const ownerGuard: OwnerGuard = { lockOwners, standing: ownerStanding, activeOwnerExists };
+export const ownerGuard: OwnerGuard = {
+  lockOwners,
+  standing: ownerStanding,
+  activeOwnerExists,
+  serviceClient,
+};
 
 // How many active owners hold no passkey: with AUTH_LOCAL_SIGNIN=false they
 // cannot sign in at the authorization server, so boot warns.

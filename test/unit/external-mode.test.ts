@@ -84,6 +84,7 @@ describe("external mode without the built-in identity provider", () => {
       ["POST", "/idp/oauth2/token"],
       ["GET", "/idp/oauth2/userinfo"],
       ["POST", "/idp/oauth2/revoke"],
+      ["POST", "/idp/oauth2/register"],
       ["GET", "/idp/oauth2/end-session"],
       ["GET", "/idp/sign-in"],
       ["POST", "/v1/auth/sign-in"],
@@ -115,6 +116,9 @@ describe("external mode without the built-in identity provider", () => {
       ["create-owner", "--username", "o"],
       ["user", "list"],
       ["user", "role", "set", "u", "owner"],
+      ["idp", "service-account", "create", "--name", "S", "--scope", "trips:read"],
+      ["idp", "service-account", "list"],
+      ["idp", "service-account", "delete", "abc"],
     ]) {
       const res = await cli(argv, env);
       expect(res.code, argv.join(" ")).toBe(4);

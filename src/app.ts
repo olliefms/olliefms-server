@@ -20,9 +20,11 @@ import { Provisioner } from "./core/auth/provisioning.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import "./core/http/builtinRoutes.js";
+import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
 import { cookieOriginGuard } from "./core/http/cookieOrigin.js";
 import type { AppDeps } from "./core/http/deps.js";
 import { mountDevices } from "./core/http/devices.js";
+import { type LimitClass, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { CORS_PATHS, corsFor, EXPOSE_HEADERS } from "./http/cors.js";
@@ -247,6 +249,8 @@ export function buildApp(deps: AppDeps) {
   builtin?.mountSignIn(app);
   mountSystemRoutes(app, bound, external, builtin?.capabilities ?? []);
   builtin?.mountAccountRoutes(app);
+  // Before the module's routes, so a refused request's body is never read.
+  limitRoutes(app, deps, builtin?.limitedRoutes ?? []);
   builtin?.mountAuthorizationServer(app);
   mountDevices(app, bound);
   app.openapi(meRoute, (c) => {
@@ -284,6 +288,35 @@ export function buildApp(deps: AppDeps) {
   app.get("/openapi.json", (c) => c.json(openApiDocument));
   assertRoutesClassified(app.routes, builtin?.forwardedRoutes ?? []);
   return app;
+}
+
+// The per-network limiter on the routes given (docs/design/rate-limiter.md).
+// A refusal is the OAuth endpoints' JSON: 429 temporarily_unavailable with
+// Retry-After.
+function limitRoutes(
+  app: OpenAPIHono<PrincipalEnv>,
+  deps: AppDeps,
+  routes: readonly { method: "POST"; path: string; limitClass: LimitClass; accepts?: string }[],
+) {
+  if (!routes.length) return;
+  const limiter = deps.limiter ?? new RateLimiter();
+  const proxies = trustedProxySet(deps.config.trustedProxies);
+  for (const route of routes) {
+    app.on(route.method, route.path, async (c, next) => {
+      const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+      if (route.accepts !== undefined && type !== route.accepts) return next();
+      const taken = limiter.take(route.limitClass, requestClientNetwork(c, proxies));
+      if (taken.ok) return next();
+      return new Response(JSON.stringify({ error: "temporarily_unavailable" }), {
+        status: 429,
+        headers: {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          "retry-after": String(taken.retryAfterSeconds),
+        },
+      });
+    });
+  }
 }
 
 // IDP_ISSUER in built-in mode, where the app is built with one.

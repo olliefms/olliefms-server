@@ -21,8 +21,15 @@ import { session, user } from "./auth.js";
 // them by those names. Nothing in the core reads them. State machines:
 // docs/STATE_MACHINES.md ("Built-in authorization server").
 
-// An OAuth client. Registered by an admin (CLI or seed file); dynamic
-// registration is refused. The secret is stored hashed, never shown again.
+// An OAuth client: an interactive one an admin registers (CLI, admin API or
+// seed file), a service account (client_credentials, with a principal of its
+// own), or a public client that registered itself (IDP_DCR). The secret is
+// stored hashed, never shown again. kind, description and last_used_at are
+// this server's own columns, which the plugin ignores: `npx auth generate`
+// shows them as drift.
+export const OAUTH_CLIENT_KINDS = ["interactive", "service", "dynamic"] as const;
+export type OauthClientKind = (typeof OAUTH_CLIENT_KINDS)[number];
+
 export const oauthClient = pgTable(
   "oauth_client",
   {
@@ -64,8 +71,31 @@ export const oauthClient = pgTable(
     dpopBoundAccessTokens: boolean("dpop_bound_access_tokens").default(false),
     referenceId: text("reference_id"),
     metadata: jsonb("metadata"),
+    kind: text("kind", { enum: OAUTH_CLIENT_KINDS }).notNull().default("interactive"),
+    // A service account's, as its admin wrote it. Never audited.
+    description: text("description"),
+    // The last token issued to it, at most once a minute (src/idp/oauthRoutes.ts).
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
   },
-  (table) => [index("oauth_client_user_id_idx").on(table.userId)],
+  (table) => [
+    index("oauth_client_user_id_idx").on(table.userId),
+    index("oauth_client_kind_created_idx").on(table.kind, table.createdAt),
+    check("oauth_client_kind", sql`${table.kind} in ('interactive', 'service', 'dynamic')`),
+    // Exactly a service account may use client_credentials.
+    check(
+      "oauth_client_service_grant",
+      sql`(${table.kind} = 'service') = coalesce('client_credentials' = any(${table.grantTypes}), false)`,
+    ),
+    // A self-registered client is public and is always asked for consent.
+    check(
+      "oauth_client_dynamic_public",
+      sql`${table.kind} <> 'dynamic' or (${table.tokenEndpointAuthMethod} = 'none' and coalesce(${table.skipConsent}, false) = false)`,
+    ),
+    check(
+      "oauth_client_service_confidential",
+      sql`${table.kind} <> 'service' or ${table.tokenEndpointAuthMethod} in ('client_secret_basic', 'client_secret_post')`,
+    ),
+  ],
 );
 
 // A protected resource (RFC 8707). The one this server seeds is API_RESOURCE.

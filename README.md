@@ -245,11 +245,11 @@ that user's own session; `users:write` alone is refused (403
 
 ## Machine access
 
-There are no API keys. An integration uses a service account at the external
-identity provider: a client-credentials client, as
+There are no API keys. An integration uses a service account: an OAuth client
+using the client credentials grant, for exactly the scopes it needs. With an
+external identity provider, register it there, as
 [External identity provider](#external-identity-provider) describes. In
-built-in mode there is no machine credential until a later change adds service
-accounts to the built-in identity provider.
+built-in mode, register it here ([Service accounts](#service-accounts)).
 
 Upgrading from a version with API keys drops the `apikey` table, so every
 `olld_` key stops working and cannot be recovered. Stop servers running the
@@ -375,6 +375,8 @@ page.
 | `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
 | `IDP_BOOTSTRAP_OWNER_USERNAME`, `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` | unset | Both or neither: the first owner, created at boot only while there are no users ([Quick start](#quick-start)) |
 | `IDP_INSTANCE_NAME`, `IDP_LOGO_FILE` | | The pages' branding (above) |
+| `IDP_DCR` | `off` | `on` lets a public client register itself ([Dynamic registration](#dynamic-registration)) |
+| `IDP_DCR_SCOPES` | unset | Required with `IDP_DCR=on`, refused without it: the API scopes such a client may ask for, comma- or space-separated |
 
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
 modes.
@@ -421,7 +423,115 @@ row, never the secret. Disabling and enabling a client keep the consents users
 gave it; removing it deletes them.
 
 Holders of `system:admin` can do the same over HTTP with `/v1/idp/clients`
-(see [Admin API](#admin-api)).
+(see [Admin API](#admin-api)). A first-party client skips consent, so over HTTP
+its caller must also hold every scope it may ask for (with no `scopes`, every
+scope a person can hold): `system:admin` alone, as a service account or a
+narrowed token may carry, is not enough. `idp client list` shows each client's kind
+(`interactive`, `service` or `dynamic`) and when it last got a token. A service
+account is changed only with `idp service-account` (below), since its principal
+changes with it; `idp client disable`, `enable` and `remove` are how an admin
+cleans up dynamic clients.
+
+### Service accounts
+
+A service account is a confidential client using the client credentials grant,
+for exactly the scopes listed, and a principal of its own (kind `service`, its
+subject the client id), created together:
+
+```sh
+olliefms idp service-account create --name Telematics --scope positions:write --scope trips:read \
+  [--description "pushes positions"] [--auth-method client_secret_post] [--allow-privileged]
+olliefms idp service-account list [--status enabled|disabled]
+olliefms idp service-account rotate-secret <client>
+olliefms idp service-account disable <client>
+olliefms idp service-account enable <client>
+olliefms idp service-account delete <client>
+```
+
+`--scope` takes catalog names only, short or prefixed: no wildcard, no `all`,
+no OpenID Connect scope, and no deferred (backlog) or retired scope.
+`system:admin` and `users:write` need `--allow-privileged`. The secret is
+printed once and only its hash is stored; the audit row holds neither the
+secret nor the description. The account gets a token with
+`POST {IDP_ISSUER}/oauth2/token`, `grant_type=client_credentials`,
+`resource={API_RESOURCE}`, its secret by its registered method
+(`client_secret_basic` by default), and optionally `scope` (a subset of its
+list). The token lasts `IDP_ACCESS_TOKEN_TTL`; there is no refresh token.
+
+| Change | New tokens | Tokens already issued |
+| --- | --- | --- |
+| `disable` (client and principal) | refused | refused at once (403); an open event stream ends within a heartbeat |
+| `principal disable` alone | withheld (`unauthorized_client`) | refused at once |
+| `rotate-secret` | the old secret is refused at once | keep working until they expire |
+| `delete` | the client is gone | refused at once (403 `principal_not_provisioned`); the principal is disabled, unlinked and kept |
+| `enable` | allowed again (the principal too, even if it was disabled on its own) | work again until they expire |
+
+Revoking a leaked secret or token: `rotate-secret` stops the old secret but
+not a token already issued with it (it runs until it expires), and `disable`
+refuses such a token only while the account stays disabled (`enable` brings it
+back). Deleting the account is the only change that ends every token already
+issued for good. `principal enable` on a service account whose client is
+disabled is refused: enable both with `idp service-account enable`. A service
+account cannot disable or delete itself over HTTP.
+
+Over HTTP, `POST /v1/idp/clients` with `"kind": "service"` does the same
+(`system:admin`), and the caller must hold every scope it gives the account
+except a service-account-only one such as `positions:write`, so a narrowed
+token cannot make an account wider than itself. The same rule applies to
+disabling, enabling, rotating and deleting one over HTTP, and to
+`/v1/principals/{id}/disable|enable` on its principal.
+
+### Dynamic registration
+
+With `IDP_DCR=on`, a public client may register itself at
+`POST {IDP_ISSUER}/oauth2/register` (RFC 7591), advertised as
+`registration_endpoint` in discovery. Registration is anonymous (a cookie or an
+`Authorization` header is ignored; there is no management endpoint) and makes
+only a public code-flow client: `token_endpoint_auth_method` must be `none`,
+the grants `authorization_code` and `refresh_token`, the redirect URIs as an
+admin's client's (https, or http on a loopback address; at most 10), all on one
+host and port (as the consent page shows it), and its post-logout URIs there
+too (`localhost`, `127.0.0.1` and `[::1]`, any port, count as one; paths may
+differ). A remembered consent is per
+client, not per address, so this keeps a code from going to a host the user
+never saw. A dynamic client's URIs never change: there is no update, so a
+client that needs other addresses registers again. Until the signed-in user
+has consented to it, nothing is sent to its addresses: an error, `prompt=none`
+included, is our error page, and sign-out goes to its post-logout address only
+with its own ID token as `id_token_hint`. It may ask
+for the OpenID Connect scopes and `IDP_DCR_SCOPES` only, which never include
+`system:admin`, `users:write`, `devices:write`, `webhooks:write` (credentials
+or outbound effects that would outlive the grant), a deferred or a
+service-account-only scope (boot fails otherwise). Other metadata (logos,
+`jwks_uri`, `skip_consent`, …) is ignored and not stored. A `client_name`
+holding invisible or format characters (ZWNJ, ZWJ and variation selectors
+excepted, for Persian and emoji), reading as an admin's client's name, or
+containing `IDP_INSTANCE_NAME`, is refused with one message for every reason.
+Names are compared after compatibility folding, dropping combining marks, case
+folding, i, I, l and 1 as one letter, 0 as o, Cyrillic, Greek, Armenian and
+small-capital look-alikes, and white space. The consent page always asks its user,
+saying the application registered itself and that its name is not verified,
+with its client id and the host its answer goes to; a consent the user gave is
+remembered for the same scopes, as for any other third-party client.
+
+Limits: 5 registrations an hour per client network (burst 2; every caller with
+no usable network, such as one on loopback with `TRUSTED_PROXIES` unset, shares
+one bucket), 30 an hour in all (429, `Retry-After: 3600`), and 1000 dynamic
+clients at most (503 with `Retry-After`, logged: remove some with `idp client
+remove`). A body of another media type spends no token. Each registration
+first deletes up to 50 dynamic clients that never got a token within 7 days (an
+app may register when installed and be used days later), or got none for 90
+days; at the live cap, never-used ones over a day old go first. Accepted,
+since admins can still register clients: a few networks can keep the hourly
+budget spent for as long as they keep at it, so nobody else can register; an
+anonymous registrant can keep the live cap nearly full with never-used clients
+(30 an hour), so the hourly budget is all that is left; and a signed-in user
+can fill the live cap with clients that are
+never pruned because the user consents to them and uses them, which blocks
+registration until an admin removes clients. Narrowing `IDP_DCR_SCOPES` narrows existing dynamic
+clients at the next boot (one `idp dcr narrow` audit row). Turning `IDP_DCR`
+off stops new registrations only: existing dynamic clients keep working until
+an admin disables or removes them.
 
 ### Admin API
 
@@ -440,7 +550,9 @@ described in `/openapi.json` under the `idp` tag.
   link are refused (409); issue a passkey-enrolment link instead.
 - `/v1/idp/clients`: `system:admin` for every route. Registering a client and
   rotating its secret answer the secret once; `IDP_CLIENTS_FILE` wins at the
-  next boot for a client it names, except whether it is disabled.
+  next boot for a client it names, except whether it is disabled. `kind:
+  "service"` registers a service account ([Service accounts](#service-accounts));
+  the list filters by `kind` and pages with `cursor`.
 
 A link or a client secret is answered once with `Cache-Control: no-store`, and
 those routes refuse `Idempotency-Key`; the others accept it. Every change
@@ -452,7 +564,8 @@ boot. A client the file names is created, or brought to what the file says; a
 client it does not name is left alone, and so is a client someone disabled. A
 confidential client's secret is read from its own file (`clientSecretFile`,
 relative to the clients file, at least 32 characters), never from this one. A
-file that does not parse fails boot and changes nothing. Changing a client's
+file that does not parse, or names a service account or a dynamic client,
+fails boot and changes nothing. Changing a client's
 `authMethod` or `redirectUris` ends what it holds: its users' refresh tokens,
 consents and unspent codes are deleted, and they sign in to it again. A new
 secret alone keeps them, as `idp client rotate-secret` does.

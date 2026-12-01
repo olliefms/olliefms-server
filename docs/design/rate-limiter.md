@@ -1,9 +1,15 @@
 # In-app per-IP rate limiter (standalone deployments)
 
-Status: design only, except two parts built with the sign-in pages (#15): the
+Status: design only, except three parts. Built with the sign-in pages (#15): the
 client address and proxy trust (`src/core/http/clientAddress.ts`, `TRUSTED_PROXIES`),
-and the sign-in lockout requirement below. The per-IP token buckets are not built.
-The per-account limiter is `src/idp/LIMITER.md`.
+and the sign-in lockout requirement below. Built with dynamic client registration
+(#17): the limiter itself (`src/core/http/limiter.ts`, token buckets with an
+injected clock in a map of at most 10 000 keys) with only the `register` class
+wired, by the registration route; it is always on, and tests inject their own. The
+other classes, `RATE_LIMIT` and the boot warning are not built. Its key is the
+client network (an IPv4 /24 or IPv6 /56, as the sign-in limiter's); every request
+with no usable network (no socket, or a loopback client address) shares one
+bucket. The per-account limiter is `src/idp/LIMITER.md`.
 
 ## Why
 The per-account failure limiter (`auth_failure`, LIMITER.md) slows guessing on one

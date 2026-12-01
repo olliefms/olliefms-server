@@ -643,9 +643,12 @@ describe("--json output", () => {
       const command = builtinUserCommands.commands.find((c) => argv.join(" ").startsWith(c.name));
       covered.add(command?.name ?? "");
     }
-    // The client commands print a client secret once, by design; test/idp/clients.test.ts
-    // checks their output.
-    const commands = builtinUserCommands.commands.filter((c) => !c.name.startsWith("idp client "));
+    // The client and service-account commands print a client secret once, by
+    // design; test/idp/clients.test.ts and test/idp/service-accounts.test.ts
+    // check their output.
+    const commands = builtinUserCommands.commands.filter(
+      (c) => !c.name.startsWith("idp client ") && !c.name.startsWith("idp service-account "),
+    );
     expect([...covered].sort()).toEqual(commands.map((c) => c.name).sort());
   });
 });

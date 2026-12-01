@@ -1,6 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Tx } from "../../db/client.js";
 import type { PrincipalStatus } from "../../db/schema/index.js";
+import type { LimitClass } from "../http/limiter.js";
 import type { IssuerAlgorithm } from "./issuerConfig.js";
 import type { Caller, PrincipalEnv, UserPrincipal } from "./principal.js";
 import type { Scope } from "./scopes.js";
@@ -29,6 +30,12 @@ export type OwnerGuard = {
   // Whether any owner is active now, the user and its principal both. The
   // caller holds the owner lock.
   activeOwnerExists(tx: Tx): Promise<boolean>;
+  // A built-in service principal's client (subject: the client id): its
+  // registered scopes as wire names, enabled or not, and whether it is
+  // enabled. Null when that client is not a service account. Read after the
+  // principal row, without a lock: the scopes never change, and every
+  // service-account change takes the owner lock first.
+  serviceClient(tx: Tx, clientId: string): Promise<{ scopes: readonly string[]; enabled: boolean } | null>;
 };
 
 // A route the module forwards to its own handler under /v1/auth/*.
@@ -54,8 +61,8 @@ export type BuiltinAccounts = {
   // caller's read-committed transaction: it takes the owner lock, then share
   // locks the principal's user row and its own, so no change of roles, extra
   // scopes or status commits under the caller's write. A person's entitlement
-  // is its roles' and extra scopes'; a service principal's will be its
-  // client's scopes, here, without any caller changing.
+  // is its roles' and extra scopes'; a service principal's is its enabled
+  // client's registered scopes.
   entitlement(tx: Tx, principalId: string): Promise<readonly Scope[] | null>;
   // Before the app serves: the module's own checks (its signing key). Boot fails
   // when it rejects.
@@ -81,6 +88,11 @@ export type BuiltinAccounts = {
   mountAuthorizationServer(app: OpenAPIHono<PrincipalEnv>): void;
   // Paths outside /v1 that CORS covers in built-in mode, with the same origins.
   corsPaths: readonly string[];
+  // Routes of the module's that the app's per-network limiter guards, before
+  // the module reads the body: dynamic client registration, when it is on.
+  // A request of another media type than accepts spends no token: the route
+  // refuses it anyway.
+  limitedRoutes: readonly { method: "POST"; path: string; limitClass: LimitClass; accepts?: string }[];
   forwardedRoutes: readonly ForwardedRoute[];
   // Response headers CORS exposes in built-in mode only.
   exposeHeaders: readonly string[];

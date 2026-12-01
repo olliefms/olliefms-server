@@ -167,6 +167,13 @@ export async function applyClientsFile(
       await tx.execute(sql`select pg_advisory_xact_lock(${CLIENT_SEED_LOCK}::bigint)`);
       for (const entry of entries) {
         const stored = await storedSpec(tx, entry.clientId);
+        // A service account or a self-registered client is not the file's to
+        // rewrite: its grant types would change and its principal stay behind.
+        if (stored && stored.kind !== "interactive") {
+          throw new ClientsFileProblem(
+            `IDP_CLIENTS_FILE: clients.${entries.indexOf(entry)} names a service account or a dynamic client`,
+          );
+        }
         const audit = (fields: Record<string, unknown>) =>
           tx.insert(adminAudit).values({
             command: "idp client seed",
@@ -198,6 +205,7 @@ export async function applyClientsFile(
         const wantSecret = entry.secret === null ? null : hashSecret(entry.secret);
         if (storedSecret !== wantSecret) differs.push("secret");
         if (
+          stored.kind !== want.kind ||
           stored.applicationType !== want.applicationType ||
           stored.requirePKCE !== true ||
           stored.enableEndSession !== true ||

@@ -91,6 +91,11 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
     summary: "Sign a user out everywhere: every session and refresh token.",
   },
   {
+    name: "user unlock",
+    synopsis: "<user>",
+    summary: "Clear a user's sign-in limiter rows on every network, so they may try again at once.",
+  },
+  {
     name: "idp key rotate",
     synopsis: "",
     summary:

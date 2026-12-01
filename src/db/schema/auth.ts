@@ -1,5 +1,15 @@
 import { relations, sql } from "drizzle-orm";
-import { boolean, check, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { principal } from "./principal.js";
 
@@ -47,10 +57,18 @@ export const session = pgTable(
     // The scopes a narrowed session asked for. NULL is not narrowed. No default:
     // a default would narrow every session that does not name scopes.
     scopes: text("scopes").array(),
+    // Which better-auth instance made the session: "legacy" (/v1/auth, a bearer
+    // or the legacy cookie) or "idp" (the authorization server's sign-in at
+    // /idp). Each instance writes its own value and accepts only its own. No
+    // default: a session written without one is refused by the database.
+    kind: text("kind").notNull(),
   },
   (table) => [
     index("session_userId_idx").on(table.userId),
     check("session_scopes_not_empty", sql`${table.scopes} IS NULL OR cardinality(${table.scopes}) > 0`),
+    check("session_kind_known", sql`${table.kind} IN ('legacy', 'idp')`),
+    // A narrowed session is a legacy sign-in; an IdP session is never narrowed.
+    check("session_idp_unnarrowed", sql`${table.kind} <> 'idp' OR ${table.scopes} IS NULL`),
   ],
 );
 
@@ -119,7 +137,8 @@ export const passkey = pgTable(
   },
   (table) => [
     index("passkey_userId_idx").on(table.userId),
-    index("passkey_credentialID_idx").on(table.credentialID),
+    // One credential, one row: migration 0025 removed later duplicates first.
+    uniqueIndex("passkey_credentialID_idx").on(table.credentialID),
   ],
 );
 
@@ -134,6 +153,26 @@ export const authFailure = pgTable(
     nextAllowedAt: timestamp("next_allowed_at", { withTimezone: true }).notNull(),
   },
   (table) => [index("auth_failure_next_allowed_at_key_idx").on(table.nextAllowedAt, table.key)],
+);
+
+// A network on which an identifier completed a password sign-in, keyed like
+// the failure rows (`name:<username> net:<network>`): attempts from it skip the
+// identifier's pace for 90 days (src/idp/LIMITER.md). Written on a password
+// success, pruned by age, deleted with the user's credentials
+// (revokeUserCredentials); `user unlock` keeps it.
+export const authKnownNetwork = pgTable(
+  "auth_known_network",
+  {
+    key: text("key").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index("auth_known_network_user_id_idx").on(table.userId),
+    index("auth_known_network_last_sign_in_at_key_idx").on(table.lastSignInAt, table.key),
+  ],
 );
 
 export const userRelations = relations(user, ({ many }) => ({

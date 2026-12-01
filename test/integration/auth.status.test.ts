@@ -4,6 +4,8 @@ import { session as sessionTable, user as userTable } from "../../src/db/schema/
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
+// Loopback addresses: no usable client network, so the sign-in limiter keys on
+// the identifier alone (src/idp/LIMITER.md), which is what these tests count.
 const PASSWORD = "correct horse battery";
 
 let t: TestApp;
@@ -90,14 +92,14 @@ describe("password sign-in and get-session honor user.status", () => {
       const wrong = await post(
         "/v1/auth/sign-in",
         { username: "r10.active", password: "nope" },
-        "198.51.100.10",
+        "127.51.100.10",
       );
       const wrongOps = { hashes: watched.hashes(), verifies: watched.verifies() };
       watched.reset();
       const direct = await post(
         "/v1/auth/sign-in",
         { username: "r10.inactive", password: PASSWORD },
-        "198.51.100.11",
+        "127.51.100.11",
       );
       expect(direct.status).toBe(401);
       expect(await direct.json()).toEqual(await wrong.json());
@@ -110,7 +112,7 @@ describe("password sign-in and get-session honor user.status", () => {
       const wrongName = await post(
         "/v1/auth/sign-in/username",
         { username: "r10.forward", password: "nope" },
-        "198.51.100.12",
+        "127.51.100.12",
       );
       const wrongNameBody = await wrongName.json();
       const wrongNameOps = { hashes: watched.hashes(), verifies: watched.verifies() };
@@ -119,7 +121,7 @@ describe("password sign-in and get-session honor user.status", () => {
       const forwarded = await post(
         "/v1/auth/sign-in/username",
         { username: "r10.disabled", password: PASSWORD },
-        "198.51.100.13",
+        "127.51.100.13",
       );
       expect(forwarded.status).toBe(wrongName.status);
       expect(await forwarded.json()).toEqual(wrongNameBody);
@@ -133,7 +135,7 @@ describe("password sign-in and get-session honor user.status", () => {
       const wrongMail = await post(
         "/v1/auth/sign-in/email",
         { email: "r10.active@local.invalid", password: "nope" },
-        "198.51.100.14",
+        "127.51.100.14",
       );
       const wrongMailBody = await wrongMail.json();
       const wrongMailOps = { hashes: watched.hashes(), verifies: watched.verifies() };
@@ -141,7 +143,7 @@ describe("password sign-in and get-session honor user.status", () => {
       const mail = await post(
         "/v1/auth/sign-in/email",
         { email: "r10.disabled@example.test", password: PASSWORD },
-        "198.51.100.15",
+        "127.51.100.15",
       );
       expect(mail.status).toBe(wrongMail.status);
       expect(await mail.json()).toEqual(wrongMailBody);

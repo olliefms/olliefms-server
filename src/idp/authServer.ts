@@ -17,7 +17,14 @@ import {
   narrowAuthorizationCode,
   OIDC_SCOPES,
 } from "./grant.js";
+import {
+  IDP_SESSION_IDLE_SECONDS,
+  IDP_SESSION_KIND,
+  IDP_SESSION_UPDATE_AGE_SECONDS,
+  idpCookieNames,
+} from "./idpSession.js";
 import { hashSecret } from "./secrets.js";
+import { IDP_SIGN_IN_PATHS, idpSignIn } from "./signInPlugin.js";
 
 // The built-in identity provider's OAuth 2.1 / OpenID Connect authorization
 // server: @better-auth/oauth-provider with better-auth's jwt plugin, on a
@@ -53,7 +60,8 @@ export const keyGraceSeconds = (idp: IdpConfig) =>
   Math.max(idp.accessTokenTtlSeconds, ID_TOKEN_TTL_SECONDS) + KEY_GRACE_LEEWAY_SECONDS;
 
 // The endpoints that issue codes and tokens, or end what they started:
-// src/idp/oauthRoutes.ts forwards these, and only these.
+// src/idp/oauthRoutes.ts forwards these, and only these, after its own checks.
+// Consent is reached only through the consent page (src/idp/pages.ts).
 export const IDP_ISSUANCE_PATHS = [
   "/oauth2/authorize",
   "/oauth2/consent",
@@ -63,6 +71,10 @@ export const IDP_ISSUANCE_PATHS = [
   "/oauth2/end-session",
   "/oauth2/end-session/confirm",
 ] as const;
+
+// The sign-in endpoints (src/idp/signInPlugin.ts): enabled in better-auth, and
+// called only by the sign-in page, never forwarded from outside.
+export { IDP_SIGN_IN_PATHS };
 
 // Every other endpoint the instance registers, disabled inside better-auth too,
 // whatever forwards to it: client and consent CRUD (open to any signed-in user by
@@ -203,6 +215,11 @@ export function createAuthServer(db: Db, config: Config, options: { quiet?: bool
   const prefix = config.scopePrefix;
   const catalog = supportedScopeNames(prefix);
   const settings = { prefix, apiResource: config.apiResource };
+  const cookies = idpCookieNames(idp.issuer);
+  // The attributes every cookie of this instance gets. better-auth's own
+  // __Secure- prefix is off: the session cookie is named here, with __Host-
+  // on HTTPS (better-call then forces Secure, Path=/ and no Domain).
+  const cookieAttributes = { secure: cookies.secure, sameSite: "lax", path: "/", httpOnly: true } as const;
   return betterAuth({
     logger: { disabled: options.quiet ?? false },
     // The issuer is an origin followed by /idp (src/config.ts), so the router's
@@ -224,24 +241,36 @@ export function createAuthServer(db: Db, config: Config, options: { quiet?: bool
       },
     },
     session: {
-      expiresIn: 60 * 60 * 24 * 30,
-      updateAge: 60 * 60 * 24,
+      // Idle 30 days. better-auth's own extension is off: src/idp/idpSession.ts
+      // extends a session at most once a day and never past 90 days from sign-in.
+      expiresIn: IDP_SESSION_IDLE_SECONDS,
+      updateAge: IDP_SESSION_UPDATE_AGE_SECONDS,
+      disableSessionRefresh: true,
+      // Every request reads the session row: a revocation takes effect at once.
+      cookieCache: { enabled: false },
       additionalFields: {
         scopes: { type: "string[]", required: false, input: false },
+        // Every session this instance makes is an IdP session.
+        kind: { type: "string", required: true, defaultValue: IDP_SESSION_KIND, input: false },
       },
     },
     advanced: {
       database: { generateId: false },
       // Never the legacy instance's cookie names.
       cookiePrefix: "olliefms-idp",
+      useSecureCookies: false,
+      defaultCookieAttributes: cookieAttributes,
+      cookies: { session_token: { name: cookies.session, attributes: cookieAttributes } },
     },
     databaseHooks: {
       verification: {
         create: {
           // Every authorization code, whichever path mints it, is stored with
           // the scope rule applied, or not at all (the plugin then answers the
-          // client server_error). This instance stores nothing else in the
-          // verification table: its other writers are disabled paths.
+          // client server_error). Nothing else goes through this instance's
+          // adapter into the verification table: its other writers are disabled
+          // paths, and passkey challenges are written directly
+          // (src/idp/signInPlugin.ts).
           before: async (data) => {
             const narrowed = await narrowAuthorizationCode(db, settings, data.value);
             if (!narrowed.ok) {
@@ -254,9 +283,10 @@ export function createAuthServer(db: Db, config: Config, options: { quiet?: bool
       },
     },
     plugins: [
+      idpSignIn({ db, rpId: config.rpId, expectedOrigin: new URL(idp.issuer).origin }),
       jwt(jwtPluginOptions(config)),
       oauthProvider({
-        // Placeholder pages until the sign-in and consent pages arrive.
+        // The pages in src/idp/pages.ts.
         loginPage: LOGIN_PAGE,
         consentPage: CONSENT_PAGE,
         // Runs before consent and before any code: a narrowed or inactive

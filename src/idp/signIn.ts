@@ -1,19 +1,28 @@
 import { createRoute, type RouteHandler, z } from "@hono/zod-openapi";
 import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import { ALL_SCOPES, classifyRoute, type PrincipalEnv, type Scope } from "../core/auth/public.js";
+import {
+  ALL_SCOPES,
+  classifyRoute,
+  type PrincipalEnv,
+  requestClientNetwork,
+  type Scope,
+} from "../core/auth/public.js";
 import { account, session as sessionTable, user as userTable } from "../db/schema/auth.js";
 import { credentialsRejected, forbidden, Problem, tooManyRequests, validation } from "../http/problems.js";
 import { findActiveAccount } from "./account.js";
 import {
-  chargeFailure,
+  afterCharge,
+  chargeSignIn,
   EMAIL_KEY_MAX,
-  resetFailures,
+  resetSignIn,
   signInFailureKey,
+  signInKeys,
   USERNAME_KEY_MAX,
-  undoCharge,
+  undoSignIn,
 } from "./accountLimit.js";
 import type { IdpDeps } from "./deps.js";
+import { acceptedMediaType, libraryRefusal, mediaTypeOf } from "./forwardedChecks.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import { entitledScopes, narrowScopes } from "./roles.js";
 
@@ -89,41 +98,85 @@ const FORWARDED_SIGN_IN = new Map<string, "username" | "email">([
   ["sign-in/username", "username"],
   ["sign-in/email", "email"],
 ]);
-// better-call's test for a JSON body. Any other body it accepts on those
-// routes is a urlencoded form, where a repeated field keeps its last value.
-const JSON_TYPE = /^application\/([a-z0-9.+-]*\+)?json/i;
-
+// The body of a request whose media type the route takes (forwardedChecks.ts),
+// parsed as better-call parses it: JSON, or a urlencoded form where a repeated
+// field keeps its last value.
 async function forwardedBody(req: Request): Promise<Record<string, unknown> | undefined> {
+  if (!req.body) return undefined;
   const clone = req.clone();
-  const json = JSON_TYPE.test(req.headers.get("content-type") ?? "");
+  const json = mediaTypeOf(req) === "application/json";
   try {
-    const body = json ? await clone.json() : Object.fromEntries(await clone.formData());
-    if (!body || typeof body !== "object") return undefined;
+    const body = json ? await clone.json() : Object.fromEntries(new URLSearchParams(await clone.text()));
+    if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
     return body as Record<string, unknown>;
   } catch {
-    // JSON matches the OpenAPI bad-request problem. Form parse failures stay forwarded.
+    // JSON matches the OpenAPI bad-request problem.
     if (json) throw new Problem(400, "bad-request", "Bad Request", "Malformed JSON in request body");
     return undefined;
   }
 }
 
-// Undefined means better-auth will reject the body before it checks a password.
-// Those requests must not resolve to an account key.
-function countedUsername(body: Record<string, unknown> | undefined): string | undefined {
-  const username = body?.username;
-  const password = body?.password;
-  if (typeof username !== "string" || typeof password !== "string") return undefined;
-  return LOOKED_UP_USERNAME.test(username) ? username : undefined;
+// The bodies better-auth 1.7.29 accepts on the forwarded routes: the username
+// plugin's sign-in/username schema and the core sign-in/email schema, field for
+// field. A body that fails one of these fails the library's own validation
+// before any password work, so it is forwarded uncharged; one that passes is
+// forwarded rebuilt from these fields alone, so the library never sees, or acts
+// on, a field that was not checked here.
+const ForwardedUsername = z.object({
+  username: z.string(),
+  password: z.string(),
+  rememberMe: z.boolean().optional(),
+  callbackURL: z.string().optional(),
+});
+const ForwardedEmail = z.object({
+  email: z.string(),
+  password: z.string(),
+  callbackURL: z.string().optional(),
+  rememberMe: z.boolean().optional(),
+});
+
+type Accepted = { normalized: string; body: Record<string, unknown> };
+
+// The identifier to count and the body to forward, or undefined when the
+// library would refuse the body before it checks a password: a shape it does
+// not accept, a username its validator refuses, an address it does not take,
+// or a password longer than its maximum. Those requests are forwarded as they
+// are, uncharged, and must not resolve to an account key.
+async function acceptedBody(
+  deps: IdpDeps,
+  field: "username" | "email",
+  raw: Record<string, unknown> | undefined,
+): Promise<Accepted | undefined> {
+  const parsed = (field === "username" ? ForwardedUsername : ForwardedEmail).safeParse(raw ?? {});
+  if (!parsed.success) return undefined;
+  const body = parsed.data as z.infer<typeof ForwardedUsername> | z.infer<typeof ForwardedEmail>;
+  const ctx = await deps.auth.$context;
+  if (body.password.length > ctx.password.config.maxPasswordLength) return undefined;
+  let normalized: string;
+  if ("username" in body) {
+    if (!LOOKED_UP_USERNAME.test(body.username)) return undefined;
+    normalized = body.username;
+  } else {
+    if (!z.string().email().safeParse(body.email).success) return undefined;
+    normalized = body.email.toLowerCase();
+    if (normalized.length > EMAIL_KEY_MAX) return undefined;
+  }
+  return { normalized, body: { ...body } };
 }
 
-function countedEmail(body: Record<string, unknown> | undefined): string | undefined {
-  const email = body?.email;
-  const password = body?.password;
-  if (typeof email !== "string" || typeof password !== "string") return undefined;
-  if (!z.string().email().safeParse(email).success) return undefined;
-  const normalized = email.toLowerCase();
-  if (normalized.length > EMAIL_KEY_MAX) return undefined;
-  return normalized;
+// The request the library gets for an accepted body: the same URL, headers and
+// media type as received, the checked fields only. A form stays a form: no
+// content type is ever converted, so the library's media-type rule holds.
+function rebuilt(req: Request, body: Record<string, unknown>): Request {
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  const form = mediaTypeOf(req) === "application/x-www-form-urlencoded";
+  const payload = form
+    ? new URLSearchParams(
+        Object.entries(body).flatMap(([key, value]) => (typeof value === "string" ? [[key, value]] : [])),
+      ).toString()
+    : JSON.stringify(body);
+  return new Request(req.url, { method: req.method, headers, body: payload });
 }
 
 // The issue a schema reports for one field, so these problems match what a
@@ -174,52 +227,71 @@ export async function throttleForwardedSignIn(
   c: Context<PrincipalEnv>,
   deps: IdpDeps,
   sub: string,
-  forward: () => Promise<Response>,
+  request: Request,
+  forward: (req: Request) => Promise<Response>,
 ) {
   const field = FORWARDED_SIGN_IN.get(sub);
-  if (!field) return forward();
+  if (!field) return forward(request);
   if (!deps.config.authLocalSignIn) throw localSignInDisabled();
-  const body = await forwardedBody(c.req.raw);
+  // A media type the library does not take: its 415, unparsed and uncharged.
+  if (!request.body || !acceptedMediaType(field, request)) return forward(request);
+  const body = await forwardedBody(request);
+  // What the library refuses ahead of the password check, answered as it
+  // answers, before any limiter write.
+  const refused = await libraryRefusal(deps.auth, field, request, body);
+  if (refused) return refused;
   if (body?.password === "") throw emptyPasswordProblem();
   if (field === "email" && typeof body?.email === "string" && typeof body.password === "string") {
     const overlong = overlongEmailProblem(body.email);
     if (overlong) throw overlong;
   }
-  const normalized = field === "username" ? countedUsername(body) : countedEmail(body);
-  if (normalized === undefined) return forward();
-  const key = signInFailureKey(field, normalized);
-  const charge = await chargeFailure(deps.db, key);
+  const accepted = await acceptedBody(deps, field, body);
+  if (accepted === undefined) return forward(request);
+  const { normalized } = accepted;
+  const password = accepted.body.password as string;
+  const keys = signInKeys(signInFailureKey(field, normalized), requestClientNetwork(c, deps.proxies));
+  const charge = await chargeSignIn(deps.db, keys);
   if (!charge.ok) throw busy();
-  await waitForPasswordWork();
-  if (field === "username" && typeof body?.password === "string") {
-    await hashWhenUsernameHasNoPassword(deps, normalized, body.password);
-  }
-  const res = await forward();
+  // Whatever throws from here on is neither a success nor a wrong password.
+  const res = await afterCharge(deps.db, charge, async () => {
+    await waitForPasswordWork();
+    if (field === "username") await hashWhenUsernameHasNoPassword(deps, normalized, password);
+    return forward(rebuilt(request, accepted.body));
+  });
   if (!res.ok) {
-    if (res.status !== 401) await undoCharge(deps.db, key, charge);
+    // A wrong password (the library's 401) keeps the charge. Any other answer is
+    // settled by undoSignIn: a refusal keeps only the network's own row.
+    if (res.status !== 401) await undoSignIn(deps.db, charge, res.status);
     return res;
   }
-  // The password already verified, so this 401 costs the same work as a wrong
-  // password. Leave the charge in place and do not return the session.
-  if (await identifierInactive(deps, field, normalized)) {
-    await deleteForwardedSession(deps, res);
-    return invalidForwardedCredentials(field);
-  }
-  await resetFailures(deps.db, key);
-  return res;
+  return afterCharge(deps.db, charge, async () => {
+    // The password already verified, so this 401 costs the same work as a
+    // wrong password. Leave the charge in place and do not return the session.
+    const signedIn = await identifiedUser(deps, field, normalized);
+    if (!signedIn.active) {
+      await deleteForwardedSession(deps, res);
+      return invalidForwardedCredentials(field);
+    }
+    await resetSignIn(deps.db, charge, signedIn.id);
+    return res;
+  });
 }
 
-async function identifierInactive(
+// The user an identifier that just signed in names, and whether its account
+// is active. No user here (an account the library found and this did not) is
+// not active.
+async function identifiedUser(
   deps: IdpDeps,
   field: "username" | "email",
   normalized: string,
-): Promise<boolean> {
+): Promise<{ id: string; active: true } | { active: false }> {
   const where =
     field === "username"
       ? eq(userTable.username, normalized)
       : sql`lower(${userTable.email}) = ${normalized}`;
   const [user] = await deps.db.select({ id: userTable.id }).from(userTable).where(where).limit(1);
-  return user !== undefined && !(await findActiveAccount(deps.db, user.id));
+  if (!user || !(await findActiveAccount(deps.db, user.id))) return { active: false };
+  return { id: user.id, active: true };
 }
 
 async function deleteForwardedSession(deps: IdpDeps, res: Response): Promise<void> {
@@ -248,51 +320,58 @@ export function signInHandler(deps: IdpDeps): RouteHandler<typeof signInRoute, P
     const { username, password, scopes } = c.req.valid("json");
     if (!LOOKED_UP_USERNAME.test(username)) throw credentialsRejected("Invalid username or password");
     const [user] = await deps.db.select().from(userTable).where(eq(userTable.username, username)).limit(1);
-    const key = signInFailureKey("username", username);
-    const charge = await chargeFailure(deps.db, key);
+    const keys = signInKeys(signInFailureKey("username", username), requestClientNetwork(c, deps.proxies));
+    const charge = await chargeSignIn(deps.db, keys);
     if (!charge.ok) throw busy();
-    let passwordHash: string | null = null;
-    if (user) {
-      const [cred] = await deps.db
-        .select({ password: account.password })
-        .from(account)
-        .where(and(eq(account.userId, user.id), eq(account.providerId, "credential")))
-        .limit(1);
-      passwordHash = cred?.password ?? null;
-    }
-    const ctx = await deps.auth.$context;
-    await waitForPasswordWork();
-    if (!user || !passwordHash) {
-      await ctx.password.hash(password);
-      throw credentialsRejected("Invalid username or password");
-    }
-    if (!(await ctx.password.verify({ hash: passwordHash, password }))) {
-      throw credentialsRejected("Invalid username or password");
-    }
-    // Same verify, same 401, and the charge stays. A disabled account must not
-    // look faster than a wrong password or clear the limiter row.
-    if (!(await findActiveAccount(deps.db, user.id)))
-      throw credentialsRejected("Invalid username or password");
-    const granted = narrowScopes(entitledScopes(user.roles, user.extraScopes ?? []), scopes);
-    if ("deny" in granted) {
-      await undoCharge(deps.db, key, charge);
-      throw forbidden("Requested scopes are not held by this user");
-    }
-    // Narrowed scopes go on the INSERT. A follow-up UPDATE could fail after the
-    // row committed and leave an unnarrowed session behind.
-    const session = await ctx.internalAdapter.createSession(
-      user.id,
-      false,
-      scopes !== undefined ? { scopes: granted } : undefined,
+    // A wrong password (the 401) keeps the charge; anything else that throws
+    // puts it back, the pace included.
+    const wrongPassword = (error: unknown) => error instanceof Problem && error.status === 401;
+    const { session, granted, userId } = await afterCharge(
+      deps.db,
+      charge,
+      async () => {
+        let passwordHash: string | null = null;
+        if (user) {
+          const [cred] = await deps.db
+            .select({ password: account.password })
+            .from(account)
+            .where(and(eq(account.userId, user.id), eq(account.providerId, "credential")))
+            .limit(1);
+          passwordHash = cred?.password ?? null;
+        }
+        const ctx = await deps.auth.$context;
+        await waitForPasswordWork();
+        if (!user || !passwordHash) {
+          await ctx.password.hash(password);
+          throw credentialsRejected("Invalid username or password");
+        }
+        if (!(await ctx.password.verify({ hash: passwordHash, password }))) {
+          throw credentialsRejected("Invalid username or password");
+        }
+        // Same verify, same 401, and the charge stays. A disabled account must not
+        // look faster than a wrong password or clear the limiter row.
+        if (!(await findActiveAccount(deps.db, user.id)))
+          throw credentialsRejected("Invalid username or password");
+        const granted = narrowScopes(entitledScopes(user.roles, user.extraScopes ?? []), scopes);
+        if ("deny" in granted) throw forbidden("Requested scopes are not held by this user");
+        // Narrowed scopes go on the INSERT. A follow-up UPDATE could fail after the
+        // row committed and leave an unnarrowed session behind.
+        const session = await ctx.internalAdapter.createSession(
+          user.id,
+          false,
+          scopes !== undefined ? { scopes: granted } : undefined,
+        );
+        if (!session?.token) {
+          throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");
+        }
+        await resetSignIn(deps.db, charge, user.id);
+        return { session, granted, userId: user.id };
+      },
+      wrongPassword,
     );
-    if (!session?.token) {
-      await undoCharge(deps.db, key, charge);
-      throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");
-    }
-    await resetFailures(deps.db, key);
     return c.json({
       token: session.token,
-      user: { id: user.id, username, scopes: granted },
+      user: { id: userId, username, scopes: granted },
       scopedDown: scopes !== undefined,
     });
   };

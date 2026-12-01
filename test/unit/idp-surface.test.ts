@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createAuthServer, DISABLED_IDP_PATHS, IDP_ISSUANCE_PATHS } from "../../src/idp/authServer.js";
-import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
+import {
+  createAuthServer,
+  DISABLED_IDP_PATHS,
+  IDP_ISSUANCE_PATHS,
+  IDP_SIGN_IN_PATHS,
+} from "../../src/idp/authServer.js";
+import { AUTHORIZATION_SERVER_ROUTES, FORWARDED_IDP_PATHS } from "../../src/idp/oauthRoutes.js";
 import { stubBuiltinConfig } from "../../src/idp/stubConfig.js";
 
 // The authorization server's better-auth instance, constructed with nothing
@@ -78,6 +83,9 @@ const REVIEWED = [
   "POST /revoke-sessions",
   "POST /send-verification-email",
   "POST /sign-in/email",
+  "POST /sign-in/passkey",
+  "POST /sign-in/passkey/options",
+  "POST /sign-in/password",
   "POST /sign-in/social",
   "POST /sign-out",
   "POST /sign-up/email",
@@ -93,24 +101,31 @@ describe("the authorization server's endpoint surface", () => {
     expect(registered).toEqual([...REVIEWED].sort());
   });
 
-  it("puts every path without a parameter in exactly one of the issuance and disabled lists", () => {
+  it("puts every path without a parameter in exactly one of the issuance, sign-in and disabled lists", () => {
     const paths = [...new Set(endpoints.map((e) => e.path))].filter((p) => !p.includes(":"));
-    const issuance = new Set<string>(IDP_ISSUANCE_PATHS);
-    const disabled = new Set(DISABLED_IDP_PATHS);
+    const lists = [
+      new Set<string>(IDP_ISSUANCE_PATHS),
+      new Set<string>(IDP_SIGN_IN_PATHS),
+      new Set(DISABLED_IDP_PATHS),
+    ];
     for (const path of paths) {
-      expect(issuance.has(path) !== disabled.has(path), path).toBe(true);
+      expect(lists.filter((list) => list.has(path)).length, path).toBe(1);
     }
-    expect([...issuance, ...disabled].filter((p) => !paths.includes(p))).toEqual([]);
+    expect([...lists.flatMap((list) => [...list])].filter((p) => !paths.includes(p))).toEqual([]);
   });
 
-  it("forwards exactly the issuance paths, and no other plugin path", () => {
+  it("forwards the issuance paths but consent from outside, and never a sign-in path", () => {
     // The app's routes under /idp/oauth2 are the ones forwarded to the plugin.
+    // Consent and sign-in are called only by the pages, after their own checks.
     const forwarded = new Set(
       AUTHORIZATION_SERVER_ROUTES.filter((r) => r.path.startsWith("/idp/oauth2/")).map((r) =>
         r.path.slice("/idp".length),
       ),
     );
-    expect([...forwarded].sort()).toEqual([...IDP_ISSUANCE_PATHS].sort());
+    expect([...forwarded].sort()).toEqual(IDP_ISSUANCE_PATHS.filter((p) => p !== "/oauth2/consent").sort());
+    expect([...forwarded].sort()).toEqual([...FORWARDED_IDP_PATHS].sort());
+    const mounted = new Set<string>(AUTHORIZATION_SERVER_ROUTES.map((r) => r.path));
+    for (const path of IDP_SIGN_IN_PATHS) expect(mounted.has(`/idp${path}`), path).toBe(false);
   });
 
   it("disables them inside better-auth too", () => {

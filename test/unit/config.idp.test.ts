@@ -19,7 +19,27 @@ describe("the built-in identity provider's settings", () => {
       signingAlg: "RS256",
       accessTokenTtlSeconds: 900,
       clientsFile: null,
+      instanceName: "olliefms",
+      logoFile: null,
     });
+  });
+
+  it("take the pages' instance name and logo path", () => {
+    const idp = loadConfig({ ...base, IDP_INSTANCE_NAME: "Acme Fleet", IDP_LOGO_FILE: "/etc/logo.png" }).idp;
+    expect(idp?.instanceName).toBe("Acme Fleet");
+    expect(idp?.logoFile).toBe("/etc/logo.png");
+    fails({ ...base, IDP_INSTANCE_NAME: " padded" }, /^Invalid configuration: IDP_INSTANCE_NAME: /);
+    fails({ ...base, IDP_INSTANCE_NAME: "x".repeat(65) }, /^Invalid configuration: IDP_INSTANCE_NAME: /);
+    fails({ ...base, IDP_INSTANCE_NAME: "bell\u0007" }, /^Invalid configuration: IDP_INSTANCE_NAME: /);
+    fails({ ...base, IDP_LOGO_FILE: "/etc/logo.png\n" }, /^Invalid configuration: IDP_LOGO_FILE: /);
+  });
+
+  it("refuse an issuer whose host a passkey for RP_ID cannot serve", () => {
+    fails({ ...base, IDP_ISSUER: "https://auth.example.net/idp" }, /IDP_ISSUER: its host must be RP_ID/);
+    fails({ ...base, IDP_ISSUER: "https://notfleet.example.com/idp" }, /IDP_ISSUER: its host must be RP_ID/);
+    expect(loadConfig({ ...base, IDP_ISSUER: "https://id.fleet.example.com/idp" }).idp?.issuer).toBe(
+      "https://id.fleet.example.com/idp",
+    );
   });
 
   it("are absent in external mode", () => {
@@ -27,9 +47,9 @@ describe("the built-in identity provider's settings", () => {
   });
 
   it("take an issuer on another origin, with the path /idp", () => {
-    expect(loadConfig({ ...base, IDP_ISSUER: "https://auth.example.com/idp" }).idp?.issuer).toBe(
-      "https://auth.example.com/idp",
-    );
+    expect(
+      loadConfig({ ...base, RP_ID: "example.com", IDP_ISSUER: "https://auth.example.com/idp" }).idp?.issuer,
+    ).toBe("https://auth.example.com/idp");
   });
 
   it.each([
@@ -58,12 +78,13 @@ describe("the built-in identity provider's settings", () => {
   });
 
   it("allows plain http on a loopback host, or on the server's own http origin", () => {
-    expect(loadConfig({ ...base, IDP_ISSUER: "http://localhost:4000/idp" }).idp?.issuer).toBe(
-      "http://localhost:4000/idp",
-    );
+    expect(
+      loadConfig({ ...base, RP_ID: "localhost", IDP_ISSUER: "http://localhost:4000/idp" }).idp?.issuer,
+    ).toBe("http://localhost:4000/idp");
     const lan = {
       ...base,
       PUBLIC_BASE_URL: "http://192.168.1.10:3000",
+      RP_ID: "192.168.1.10",
       RP_ORIGIN: "http://192.168.1.10:3000",
     };
     expect(loadConfig(lan).idp?.issuer).toBe("http://192.168.1.10:3000/idp");

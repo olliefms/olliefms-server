@@ -1,7 +1,7 @@
 import { and, arrayContains, eq, ne, sql } from "drizzle-orm";
 import { builtinPrincipalOf, type OwnerGuard } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
-import { user as userTable } from "../db/schema/auth.js";
+import { passkey as passkeyTable, user as userTable } from "../db/schema/auth.js";
 import { principal as principalTable } from "../db/schema/index.js";
 import { accountActive } from "./account.js";
 import type { Role } from "./roles.js";
@@ -105,3 +105,20 @@ export async function ownerStanding(
 }
 
 export const ownerGuard: OwnerGuard = { lockOwners, standing: ownerStanding, activeOwnerExists };
+
+// How many active owners hold no passkey: with AUTH_LOCAL_SIGNIN=false they
+// cannot sign in at the authorization server, so boot warns.
+export async function ownersWithoutPasskey(store: Pick<Tx, "select">): Promise<number> {
+  const rows = await store
+    .select({ id: userTable.id })
+    .from(userTable)
+    .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
+    .where(
+      and(
+        arrayContains(userTable.roles, [OWNER_ROLE]),
+        accountActive,
+        sql`not exists (select 1 from ${passkeyTable} where ${passkeyTable.userId} = ${userTable.id})`,
+      ),
+    );
+  return rows.length;
+}

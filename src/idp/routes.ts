@@ -9,8 +9,9 @@ import {
 import { session as sessionTable } from "../db/schema/auth.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { findActiveAccount } from "./account.js";
+import { PASSKEY_ALREADY_REGISTERED, passkeyRegistered } from "./betterAuth.js";
 import type { IdpDeps } from "./deps.js";
-import { sessionUserInactive } from "./session.js";
+import { offersForeignSession, sessionUserInactive } from "./session.js";
 import { throttleForwardedSignIn } from "./signIn.js";
 
 // better-auth exposes many sub-routes under its own handler (sign-up among
@@ -115,6 +116,25 @@ async function refuseInactivePasskeyAuthentication(deps: IdpDeps, res: Response)
   return authenticationFailed();
 }
 
+// A registration that raced past the plugin's check into the unique index is
+// a 500 from the library: answered as the check answers it.
+async function registeredCredentialId(request: Request): Promise<string | null> {
+  const body = (await request
+    .clone()
+    .json()
+    .catch(() => null)) as { response?: { id?: unknown } } | null;
+  const id = body?.response?.id;
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
+async function refuseDuplicatePasskey(deps: IdpDeps, id: string | null, res: Response): Promise<Response> {
+  if (res.status !== 500 || id === null || !(await passkeyRegistered(deps.db, id))) return res;
+  return new Response(
+    JSON.stringify({ code: PASSKEY_ALREADY_REGISTERED, message: "This passkey is already registered" }),
+    { status: 400, headers: { "content-type": "application/json" } },
+  );
+}
+
 // The better-auth routes on the allowlist, built-in mode only.
 export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDeps) {
   app.on(["GET", "POST"], "/v1/auth/*", async (c) => {
@@ -135,6 +155,16 @@ export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDep
       if (FORWARDED_AUTH_ROUTES.some((route) => route.sub === sub)) throw forbidden(UNLISTED_AUTH_METHOD);
       return notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c);
     }
+    // An IdP session is not the legacy instance's: get-session shows nothing
+    // and every other route that reads the caller's session refuses, before
+    // the legacy instance can read, extend or delete its row.
+    if (
+      (CALLER_SESSION_SUBPATHS.has(sub) || sub === "sign-out") &&
+      (await offersForeignSession(bound.db, c.req.raw.headers))
+    ) {
+      if (sub === "get-session") return c.json(null);
+      throw forbidden("This session belongs to the authorization server");
+    }
     if (CALLER_SESSION_SUBPATHS.has(sub)) {
       const session = await bound.auth.api.getSession({ headers: c.req.raw.headers });
       const sessionId = session?.session.id;
@@ -144,8 +174,12 @@ export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDep
       }
     }
     const request = sub === "passkey/verify-registration" ? await stripCreateSession(c.req.raw) : c.req.raw;
-    const res = await throttleForwardedSignIn(c, bound, sub, () => bound.auth.handler(request));
+    // Read before the library consumes the body: the credential id a racing
+    // duplicate registration is answered by.
+    const registering = sub === "passkey/verify-registration" ? await registeredCredentialId(request) : null;
+    const res = await throttleForwardedSignIn(c, bound, sub, request, (req) => bound.auth.handler(req));
     if (sub === "passkey/verify-authentication") return refuseInactivePasskeyAuthentication(bound, res);
+    if (sub === "passkey/verify-registration") return refuseDuplicatePasskey(bound, registering, res);
     return res;
   });
 }

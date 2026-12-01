@@ -48,6 +48,15 @@ describe("the better-auth dependency set", () => {
     expect(copies(name)).toEqual([`node_modules/${name}`]);
   });
 
+  // The IdP's own passkey sign-in verifies with the same library the passkey
+  // plugin registers with, so both read the stored credential alike.
+  it("pins @simplewebauthn/server to the one copy the passkey plugin uses", () => {
+    const name = "@simplewebauthn/server";
+    expect(manifest.dependencies[name]).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(lock.packages[`node_modules/${name}`]?.version).toBe(manifest.dependencies[name]);
+    expect(copies(name)).toEqual([`node_modules/${name}`]);
+  });
+
   it.each(["better-call", "@better-auth/core"])("installs exactly one copy of %s", (name) => {
     expect(copies(name)).toEqual([`node_modules/${name}`]);
   });

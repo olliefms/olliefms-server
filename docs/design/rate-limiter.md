@@ -1,7 +1,9 @@
 # In-app per-IP rate limiter (standalone deployments)
 
-Status: design only. Nothing here is implemented yet. The per-account limiter is
-`src/idp/LIMITER.md`.
+Status: design only, except two parts built with the sign-in pages (#15): the
+client address and proxy trust (`src/core/http/clientAddress.ts`, `TRUSTED_PROXIES`),
+and the sign-in lockout requirement below. The per-IP token buckets are not built.
+The per-account limiter is `src/idp/LIMITER.md`.
 
 ## Why
 The per-account failure limiter (`auth_failure`, LIMITER.md) slows guessing on one
@@ -25,7 +27,7 @@ own `rateLimit` stays disabled.
   network replaces incoming XFF with the peer it saw).
 - Boot warning when the limiter is on, `TRUSTED_PROXIES` is empty and the API binds a
   loopback address: every client would share one bucket.
-- Key: the IPv4 address, or the IPv6 /64.
+- Key: the IPv4 address, or the IPv6 /56 (the sign-in limiter's network unit).
 
 ## Storage
 In memory, per process: token bucket per (endpoint class, key) in a bounded LRU
@@ -65,7 +67,7 @@ requests in its class.
 Today one failure per 15 minutes keeps a known username (the owner) at the 900 s wait
 forever, from anywhere. Per-IP limiting does not stop that slow, targeted attack.
 Requirement for the sign-in pages item:
-1. Key the exponential wait on (identifier, client network): /24 for IPv4, /64 for IPv6.
+1. Key the exponential wait on (identifier, client network): /24 for IPv4, /56 for IPv6.
    An attacker's failures delay only attempts from their own network.
 2. Keep a per-identifier ceiling that only slows (at most 1 attempt per 2 s) and never
    locks, as a backstop against distributed guessing.
@@ -74,8 +76,15 @@ Requirement for the sign-in pages item:
 4. Break-glass: `olliefms user unlock <user>` clears the rows and writes `admin_audit`.
 Network keying depends on correct proxy trust, so (1) falls back to identifier-only
 keying when the address is the shared-bucket case above.
+Built in #15 as stated, for the IdP sign-in page and the legacy password routes, with
+IPv6 keyed on its /56, and a network on which the identifier completed a password
+sign-in in the last 90 days skipping the pace (LIMITER.md states the guess budget). The
+fallback applies when there is no socket or the client address is loopback. Boot warns
+whenever `TRUSTED_PROXIES` is empty (the server cannot tell which address it binds
+behind a container's port proxy). The shipped compose file trusts loopback and Docker's
+private ranges, because the API sees the host-network Caddy through Docker's port proxy.
 
 ## Tests
 Injected clock; XFF parsing table (trusted chain, spoofed XFF from an untrusted peer,
-IPv6 /64); bucket refill; per-IP 429 does not touch `auth_failure`; lockout from network
+IPv6 /56); bucket refill; per-IP 429 does not touch `auth_failure`; lockout from network
 A does not delay network B; `RATE_LIMIT=off` passes everything.

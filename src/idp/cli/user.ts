@@ -7,6 +7,7 @@ import type { Command, Input } from "../../cli/runner.js";
 import {
   builtinPrincipalOf,
   covers,
+  isReservedEmail,
   isScope,
   NOTHING_REVOKED,
   revokeUserCredentials,
@@ -20,6 +21,7 @@ import {
 } from "../../db/schema/auth.js";
 import { principal as principalTable } from "../../db/schema/index.js";
 import { accountActive } from "../account.js";
+import { clearIdentifier, signInFailureKey } from "../accountLimit.js";
 import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "../ownerProtection.js";
 import { entitledScopes, type Role, roleScopes } from "../roles.js";
 import {
@@ -578,6 +580,35 @@ const sessionsRevoke: Command = {
   },
 };
 
+// The break-glass for the sign-in limiter: every row the user's username and
+// email are counted in, on every client network, and their ceilings.
+const unlock: Command = {
+  name: "user unlock",
+  synopsis: "<user>",
+  summary: "Clear a user's sign-in limiter rows on every network, so they may try again at once.",
+  args: [1, 1],
+  prepare(input) {
+    const ref = userRef(input);
+    return async ({ db }) => {
+      const draft = userDraft(ref);
+      const done = await audited(db, "user unlock", draft, async (tx) => {
+        const user = await lockUser(tx, ref, draft);
+        let cleared = 0;
+        if (user.username) cleared += await clearIdentifier(tx, signInFailureKey("username", user.username));
+        if (user.email && !isReservedEmail(user.email)) {
+          cleared += await clearIdentifier(tx, signInFailureKey("email", user.email.toLowerCase()));
+        }
+        draft.detail.rowsCleared = cleared;
+        return { user, cleared };
+      });
+      return {
+        data: { user: presentUser(done.user), rowsCleared: done.cleared },
+        text: [`cleared ${done.cleared} sign-in limiter row(s) for ${done.user.username}`],
+      };
+    };
+  },
+};
+
 export const userCommands: readonly Command[] = [
   add,
   listUsers,
@@ -594,4 +625,5 @@ export const userCommands: readonly Command[] = [
   passkeyList,
   passkeyReset,
   sessionsRevoke,
+  unlock,
 ];

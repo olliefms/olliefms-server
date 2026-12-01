@@ -20,6 +20,7 @@ const DETAIL_FIELDS = {
   "user password set": ["username", "userId", "credentialCreated", "revoked"],
   "user passkey reset": ["username", "userId", "credential", "passkeysDeleted", "revoked"],
   "user sessions revoke": ["username", "userId", "revoked"],
+  "user unlock": ["username", "userId", "rowsCleared"],
   "principal add": ["principalId", "issuer", "subject", "kind"],
   "principal relink": ["principalId", "fromIssuer", "fromSubject", "toIssuer", "toSubject", "map"],
   "principal unlink": ["principalId", "fromIssuer", "fromSubject"],

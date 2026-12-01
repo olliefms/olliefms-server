@@ -45,10 +45,21 @@ describe("loadConfig", () => {
     expect(() => loadConfig(example)).toThrow(/AUTH_SECRET/);
     expect(loadConfig({ ...example, AUTH_SECRET: "x".repeat(32) }).scopePrefix).toBe("olliefms:");
   });
+  it("reads TRUSTED_PROXIES as a list of addresses and CIDR blocks", () => {
+    expect(loadConfig(base).trustedProxies).toEqual([]);
+    expect(
+      loadConfig({ ...base, TRUSTED_PROXIES: "127.0.0.1/32, ::1/128,10.0.0.0/8,192.0.2.7" }).trustedProxies,
+    ).toEqual(["127.0.0.1/32", "::1/128", "10.0.0.0/8", "192.0.2.7"]);
+    for (const bad of ["10.0.0.0/33", "::1/129", "fleet.example.com", "10.0.0.0/x", "*"]) {
+      expect(() => loadConfig({ ...base, TRUSTED_PROXIES: bad })).toThrow(
+        /^Invalid configuration: TRUSTED_PROXIES: /,
+      );
+    }
+  });
   it("strips a trailing slash from PUBLIC_BASE_URL", () => {
-    expect(loadConfig({ ...base, PUBLIC_BASE_URL: "https://x.example/" }).publicBaseUrl).toBe(
-      "https://x.example",
-    );
+    expect(
+      loadConfig({ ...base, RP_ID: "x.example", PUBLIC_BASE_URL: "https://x.example/" }).publicBaseUrl,
+    ).toBe("https://x.example");
   });
   it("gives a device credential 60 minutes unless DEVICE_CREDENTIAL_MINUTES says otherwise", () => {
     expect(loadConfig(base).deviceCredentialMinutes).toBe(60);

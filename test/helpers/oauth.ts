@@ -6,9 +6,11 @@ import { type ClientSpec, registerClient } from "../../src/idp/clients.js";
 import type { TestApp } from "./app.js";
 
 // The built-in authorization server driven as a client drives it, for tests
-// that need more than one flow file's helpers. Until the sign-in pages exist,
-// the IdP session is a session the existing session issuer makes, presented as
-// the authorization server's cookie.
+// that need more than one flow file's helpers. issueSession makes an IdP
+// session (kind "idp") the way the sign-in page does, without the page; a
+// narrowed one is a legacy session (only the legacy sign-in narrows), which
+// the authorization server refuses. test/idp/signin-pages.test.ts drives the
+// pages themselves.
 
 export const ORIGIN = "http://localhost:3000";
 export const ISSUER = `${ORIGIN}/idp`;
@@ -27,7 +29,16 @@ export const queryOf = (location: string) => new URL(location, ORIGIN).searchPar
 export type Tokens = { access_token: string; refresh_token?: string; id_token?: string; scope: string };
 
 export function oauthKit(t: TestApp) {
-  const issueSession = (userId: string, scopes: string[] | null = null) =>
+  const issueSession = async (userId: string, scopes: string[] | null = null) => {
+    if (scopes !== null) return createSessionIssuer(t.auth)(userId, scopes);
+    if (!t.authServer) throw new Error("built-in mode only");
+    const ctx = await t.authServer.$context;
+    const session = await ctx.internalAdapter.createSession(userId);
+    if (!session?.token) throw new Error("no IdP session");
+    return session.token as string;
+  };
+  // A legacy (/v1/auth) session, which is never an IdP session.
+  const issueLegacySession = (userId: string, scopes: string[] | null = null) =>
     createSessionIssuer(t.auth)(userId, scopes);
 
   // The authorization server's session cookie for a session token, signed as
@@ -107,7 +118,17 @@ export function oauthKit(t: TestApp) {
   const refresh = (token: string, clientId: string) =>
     tokenRequest({ grant_type: "refresh_token", refresh_token: token, client_id: clientId });
 
-  return { issueSession, idpCookie, client, authorize, tokenRequest, code, codeFlow, refresh };
+  return {
+    issueSession,
+    issueLegacySession,
+    idpCookie,
+    client,
+    authorize,
+    tokenRequest,
+    code,
+    codeFlow,
+    refresh,
+  };
 }
 
 // A gate a test closes to stop a statement half-way: a trigger on the table

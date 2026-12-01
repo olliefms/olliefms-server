@@ -74,7 +74,7 @@ Owner protection (`src/idp/ownerProtection.ts`). An owner is a user whose roles 
 
 ## 2. Session
 
-Implicit. A `session` row plus its `scopes`, `expires_at`, and the owner's account status (both the user's and the principal's, section 1). Created by better-auth (password sign-in, forwarded sign-in, passkey authentication). `scopes` is NULL for a session that was not narrowed, otherwise the non-empty list the narrowing asked for (a check constraint refuses an empty array; the column has no default).
+Implicit. A `session` row plus its `kind`, `scopes`, `expires_at`, and the owner's account status (both the user's and the principal's, section 1). `kind` says which better-auth instance made it, and only that instance's paths accept it: `legacy` (the `/v1/auth` instance: password sign-in, forwarded sign-in, passkey authentication; a bearer or the legacy cookie) or `idp` (the authorization server's own sign-in at `/idp/sign-in`, section 14 "IdP session"). The column is NOT NULL with no default (migration `0024` filled every existing row with `legacy`); each instance writes its own value. `scopes` is NULL for a session that was not narrowed, otherwise the non-empty list the narrowing asked for (a check constraint refuses an empty array; the column has no default). An `idp` session is never narrowed (a check constraint). The states below are a legacy session's; an IdP session's are in section 14.
 
 States:
 
@@ -107,7 +107,8 @@ Invariants:
 - **S3.** Retired with device sessions. No session is bound to a device: migration `0021` deleted every one that was.
 - **S4.** Credential management (passkey routes, credential delete) needs a Full session: a user session that is not scoped (`canManageCredentials`, `src/policy/credentials.ts`). A device's bearer, an access token and a scoped session are refused there.
 - **S5.** `scopedDown` is read from the column (`scopes IS NOT NULL`), never inferred from the effective set. A session narrowed to the whole entitlement stays Scoped.
-- **S6.** A Scoped or Dormant session never stands behind an authorization at the built-in authorization server (section 14, G2), although its cookie value verifies under that server's cookie name too.
+- **S6.** A legacy session (Full, Scoped or Dormant) never stands behind an authorization at the built-in authorization server (section 14, G2, I1), although its cookie value verifies under that server's cookie name too.
+- **S7.** An IdP session (`kind = 'idp'`) never resolves as a bearer or a `/v1` cookie: the legacy resolver, the stream re-check and the credential routes read `kind = 'legacy'` only. Offered to the legacy routes (as a bearer or the legacy cookie), it is recognised by its token before the legacy instance reads it, so that instance never returns, extends or deletes it: forwarded `get-session` answers `null`, forwarded `sign-out` and the passkey routes answer 403, and the resolver finds no caller.
 
 Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable`, or a principal disabled by `setStatus`, leaves a Dormant session, which `user enable`, or enabling the disabled principal, deletes. A full session's request that overlapped a revocation can likewise register a passkey afterwards, which stays until `user passkey reset`, or enrol a truck device, which belongs to its truck and stays until it is revoked (section 3). `user sessions revoke` run later, `user enable` of a disabled user, or enabling a disabled principal, removes the sessions. A request still running when either enable commits is not covered. The same holds for an admin request already past authentication when its caller is disabled: it completes, and that includes a device enrolment.
 
@@ -173,7 +174,7 @@ Invariants:
 
 ## 5. Sign-in failure limiter
 
-Explicit row per key in `auth_failure`: `name:<username>` or `mail:<email>` (`src/idp/accountLimit.ts`). Device unlock writes no row: its secret is 256 random bits. Migration `0021` deleted the `dev:<device session id>` rows of the removed PIN limiter. After `n` failures the next attempt waits `min(900, 2^(n-1))` seconds.
+Explicit row per key in `auth_failure` (`src/idp/accountLimit.ts`, `src/idp/LIMITER.md`). The identifier is `name:<username>` or `mail:<email>`. With a usable client address (`src/core/http/clientAddress.ts`) a password attempt is counted in two rows: the failure row `<identifier> net:<network>` (its /24, or its /56 for IPv6), and the identifier's pace row `pace:<identifier>`, unless the network is known: a row of `auth_known_network` under the failure row's key, written by a password success from that network within the last 90 days, makes the attempt skip the pace row entirely. Without one (no socket, or loopback) it is counted in the failure row `<identifier>` alone, as before #15. Device unlock writes no row: its secret is 256 random bits. Migration `0021` deleted the `dev:<device session id>` rows of the removed PIN limiter. After `n` failures the next attempt from that network waits `min(900, 2^(n-1))` seconds; a pace row admits one attempt per 2 seconds from all networks together. Passkey sign-in reads and writes no row.
 
 | State | Condition |
 | --- | --- |
@@ -187,17 +188,24 @@ Explicit row per key in `auth_failure`: `name:<username>` or `mail:<email>` (`sr
 | Absent | `chargeFailure` | Waiting(1) | single statement |
 | Ready(n) | `chargeFailure` | Waiting(n+1) | |
 | Waiting(n) | `chargeFailure` | Waiting(n) | returns `ok: false`, caller answers 429 without hashing |
-| Waiting(n+1) | `undoCharge` (a non-401 outcome) | the prior row, or Absent | compare-and-set on `failures`, so it never undoes someone else's charge |
-| any | `resetFailures` (success) | Absent | |
+| Waiting(n+1) | `undoSignIn` (an outcome after the charge that is neither a success nor a wrong-password 401, or an error) | pace: the prior row, or Absent. Failure row with a network: kept on a 4xx, the prior row on a 5xx or an error. Failure row without a network: the prior row | compare-and-set on `failures` and the exact `next_allowed_at`, so it never undoes someone else's charge. What the library refuses ahead of the password check (media type, Origin with a Cookie, `callbackURL`, email Fetch Metadata) is refused before any charge |
+| any | `resetFailures` (success) | Absent | the failure row the attempt was counted in, and the identifier's pace row |
 | Prunable | `pruneExpiredFailures` | Absent | at most 32 rows per call, `skip locked` |
+| pace Absent or Ready | an admitted attempt (`chargeSignIn`) from a network that is not known | pace Waiting (2 s) | after the failure row admitted it; a pace that refuses puts the failure row back (`undoCharge`) and answers 429 |
+| pace any | an attempt from a known network | unchanged | the pace is neither checked nor taken |
+| known Absent or any | a password success with a network | known (now) | `auth_known_network` row for `<identifier> net:<network>` and the user; pruned (32 per write, `skip locked`) and ignored after 90 days |
+| known any | `revokeUserCredentials` (password set, disable, session revoke), or a change of the user's username or email by any path (trigger, migration `0026`) | Absent | every row of the user; `user unlock` keeps them |
+| any (every row of a user's username and email, every network, and their pace rows) | `olliefms user unlock <user>` | Absent | audited (`rowsCleared`) |
 
 Invariants:
 
 - **L1.** At most one charge per wait window per key. The charge is one statement that locks the row (`for update`) and re-checks `next_allowed_at`.
 - **L2.** Real and unknown identifiers share key shapes, so a key does not reveal whether an account exists.
 - **L3.** A disabled account keeps its charge and looks like a wrong password.
+- **L4.** Failures from one client network never delay an attempt from another network beyond the 2-second pace, and the pace never locks: an attempt refused by it changes no row. An attempt refused by its own network's wait never touches the pace row. An attempt that is neither a success nor a wrong password never keeps the pace; a refused (4xx) one keeps only its own network's charge, so a network sending them backs off and, once waiting, never touches the pace. A known network never waits for the pace.
+- **L5.** `X-Forwarded-For` is read only from a socket peer in `TRUSTED_PROXIES`; from any other peer it changes no key. A hop may carry a port; IPv4 written as IPv6 (mapped or compatible, dotted or hex) is that IPv4 address. Wrong proxy trust is reported, once per process: a private-range peer that is not trusted sending the header, and a trusted peer sending a hop that is not an address.
 
-Known and tracked: ADV-10, failed sign-ins letting someone lock a real user out of their account (#7).
+ADV-10 (#7, failed sign-ins locking a real user out): addressed by L4, the passkey path that never consults the limiter, and `user unlock`. A distributed attacker with many networks can still keep the pace row busy for networks that are not known (it slows, never locks; LIMITER.md states the budget); per-IP limiting (`docs/design/rate-limiter.md`) is not built.
 
 ## 6. Idempotency key
 
@@ -350,11 +358,16 @@ Invariants:
 - **B1.** Migrations run one instance at a time.
 - **B2.** `install_id` is written once and never replaced.
 - **B3.** Boot never contacts the identity provider. In external mode its discovery document and keys are fetched when the first token arrives (section 13). In built-in mode boot reads (and on first boot creates) the authorization server's signing key, and fails when that key cannot sign as configured (section 14, K2), then applies `IDP_CLIENTS_FILE`, failing when the file does not parse (section 14, Client).
+- **B5.** In built-in mode the module reads `IDP_LOGO_FILE` (a PNG, JPEG or WebP of at most 256 KiB, typed by its bytes) when it is created, and a bad file fails boot. Boot warns when `TRUSTED_PROXIES` is empty, and when `AUTH_LOCAL_SIGNIN=false` leaves an active owner with no passkey. Config fails boot when `IDP_ISSUER`'s host is not `RP_ID` or a subdomain of it.
 - **B4.** In external mode with `OIDC_BOOTSTRAP_SUBJECT` set, boot reads whether a user or service principal exists after seeding `install_id`, and logs that the setting is ignored when one does. It is a read; it writes nothing and never logs the subject.
 
 Migration `0018` creates the `principal` table, copies every user into it (section 12), and then adds the key from `user.id` to `principal.id`. It locks `user` against writes from the copy until it commits, and changes no user, session, device or API key. A server or CLI from before it, run against the migrated database, can no longer create a user, and its `user disable` and `user enable` write the user's status only.
 
 Migration `0020` drops the `apikey` table, its rows and indexes. Every API key stops resolving, and there is no way back. It leaves `events` and `admin_audit` as they are (E5, A3). A server from before it, run against the migrated database, can no longer revoke a device or resolve an API key, so stop those first; an older CLI refuses to run (exit 5).
+
+Migration `0024` adds `session.kind` (section 2): every existing row becomes `legacy`, then the default is dropped, so a session written without a kind fails; two checks allow only `legacy` and `idp`, and never a narrowed `idp` session. A server from before it cannot write a session against the migrated database (its insert names no kind), so stop it first. An IdP browser session made by #14's test path (a legacy session under the IdP cookie) is no longer accepted at `/idp`: the browser signs in again.
+
+Migration `0025` adds `auth_known_network` (section 5) and makes `passkey.credential_id` unique: it first deletes every later row of a duplicated credential id, keeping the oldest (by `created_at`, a missing one counting as newest, then `id`). A legacy passkey registration of a credential id already registered, to anyone, is refused 400 `PASSKEY_ALREADY_REGISTERED` (the plugin's `afterVerification` check, or the index for a registration racing past it). Migration `0026` adds a trigger on `user` that deletes a user's `auth_known_network` rows when the username or email changes.
 
 Migration `0023` adds the authorization server's empty tables (section 14): `oauth_client`, `oauth_resource`, `oauth_client_resource`, `oauth_refresh_token`, `oauth_access_token`, `oauth_consent`, `oauth_client_assertion` and `jwks`. It changes no existing row.
 
@@ -565,12 +578,17 @@ Built-in mode only. `src/idp/authServer.ts`, `src/idp/grant.ts`, `src/idp/issuan
 | --- | --- |
 | `GET /idp/.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server/idp` | Open, public. One document from the plugin's metadata, reduced to an allow-list of members and with fixed values for what this server supports: `code` with S256 only, `query` mode, `client_secret_basic`, `client_secret_post` and `none`, the configured signing algorithm, prompts `none`, `login` and `consent`, no `claims`, `request` or `request_uri` parameter. Never introspection, registration, `private_key_jwt`, DPoP or back-channel logout. `grant_types_supported` names `client_credentials` only while an enabled client has that grant and client-credentials scopes (none can yet), read per request |
 | `GET /idp/jwks` | Open, public. The published keys (below), public members only, from an in-process cache of at most 5 s that never outlives a key's publication and is dropped when this process issues a token signed by a key it does not hold |
-| `GET /idp/oauth2/authorize`, `POST /idp/oauth2/consent`, `POST /idp/oauth2/token`, `GET`/`POST /idp/oauth2/userinfo`, `POST /idp/oauth2/revoke`, `POST /idp/oauth2/end-session/confirm` | Open, forwarded to the plugin at exactly that path after the checks of the scope rule (below); no DPoP header is forwarded. `POST` bodies are capped at 64 KiB. Consent and token responses are confirmed after the plugin writes (Revocation and issuance, below) |
-| `GET`/`POST /idp/oauth2/end-session` | Open. Forwarded only with exactly one `id_token_hint` that is an unexpired ID token signed by a published key for `IDP_ISSUER` (not an access token), and the request's own IdP session cookie naming the session (`sid`) and user (`sub`) of that hint; a `POST` must be a form. Anything else is a 400 page and ends nothing (a sign-out confirmation page arrives with the sign-in pages). Ending it deletes the session row, which is the same row a legacy cookie for that sign-in uses |
-| `GET /idp/sign-in`, `GET /idp/consent` | Placeholder pages (strict CSP, nothing on them acts) until the sign-in and consent pages exist |
-| `GET /idp/denied` | The post-login page: a request signed by the plugin is answered `access_denied` at the client's registered redirect URI; anything else gets a page |
-| `GET /idp/error` | The plugin's error page for a request whose client or redirect URI cannot be trusted |
+| `GET /idp/oauth2/authorize`, `POST /idp/oauth2/token`, `GET`/`POST /idp/oauth2/userinfo`, `POST /idp/oauth2/revoke` | Open, forwarded to the plugin at exactly that path after the checks of the scope rule (below); no DPoP header is forwarded. `POST` bodies are capped at 64 KiB. Token responses are confirmed after the plugin writes (Revocation and issuance, below). Authorize first judges the browser's IdP session (IdP session, below): a legacy session's token under the IdP cookie is a 400 page that clears the cookie; an expired one is forwarded as no session |
+| `GET`/`POST /idp/oauth2/end-session`, `POST /idp/oauth2/end-session/confirm` | Sign-out (below) |
+| `GET`/`POST /idp/sign-in`, `POST /idp/sign-in/passkey-options` | The sign-in page (password and passkey), `src/idp/pages.ts`. A POST needs `Origin` equal to the issuer's origin and the signed double-submit CSRF token; it calls the instance's own sign-in endpoints in process and answers 303 to where they say |
+| `GET`/`POST /idp/consent` | The consent page. It lists requested ∩ entitlement ∩ client and carries that list in the form. A POST needs `Origin` and a CSRF token bound to the session and the signed request; on Allow it assesses the rule again and passes the plugin `scope` = what the form carried ∩ the rule now (a tampered field only shrinks it; a field that leaves no API scope is `access_denied`), which the plugin stores in place of any earlier consent row's scopes and uses for the code. It calls the plugin's `/oauth2/consent` in process, then confirms (Revocation and issuance). A client whose request exceeds the user's entitlement is never fully consented to, so it is asked again at each authorization and `prompt=none` gets `consent_required` |
+| `GET /idp/denied` | The post-login page: a request signed by the plugin is answered `access_denied` at the client's registered redirect URI; anything else gets an error page |
+| `GET /idp/error` | The error page: a fixed list of codes with fixed text and a logged reference; nothing from the request is shown |
+| `GET /idp/assets/passkey.js`, `/idp/assets/idp.css`, `/idp/assets/logo` | The pages' one script, one stylesheet and the `IDP_LOGO_FILE` image (404 without one) |
+| `POST /oauth2/consent`, `/sign-in/password`, `/sign-in/passkey/options`, `/sign-in/passkey` (instance paths) | Enabled in better-auth, never mounted: only the pages call them, in process |
 | Every other path the instance registers (client and consent CRUD, introspection, registration, `/oauth2/continue`, the jwt plugin's `/token` and `/jwks`, better-auth's account routes) | Never mounted, and also in the instance's `disabledPaths` |
+
+Every page: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self' <the validated redirect or post-logout origin>; base-uri 'none'; frame-ancestors 'none'`, `Cache-Control: no-store`, `nosniff`, and `Referrer-Policy: same-origin` on a page with a form. No inline script, style or handler; all markup through one escaping `html` tag.
 
 CORS (`CORS_ORIGINS`, no credentials) covers `/idp/.well-known/*`, `/idp/jwks`, token, revocation, userinfo and `/.well-known/*`; never authorize, consent or end-session, which are page navigations. None of these paths is under `/v1`: no credential resolution or credential guard runs there. better-auth's origin check applies to a `POST` that carries a cookie.
 
@@ -581,15 +599,15 @@ Every authorization code and access token carries requested ∩ the user's entit
 | Where | What |
 | --- | --- |
 | Authorize route | For an enabled client and a redirect URI it registered: `resource` must be exactly `API_RESOURCE` (else `invalid_target` to the client); scopes the client may not ask for, or the server does not offer, are dropped; none left of the API's is `access_denied`. `claims` and `dpop_jkt` are dropped. A repeated parameter (other than `resource`) is a page |
-| `postLogin.shouldRedirect` | Before consent and before any code: an account that is not active, a session that is missing, expired or narrowed, or a request the entitlement covers no API scope of, goes to `/idp/denied` |
+| `postLogin.shouldRedirect` | Before consent and before any code: an account that is not active, a session that is missing, expired, past its absolute lifetime or not an IdP session, or a request the entitlement covers no API scope of, goes to `/idp/denied` |
 | `verification.create.before` | Every code the plugin stores, whatever path minted it (consent skipped, consent given, post-login dispatch): its stored scope is rewritten to the rule, or no code is stored (the plugin answers the client `server_error`): account, session and client as above, exactly `API_RESOURCE`, and the plugin's stored shape (any other shape is refused) |
-| Token route | Without consuming anything: a code whose account or session is no longer usable is `invalid_grant`; a refresh is narrowed to the entitlement and client now (`scope` rewritten), and is `invalid_grant` when the account is not active, the client is gone or disabled, its session is a narrowed one, or no API scope is left. `client_credentials` must name exactly `API_RESOURCE`. A response whose `access_token` is not a JWS is withheld (500) |
+| Token route | Without consuming anything: a code whose account or session is no longer usable is `invalid_grant`; a refresh is narrowed to the entitlement and client now (`scope` rewritten), and is `invalid_grant` when the account is not active, the client is gone or disabled, its session (if it still exists) is not an IdP session, or no API scope is left. `client_credentials` must name exactly `API_RESOURCE`. A response whose `access_token` is not a JWS is withheld (500) |
 | `customAccessTokenClaims` | Every access token: scopes within the rule for an active account (a client-credentials token: catalog scopes only, no OpenID Connect scope), exactly `API_RESOURCE`, else `invalid_grant`. Adds `scp` (the scopes) and `nbf` |
 
 Invariants:
 
 - **G1.** No access token holds a scope the account's entitlement does not cover at the moment it is minted, or one its client may not ask for. A refresh carries the scopes still covered, so a demotion reaches the next token, within `IDP_ACCESS_TOKEN_TTL`.
-- **G2.** No code or token is minted for a session with `scopes` set, for an expired or missing session (a code), or for an account that is not active.
+- **G2.** No code or token is minted for a session that is not an IdP session (`kind = 'idp'`, never narrowed), for an expired or missing session (a code), or for an account that is not active.
 - **G3.** Every access token is a JWT with `typ: at+jwt` and `aud` containing `API_RESOURCE`. `generateOpaqueAccessToken` throws.
 - **G4.** No token, ID token, userinfo answer, discovery document or CLI output carries a placeholder address. ID tokens carry `name` and `preferred_username` with `profile`, and `email` with `email_verified` only for a real address with `email`; userinfo's placeholder `email` is removed by the route. No `roles` claim.
 - **G5.** userinfo answers only for an active account (else 401).
@@ -665,10 +683,52 @@ The plugin writes on its own connection, a statement at a time: a refresh marks 
 | `revokeUserCredentials` (every user sign-out-everywhere above) | an update lock on the `user` row from before its first delete until commit; deletes sessions first, then access-token rows, refresh tokens, consents (on a disable) |
 | A change that ends a client's grants (disable, remove, a seed change of auth method or redirect URIs) | an update lock on the `oauth_client` row until commit; every client change moves `updated_at` |
 | Token route, after a 200 for `authorization_code` or `refresh_token` | a transaction that share-locks the user row and then the client row, and confirms: the refresh token presented still exists (refresh) or the code's session still exists (code), the account is active, the client exists, is enabled and has the `updated_at` read before the plugin ran. Otherwise the refresh token just issued (and access-token rows on it) is deleted and the response is `invalid_grant` |
-| Consent route, after the plugin answers | share-locks the user row; an account that is not active loses every consent, and the answer is `access_denied` |
+| Consent page, after the plugin answers | share-locks the user row; an account that is not active loses every consent, and the answer is an `access_denied` page |
 
 - **R1.** No refresh token, and no consent of a disabled account, outlives the revocation or client change meant to end it, whatever the interleaving: the confirmation runs wholly before the change (whose deletes then see the new row) or wholly after it (and finds what the grant stood on gone). A code exchange inserting for a session already being deleted waits for the revocation and fails its foreign key.
 - **R2.** An access token or ID token minted in that window is withheld with the response. One handed out before the revocation began runs out (at most `IDP_ACCESS_TOKEN_TTL`), unless the principal is disabled.
+
+### IdP session
+
+A `session` row with `kind = 'idp'` (section 2), made only by the sign-in page through the instance's sign-in endpoints (`src/idp/signInPlugin.ts`), carried in the IdP cookie: `__Host-olliefms-idp.session_token` on HTTPS (`Secure`, `Path=/`, no `Domain`, `HttpOnly`, `SameSite=Lax`), `olliefms-idp.session_token` on plain http. The cookie's `Max-Age` is the 90-day cap from sign-in, so it outlives the row's idle extensions; the row enforces 30 days idle and 90 absolute. A username typed at the page is lowercased before the limiter key and the lookup. better-auth's own refresh and cookie cache are off on this instance; `src/idp/idpSession.ts` judges and extends it.
+
+| State | Condition |
+| --- | --- |
+| Live | `kind = 'idp'`, `expires_at` > now, `created_at` > now − 90 days, account active |
+| Inactive | Live but the user or principal is not active (authorize forwards it, and the post-login check denies; the consent page refuses it; sign-out is allowed) |
+| Expired | `expires_at` ≤ now (30 days idle) or `created_at` ≤ now − 90 days |
+| Deleted | no row |
+
+| From | Event | Guard | To |
+| --- | --- | --- | --- |
+| (none) | password sign-in on the page | Origin, CSRF, `AUTH_LOCAL_SIGNIN`, the limiter admits, password ok, account active | Live; cookie set, the old cookie (if any) replaced, its session untouched |
+| (none) | passkey sign-in on the page | Origin, CSRF, a challenge this server made and nobody answered (5 minutes, single use), the issuer's origin, `RP_ID`'s hash, user verification, a counter that does not go back (compare-and-set), account active | Live |
+| Live | resolved (authorize, the pages) a day or more after it was last extended | | Live, `expires_at` = min(now + 30 days, `created_at` + 90 days) |
+| Expired | resolved | | Deleted (the browser is asked to sign in again) |
+| Live | sign-out (below) | the browser's own cookie names it | Deleted, cookie cleared |
+| any | every sign-out-everywhere of section 2 | | Deleted |
+
+- **I1.** Every path that stands on an IdP session (authorize, post-login, code narrowing, the code exchange, refresh narrowing, consent, sign-out) refuses a session whose `kind` is not `idp`.
+- **I2.** No IdP session lives past 90 days from its sign-in, however often it is used.
+- **I3.** A sign-in never adopts a session cookie the browser already carried (no fixation): it always makes a new session, and leaves the old one as it was.
+
+### Sign-out
+
+RP-initiated logout (`src/idp/pages.ts`). Nothing is ended without the browser's own IdP session.
+
+| Request | Answer |
+| --- | --- |
+| An `id_token_hint` that is not this issuer's ID token by signature, issuer and a single audience (an access token, tampered, another issuer), or a `client_id` that is not its audience | 400 page, nothing ended |
+| A valid hint, unexpired, naming (`sid`, `sub`) the session the browser's own cookie carries | forwarded to the plugin, which ends that session; 303 to a registered `post_logout_redirect_uri` (with `state`), else a signed-out page |
+| A valid hint that has expired, naming the browser's own session | the confirmation page (OpenID RP-Initiated Logout §4 accepts an expired hint) |
+| A valid hint, expired or not, with no IdP cookie, or naming another session than the cookie's | 400 page, nothing ended |
+| No hint, with an IdP session | the confirmation page |
+| No hint, no IdP session | 303 to a registered `post_logout_redirect_uri` of an enabled client allowed to end sessions, else a signed-out page; nothing to end |
+| A legacy session's token under the IdP cookie | 400 page, cookie cleared, nothing ended |
+
+The confirmation page is ours; the plugin records what is being confirmed (the session, client and address) in its own signed cookie that lives 5 minutes. `POST /idp/oauth2/end-session/confirm` needs `Origin` and a CSRF token bound to the session; it is then forwarded, and the plugin ends the session only if it is the one its cookie recorded and the one the browser's cookie carries.
+
+- **O1.** A sign-out ends at most the session the request's own IdP cookie carries, and only for an unexpired hint naming it or after that browser confirms.
 
 ---
 

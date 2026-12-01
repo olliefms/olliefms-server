@@ -4,6 +4,8 @@ import { from, type TestApp, testApp } from "../helpers/app.js";
 import { enrol } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 
+// Loopback addresses: no usable client network, so the sign-in limiter keys on
+// the identifier alone (src/idp/LIMITER.md), which is what these tests count.
 const PASSWORD = "correct horse battery";
 
 let t: TestApp;
@@ -14,7 +16,7 @@ afterAll(async () => {
   await t.stop();
 });
 
-const post = (path: string, body: unknown, ip = "203.0.113.10") =>
+const post = (path: string, body: unknown, ip = "127.0.113.10") =>
   t.app.request(
     path,
     {
@@ -38,15 +40,15 @@ async function failureCount(key: string): Promise<number | null> {
 describe("device unlock and the sign-in limiter", () => {
   it("keeps a password failure from blocking unlock, and unlock writes no limiter row", async () => {
     await createUser(t, { username: "m1.owner", password: PASSWORD, roles: ["owner"] });
-    const signedIn = await direct("m1.owner", PASSWORD, "203.0.113.1");
+    const signedIn = await direct("m1.owner", PASSWORD, "127.0.113.1");
     expect(signedIn.status).toBe(200);
     const { token } = (await signedIn.json()) as { token: string };
     const { device, secret } = await enrol(t.app, { authorization: `Bearer ${token}` });
-    expect((await direct("m1.owner", "nope", "203.0.113.2")).status).toBe(401);
-    expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "203.0.113.3")).status).toBe(
+    expect((await direct("m1.owner", "nope", "127.0.113.2")).status).toBe(401);
+    expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "127.0.113.3")).status).toBe(
       401,
     );
-    expect((await post(`/v1/devices/${device.id}/unlock`, { secret }, "203.0.113.3")).status).toBe(200);
+    expect((await post(`/v1/devices/${device.id}/unlock`, { secret }, "127.0.113.3")).status).toBe(200);
     expect(await failureCount("name:m1.owner")).toBe(1);
     const keys = await t.db.execute(
       sql`select key from auth_failure where key not like 'name:%' and key not like 'mail:%'`,
@@ -56,13 +58,13 @@ describe("device unlock and the sign-in limiter", () => {
 
   it("keeps a wrong device secret from blocking sign-in", async () => {
     await createUser(t, { username: "m1.pin", password: PASSWORD, roles: ["owner"] });
-    const signedIn = await direct("m1.pin", PASSWORD, "203.0.113.4");
+    const signedIn = await direct("m1.pin", PASSWORD, "127.0.113.4");
     const { token } = (await signedIn.json()) as { token: string };
     const { device } = await enrol(t.app, { authorization: `Bearer ${token}` });
-    expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "203.0.113.5")).status).toBe(
+    expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "127.0.113.5")).status).toBe(
       401,
     );
-    expect((await direct("m1.pin", PASSWORD, "203.0.113.6")).status).toBe(200);
+    expect((await direct("m1.pin", PASSWORD, "127.0.113.6")).status).toBe(200);
   });
 });
 
@@ -83,8 +85,8 @@ describe("sign-in limiter key", () => {
       await attempt("/v1/auth/sign-in/email", { email, password: "x" }, ip),
       await attempt("/v1/auth/sign-in", { username, password: "x" }, `${ip}.2`),
     ];
-    const real = await pair("m2.real@example.test", "m2.real", "203.0.113.20");
-    const unknown = await pair("m2.ghost@example.test", "m2.ghost", "203.0.113.21");
+    const real = await pair("m2.real@example.test", "m2.real", "127.0.113.20");
+    const unknown = await pair("m2.ghost@example.test", "m2.ghost", "127.0.113.21");
     expect(real).toEqual(unknown);
     expect(real.map((step) => step.status)).toEqual([401, 401]);
   });
@@ -96,8 +98,8 @@ describe("sign-in limiter key", () => {
       for (let i = 0; i < 3; i++) statuses.push((await direct(username, "x", `${ip}.${i}`)).status);
       return statuses;
     };
-    const real = await run("m2.run", "203.0.113.30");
-    const unknown = await run("m2.nobody", "203.0.113.31");
+    const real = await run("m2.run", "127.0.113.30");
+    const unknown = await run("m2.nobody", "127.0.113.31");
     expect(real).toEqual(unknown);
     expect(real).toEqual([401, 429, 429]);
     expect(await failureCount("name:m2.run")).toBe(1);
@@ -133,9 +135,9 @@ describe("forwarded username password work", () => {
       return { status: res.status, ops: hashes + verifies };
     };
     try {
-      const nopass = await once("m4.nopass", "203.0.113.50");
-      const unknown = await once("m4.nobody", "203.0.113.51");
-      const wrong = await once("m4.haspass", "203.0.113.52");
+      const nopass = await once("m4.nopass", "127.0.113.50");
+      const unknown = await once("m4.nobody", "127.0.113.51");
+      const wrong = await once("m4.haspass", "127.0.113.52");
       expect(nopass.status).toBe(401);
       expect(unknown.status).toBe(401);
       expect(wrong.status).toBe(401);
@@ -206,8 +208,8 @@ describe("AUTH_LOCAL_SIGNIN false", () => {
 describe("auth_failure retention", () => {
   it("does not key an email longer than 254 characters", async () => {
     const email = `${"c".repeat(300)}@example.test`;
-    const first = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "203.0.113.40");
-    const second = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "203.0.113.41");
+    const first = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "127.0.113.40");
+    const second = await post("/v1/auth/sign-in/email", { email, password: "guess" }, "127.0.113.41");
     expect(second.status).toBe(first.status);
     expect(second.status).not.toBe(429);
     expect(await failureCount(`mail:${email}`)).toBeNull();
@@ -225,7 +227,7 @@ describe("auth_failure retention", () => {
       values ('name:m3.recent', 1, now() - interval '23 hours')
     `);
     await createUser(t, { username: "m3.trigger", password: PASSWORD, roles: ["owner"] });
-    expect((await direct("m3.trigger", "x", "203.0.113.42")).status).toBe(401);
+    expect((await direct("m3.trigger", "x", "127.0.113.42")).status).toBe(401);
     const oldLeft = await t.db.execute(
       sql`select count(*)::int as n from auth_failure where key like 'name:m3.old.%'`,
     );

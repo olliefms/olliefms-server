@@ -18,6 +18,11 @@ export {
   assertCanWriteUser,
 } from "../../policy/users.js";
 export { supportedScopeNames } from "../../system/scopeList.js";
+export {
+  requestClientNetwork,
+  type TrustedProxies,
+  trustedProxySet,
+} from "../http/clientAddress.js";
 export type { BuiltinAccounts, ForwardedRoute, OwnerGuard } from "./builtin.js";
 export { revokeUserCredentials } from "./builtinAccount.js";
 export {

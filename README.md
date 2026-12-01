@@ -25,12 +25,22 @@ Passwords are never taken from arguments. One trailing newline is removed, and
 the length must be 8 to 128 characters. The server applies database migrations
 when it starts. A command run before that finishes exits 5, so run it again.
 
+Upgrading past migration `0025` deletes duplicate passkeys: where two or more
+passkey rows share one credential id, every row but the oldest is removed
+(oldest by creation time, a row with none counting as newest), so that a
+credential id can be unique. The users who held the removed rows sign in with
+that passkey as the user who kept it, or register another. Check for them
+first with `select credential_id, count(*) from passkey group by credential_id
+having count(*) > 1;`.
+
 `AUTH_LOCAL_SIGNIN=false` refuses password sign-in on `/v1/auth/sign-in`,
 `/v1/auth/sign-in/username`, and `/v1/auth/sign-in/email`. The response is 403
 with problem type `local-sign-in-disabled`, and those routes charge no limiter
 row. A direct sign-in body that fails schema validation still returns that
 validation error, and it is not charged. The default is true. Passkey routes
-stay available.
+stay available. At the authorization server's sign-in page it removes the
+password form and refuses a password post before any limiter write; passkey
+sign-in still works there, and boot warns when an active owner has no passkey.
 
 `OIDC_SCOPE_PREFIX` is the prefix on scope names as an identity provider or
 client sees them. Unset means `olliefms:`, and an empty value means plain
@@ -119,6 +129,7 @@ the person on the host.
 | `user passkey list <user>` | Passkey ids, names and dates. |
 | `user passkey reset <user> [--credential ID]` | Delete one or all passkeys and sign out everywhere. |
 | `user sessions revoke <user>` | Sign out everywhere. |
+| `user unlock <user>` | Clear the user's sign-in limiter rows on every network (break-glass after failed sign-ins). |
 
 Without `--password-file`, a command that needs a password prompts on a
 terminal and is a usage error otherwise. With `AUTH_LOCAL_SIGNIN=false` the
@@ -290,18 +301,51 @@ extra scopes do not give and any the client may not ask for (`scope` and
 active. A refresh re-checks all of this, so a demotion reaches the next token.
 The address of a user who has none is never in a token or in userinfo.
 
-The sign-in and consent pages are placeholders until the next release: until
-then a browser cannot complete a sign-in here, and only a client with a session
-made some other way can. Until then, too, a full (not narrowed) sign-in session
-from `/v1/auth` is also an IdP session: its cookie verifies under the IdP's
-cookie name, so it can authorize a client.
+### Sign-in, consent and sign-out pages
 
-RP-initiated logout needs an `id_token_hint`: an unexpired ID token this server
-signed, sent by the browser that holds the IdP session it names (its own
-session cookie must name the same session). Anything else is refused with a
-page and ends nothing; a sign-out confirmation page arrives with the sign-in
-pages. Logout ends the underlying session, which is the same session row a
-`/v1/auth` cookie for that sign-in uses, so that cookie stops working too.
+A browser signs in at `/idp/sign-in` with a username and password, or with a
+passkey (a discoverable credential, user verification required, for `RP_ID`
+from the issuer's origin). A client not marked first party then gets a consent
+page listing what it asked for and the user holds, with each scope's
+description; a first-party client skips it. Allow stores exactly what the page
+listed that the user still holds at that moment, never more: a scope the client
+asked for that the user does not hold is not consented to. A client that asks
+for more than a user holds is therefore asked about again at every
+authorization, and `prompt=none` answers it `consent_required`; register such a
+client with `--scope` limited to what its users hold, or mark it first party. The pages are plain server-rendered HTML with one small script
+for passkeys, a strict Content-Security-Policy (no inline script or style,
+`form-action` limited to this server and the client's registered address),
+`no-store`, and CSRF protection: every form post needs `Origin` equal to the
+issuer's origin and a token. An error page shows fixed text and a reference
+that is also logged; it never repeats what the request said.
+
+The sign-in makes an IdP session of its own, in a cookie named
+`__Host-olliefms-idp.session_token` on HTTPS (host-only, `Secure`, `Path=/`,
+`HttpOnly`, `SameSite=Lax`; no prefix on plain http). It lasts 30 days from its
+last use and at most 90 days from sign-in, then the browser signs in again.
+It is not a `/v1` session: it is refused as a bearer or a `/v1/auth` cookie, and
+a `/v1/auth` session is refused at `/idp`. Signing a user out everywhere
+(`user disable`, `password set`, `sessions revoke`, ...) ends it too.
+
+RP-initiated logout ends only the session of the browser asking. With an
+unexpired `id_token_hint` naming that browser's own IdP session it signs out at
+once. Otherwise (no hint, or an expired one for that same session) the server
+asks on a confirmation page first. A hint for another session, or a hint with
+no session cookie, is refused and ends nothing. Afterwards the browser goes to
+the `post_logout_redirect_uri` if the client registered it.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `IDP_INSTANCE_NAME` | `olliefms` | The name the pages show, at most 64 characters |
+| `IDP_LOGO_FILE` | unset | A PNG, JPEG or WebP image of at most 256 KiB the pages show, read once at boot (a bad file fails boot). A client's logo is never fetched or shown |
+
+`IDP_ISSUER`'s host must be `RP_ID` or a subdomain of it, or boot fails:
+passkeys made for `RP_ID` would not work on the sign-in page otherwise.
+
+**Upgrading:** IdP browser sessions made before this release are signed out
+(they were `/v1/auth` sessions), and the plugin's JSON consent endpoint
+(`POST /idp/oauth2/consent`) is no longer reachable; consent goes through the
+page.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -309,6 +353,7 @@ pages. Logout ends the underlying session, which is the same session row a
 | `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
 | `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
 | `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
+| `IDP_INSTANCE_NAME`, `IDP_LOGO_FILE` | | The pages' branding (above) |
 
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
 modes.
@@ -682,8 +727,27 @@ so it accepts the client connection itself. The site address matches any
 Host header and does not choose the interface. A published container port is
 served by docker-proxy, and every client then looks like the bridge gateway.
 The API is bound to `127.0.0.1:13000` for that proxy. That port is not the
-public one, and it must stay on loopback. The API does not read
-`X-Forwarded-For`. There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
+public one, and it must stay on loopback. The API reads `X-Forwarded-For` only
+from a peer listed in `TRUSTED_PROXIES` (addresses and CIDR blocks; empty by
+default, and boot warns), walking it right to left to the first untrusted
+address. The compose file pins its network's subnet and gateway
+(`10.247.13.0/24`, `10.247.13.1`; set `OLLIEFMS_NETWORK_SUBNET` and
+`OLLIEFMS_NETWORK_GATEWAY` in `.env` if that range is taken on the host) and
+trusts loopback and that gateway only, because the API sees Caddy through
+Docker's port proxy as the gateway. Upgrading from a compose file without the
+pinned network, or changing either value, needs the network recreated:
+`docker compose down`, then `docker compose up -d` (the database volume is
+kept). The server warns once if a private-range peer it does not trust sends
+`X-Forwarded-For`, or a trusted one sends a hop it cannot read. The sign-in limiter
+keys password failures on (username, client /24 or IPv6 /56), so failures from one
+network never lock the account for another. The ceiling is one attempt per 2
+seconds per identifier, from every network together: the username and the
+email address each have their own. So a retry within 2 seconds of any other
+attempt on that identifier, from a network it has not signed in from with a
+password in the last 90 days, gets 429; wait and retry. A network that has
+seen a password sign-in skips that ceiling, passkeys never meet it, and
+`olliefms user unlock <user>` clears the rows (`src/idp/LIMITER.md`, which
+states the guess budget). There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
 value is ignored. Host networking is Linux-only. Docker Desktop on macOS or
 Windows will not show the proxy the real client address.
 

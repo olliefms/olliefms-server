@@ -5,10 +5,18 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://olliefms:olliefms@postgres:5432/olliefms
-    # Loopback only. Never bind 0.0.0.0 or any other non-loopback address.
-    # TRUSTED_PROXY_HOPS is gone. The API does not read X-Forwarded-For and
-    # it has no per-IP limit of its own. A client that reaches this port
-    # directly skips the proxy's per-IP limits.
+      # The proxy below reaches the API through Docker's port proxy, so the API
+      # sees it as this network's gateway (or loopback). Caddy replaces any
+      # incoming X-Forwarded-For with the client it accepted, so the sign-in
+      # limiter keys on that client's network (src/idp/LIMITER.md). Only the
+      # gateway and loopback are trusted: no other container or host on a
+      # private range can name a client. This line wins over TRUSTED_PROXIES in
+      # .env; change the gateway with OLLIEFMS_NETWORK_GATEWAY instead.
+      TRUSTED_PROXIES: 127.0.0.1/32,::1/128,${OLLIEFMS_NETWORK_GATEWAY:-10.247.13.1}/32
+    # Loopback only. Never bind 0.0.0.0 or any other non-loopback address:
+    # anything that reaches this port through the gateway could name any
+    # client address. The API has no per-IP limit of its own; a client that
+    # reaches this port directly skips the proxy's per-IP limits.
     ports:
       - "127.0.0.1:13000:3000"
     depends_on:
@@ -27,4 +35,17 @@ services:
     environment: { POSTGRES_USER: olliefms, POSTGRES_PASSWORD: olliefms, POSTGRES_DB: olliefms }
     volumes: ["pgdata:/var/lib/postgresql/data"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U olliefms"], interval: 5s, timeout: 3s, retries: 20 }
+# A pinned subnet and gateway, so TRUSTED_PROXIES above names exactly the
+# gateway. The default is outside Docker's default address pools (172.17-31/16,
+# 192.168/16), so it does not collide with networks Docker made itself. Pick
+# another pair in .env (OLLIEFMS_NETWORK_SUBNET and
+# OLLIEFMS_NETWORK_GATEWAY, the gateway inside the subnet) if this one is taken
+# on the host. Changing either needs the network recreated: `docker compose
+# down` then `docker compose up -d` (the database volume is kept).
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${OLLIEFMS_NETWORK_SUBNET:-10.247.13.0/24}
+          gateway: ${OLLIEFMS_NETWORK_GATEWAY:-10.247.13.1}
 volumes: { pgdata: {} }

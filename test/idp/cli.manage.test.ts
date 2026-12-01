@@ -173,6 +173,7 @@ describe("user enable", () => {
       token: "committed-late",
       expiresAt: new Date(Date.now() + 86_400_000),
       updatedAt: new Date(),
+      kind: "legacy",
     });
     // Passkeys stay.
     const own = await addPasskey(bobId, "own-passkey");
@@ -561,6 +562,7 @@ describe("a mutating command on a user that does not exist", () => {
     ["user password set", []],
     ["user passkey reset", []],
     ["user sessions revoke", []],
+    ["user unlock", []],
   ];
 
   it.each(commands)("%s exits 3 and writes one refused row", async (command, rest) => {
@@ -624,6 +626,7 @@ describe("--json output", () => {
       ["user", "passkey", "reset", "bob"],
       ["user", "password", "set", "bob", ...password],
       ["user", "sessions", "revoke", "bob"],
+      ["user", "unlock", "bob"],
       ["user", "disable", "bob"],
       ["user", "enable", "bob"],
       ["idp", "key", "rotate"],

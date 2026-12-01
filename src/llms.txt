@@ -20,7 +20,15 @@ In /openapi.json, `x-required-scopes` on an operation is any-of: one of the list
 without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without
 `x-required-scopes` is public. `x-own-session-without-scope: true` means a user session acting on its own account
 needs none of them (an API key still does). An operation can refuse a caller for other reasons too: credential
-management needs a full user session. Where a 403 `detail` names a missing scope, the name has the prefix.
+management needs a full user session.
+
+A missing scope is 403 `insufficient_scope`: `requiredScope` in the body (and in the `scope` parameter of
+`WWW-Authenticate`) names the scope to ask for, with the prefix, and `alsoAccepted` lists any other that would
+also do.
+
+In /openapi.json every operation that needs a caller requires the `bearer` security scheme. With an external
+identity provider, the served document also declares an `openIdConnect` scheme with each accepted scope as an
+alternative.
 
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
 profile and expiry. Use it to decide what to show. It is a convenience for clients and never a check: the server
@@ -32,11 +40,18 @@ The server runs in one of two modes, which /v1/system/version shows through its 
 
 - Built-in accounts (`auth.api-keys` and `auth.device-sessions` listed): sign in with POST /v1/auth/sign-in and
   send the session token or API key as `Authorization: Bearer <token>`.
-- An external identity provider: send that provider's OAuth access token (a JWT) as `Authorization: Bearer
-  <token>`. Request it with `resource` set to this server's origin and the prefixed scopes you need. Sessions,
-  API keys and the /v1/auth routes do not exist in this mode. Your account must be registered here, unless the
-  operator lets the server register it on first use. Also request `openid` and `email`: a server that matches
-  accounts by verified email needs them.
+- An external identity provider (`auth.oidc` listed): send that provider's OAuth access token (a JWT) as
+  `Authorization: Bearer <token>`. Request it with `resource` set to this server's origin and the prefixed scopes
+  you need. Sessions, API keys and the /v1/auth routes do not exist in this mode. Your account must be registered
+  here, unless the operator lets the server register it on first use. Also request `openid` and `email`: a server
+  that matches accounts by verified email needs them.
+
+Errors are problem+json, with `type` ending in the names used here. No credential, or in built-in mode an
+unusable one, is 401 `unauthenticated` with a `WWW-Authenticate: Bearer` challenge. With an external provider
+the challenge carries `resource_metadata`, the URL of /.well-known/oauth-protected-resource, which names the
+resource, the provider and the scopes. A wrong password or device secret on sign-in or unlock is 401
+`unauthorized`. Browser clients on another origin work only from an origin the operator listed; send the token
+in `Authorization`, never a cookie.
 
 A bad, expired or foreign token is 401 with `WWW-Authenticate: Bearer error="invalid_token"`: get a new token.
 A good token whose account is not registered here is 403 `principal_not_provisioned` (the operator may let the

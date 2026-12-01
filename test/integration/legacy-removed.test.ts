@@ -206,8 +206,14 @@ describe("a user's own credentials", () => {
 
   it("are not the user's to list without users:read", async () => {
     const dana = await accessTokenFor(t, "dana.dispatch");
-    const res = await t.app.request(`/v1/users/${danaId}/credentials`, { headers: dana.headers });
+    const res = await answer(
+      await t.app.request(`/v1/users/${danaId}/credentials`, { headers: dana.headers }),
+    );
     expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({
+      type: `${TYPE}insufficient_scope`,
+      requiredScope: "olliefms:users:read",
+    });
   });
 
   it("are judged by dominance for the user's own token too", async () => {

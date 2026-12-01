@@ -88,8 +88,8 @@ export type IdpSessionRow = {
 export type IdpSessionState =
   // No IdP session cookie, or one naming no live session.
   | { state: "none" }
-  // A cookie naming a session that may not stand as an IdP session: a legacy
-  // one (narrowed or not).
+  // A cookie naming a session that may not stand as an IdP session: one whose
+  // kind is not "idp" (the database admits none since migration 0029).
   | { state: "refused" }
   // An IdP session whose account (user or principal) is not active.
   | { state: "inactive"; session: IdpSessionRow }

@@ -470,9 +470,9 @@ export function mountAuthorizationServer(
         return errorPage(branding, "invalid_request", { detail: `repeated parameter ${key}` });
       }
     }
-    // The browser's IdP session, judged before the plugin sees it: a legacy
-    // session's token under the IdP cookie name is refused (and the cookie
-    // cleared), and one past its idle or absolute lifetime is forwarded as no
+    // The browser's IdP session, judged before the plugin sees it: a session
+    // that is not an IdP session under the IdP cookie name is refused (and the
+    // cookie cleared; the database admits none since migration 0029), and one past its idle or absolute lifetime is forwarded as no
     // session at all, so the plugin asks the user to sign in.
     const current = await resolveIdpSession(db, lookup, c.req.raw.headers);
     if (current.state === "refused") {

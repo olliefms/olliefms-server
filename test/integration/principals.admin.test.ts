@@ -437,6 +437,28 @@ describe("reading principals", () => {
 });
 
 describe("disabling and enabling in built-in mode", () => {
+  // Enabling the principal alone would bring back the user's unexpired access
+  // tokens, which the resource server judges by the principal's status.
+  it("refuses to enable a built-in principal whose user is disabled (HTTP 409, CLI exit 4)", async () => {
+    const ops = await owner();
+    const fleet = await manager();
+    expect((await cli(t, ["user", "disable", "fleet"])).code).toBe(0);
+    await problemOf(await get("/v1/me", fleet.headers), 403, "principal_disabled");
+    const res = await enable(fleet.id, ops.headers);
+    expect(res.status).toBe(409);
+    expect(await res.text()).toContain("user enable");
+    const viaCli = await cli(t, ["principal", "enable", fleet.id, "--json"]);
+    expect(viaCli.code).toBe(4);
+    expect(viaCli.stdout + viaCli.stderr).toContain('"reason":"user-disabled"');
+    expect(await statusOf(fleet.id)).toBe("disabled");
+    await problemOf(await get("/v1/me", fleet.headers), 403, "principal_disabled");
+    // `user enable` still re-enables both.
+    expect((await cli(t, ["user", "enable", "fleet"])).code).toBe(0);
+    expect(await statusOf(fleet.id)).toBe("active");
+    const [user] = await t.db.select().from(userTable).where(eq(userTable.id, fleet.id));
+    expect(user?.status).toBe("active");
+  });
+
   it("signs a built-in account out and returns the presented principal", async () => {
     const ops = await owner();
     const fleet = await manager();
@@ -655,7 +677,8 @@ describe("owners in built-in mode", () => {
     // A user that is not active is still an owner.
     await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, second.id));
     await refusedForScope(await enable(second.id, fleet.headers));
-    expect((await enable(second.id, ops.headers)).status).toBe(200);
+    // Its principal alone is not enabled while the user is disabled.
+    expect((await enable(second.id, ops.headers)).status).toBe(409);
   });
 
   it("reads the target's roles from the database, never from the caller's credential", async () => {

@@ -71,6 +71,8 @@ const seeded = {
   userId: "",
   clientId: "",
   legacyRefresh: "",
+  // The legacy grant's refresh token after one rotation: the same chain.
+  legacyRotated: "",
   idpRefresh: "",
   orphanRefresh: "",
   idpSessionId: "",
@@ -133,6 +135,9 @@ beforeAll(async () => {
   // with one), and its access-token row.
   const legacy = await grant(seeded.clientId);
   seeded.legacyRefresh = legacy.refresh;
+  const rotated = await oauthKit(t).refresh(legacy.refresh, seeded.clientId);
+  if (rotated.res.status !== 200) throw new Error(`rotation: ${rotated.res.status}`);
+  seeded.legacyRotated = rotated.body.refresh_token as string;
   seeded.legacySessionId = legacy.sessionId;
   await pool.query("update session set kind = 'legacy' where id = $1", [legacy.sessionId]);
   await pool.query(
@@ -178,6 +183,12 @@ beforeAll(async () => {
       [key, seeded.userId],
     );
   }
+  // A consent the user gave the client, which no session anchors.
+  await pool.query(
+    `insert into oauth_consent (id, client_id, user_id, scopes, created_at)
+     values (gen_random_uuid(), $1, $2, '{openid,olliefms:me:read}', now())`,
+    [seeded.clientId, seeded.userId],
+  );
   await pool.query(
     `insert into passkey (id, user_id, public_key, credential_id, counter, device_type, backed_up)
      values (gen_random_uuid(), $1, 'key', 'cred-ops', 0, 'singleDevice', false)`,
@@ -209,9 +220,11 @@ describe("migration 0029", () => {
   });
 
   it("refuses the legacy session's refresh token, and still refreshes the others", async () => {
-    const legacy = await refresh(seeded.legacyRefresh);
-    expect(legacy.res.status).toBe(400);
-    expect(legacy.body.error).toBe("invalid_grant");
+    for (const token of [seeded.legacyRotated, seeded.legacyRefresh]) {
+      const legacy = await refresh(token);
+      expect(legacy.res.status).toBe(400);
+      expect(legacy.body.error).toBe("invalid_grant");
+    }
     expect((await refresh(seeded.idpRefresh)).res.status).toBe(200);
     expect((await refresh(seeded.orphanRefresh)).res.status).toBe(200);
   });
@@ -223,6 +236,12 @@ describe("migration 0029", () => {
     expect((await rows<{ key: string }>("select key from auth_known_network")).map((r) => r.key)).toEqual([
       "name:ops net:203.0.113.0/24",
     ]);
+  });
+
+  it("keeps the user's consents", async () => {
+    expect(
+      await rows("select client_id, user_id from oauth_consent where user_id = $1", [seeded.userId]),
+    ).toEqual([{ client_id: seeded.clientId, user_id: seeded.userId }]);
   });
 
   it("keeps the password and the passkey", async () => {

@@ -353,8 +353,8 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
           if (!user) return "invalid";
           const link = await spendLink(tx, token, "passkey-enrol", user.id);
           if (!link) return "invalid";
-          // In exactly the form better-auth's passkey plugin writes, so the
-          // legacy routes and the sign-in page read it.
+          // In exactly the form better-auth's passkey plugin wrote, so passkeys
+          // registered before #18 and these read alike at the sign-in page.
           const [made] = await tx
             .insert(passkeyTable)
             .values({

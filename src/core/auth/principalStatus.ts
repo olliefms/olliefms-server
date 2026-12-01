@@ -19,12 +19,17 @@ import { SCOPE_CATALOG, type Scope } from "./scopes.js";
 // device-revoked: enabling the principal of a revoked device, which stays revoked.
 // service-client-disabled: enabling a service principal whose client is
 // disabled or gone.
+// user-disabled: enabling a built-in account's principal while its user is not
+// active. The resource server judges an access token by the principal alone,
+// so this would bring back the user's unexpired tokens; `user enable` enables
+// both and signs the user out first.
 export type StatusRefusal =
   | "not-found"
   | "changed"
   | "device-revoked"
   | "last-owner"
-  | "service-client-disabled";
+  | "service-client-disabled"
+  | "user-disabled";
 
 export class StatusRefused extends Error {
   constructor(readonly refusal: StatusRefusal) {
@@ -117,6 +122,10 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
     }
   }
   request.authorize?.({ principal: row, owner, entitled });
+  // After the caller's own rules, so a caller they refuse learns nothing. Built-in mode only: with an external issuer there is no built-in user.
+  if (owners && user !== undefined && status === "active" && user.status !== "active") {
+    throw new StatusRefused("user-disabled");
+  }
   const signOut = status === "disabled" || row.status === "disabled";
   if (isDevicePrincipal(row)) {
     const [device] = await tx

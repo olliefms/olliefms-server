@@ -1,7 +1,8 @@
 import { isScope, SCOPE, type Scope } from "../core/auth/public.js";
 
-// Role names are only inputs to the session resolver in this
-// directory. Everything past principal resolution reads scopes.
+// Role names live only in this directory: they expand to an account's
+// entitlement (entitledScopes), which the authorization server grants from.
+// Everything past principal resolution reads scopes.
 
 export const ROLES = ["owner", "fleet_manager", "dispatcher", "driver"] as const;
 export type Role = (typeof ROLES)[number];

@@ -6260,7 +6260,7 @@
         "tags": ["principals"],
         "operationId": "principals.enable",
         "summary": "Enable a principal",
-        "description": "Sets the principal active, signing a disabled built-in account out first. It does not re-enable a disabled built-in user or an account disabled at the identity provider. In built-in mode, a principal whose user holds the owner role also needs system:admin (403 insufficient_scope). With an external identity provider there is no owner guard: the server cannot know who holds system:admin. Accepts Idempotency-Key.",
+        "description": "Sets the principal active, signing a disabled built-in account out first. A built-in account whose user is disabled is refused (409): enable the user, which enables both. It does not re-enable an account disabled at the identity provider. In built-in mode, a principal whose user holds the owner role also needs system:admin (403 insufficient_scope). With an external identity provider there is no owner guard: the server cannot know who holds system:admin. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {

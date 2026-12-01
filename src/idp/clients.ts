@@ -374,7 +374,7 @@ export async function updateClient(
 }
 
 // The client's authorization codes not yet spent. The plugin stores them in the
-// verification table, which the legacy instance shares, as JSON naming the
+// verification table, which other rows share, as JSON naming the
 // client (src/idp/grant.ts, AuthorizationCodeValue); only a row that parses as
 // one of this client's codes is deleted.
 async function dropCodes(tx: Tx, clientId: string): Promise<number> {

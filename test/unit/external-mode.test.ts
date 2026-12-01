@@ -21,9 +21,6 @@ vi.mock("better-auth/plugins", () => {
 vi.mock("better-auth/adapters/drizzle", () => {
   throw new Error(LOADED);
 });
-vi.mock("@better-auth/passkey", () => {
-  throw new Error(LOADED);
-});
 vi.mock("@better-auth/core", () => {
   throw new Error(LOADED);
 });

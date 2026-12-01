@@ -233,7 +233,8 @@ give another account the `owner` role (`user add --role owner` or
    by default) after step 1, then `olliefms user enable <user>`. Disabling
    refuses every access token of the user at once, but does not revoke them:
    one issued before step 1 works again once the user is enabled, until it
-   expires.
+   expires. `principal enable` alone is refused while the user is disabled
+   (409 `user-disabled`, CLI exit 4).
 
 The order matters because a request already in flight when credentials are
 revoked can still commit one: a session or a passkey. `user enable` signs the
@@ -263,14 +264,19 @@ check.
 | `Authorization: Bearer <session token>` | 401 `invalid_token` (`malformed token`): start the code flow |
 | `Bearer olld_...` (the removed API keys) | 401 `invalid_token`, as in external mode |
 | The `better-auth.session_token` cookie on `/v1` | Ignored: 401 `unauthenticated` where a caller is needed. The cookie is harmless and is not cleared |
-| An open event stream on a session | Ends at the next heartbeat after the migration. Reconnect with a token and `Last-Event-ID` |
+| An open event stream on a session | Ends when the old server stops. Reconnect with a token and `Last-Event-ID` |
 | `/v1/me` | No `scopedDown` |
 | `/openapi.json` | No `auth.signIn` operation and no `x-own-session-without-scope` |
 
 What stays: passwords, passkeys (registered through the old routes too: the
 same table and `RP_ID`), IdP browser sessions and the refresh tokens and
 consents made through `/idp`, principals, devices and the username limiter
-rows. The email limiter rows go: no sign-in takes an email. `RP_ORIGIN` is no
+rows. The email limiter rows go: no sign-in takes an email. One grant can
+outlive the migration: an `offline_access` grant made in a legacy session that
+was already signed out before the upgrade has no session left, so it cannot be
+told from an IdP grant whose browser signed out, and it keeps refreshing. If a
+client ever got refresh tokens through a `/v1/auth` session, run `olliefms user
+sessions revoke <user>` for its users. `RP_ORIGIN` is no
 longer read; a deployment that still sets it boots as before.
 
 **Self-service passkey management is gone.** A user without `users:write` can

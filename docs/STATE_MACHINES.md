@@ -19,7 +19,7 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 9. [Events listener connection](#9-events-listener-connection)
 10. [SSE stream](#10-sse-stream)
 11. [Boot](#11-boot)
-12. [Admin CLI and its audit](#12-admin-cli-and-its-audit)
+12. [Admin CLI, admin API and their audit](#12-admin-cli-admin-api-and-their-audit)
 13. [Principal](#13-principal)
 14. [Credential resolution](#14-credential-resolution)
 15. [Findings](#15-findings)
@@ -47,6 +47,7 @@ A user is one half of a built-in **account**; the other half is its principal (s
 | Active, active | CLI `user enable` | unchanged | Nothing is removed. |
 | Active, any | user status changed in the database | Inactive, same | Nothing is deleted. Every credential below stops resolving. |
 | Inactive, any | user status changed back in the database | Active, same | Credentials that were not deleted or revoked work again only if the principal is active too. |
+| any, active or disabled | principal disable or enable, CLI or API (section 13) | same, as set | The user is not written. A built-in account is signed out on disable, and on enabling a disabled principal. |
 | any, active or disabled | `setStatus` (section 13) | same, as set | Nothing is deleted. |
 
 Migration `0018` gave every existing user a principal that is active only when the user's status was `active`. So for a user who was not active at the upgrade, changing `user.status` back in the database is not enough; `user enable` restores both.
@@ -64,11 +65,11 @@ A user's **entitlement** is the scopes of their role bundles plus the catalog na
 
 Owner protection (`src/auth/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner also has an active account, both statuses. An owner whose principal alone is disabled is not active, so it does not cover for another owner.
 
-- **U1.** No CLI command takes away the last active owner. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove` and `user role add` when it names `owner` take the transaction lock `OWNER_LOCK` before any user row. `user disable` and `user role set|remove` refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
+- **U1.** No CLI command or API route takes away the last active owner in built-in mode. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove`, `user role add` when it names `owner`, and in built-in mode the `principal` commands and the principal disable and enable routes (section 13) take the transaction lock `OWNER_LOCK` before any user row. `user disable`, `user role set|remove`, `principal relink|unlink|disable` and the disable route refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
 - **U2.** `create-owner` creates a user only when no user, active or not, holds `owner`, checked under `OWNER_LOCK`. Concurrent runs create one.
 - **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. A `role add … owner` and a `create-owner` run one after the other: a `create-owner` that comes second creates nothing, and a `role add` that comes second adds another owner. `user enable` does not take the lock, as it neither grants nor removes the role.
 - Every transaction that takes the lock runs at read committed, whatever the database's default, so what it reads after the lock is current.
-- A change made directly in the database is not guarded, and neither is `setStatus`: it knows nothing about roles. A caller that can disable an owner through it has to take `OWNER_LOCK` and check first. No route or command calls it that way yet: the CLI applies U1 before it writes either status.
+- A change made directly in the database is not guarded, and neither is `setStatus`: it knows nothing about roles. A caller that can disable an owner through it has to take `OWNER_LOCK` and check first. `user disable` does (U1) before it writes either status, and `setPrincipalStatus` (`src/auth/principalStatus.ts`) does for principals.
 
 ## 2. Session
 
@@ -96,6 +97,7 @@ States:
 | Device-bound | device or an ancestor revoked | | Deleted (the cascade deletes the row) |
 | any | `sign-out` | | Deleted |
 | any | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Deleted (every session of the user) |
+| any | principal disable (CLI or API), or enable of a disabled one | a built-in principal | Deleted (every session of its user) |
 | Full, Scoped, Device-bound | owner's user or principal made inactive | | Dormant |
 | Scoped | the entitlement stops covering a listed scope | | Scoped, without that scope at resolution; the row is unchanged, and the scope returns if the entitlement does |
 | any | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL`, or bound to a device the migration revokes (section 3) | Deleted |
@@ -109,7 +111,7 @@ Invariants:
 - **S4.** Credential management (enrol, API-key create and delete, passkey routes, credential delete) needs a Full session: not scoped, not device-bound, not an API key (`canManageCredentials`, `src/policy/credentials.ts`).
 - **S5.** `scopedDown` is read from the column (`scopes IS NOT NULL`), never inferred from the effective set. A session narrowed to the whole entitlement stays Scoped.
 
-Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable`, or a principal disabled by `setStatus`, leaves a Dormant session, which `user enable` deletes. A full session's request that overlapped a revocation can likewise enrol a device, register a passkey or create an API key afterwards. `user sessions revoke` run later, or `user enable` of a disabled user, removes the sessions and devices, with what those devices created. A passkey no device created stays until `user passkey reset`, and such an API key until it is deleted over HTTP. A request still running when `user enable` commits is not covered.
+Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable`, or a principal disabled by `setStatus`, leaves a Dormant session, which `user enable`, or enabling the disabled principal, deletes. A full session's request that overlapped a revocation can likewise enrol a device, register a passkey or create an API key afterwards. `user sessions revoke` run later, `user enable` of a disabled user, or enabling a disabled principal, removes the sessions and devices, with what those devices created. A passkey no device created stays until `user passkey reset`, and such an API key until it is deleted over HTTP. A request still running when either enable commits is not covered. The same holds for an admin request already past authentication when its caller is disabled: it completes.
 
 ## 3. Device session
 
@@ -146,6 +148,7 @@ Unlock runs as: pre-check without locks → prune limiter → transaction 1 (loc
 | any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
 | any | an ancestor device revoked | | Revoked | cascade |
 | any non-revoked | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Revoked | cascade, for every device of the user (`revokeUserCredentials`, `src/auth/revokeUser.ts`) |
+| any non-revoked | principal disable (CLI or API), or enable of a disabled one | a built-in principal | Revoked | the same cascade, for every device of its user |
 | any non-revoked | migration `0014` | `roles IS NOT NULL`, or minted by such a device at any depth | Revoked | cascade (section 4) |
 
 Invariants:
@@ -233,7 +236,7 @@ ADV-5 (#13) was that a key carried its owner's roles, so role-based field masks 
 
 ## 7. Idempotency key
 
-Explicit row in `idempotency_keys`, primary key `(key, principal_id)`. Code: `src/http/idempotency.ts`, used by every registered action (`src/actions/registry.ts`).
+Explicit row in `idempotency_keys`, primary key `(key, principal_id)`. Code: `src/http/idempotency.ts`, used by every registered action (`src/actions/registry.ts`) and by principal disable and enable (`src/auth/principalAdmin.ts`, section 13), which run theirs at read committed.
 
 ### Before #14 (c4cc30c)
 
@@ -390,13 +393,15 @@ The admin CLI does not boot: it seeds nothing and starts no listener. Before any
 
 ---
 
-## 12. Admin CLI and its audit
+## 12. Admin CLI, admin API and their audit
 
 `olliefms` (`src/cli/`) changes users and their credentials from the host. Whoever can run it is the actor: there is no sign-in. `admin_audit` (`src/db/schema/adminAudit.ts`) records each mutating command: command, target, the OS user the process ran as, `ok` or `refused`, and a detail object.
 
+The admin API's principal disable and enable routes (section 13) record to the same table, with `os_user` `(api)`, the caller's principal id in `actor_principal_id` (migration `0019`; NULL for the CLI and the server), and command `principal disable` or `principal enable`.
+
 A command that changes a user locks the user row and then the principal row, both `for no key update`, and holds them to commit. Any transaction that writes both takes them in that order. `user disable` and `user enable` write both statuses in that transaction.
 
-The `principal` commands (section 13) take, in built-in mode, the owner lock, then the user rows of every built-in pair the change touches (the principal's own and, for a relink to the built-in issuer, the target's), in id order, then the principal rows, in id order. They read whether an active owner exists before and after the change and refuse (`last-owner`) a change that takes the last one away. In external mode they take no owner lock and have no such guard, because roles live at the provider; `disable`, `relink` and `unlink` warn instead. `principal disable` and `enable` write the principal's status only, never the user's, and refuse (`device-principal`) a device principal, as `relink` and `unlink` do. `principal relink --map` writes one row per principal, all in one transaction, or one `refused` row per principal after it rolled back. `previousStatus` in the audit detail is the account's status as the CLI shows it. A user with no builtin principal, which only a change made in the database can produce, is shown as not active, and `disable` and `enable` fail without changing anything.
+The `principal` commands (section 13) take, in built-in mode, the owner lock, then the user rows of every built-in pair the change touches (the principal's own and, for a relink to the built-in issuer, the target's), in id order, then the principal rows, in id order. They read whether an active owner exists before and after the change and refuse (`last-owner`) a change that takes the last one away. In external mode they take no owner lock and have no such guard, because roles live at the provider; `disable`, `relink` and `unlink` warn instead. `principal disable` and `enable` share `setPrincipalStatus` with the API: they write the principal's status, never the user's, sign a built-in account out (section 13), and refuse (`device-principal`) a device principal, as `relink` and `unlink` do. They then lock the account's device rows, after the principal row. `principal relink --map` writes one row per principal, all in one transaction, or one `refused` row per principal after it rolled back. `previousStatus` in the audit detail is the account's status as the CLI shows it. A user with no builtin principal, which only a change made in the database can produce, is shown as not active, and `disable` and `enable` fail without changing anything.
 
 Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommitted → rolled back.
 
@@ -408,13 +413,18 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | `create-owner` or any `user …` command while `OIDC_ISSUER` is set | none: exit 4 `managed_by_idp` before the arguments are checked or the database is opened |
 | Read command, `oidc verify` and `oidc check` included | none |
 | The server links a principal by verified email (section 13) | `ok`, command `provisioning link`, OS user `(server)`, in the transaction of the link |
+| API disable or enable done, a call that changes nothing included | `ok`, in the transaction of the change |
+| API disable or enable refused after `users:write` was checked: not found, device, self, owner without `system:admin`, last owner, relinked meanwhile, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction after any change rolled back |
+| API response replayed under an `Idempotency-Key` | none |
+| API call refused earlier (no credential, no `users:write`, body over the limit), or any other failure | none, and nothing changed |
+| `GET /v1/principals` and `GET /v1/principals/{id}` | none |
 
 Invariants:
 
 - **A1.** Triggers refuse UPDATE, DELETE, and TRUNCATE from ordinary use (migration `0017`). The table owner (the role that ran the migrations) or a superuser can still disable or drop them, so the table is not tamper-proof.
 - **A2.** A change and its row commit together or not at all.
-- **A3.** `detail` holds only the fields listed per command in `src/cli/audit.ts`. No password, hash, token or email address is recorded; a word containing `@` in free text such as `--reason` is replaced. Free text is otherwise stored as typed, up to 500 characters.
-- **A4.** `target` is the user id. For a user that was not found it is the typed reference only if that is a UUID, otherwise null, so a secret typed in the wrong place is not stored. A refused `create-owner` or `user add` records the requested username. For a `principal` command and `provisioning link`, `target` is the principal id (null for a refused `principal add`), and a subject that contains `@` is recorded as `[address]`.
+- **A3.** `detail` holds only the fields listed per command in `src/cli/audit.ts`; an API row holds the principal id, `previousStatus`, the revocation counts (`revoked`) and `refusal`. No password, hash, token or email address is recorded; a word containing `@` in free text such as `--reason` is replaced. Free text is otherwise stored as typed, up to 500 characters.
+- **A4.** `target` is the user id. For a user that was not found it is the typed reference only if that is a UUID, otherwise null, so a secret typed in the wrong place is not stored. A refused `create-owner` or `user add` records the requested username. For a `principal` command, an API call and `provisioning link`, `target` is the principal id (null for a refused `principal add`, and for an API call naming something that is not an id), and a subject that contains `@` is recorded as `[address]`.
 
 ---
 
@@ -454,12 +464,16 @@ The CLI shows the built-in issuer as its URL (`PUBLIC_BASE_URL` + `/idp`) and ne
 | any but Device | CLI `principal unlink` | Unlinked | `subject` becomes the principal's id. Owner-guarded in built-in mode |
 | any | CLI `user disable` | Disabled | with the user's status and the sign-out (section 1) |
 | any | CLI `user enable` | Active | with the user's status (section 1) |
-| any but Device | CLI `principal disable` | Disabled | the principal's status only. Owner-guarded in built-in mode, not in external mode |
-| any but Device | CLI `principal enable` | Active | the principal's status only. A built-in account also needs its user active |
+| any but Device | CLI `principal disable`, or `POST /v1/principals/{id}/disable` [not the last active owner in built-in mode; over HTTP also not the caller's own, and an owner only with `system:admin`] | Disabled | the principal's status; the user's is not written. A built-in account's sessions and device sessions are removed, whether or not the status changed. Streams end at the next heartbeat |
+| any but Device | CLI `principal enable`, or `POST /v1/principals/{id}/enable` [over HTTP an owner only with `system:admin`] | Active | the principal's status. A built-in account that was disabled is signed out first; an active one keeps its sessions. It also needs its user active. Nothing at an identity provider changes |
 | Active | `setStatus(id, 'disabled')` | Disabled | Nothing is deleted. Its credentials stop resolving at once. Not owner-guarded (section 1) |
 | Disabled | `setStatus(id, 'active')` | Active | Credentials that were not deleted or revoked work again, if the user is active too |
 
 There is no deleted state.
+
+**Changing the status** (`setPrincipalStatus`, `src/auth/principalStatus.ts`, for the CLI and the API) runs in one read committed transaction and locks, in this order: `OWNER_LOCK` (built-in mode), the user row of a built-in principal, the principal row, then that user's devices. An owner, for this, is a built-in principal whose user holds the `owner` role, active or not, read from the locked row; only built-in mode knows one. A principal relinked between the first read and its lock is not changed (409 `conflict`; the CLI asks to run it again).
+
+The API (`src/auth/principalAdmin.ts`) needs `users:write`, an API key included, and answers in this order: 404 `not-found`; 409 `device-principal`; 409 `cannot_disable_self`; 403 `insufficient_scope` naming `system:admin` for an owner the caller may not change; 409 `last_owner`. With an external issuer there is no owner guard: the server cannot know who holds `system:admin`. A change that changes nothing is 200. It accepts `Idempotency-Key` (section 7) and writes no event.
 
 **Resolving an unmapped subject** (`Provisioner`, `src/core/auth/provisioning.ts`), external mode only, for a token that passed every verifier check, on a route that is declared and not public:
 
@@ -477,15 +491,16 @@ Invariants:
 - **R2.** Every user has a built-in principal. Migration `0018` and `createUserAccount`, the only paths that create a user, write it. The key from `user.id` to `principal.id` is deferred to commit, so a user without a principal of its id cannot be committed. A user whose `(builtin, id)` row is missing, which takes a change in the database, resolves to nobody.
 - **R3.** Principals are never deleted. No code deletes one, and the database refuses to delete one a user references.
 - **R4.** Email is never a key and is not unique. It is NULL, and unverified, unless it is a real address: a placeholder in the `.invalid` domain is never copied (`src/core/auth/email.ts`).
-- **R5.** The built-in issuer is never emitted. Anything that shows an issuer shows null for it (`shownIssuer`).
+- **R5.** The stored sentinel `builtin` is never emitted. `/v1/me` shows null for a built-in account's issuer (`shownIssuer`); the CLI, and the principal routes in built-in mode, show the built-in issuer's URL in its place.
 - **R6.** A principal has no roles. `kind`, and the `label` a resolved principal carries, are for audit and filtering and grant nothing.
 - **R7.** `display_name` (the username, else the name, else the id), `username`, `name` and `email` are copied when the account is created. For an issuer's principal, the label is `preferred_username`, else `name`, else `sub`, from the token's claims, else from userinfo, copied at creation and at link time only (a link with neither keeps the row's label). Nothing syncs them afterwards.
 - **R8.** Bootstrap creates a principal only while no principal of kind `user` or `service` exists, any issuer or status. It counts under the exclusive bootstrap lock; every other write that creates or links a principal while an issuer is trusted holds that lock shared, so the count cannot miss a row being written.
 - **R9.** A link needs a verified address on both sides: the token's (or userinfo's) `email_verified === true`, and the row's `email_verified = true`, `kind = 'user'`, its email equal after trimming and lowercasing ASCII letters on both sides (`translate`, never `lower()`, whose Unicode case mapping folds distinct addresses together; a candidate with any character outside printable ASCII never links; no other folding; `.invalid` never), and its issuer neither `OIDC_ISSUER`, `device` nor `unlinked`. A token whose `sub` equals its client id is never linked. Linking never changes `status`.
 - **R10.** Provisioning runs only after the token passed every check, only on a declared route that is not public, and never for a device. userinfo is called only by it, for a subject with no principal: never under `off`, never with `OIDC_USERINFO=off`, never for a client-credentials token, never for permissions (roles and scope in its answer are ignored), and with the token's own `sub` checked against its answer. One call runs at a time per subject and token (keyed by a hash of the token): one token's answer is never used for another. Its endpoint, from discovery, is kept for five minutes; a failed discovery, or an endpoint that may not be used, for 10 seconds. A refusal (401 or 403) matters only where linking needs the address; a lookup for display ignores it.
-- **R11.** Unlinked and device principals are never linked by provisioning, and device principals are never relinked, unlinked, disabled or enabled by the CLI.
+- **R11.** Unlinked and device principals are never linked by provisioning, and device principals are never relinked, unlinked, disabled or enabled by the CLI or the API.
+- **R12.** No built-in session or device session that exists when a disabled principal is enabled through `setPrincipalStatus` survives it. API keys, and passkeys no device created, do.
 
-`last_seen_at` is not written yet.
+`last_seen_at` is not written yet. The principal routes show it, so it is null for now; they show a built-in account's issuer as null in external mode.
 
 ## 14. Credential resolution
 

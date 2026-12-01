@@ -59,7 +59,9 @@ gain access if roles return. To cut access off, run
 `olliefms user disable <user>`. It also deletes their sessions and revokes
 their devices; API keys stay and are refused until
 `olliefms user enable <user>`, which signs a disabled user out everywhere again
-before making them active. No HTTP API disables a user yet.
+before making them active. No HTTP API changes a user's status; the admin API
+disables the user's principal (see
+[Principals over HTTP](#principals-over-http)).
 
 Each user has a principal, the identity that events and other records name, and
 each of the two has a status. A user can sign in and use a credential only while
@@ -70,10 +72,12 @@ principal is disabled too. Upgrading creates a principal for every existing
 user, active only if the user was, so re-enable a user who was already inactive
 with `olliefms user enable`, not in the database. Adding principals takes
 nothing from active users: their sessions, devices, passwords, passkeys and API
-keys keep working. `olliefms principal disable` and `principal enable` write
-the principal's status alone and leave the user's: a built-in user is usable
-only when `user enable` and `principal enable` both apply, and `user enable`
-writes both (see [Principals](#principals)).
+keys keep working. Disabling or enabling a principal (`olliefms principal
+disable` and `enable`, or the HTTP routes) writes the principal's status and
+leaves the user's: a built-in user is usable only when both are active, and
+`user enable` writes both. For a built-in account it also signs the user out
+everywhere, on disable and on enabling a disabled one (see
+[Principals](#principals)).
 
 A response stored under an `Idempotency-Key` is replayed only to a caller that
 holds every scope the first caller held, with the same driver link. Any other
@@ -151,7 +155,7 @@ id.
 | `principal relink <principal> --issuer I --subject S` | Point a principal at another issuer and subject, keeping its id and history. Refused (4) when another principal holds them. |
 | `principal relink --map FILE [--issuer I]` | The same for many: FILE (`-` reads stdin) is a JSON list of `{"principal": "<id>", "subject": "<sub>"}`; `--issuer` defaults to the configured one. All or nothing. |
 | `principal unlink <principal>` | Detach a principal from its subject: it matches no token and is never linked by email again. |
-| `principal disable <principal>`, `principal enable <principal>` | The local kill switch: the principal's credentials are refused from the next request and its streams end. Only the principal's status is written. |
+| `principal disable <principal>`, `principal enable <principal>` | The local kill switch: the principal's credentials are refused from the next request and its streams end. A built-in account's sessions and device sessions are removed on disable, and again on enabling a disabled one; API keys stay. The user's own status is not written, and no account at an identity provider is changed. |
 | `oidc verify <token-file\|->` | External mode. Run an access token through the real verifier: each check, the claims, the effective scopes, and the principal it maps to, or what provisioning would do. Nothing is written. Exit 4 when the token is refused. |
 | `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
 
@@ -264,8 +268,10 @@ What to configure at the provider:
   only under `email`.
 
 Each person or service needs a principal here, found by (`OIDC_ISSUER`,
-`sub`). Disabling a principal here answers 403
+`sub`). Disabling a principal here (the CLI, or
+[`POST /v1/principals/{id}/disable`](#principals-over-http)) answers 403
 `principal_disabled` from the next request, whatever the token's expiry.
+Enabling it again does not re-enable an account disabled at the provider.
 
 A disabled or unlinked principal blocks only that identity, its issuer and
 `sub` (an unlinked one no longer holds any). Also disable the person at the
@@ -422,6 +428,53 @@ their own failures in better-auth's shape.
 A public route (`/v1/system/health`, `/v1/system/version`, `/openapi.json`,
 `/llms.txt`, the metadata) needs no credential and refuses none. In external
 mode a credential sent to one is not even verified.
+
+### Principals over HTTP
+
+The same directory is served in both modes. Creating, relinking and unlinking
+stay with the CLI.
+
+| Route | Scope | What it does |
+| --- | --- | --- |
+| `GET /v1/principals` | `users:read` | List principals, ordered by id. `limit` (1 to 200, default 50) and `cursor` page. Filters: `status`, `kind` (`user`, `service`, `device`), `orphaned` (`true` or `false`) and `issuer`. |
+| `GET /v1/principals/{id}` | `users:read` | One principal. An unknown or malformed id is 404. |
+| `POST /v1/principals/{id}/disable` | `users:write` | The local kill switch, as `principal disable`. |
+| `POST /v1/principals/{id}/enable` | `users:write` | Set the principal active, as `principal enable`. |
+
+A principal is shown as `id`, `kind`, `issuer`, `subject`, `status`,
+`displayName`, `username`, `name`, `email`, `emailVerified`, `orphaned`,
+`createdAt` and `lastSeenAt` (not recorded yet, so null). `issuer` is a URL: for
+a built-in account in built-in mode, `PUBLIC_BASE_URL` followed by `/idp`. It
+is null for a device, for an unlinked principal (whose `subject` is null too),
+and for a built-in account while `OIDC_ISSUER` is set. `email` is null unless
+there is a real address. `orphaned` means what it does for
+`principal list --orphaned`. The `issuer` filter matches the URL exactly; the
+stored markers match nothing, and so does the built-in URL while `OIDC_ISSUER`
+is set.
+
+Both changes answer 200 with the principal, a call that changes nothing
+included, and accept `Idempotency-Key`. Enabling a principal does not re-enable
+a disabled built-in user (`olliefms user enable`) or a disabled account at the
+identity provider. They are refused with:
+
+| Refusal | When |
+| --- | --- |
+| 409 `cannot_disable_self` | The caller's own principal, whatever the credential. |
+| 409 `device-principal` | A device principal. |
+| 403 `insufficient_scope` (`system:admin`) | Built-in mode: the principal's user holds the `owner` role and the caller lacks `system:admin`. |
+| 409 `last_owner` | Built-in mode: disabling the last active owner. Give another user the role first, on the host: `olliefms user role add <user> owner`. |
+| 409 `conflict` | The principal was relinked while the call ran. Retry. |
+
+With an external identity provider there is no owner guard: the server cannot
+know who holds `system:admin`, so any caller with `users:write` can disable any
+other principal, the last administrator's included. `olliefms principal enable`
+on the host recovers.
+
+Every disable or enable call by a caller holding `users:write` writes one
+`admin_audit` row, refused calls included, with `os_user` `(api)` and the
+caller's principal id in `actor_principal_id`; a response replayed under an
+`Idempotency-Key` writes none. A call refused before that, for no credential or
+no `users:write`, writes none. No event is written.
 
 ### Browser clients (CORS)
 

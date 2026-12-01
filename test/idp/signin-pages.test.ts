@@ -12,7 +12,13 @@ import {
   verification,
 } from "../../src/db/schema/auth.js";
 import { adminAudit } from "../../src/db/schema/index.js";
-import { setLimiterClock } from "../../src/idp/accountLimit.js";
+import {
+  chargeSignIn,
+  setLimiterClock,
+  signInFailureKey,
+  signInKeys,
+  undoSignIn,
+} from "../../src/idp/accountLimit.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
 import { createAuth, createSessionIssuer } from "../../src/idp/betterAuth.js";
 import { type ClientSpec, registerClient } from "../../src/idp/clients.js";
@@ -750,6 +756,160 @@ describe("the sign-in limiter", () => {
     expect(await t.db.select().from(authFailure)).toEqual([]);
     const [row] = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "user unlock"));
     expect(row).toMatchObject({ target: danaId, result: "ok", detail: { username: "dana", rowsCleared: 3 } });
+  });
+});
+
+// The forwarded legacy password routes, from a peer.
+const forwarded = (
+  sub: "username" | "email",
+  body: Record<string, unknown>,
+  peer: string,
+  headers: Record<string, string> = {},
+) =>
+  t.app.request(
+    `/v1/auth/sign-in/${sub}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    },
+    from(peer),
+  );
+
+describe("the pace, when an attempt is neither a success nor a wrong password", () => {
+  const paceRows = async () =>
+    (await t.db.select().from(authFailure)).filter((row) => row.key.startsWith("pace:"));
+
+  // Each refused or failed-for-another-reason attempt from A, at the same
+  // instant, must leave B free to sign in: the limiter clock does not move.
+  // dana has no email: an email attempt from B is a wrong one (401), never a 429.
+  const fromB = async (sub: "username" | "email" = "username") =>
+    (
+      await forwarded(
+        sub,
+        sub === "username"
+          ? { username: "dana", password: SECRETS.first }
+          : { email: "dana@example.test", password: SECRETS.first },
+        NET_B,
+      )
+    ).status;
+  const freeFor = (sub: "username" | "email") => (sub === "username" ? 200 : 401);
+
+  it.each([
+    [
+      "username, rememberMe not a boolean",
+      "username",
+      { username: "dana", password: "x", rememberMe: "nope" },
+    ],
+    [
+      "username, callbackURL not trusted",
+      "username",
+      { username: "dana", password: "x", callbackURL: "https://evil.example/" },
+    ],
+    [
+      "username, password over the library's maximum",
+      "username",
+      { username: "dana", password: "x".repeat(129) },
+    ],
+    [
+      "email, rememberMe not a boolean",
+      "email",
+      { email: "dana@example.test", password: "x", rememberMe: "nope" },
+    ],
+    [
+      "email, callbackURL not trusted",
+      "email",
+      { email: "dana@example.test", password: "x", callbackURL: "https://evil.example/" },
+    ],
+  ] as const)("a body the library refuses is never charged: %s", async (_what, sub, body) => {
+    const res = await forwarded(sub, body, NET_A);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.status).not.toBe(401);
+    expect(await t.db.select().from(authFailure)).toEqual([]);
+    expect(await fromB(sub)).toBe(freeFor(sub));
+  });
+
+  it("a forwarded attempt the library refuses after the charge, or that throws, puts the pace back", async () => {
+    // The library's origin checks are off in a test environment; these stand
+    // for any refusal (or error) after a body passed and was charged.
+    for (const fault of [
+      () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ code: "INVALID_ORIGIN", message: "Invalid origin" }), {
+            status: 403,
+          }),
+        ),
+      () => Promise.reject(new Error("boom")),
+    ]) {
+      const spy = vi.spyOn(t.auth, "handler").mockImplementationOnce(fault);
+      try {
+        const res = await forwarded("username", { username: "dana", password: "x" }, NET_A);
+        expect([403, 500]).toContain(res.status);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await paceRows()).toEqual([]);
+      expect(await t.db.select().from(authFailure)).toEqual([]);
+      expect(await fromB()).toBe(200);
+      await t.db.delete(authFailure);
+    }
+  });
+
+  it("a direct sign-in refused for its scopes puts the pace back", async () => {
+    const res = await t.app.request(
+      "/v1/auth/sign-in",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: "dana", password: SECRETS.first, scopes: ["devices:write"] }),
+      },
+      from(NET_A),
+    );
+    expect(res.status).toBe(403);
+    expect(await paceRows()).toEqual([]);
+    expect(await fromB()).toBe(200);
+  });
+
+  it("an IdP page attempt the instance fails, or that throws, puts the pace back", async () => {
+    const server = t.authServer as NonNullable<TestApp["authServer"]>;
+    for (const fault of [
+      () => Promise.resolve(new Response("{}", { status: 500 })),
+      () => Promise.reject(new Error("boom")),
+    ]) {
+      const b = new Browser();
+      const s = await toSignIn(b);
+      const spy = vi.spyOn(server, "handler").mockImplementationOnce(fault);
+      try {
+        const res = await b.post("/idp/sign-in", {
+          oauth_query: s.oauthQuery,
+          csrf: s.csrf,
+          method: "password",
+          username: "dana",
+          password: SECRETS.first,
+        });
+        expect(res.status).toBeGreaterThanOrEqual(500);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await paceRows()).toEqual([]);
+      expect(await fromB()).toBe(200);
+      await t.db.delete(authFailure);
+    }
+  });
+
+  it("a restore never undoes a later attempt's charge", async () => {
+    const keys = signInKeys(signInFailureKey("username", "dana"), "203.0.113.0/24");
+    const first = await chargeSignIn(t.db, keys);
+    expect(first.ok).toBe(true);
+    advanceLimiter(3);
+    const later = await chargeSignIn(
+      t.db,
+      signInKeys(signInFailureKey("username", "dana"), "198.51.100.0/24"),
+    );
+    expect(later.ok).toBe(true);
+    await undoSignIn(t.db, first);
+    const [pace] = await paceRows();
+    expect(pace?.failures).toBe(2);
   });
 });
 

@@ -144,7 +144,7 @@ export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDep
       }
     }
     const request = sub === "passkey/verify-registration" ? await stripCreateSession(c.req.raw) : c.req.raw;
-    const res = await throttleForwardedSignIn(c, bound, sub, () => bound.auth.handler(request));
+    const res = await throttleForwardedSignIn(c, bound, sub, request, (req) => bound.auth.handler(req));
     if (sub === "passkey/verify-authentication") return refuseInactivePasskeyAuthentication(bound, res);
     return res;
   });

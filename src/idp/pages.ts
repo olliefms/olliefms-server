@@ -12,6 +12,7 @@ import {
 } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import {
+  afterCharge,
   chargeSignIn,
   resetSignIn,
   signInFailureKey,
@@ -294,19 +295,28 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
       const keys = signInKeys(signInFailureKey("username", username), requestClientNetwork(c, proxies));
       const charge = await chargeSignIn(db, keys);
       if (!charge.ok) return again("Too many sign-in attempts. Wait a moment and try again.", 429, username);
-      const res = await callInstance(
-        SIGN_IN_PASSWORD_PATH,
-        { username, password, oauth_query: oauthQuery },
-        headers,
-      );
-      const location = await redirectOf(res);
-      if (location) {
-        await resetSignIn(db, charge);
-        return seeOther(location, res.headers.getSetCookie());
-      }
-      if (res.status === 401) return wrong();
-      await undoSignIn(db, charge);
-      return fail("server_error", `sign-in: instance answered ${res.status}`);
+      // Only a success or a wrong password (the instance's 401) settles the
+      // charge. Any other answer, or an error, puts every row back, the pace
+      // included, so it delays no other network.
+      const outcome = await afterCharge(db, charge, async () => {
+        const res = await callInstance(
+          SIGN_IN_PASSWORD_PATH,
+          { username, password, oauth_query: oauthQuery },
+          headers,
+        );
+        const location = await redirectOf(res);
+        if (location) {
+          await resetSignIn(db, charge);
+          return seeOther(location, res.headers.getSetCookie());
+        }
+        if (res.status === 401) return wrong();
+        await undoSignIn(db, charge);
+        return fail("server_error", `sign-in: instance answered ${res.status}`);
+      }).catch((error: unknown) => {
+        console.error("idp: password sign-in failed", error);
+        return null;
+      });
+      return outcome ?? fail("server_error", "sign-in: instance error");
     }
 
     if (method === "passkey") {

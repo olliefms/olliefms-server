@@ -20,7 +20,7 @@ A username counts only when it matches `^[a-z0-9._-]{3,64}$`. 64 is the longest 
 
 Each charge also deletes rows whose `next_allowed_at` is more than 24 hours in the past. The horizon is that long so a row still inside its wait, or only recently expired, is kept. An attacker who retries when the wait ends holds `next_allowed_at` within 15 minutes and is not pruned. One charge deletes at most 32 of those rows, oldest first, and skips a row another request already holds. It does not loop, and there is no job runner. The delete uses the index on `next_allowed_at` and `key`, so rows that share a timestamp need no separate sort. Rows newer than the horizon stay until a later charge. The proxy is still what limits how fast new keys arrive.
 
-A username the plugin rejects before lookup, a body better-auth rejects before it checks a password, an empty password, and a body that cannot be parsed do not touch a row. An unparseable body is a 400 problem.
+A username the plugin rejects before lookup, a body better-auth rejects before it checks a password, an empty password, and a body that cannot be parsed do not touch a row. An unparseable body is a 400 problem. A forwarded body is checked against the library's own schema for that route (field names and types: `rememberMe` a boolean, `callbackURL` a string), its username validator, its address check and its password maximum (128) before any limiter write; one that fails is forwarded as it is, uncharged, and the library refuses it before any password work. A `callbackURL` that is not a trusted origin is answered 403 `INVALID_CALLBACK_URL` here, uncharged, because the library's own check of it is off in a test environment. A body that passes is forwarded rebuilt from the checked fields only, as JSON, so the library never acts on a field that was not checked.
 
 ## Client network
 
@@ -39,7 +39,7 @@ With a network, one password attempt is counted in two rows:
 
 The failure row is charged first. An attempt its own network's wait refuses never touches the pace row, so a locked-out network cannot use up the identifier's pace. When the pace refuses an attempt the failure row admitted, the failure row is put back (`undoCharge`) and the answer is 429. Without a network there is no pace row: the identifier's own row is the exponential wait, as it always was.
 
-A success deletes the failure row it was counted in and the identifier's pace row, not other networks' rows (a guesser never succeeds, so lifting the pace on a success only spares the owner). A 403 or any other non-failure outcome puts the failure row back; the pace stays.
+A success deletes the failure row it was counted in and the identifier's pace row, not other networks' rows (a guesser never succeeds, so lifting the pace on a success only spares the owner). Every other outcome after a charge that is not a wrong password (a 401) puts both rows back to their state before the charge: a 403 for scopes, a body the library refused after the charge (an origin check), a session that could not be written, an error thrown anywhere after the charge, at the IdP page, the direct route and the forwarded routes alike. A restore matches the row only while it is still exactly what that charge wrote (its count and its deadline to the microsecond), so it never undoes a later attempt's charge. Such an attempt therefore never delays another network.
 
 ## Break-glass
 

@@ -29,9 +29,14 @@ export function signInFailureKey(kind: "username" | "email", normalized: string)
   return kind === "username" ? `name:${normalized}` : `mail:${normalized}`;
 }
 
+// A row as one charge left it and as it was before, so the charge can be put
+// back. nextAllowedAt is Postgres's text form, microseconds kept: a restore
+// matches the row only while it is still exactly what this charge wrote, so it
+// never undoes a later attempt's charge.
+type RowState = { failures: number; nextAllowedAt: string };
 export type FailureCharge =
   | { ok: false }
-  | { ok: true; failures: number; prior: { failures: number; nextAllowedAt: Date | string } | null };
+  | { ok: true; failures: number; nextAllowedAt: string; prior: RowState | null };
 
 function asNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -116,37 +121,48 @@ export async function chargeFailure(
           power(2, least(auth_failure.failures, 10))::int
         ))
       where auth_failure.next_allowed_at <= ${limiterNow()}
-      returning failures
+      returning failures, next_allowed_at
     )
     select
       charged.failures as failures,
+      charged.next_allowed_at::text as next,
       previous.failures as old_failures,
-      previous.next_allowed_at as old_next
+      previous.next_allowed_at::text as old_next
     from charged
     left join previous on true
   `);
-  const row = firstRow(result);
+  return chargedRow(firstRow(result));
+}
+
+// The returning row of a charge: what it wrote and what was there before.
+function chargedRow(row: Record<string, unknown> | undefined): FailureCharge {
   const failures = asNumber(row?.failures);
-  if (failures === undefined) return { ok: false };
+  const next = row?.next;
+  if (failures === undefined || typeof next !== "string") return { ok: false };
   const oldFailures = asNumber(row?.old_failures);
   const oldNext = row?.old_next;
   const prior =
-    oldFailures !== undefined && (oldNext instanceof Date || typeof oldNext === "string")
+    oldFailures !== undefined && typeof oldNext === "string"
       ? { failures: oldFailures, nextAllowedAt: oldNext }
       : null;
-  return { ok: true, failures, prior };
+  return { ok: true, failures, nextAllowedAt: next, prior };
 }
 
+// Puts a charged row back to its state before the charge, but only while it is
+// still exactly what the charge wrote: a later charge, a reset or a prune since
+// is left alone.
 export async function undoCharge(db: SqlDb, key: string, charge: FailureCharge): Promise<void> {
   if (!charge.ok) return;
+  const mine = sql`key = ${key} and failures = ${charge.failures}
+    and next_allowed_at = ${charge.nextAllowedAt}::timestamptz`;
   if (!charge.prior) {
-    await db.execute(sql`delete from auth_failure where key = ${key} and failures = ${charge.failures}`);
+    await db.execute(sql`delete from auth_failure where ${mine}`);
     return;
   }
   await db.execute(sql`
     update auth_failure
-    set failures = ${charge.prior.failures}, next_allowed_at = ${charge.prior.nextAllowedAt}
-    where key = ${key} and failures = ${charge.failures}
+    set failures = ${charge.prior.failures}, next_allowed_at = ${charge.prior.nextAllowedAt}::timestamptz
+    where ${mine}
   `);
 }
 
@@ -172,21 +188,41 @@ export function signInKeys(identifierKey: string, network: string | null): SignI
     : { failure: `${identifierKey} net:${network}`, pace: `pace:${identifierKey}` };
 }
 
-// Admits one attempt under the ceiling, or returns false with the row unchanged.
-async function admitPace(db: SqlDb, key: string): Promise<boolean> {
+// Admits one attempt under the ceiling, or returns ok: false with the row
+// unchanged. Like a failure charge, it says what it wrote and what was there,
+// so an attempt that turns out to be neither a success nor a wrong password
+// puts it back.
+async function admitPace(db: SqlDb, key: string): Promise<FailureCharge> {
   const result = await db.execute(sql`
-    insert into auth_failure (key, failures, next_allowed_at)
-    values (${key}, 1, ${limiterNow()} + make_interval(secs => ${PACE_SECONDS}))
-    on conflict (key) do update set
-      failures = auth_failure.failures + 1,
-      next_allowed_at = ${limiterNow()} + make_interval(secs => ${PACE_SECONDS})
-    where auth_failure.next_allowed_at <= ${limiterNow()}
-    returning failures
+    with previous as (
+      select failures, next_allowed_at
+      from auth_failure
+      where key = ${key}
+      for update
+    ),
+    admitted as (
+      insert into auth_failure (key, failures, next_allowed_at)
+      values (${key}, 1, ${limiterNow()} + make_interval(secs => ${PACE_SECONDS}))
+      on conflict (key) do update set
+        failures = auth_failure.failures + 1,
+        next_allowed_at = ${limiterNow()} + make_interval(secs => ${PACE_SECONDS})
+      where auth_failure.next_allowed_at <= ${limiterNow()}
+      returning failures, next_allowed_at
+    )
+    select
+      admitted.failures as failures,
+      admitted.next_allowed_at::text as next,
+      previous.failures as old_failures,
+      previous.next_allowed_at::text as old_next
+    from admitted
+    left join previous on true
   `);
-  return asNumber(firstRow(result)?.failures) !== undefined;
+  return chargedRow(firstRow(result));
 }
 
-export type SignInCharge = { ok: false } | { ok: true; keys: SignInKeys; charge: FailureCharge };
+export type SignInCharge =
+  | { ok: false }
+  | { ok: true; keys: SignInKeys; charge: FailureCharge; pace: FailureCharge | null };
 
 // Charges one password attempt before any hash: the failure row first, so an
 // attempt its network may not make never touches the identifier's ceiling,
@@ -194,17 +230,40 @@ export type SignInCharge = { ok: false } | { ok: true; keys: SignInKeys; charge:
 export async function chargeSignIn(db: SqlDb, keys: SignInKeys): Promise<SignInCharge> {
   const charge = await chargeFailure(db, keys.failure);
   if (!charge.ok) return { ok: false };
-  if (keys.pace !== null && !(await admitPace(db, keys.pace))) {
+  if (keys.pace === null) return { ok: true, keys, charge, pace: null };
+  const pace = await admitPace(db, keys.pace);
+  if (!pace.ok) {
     await undoCharge(db, keys.failure, charge);
     return { ok: false };
   }
-  return { ok: true, keys, charge };
+  return { ok: true, keys, charge, pace };
 }
 
-// Neither a success nor a failure (a 403 for scopes, a session that could not
-// be written): the failure row goes back to where it was. The pace stays.
+// Neither a success nor a wrong password (a body the library refused after
+// the charge, a 403 for scopes, a session that could not be written, an
+// error): every row this attempt moved goes back to where it was, the pace
+// included, so such an attempt never delays another network.
 export async function undoSignIn(db: SqlDb, charged: SignInCharge): Promise<void> {
-  if (charged.ok) await undoCharge(db, charged.keys.failure, charged.charge);
+  if (!charged.ok) return;
+  await undoCharge(db, charged.keys.failure, charged.charge);
+  if (charged.keys.pace !== null && charged.pace) await undoCharge(db, charged.keys.pace, charged.pace);
+}
+
+// Runs what follows a charge. A wrong password is the caller's to keep (it
+// returns normally, or throws one of keep's errors); anything else that throws
+// puts the charge back first.
+export async function afterCharge<T>(
+  db: SqlDb,
+  charged: SignInCharge,
+  work: () => Promise<T>,
+  keep: (error: unknown) => boolean = () => false,
+): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!keep(error)) await undoSignIn(db, charged);
+    throw error;
+  }
 }
 
 // A correct password: the failure row this attempt was counted in is deleted,

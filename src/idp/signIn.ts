@@ -12,6 +12,7 @@ import { account, session as sessionTable, user as userTable } from "../db/schem
 import { credentialsRejected, forbidden, Problem, tooManyRequests, validation } from "../http/problems.js";
 import { findActiveAccount } from "./account.js";
 import {
+  afterCharge,
   chargeSignIn,
   EMAIL_KEY_MAX,
   resetSignIn,
@@ -114,23 +115,68 @@ async function forwardedBody(req: Request): Promise<Record<string, unknown> | un
   }
 }
 
-// Undefined means better-auth will reject the body before it checks a password.
-// Those requests must not resolve to an account key.
-function countedUsername(body: Record<string, unknown> | undefined): string | undefined {
-  const username = body?.username;
-  const password = body?.password;
-  if (typeof username !== "string" || typeof password !== "string") return undefined;
-  return LOOKED_UP_USERNAME.test(username) ? username : undefined;
+// The bodies better-auth 1.7.29 accepts on the forwarded routes: the username
+// plugin's sign-in/username schema and the core sign-in/email schema, field for
+// field. A body that fails one of these fails the library's own validation
+// before any password work, so it is forwarded uncharged; one that passes is
+// forwarded rebuilt from these fields alone, so the library never sees, or acts
+// on, a field that was not checked here.
+const ForwardedUsername = z.object({
+  username: z.string(),
+  password: z.string(),
+  rememberMe: z.boolean().optional(),
+  callbackURL: z.string().optional(),
+});
+const ForwardedEmail = z.object({
+  email: z.string(),
+  password: z.string(),
+  callbackURL: z.string().optional(),
+  rememberMe: z.boolean().optional(),
+});
+
+type Accepted = { normalized: string; body: Record<string, unknown> };
+
+// The identifier to count and the body to forward, or undefined when the
+// library would refuse the body before it checks a password: a shape it does
+// not accept, a username its validator refuses, an address it does not take,
+// or a password longer than its maximum. Those requests are forwarded as they
+// are, uncharged, and must not resolve to an account key. A callbackURL that
+// is not a trusted origin is answered as the library answers it, uncharged.
+async function acceptedBody(
+  deps: IdpDeps,
+  field: "username" | "email",
+  raw: Record<string, unknown> | undefined,
+): Promise<Accepted | "untrusted-callback" | undefined> {
+  const parsed = (field === "username" ? ForwardedUsername : ForwardedEmail).safeParse(raw ?? {});
+  if (!parsed.success) return undefined;
+  const body = parsed.data as z.infer<typeof ForwardedUsername> | z.infer<typeof ForwardedEmail>;
+  const ctx = await deps.auth.$context;
+  if (body.password.length > ctx.password.config.maxPasswordLength) return undefined;
+  // Refused here, not forwarded: the library's own check of it is off in a test
+  // environment (and wherever disableOriginCheck is set), and then it would
+  // check the password of a body this function did not charge.
+  if (body.callbackURL && !ctx.isTrustedOrigin(body.callbackURL, { allowRelativePaths: true })) {
+    return "untrusted-callback";
+  }
+  let normalized: string;
+  if ("username" in body) {
+    if (!LOOKED_UP_USERNAME.test(body.username)) return undefined;
+    normalized = body.username;
+  } else {
+    if (!z.string().email().safeParse(body.email).success) return undefined;
+    normalized = body.email.toLowerCase();
+    if (normalized.length > EMAIL_KEY_MAX) return undefined;
+  }
+  return { normalized, body: { ...body } };
 }
 
-function countedEmail(body: Record<string, unknown> | undefined): string | undefined {
-  const email = body?.email;
-  const password = body?.password;
-  if (typeof email !== "string" || typeof password !== "string") return undefined;
-  if (!z.string().email().safeParse(email).success) return undefined;
-  const normalized = email.toLowerCase();
-  if (normalized.length > EMAIL_KEY_MAX) return undefined;
-  return normalized;
+// The request the library gets for an accepted body: the same URL and headers,
+// the checked fields only, as JSON.
+function rebuilt(req: Request, body: Record<string, unknown>): Request {
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  headers.set("content-type", "application/json");
+  return new Request(req.url, { method: req.method, headers, body: JSON.stringify(body) });
 }
 
 // The issue a schema reports for one field, so these problems match what a
@@ -181,39 +227,48 @@ export async function throttleForwardedSignIn(
   c: Context<PrincipalEnv>,
   deps: IdpDeps,
   sub: string,
-  forward: () => Promise<Response>,
+  request: Request,
+  forward: (req: Request) => Promise<Response>,
 ) {
   const field = FORWARDED_SIGN_IN.get(sub);
-  if (!field) return forward();
+  if (!field) return forward(request);
   if (!deps.config.authLocalSignIn) throw localSignInDisabled();
-  const body = await forwardedBody(c.req.raw);
+  const body = await forwardedBody(request);
   if (body?.password === "") throw emptyPasswordProblem();
   if (field === "email" && typeof body?.email === "string" && typeof body.password === "string") {
     const overlong = overlongEmailProblem(body.email);
     if (overlong) throw overlong;
   }
-  const normalized = field === "username" ? countedUsername(body) : countedEmail(body);
-  if (normalized === undefined) return forward();
+  const accepted = await acceptedBody(deps, field, body);
+  if (accepted === undefined) return forward(request);
+  if (accepted === "untrusted-callback") return untrustedCallback();
+  const { normalized } = accepted;
+  const password = accepted.body.password as string;
   const keys = signInKeys(signInFailureKey(field, normalized), requestClientNetwork(c, deps.proxies));
   const charge = await chargeSignIn(deps.db, keys);
   if (!charge.ok) throw busy();
-  await waitForPasswordWork();
-  if (field === "username" && typeof body?.password === "string") {
-    await hashWhenUsernameHasNoPassword(deps, normalized, body.password);
-  }
-  const res = await forward();
+  // Whatever throws from here on is neither a success nor a wrong password.
+  const res = await afterCharge(deps.db, charge, async () => {
+    await waitForPasswordWork();
+    if (field === "username") await hashWhenUsernameHasNoPassword(deps, normalized, password);
+    return forward(rebuilt(request, accepted.body));
+  });
   if (!res.ok) {
+    // Only a wrong password (the library's 401) keeps the charge. Anything else
+    // it refused after the charge (an origin check, an error) puts it back.
     if (res.status !== 401) await undoSignIn(deps.db, charge);
     return res;
   }
-  // The password already verified, so this 401 costs the same work as a wrong
-  // password. Leave the charge in place and do not return the session.
-  if (await identifierInactive(deps, field, normalized)) {
-    await deleteForwardedSession(deps, res);
-    return invalidForwardedCredentials(field);
-  }
-  await resetSignIn(deps.db, charge);
-  return res;
+  return afterCharge(deps.db, charge, async () => {
+    // The password already verified, so this 401 costs the same work as a
+    // wrong password. Leave the charge in place and do not return the session.
+    if (await identifierInactive(deps, field, normalized)) {
+      await deleteForwardedSession(deps, res);
+      return invalidForwardedCredentials(field);
+    }
+    await resetSignIn(deps.db, charge);
+    return res;
+  });
 }
 
 async function identifierInactive(
@@ -238,6 +293,14 @@ async function deleteForwardedSession(deps: IdpDeps, res: Response): Promise<voi
   await deps.db.delete(sessionTable).where(eq(sessionTable.token, body.token));
 }
 
+// better-auth's answer to a callbackURL outside its trusted origins.
+function untrustedCallback(): Response {
+  return new Response(JSON.stringify({ message: "Invalid callbackURL", code: "INVALID_CALLBACK_URL" }), {
+    status: 403,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 // Same JSON better-auth returns for a wrong password, so the status is not
 // visible in the body. No session cookie and no bearer token.
 function invalidForwardedCredentials(field: "username" | "email"): Response {
@@ -258,48 +321,55 @@ export function signInHandler(deps: IdpDeps): RouteHandler<typeof signInRoute, P
     const keys = signInKeys(signInFailureKey("username", username), requestClientNetwork(c, deps.proxies));
     const charge = await chargeSignIn(deps.db, keys);
     if (!charge.ok) throw busy();
-    let passwordHash: string | null = null;
-    if (user) {
-      const [cred] = await deps.db
-        .select({ password: account.password })
-        .from(account)
-        .where(and(eq(account.userId, user.id), eq(account.providerId, "credential")))
-        .limit(1);
-      passwordHash = cred?.password ?? null;
-    }
-    const ctx = await deps.auth.$context;
-    await waitForPasswordWork();
-    if (!user || !passwordHash) {
-      await ctx.password.hash(password);
-      throw credentialsRejected("Invalid username or password");
-    }
-    if (!(await ctx.password.verify({ hash: passwordHash, password }))) {
-      throw credentialsRejected("Invalid username or password");
-    }
-    // Same verify, same 401, and the charge stays. A disabled account must not
-    // look faster than a wrong password or clear the limiter row.
-    if (!(await findActiveAccount(deps.db, user.id)))
-      throw credentialsRejected("Invalid username or password");
-    const granted = narrowScopes(entitledScopes(user.roles, user.extraScopes ?? []), scopes);
-    if ("deny" in granted) {
-      await undoSignIn(deps.db, charge);
-      throw forbidden("Requested scopes are not held by this user");
-    }
-    // Narrowed scopes go on the INSERT. A follow-up UPDATE could fail after the
-    // row committed and leave an unnarrowed session behind.
-    const session = await ctx.internalAdapter.createSession(
-      user.id,
-      false,
-      scopes !== undefined ? { scopes: granted } : undefined,
+    // A wrong password (the 401) keeps the charge; anything else that throws
+    // puts it back, the pace included.
+    const wrongPassword = (error: unknown) => error instanceof Problem && error.status === 401;
+    const { session, granted, userId } = await afterCharge(
+      deps.db,
+      charge,
+      async () => {
+        let passwordHash: string | null = null;
+        if (user) {
+          const [cred] = await deps.db
+            .select({ password: account.password })
+            .from(account)
+            .where(and(eq(account.userId, user.id), eq(account.providerId, "credential")))
+            .limit(1);
+          passwordHash = cred?.password ?? null;
+        }
+        const ctx = await deps.auth.$context;
+        await waitForPasswordWork();
+        if (!user || !passwordHash) {
+          await ctx.password.hash(password);
+          throw credentialsRejected("Invalid username or password");
+        }
+        if (!(await ctx.password.verify({ hash: passwordHash, password }))) {
+          throw credentialsRejected("Invalid username or password");
+        }
+        // Same verify, same 401, and the charge stays. A disabled account must not
+        // look faster than a wrong password or clear the limiter row.
+        if (!(await findActiveAccount(deps.db, user.id)))
+          throw credentialsRejected("Invalid username or password");
+        const granted = narrowScopes(entitledScopes(user.roles, user.extraScopes ?? []), scopes);
+        if ("deny" in granted) throw forbidden("Requested scopes are not held by this user");
+        // Narrowed scopes go on the INSERT. A follow-up UPDATE could fail after the
+        // row committed and leave an unnarrowed session behind.
+        const session = await ctx.internalAdapter.createSession(
+          user.id,
+          false,
+          scopes !== undefined ? { scopes: granted } : undefined,
+        );
+        if (!session?.token) {
+          throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");
+        }
+        await resetSignIn(deps.db, charge);
+        return { session, granted, userId: user.id };
+      },
+      wrongPassword,
     );
-    if (!session?.token) {
-      await undoSignIn(deps.db, charge);
-      throw new Problem(500, "internal", "Internal Server Error", "Failed to create session");
-    }
-    await resetSignIn(deps.db, charge);
     return c.json({
       token: session.token,
-      user: { id: user.id, username, scopes: granted },
+      user: { id: userId, username, scopes: granted },
       scopedDown: scopes !== undefined,
     });
   };

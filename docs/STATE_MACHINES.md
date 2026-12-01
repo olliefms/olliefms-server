@@ -699,7 +699,7 @@ A service principal is entitled (`BuiltinAccounts.entitlement`) to its client's 
 | any | boot with `IDP_DCR=on` | same | `scopes` narrowed to what is allowed now; one `idp dcr narrow` audit row when any changed |
 | any | `idp client disable`, `enable`, `remove` (CLI or HTTP) | as for any client | the admin's cleanup |
 
-Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket.
+Every redirect and post-logout URI of a dynamic client is on one host (the loopback names are one); authorize refuses, with a page, a dynamic row that is not. Until the signed-in user has a consent row for a dynamic client, authorize, the denied page and end-session never send the browser to its addresses: errors (`prompt=none` included) are our error page, and end-session goes to its post-logout address only with its ID token as the hint. A dynamic client's URIs are never updated. Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket.
 
 ### Refresh family
 

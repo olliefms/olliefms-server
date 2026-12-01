@@ -580,7 +580,12 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     if (clientId && (!client || client.disabled || !client.enableEndSession)) {
       return fail("invalid_client", "end-session: client");
     }
-    const target = logoutTarget(client, param("post_logout_redirect_uri"), param("state"));
+    // A client that registered itself chose its post-logout address: the
+    // browser goes there only with that client's own ID token as the hint.
+    const mayRedirect = client?.kind !== "dynamic" || hint !== null;
+    const target = mayRedirect
+      ? logoutTarget(client, param("post_logout_redirect_uri"), param("state"))
+      : null;
 
     if (current.state === "none") {
       // Nothing to end. The client still gets its registered address back.
@@ -609,7 +614,7 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     const ask = new URLSearchParams();
     if (clientId) ask.set("client_id", clientId);
     const uri = param("post_logout_redirect_uri");
-    if (uri) ask.set("post_logout_redirect_uri", uri);
+    if (uri && mayRedirect) ask.set("post_logout_redirect_uri", uri);
     const state = param("state");
     if (state !== null) ask.set("state", state);
     const asking = new Headers(raw.headers);

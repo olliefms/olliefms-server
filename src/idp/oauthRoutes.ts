@@ -15,9 +15,10 @@ import {
 } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { session as sessionTable, verification } from "../db/schema/auth.js";
-import { oauthClient, oauthRefreshToken } from "../db/schema/idp.js";
+import { oauthClient, oauthConsent, oauthRefreshToken } from "../db/schema/idp.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
-import { errorPage } from "./errors.js";
+import { oneHost } from "./dcr.js";
+import { errorCodeOf, errorPage } from "./errors.js";
 import { AuthorizationCodeValue, assessUserGrant, isOidcScope, splitScope } from "./grant.js";
 import type { Branding } from "./html.js";
 import {
@@ -271,6 +272,38 @@ export async function trustedRedirect(db: Db, clientId: string | null, redirectU
     : undefined;
 }
 
+// A client that registered itself (IDP_DCR) chose its own addresses, so
+// nothing is sent there, not even an error, until the signed-in user has
+// consented to that client; before that the user gets our error page instead.
+// Otherwise any anonymous registration would make this server an open
+// redirector. Every other client was registered by an admin.
+export async function mayRedirectTo(
+  db: Db,
+  client: { clientId: string; kind: string },
+  userId: string | null,
+): Promise<boolean> {
+  if (client.kind !== "dynamic") return true;
+  if (userId === null) return false;
+  const [row] = await db
+    .select({ id: oauthConsent.id })
+    .from(oauthConsent)
+    .where(and(eq(oauthConsent.clientId, client.clientId), eq(oauthConsent.userId, userId)))
+    .limit(1);
+  return row !== undefined;
+}
+
+// Where a response sends the browser: a redirect's Location, or the JSON
+// redirect the plugin answers with when asked for JSON.
+async function destinationOf(res: Response): Promise<string | null> {
+  if (res.status >= 300 && res.status < 400) return res.headers.get("location");
+  if (res.status !== 200 || !(res.headers.get("content-type") ?? "").includes("json")) return null;
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { redirect?: unknown; url?: unknown } | null;
+  return body?.redirect === true && typeof body.url === "string" ? body.url : null;
+}
+
 export function errorRedirect(
   redirectUri: string,
   issuer: string,
@@ -454,32 +487,54 @@ export function mountAuthorizationServer(
     params.delete("claims");
     params.delete("dpop_jkt");
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
+    // A dynamic client before its user's consent gets no redirect at all.
+    let gated = false;
+    if (trusted && trusted.client.kind === "dynamic") {
+      // Registration keeps a dynamic client's addresses on one host; a row
+      // that does not is refused here too, since its consent is not per host.
+      if (!oneHost(trusted.client.redirectUris)) {
+        return errorPage(branding, "invalid_redirect", { detail: "dynamic client on more than one host" });
+      }
+      gated = !(await mayRedirectTo(
+        db,
+        trusted.client,
+        current.state === "ok" ? current.session.userId : null,
+      ));
+      if (gated && (params.get("prompt") ?? "").split(" ").includes("none")) {
+        return errorPage(branding, "session_invalid", {
+          detail: "prompt=none for a dynamic client before consent",
+        });
+      }
+    }
+    const refuse = (error: string, description: string, state: string | null) =>
+      trusted && !gated
+        ? errorRedirect(trusted.redirectUri, idp.issuer, error, description, state)
+        : errorPage(branding, errorCodeOf(error), { detail: `authorize: ${error}` });
     if (trusted) {
       const state = params.get("state");
       const resources = params.getAll("resource");
       if (resources.length !== 1 || resources[0] !== config.apiResource) {
-        return errorRedirect(
-          trusted.redirectUri,
-          idp.issuer,
-          "invalid_target",
-          `resource must be ${config.apiResource}`,
-          state,
-        );
+        return refuse("invalid_target", `resource must be ${config.apiResource}`, state);
       }
       const allowed = trusted.client.scopes ? new Set(trusted.client.scopes) : offered;
       const kept = splitScope(params.get("scope")).filter((name) => offered.has(name) && allowed.has(name));
       if (!kept.some((name) => !isOidcScope(name))) {
-        return errorRedirect(
-          trusted.redirectUri,
-          idp.issuer,
-          "access_denied",
-          "no API scope was requested",
-          state,
-        );
+        return refuse("access_denied", "no API scope was requested", state);
       }
       params.set("scope", [...new Set(kept)].join(" "));
     }
-    return forward(authServer, c.req.raw, AUTHORIZE_PATH, url.search, undefined, headers);
+    const res = await forward(authServer, c.req.raw, AUTHORIZE_PATH, url.search, undefined, headers);
+    if (!gated) return res;
+    // The plugin's own answers (an error before any page, say): only to this
+    // server's pages.
+    const destination = await destinationOf(res);
+    if (destination && new URL(destination, idp.issuer).origin !== new URL(idp.issuer).origin) {
+      const error = new URL(destination).searchParams.get("error");
+      return errorPage(branding, errorCodeOf(error), {
+        detail: `authorize: ${error ?? "redirect"} before consent`,
+      });
+    }
+    return res;
   });
 
   // The token endpoint. Checked before the plugin sees the request, without
@@ -586,6 +641,13 @@ export function mountAuthorizationServer(
     const params = new URLSearchParams(query);
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
     if (!trusted) return errorPage(branding, "access_denied", { detail: "denied page: no trusted redirect" });
+    if (trusted.client.kind === "dynamic") {
+      const current = await resolveIdpSession(db, lookup, c.req.raw.headers);
+      const userId = current.state === "ok" || current.state === "inactive" ? current.session.userId : null;
+      if (!(await mayRedirectTo(db, trusted.client, userId))) {
+        return errorPage(branding, "access_denied", { detail: "denied page: dynamic client before consent" });
+      }
+    }
     return errorRedirect(
       trusted.redirectUri,
       idp.issuer,

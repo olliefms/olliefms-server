@@ -66,6 +66,19 @@ const badRedirect = (description: string): Refusal => ({
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((v) => typeof v === "string");
 
+// The host a redirect URI sends a code to, for comparing a client's URIs:
+// its hostname, with the loopback names as one. Ports and paths may differ.
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+export function redirectHost(uri: string): string {
+  const host = new URL(uri).hostname.toLowerCase();
+  return LOOPBACK_HOSTS.has(host) ? "(loopback)" : host;
+}
+
+// Whether every URI is on one host. A consent is remembered per client, user
+// and scopes, not per address, so a client with two hosts could have a code
+// sent silently to a host its user never saw on the consent page.
+export const oneHost = (uris: readonly string[]): boolean => new Set(uris.map(redirectHost)).size <= 1;
+
 function checkUris(value: unknown): string | null {
   if (!isStringArray(value)) return "must be a list of URIs";
   if (value.length > MAX_URIS) return `at most ${MAX_URIS}`;
@@ -99,11 +112,15 @@ export function parseRegistration(
   }
   const redirectProblem = checkUris(m.redirect_uris);
   if (redirectProblem) return badRedirect(`redirect_uris: ${redirectProblem}`);
+  if (!oneHost(m.redirect_uris)) return badRedirect("redirect_uris must all be on one host");
   let postLogout: string[] = [];
   if (m.post_logout_redirect_uris !== undefined) {
     const problem = checkUris(m.post_logout_redirect_uris);
     if (problem) return bad(`post_logout_redirect_uris: ${problem}`);
     postLogout = m.post_logout_redirect_uris as string[];
+    if (!oneHost([...m.redirect_uris, ...postLogout])) {
+      return badRedirect("post_logout_redirect_uris must be on the host of redirect_uris");
+    }
   }
 
   let name: string | null = null;

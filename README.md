@@ -478,7 +478,15 @@ With `IDP_DCR=on`, a public client may register itself at
 `Authorization` header is ignored; there is no management endpoint) and makes
 only a public code-flow client: `token_endpoint_auth_method` must be `none`,
 the grants `authorization_code` and `refresh_token`, the redirect URIs as an
-admin's client's (https, or http on a loopback address; at most 10). It may ask
+admin's client's (https, or http on a loopback address; at most 10), all on one
+host, and its post-logout URIs on that host too (`localhost`, `127.0.0.1` and
+`[::1]` count as one; ports and paths may differ). A remembered consent is per
+client, not per address, so this keeps a code from going to a host the user
+never saw. A dynamic client's URIs never change: there is no update, so a
+client that needs other addresses registers again. Until the signed-in user
+has consented to it, nothing is sent to its addresses: an error, `prompt=none`
+included, is our error page, and sign-out goes to its post-logout address only
+with its own ID token as `id_token_hint`. It may ask
 for the OpenID Connect scopes and `IDP_DCR_SCOPES` only, which never include
 `system:admin`, `users:write`, a deferred or a service-account-only scope (boot
 fails otherwise). Other metadata (logos, `jwks_uri`, `skip_consent`, …) is

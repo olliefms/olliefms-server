@@ -435,9 +435,8 @@ export function mountAuthorizationServer(
     return c.json({ ...doc, grant_types_supported: grantTypes }, 200, { "cache-control": DISCOVERY_CACHE });
   };
 
-  declareRoute("ALL", "/idp/*", "open");
-  for (const route of AUTHORIZATION_SERVER_ROUTES)
-    declareRoute(route.method, route.path, "open", { kind: "public" });
+  declareRoute("ALL", "/idp/*");
+  for (const route of AUTHORIZATION_SERVER_ROUTES) declareRoute(route.method, route.path, { kind: "public" });
 
   app.use(
     "/idp/*",

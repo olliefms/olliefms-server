@@ -11,7 +11,7 @@ import type { PrincipalEnv } from "../auth/principal.js";
 // that still signs in here round a refresh loop.
 export const RETIRED_PATHS = ["/v1/auth", "/v1/auth/*"] as const;
 
-for (const path of RETIRED_PATHS) declareRoute("ALL", path, "open");
+for (const path of RETIRED_PATHS) declareRoute("ALL", path);
 
 export function mountRetired(app: OpenAPIHono<PrincipalEnv>): void {
   for (const path of RETIRED_PATHS) {

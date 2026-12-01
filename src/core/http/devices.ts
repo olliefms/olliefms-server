@@ -118,7 +118,6 @@ const read = { kind: "scoped", scopes: [SCOPE.devicesRead] } as const;
 const write = { kind: "scoped", scopes: [SCOPE.devicesWrite] } as const;
 
 const enrolRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/devices",
@@ -141,7 +140,6 @@ const enrolRoute = classifyRoute(
 );
 
 const listRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/devices",
@@ -166,7 +164,6 @@ const listRoute = classifyRoute(
 );
 
 const getRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/devices/{id}",
@@ -184,7 +181,6 @@ const getRoute = classifyRoute(
 );
 
 const rotateRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/devices/{id}/rotate-secret",
@@ -207,7 +203,6 @@ const rotateRoute = classifyRoute(
 );
 
 const revokeRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/devices/{id}/revoke",
@@ -233,7 +228,6 @@ const revokeRoute = classifyRoute(
 );
 
 const unlockRoute = classifyRoute(
-  "open",
   createRoute({
     method: "post",
     path: "/v1/devices/{id}/unlock",

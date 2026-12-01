@@ -40,7 +40,6 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const { db, ...handlerDeps } = deps;
   for (const a of listActions()) {
     const route = classifyRoute(
-      "open",
       createRoute({
         method: "post",
         path: actionPath(a),

@@ -360,7 +360,7 @@ export function mountRegistration(
   const idp = config.idp;
   if (!idp?.dcr) return;
   const allowed = dcrAllowed(idp.dcr.scopes);
-  declareRoute("POST", REGISTER_PATH, "open", { kind: "public" });
+  declareRoute("POST", REGISTER_PATH, { kind: "public" });
 
   app.post(
     REGISTER_PATH,

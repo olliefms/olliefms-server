@@ -91,7 +91,6 @@ function writeFrame(stream: SSEStreamingApi, e: EventRow) {
 const ListQuery = listParamsSchema.merge(Filter);
 
 const listEventsRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/events",
@@ -114,7 +113,6 @@ const listEventsRoute = classifyRoute(
 );
 
 const streamEventsRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/events/stream",

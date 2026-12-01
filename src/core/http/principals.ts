@@ -94,7 +94,6 @@ const read = { kind: "scoped", scopes: [SCOPE.usersRead] } as const;
 const write = { kind: "scoped", scopes: [SCOPE.usersWrite] } as const;
 
 const listRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/principals",
@@ -119,7 +118,6 @@ const listRoute = classifyRoute(
 );
 
 const getRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/principals/{id}",
@@ -167,7 +165,6 @@ const statusRoute = (verb: "disable" | "enable", summary: string, description: s
   });
 
 const disableRoute = classifyRoute(
-  "open",
   statusRoute(
     "disable",
     "Disable a principal",
@@ -180,7 +177,6 @@ const disableRoute = classifyRoute(
 );
 
 const enableRoute = classifyRoute(
-  "open",
   statusRoute(
     "enable",
     "Enable a principal",

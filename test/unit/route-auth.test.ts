@@ -207,9 +207,9 @@ describe("declaring a route twice", () => {
   const scoped: RouteAuth = { kind: "scoped", scopes: [SCOPE.usersRead, SCOPE.usersWrite] };
 
   it("accepts the same requirement and refuses a different one", () => {
-    declareRoute("GET", path, "open", scoped);
+    declareRoute("GET", path, scoped);
     expect(() =>
-      declareRoute("GET", path, "open", { kind: "scoped", scopes: [SCOPE.usersWrite, SCOPE.usersRead] }),
+      declareRoute("GET", path, { kind: "scoped", scopes: [SCOPE.usersWrite, SCOPE.usersRead] }),
     ).not.toThrow();
     const different: RouteAuth[] = [
       { kind: "public" },
@@ -217,7 +217,7 @@ describe("declaring a route twice", () => {
       { kind: "scoped", scopes: [SCOPE.usersRead] },
     ];
     for (const auth of different) {
-      expect(() => declareRoute("GET", path, "open", auth)).toThrow(/different auth requirement/);
+      expect(() => declareRoute("GET", path, auth)).toThrow(/different auth requirement/);
     }
     expect(routeAuthOf("GET", path)).toEqual(scoped);
   });

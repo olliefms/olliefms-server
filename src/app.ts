@@ -49,10 +49,10 @@ export type { AppDeps };
 const DEVICE_UNLOCK_PATH = "/v1/devices/:id/unlock";
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
-declareRoute("ALL", DEVICE_UNLOCK_PATH, "open");
-declareRoute("ALL", "/v1/*", "open");
+declareRoute("ALL", DEVICE_UNLOCK_PATH);
+declareRoute("ALL", "/v1/*");
 // CORS is registered as ALL too, on these paths.
-for (const path of CORS_PATHS) declareRoute("ALL", path, "open");
+for (const path of CORS_PATHS) declareRoute("ALL", path);
 
 // Device unlock reads its body with no credential. One anonymous payload must
 // not exhaust the process.
@@ -115,7 +115,6 @@ const Me = z.object({
 });
 
 const meRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/me",
@@ -237,7 +236,7 @@ export function buildApp(deps: AppDeps) {
     bound.config.scopePrefix,
     discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
   );
-  declareRoute("GET", "/openapi.json", "open", { kind: "public" });
+  declareRoute("GET", "/openapi.json", { kind: "public" });
   app.get("/openapi.json", (c) => c.json(openApiDocument));
   assertRoutesClassified(app.routes);
   return app;
@@ -286,7 +285,7 @@ function mountCors(
   extraPaths: readonly string[],
 ) {
   // Declared whether or not CORS is on: the paths are the same in every configuration.
-  for (const path of extraPaths) declareRoute("ALL", path, "open");
+  for (const path of extraPaths) declareRoute("ALL", path);
   if (!origins?.length) return;
   const handler = corsFor(origins);
   for (const path of [...CORS_PATHS, ...extraPaths]) app.use(path, handler);

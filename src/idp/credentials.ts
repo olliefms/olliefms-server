@@ -34,7 +34,6 @@ const CredentialItem = z.object({
 // is judged the same way; one without the scope asks an administrator for a
 // passkey-enrol link (POST /v1/idp/users/{id}/links).
 export const listCredentialsRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/users/{id}/credentials",
@@ -53,7 +52,6 @@ export const listCredentialsRoute = classifyRoute(
 );
 
 export const deleteCredentialRoute = classifyRoute(
-  "open",
   createRoute({
     method: "delete",
     path: "/v1/users/{id}/credentials/{credId}",

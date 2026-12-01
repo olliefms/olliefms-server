@@ -11,30 +11,17 @@ import { accountFieldMask, assertCanChangeAccount, assertNotSelf } from "../../s
 
 const PREFIX = "olliefms:";
 
-const caller = (scopes: readonly Scope[], kind: "user" | "token" = "token"): SignedIn =>
-  (kind === "token"
-    ? {
-        kind: "token",
-        principalId: "p-caller",
-        label: "user",
-        issuer: "builtin",
-        subject: "s",
-        clientId: "c",
-        displayName: "caller",
-        scopes: [...scopes],
-        expiresAt: new Date(Date.now() + 60_000),
-      }
-    : {
-        kind: "user",
-        principalId: "p-caller",
-        userId: "p-caller",
-        sessionId: "s",
-        scopedDown: false,
-        displayName: "caller",
-        scopes: [...scopes],
-        driverProfileId: "",
-        expiresAt: new Date(Date.now() + 60_000),
-      }) as SignedIn;
+const caller = (scopes: readonly Scope[]): SignedIn => ({
+  kind: "token",
+  principalId: "p-caller",
+  label: "user",
+  issuer: "builtin",
+  subject: "s",
+  clientId: "c",
+  displayName: "caller",
+  scopes: [...scopes],
+  expiresAt: new Date(Date.now() + 60_000),
+});
 
 const owner = entitledScopes(["owner"], []);
 const fleet = entitledScopes(["fleet_manager"], []);

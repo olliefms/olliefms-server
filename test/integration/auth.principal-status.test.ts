@@ -2,25 +2,18 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
 import {
-  authFailure,
   passkey as passkeyTable,
   principal as principalTable,
-  session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
-import { from, type TestApp, testApp } from "../helpers/app.js";
-import { json } from "../helpers/cli.js";
+import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, enrolRequest, unlock } from "../helpers/devices.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
-import {
-  authenticationResponse,
-  createSoftwarePasskey,
-  passkeyChallengeCookie,
-  registrationResponse,
-} from "../helpers/webauthn.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
 const HEARTBEAT_MS = 300;
+const PROBLEM = "https://olliefms.org/problems/";
 
 let t: TestApp;
 beforeAll(async () => {
@@ -30,66 +23,29 @@ afterAll(async () => {
   await t.stop();
 });
 
-// Loopback addresses: no usable client network, so the sign-in limiter keys on
-// the username alone (src/idp/LIMITER.md), which is what these tests count.
-let address = 0;
-const ip = () => from(`127.0.0.${(address++ % 250) + 1}`);
-const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
-  t.app.request(path, json(body, headers), ip());
 const get = (path: string, headers: Record<string, string> = {}) => t.app.request(path, { headers });
 
-const sessionTokens = async (userId: string) =>
-  (await t.db.select({ token: sessionTable.token }).from(sessionTable).where(eq(sessionTable.userId, userId)))
-    .map((row) => row.token)
-    .sort();
-
-const failures = async (key: string) =>
-  (await t.db.select().from(authFailure).where(eq(authFailure.key, key)))[0]?.failures ?? 0;
-
-async function registerPasskey(headers: Record<string, string>) {
-  const options = await get("/v1/auth/passkey/generate-register-options", headers);
-  expect(options.status).toBe(200);
-  const challenge = ((await options.json()) as { challenge: string }).challenge;
-  const passkey = createSoftwarePasskey();
-  const res = await t.app.request("/v1/auth/passkey/verify-registration", {
-    method: "POST",
-    headers: {
-      ...headers,
-      "content-type": "application/json",
-      origin: "http://localhost:3000",
-      cookie: passkeyChallengeCookie(options),
-    },
-    body: JSON.stringify({ name: "laptop", response: registrationResponse(passkey, challenge) }),
-  });
-  expect(res.status).toBe(200);
-  return passkey;
-}
-
-async function passkeySignIn(passkey: ReturnType<typeof createSoftwarePasskey>) {
-  const options = await get("/v1/auth/passkey/generate-authenticate-options");
-  const challenge = ((await options.json()) as { challenge: string }).challenge;
-  return t.app.request("/v1/auth/passkey/verify-authentication", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      origin: "http://localhost:3000",
-      cookie: passkeyChallengeCookie(options),
-    },
-    body: JSON.stringify({ response: authenticationResponse(passkey, challenge) }),
+async function addPasskey(userId: string) {
+  await t.db.insert(passkeyTable).values({
+    userId,
+    publicKey: "key",
+    credentialID: `cred-${userId}`,
+    counter: 0,
+    deviceType: "singleDevice",
+    backedUp: false,
   });
 }
 
-// An owner with every kind of credential: a full session, a narrowed one and a
-// passkey. And a truck device it enrolled, which is not its credential.
+// An owner with an access token, one a client narrowed, a passkey, and a truck
+// device it enrolled, which is not its credential.
 async function account(username: string) {
-  const email = `${username}@example.com`;
-  const { id } = await createUser(t, { username, email, password: PASSWORD, roles: ["owner"] });
-  const { headers } = await signInAs(t, username, PASSWORD);
-  const narrowed = (await signInAs(t, username, PASSWORD, ["events:read"])).headers as Record<string, string>;
-  const passkey = await registerPasskey(headers);
+  const { id } = await createUser(t, { username, password: PASSWORD, roles: ["owner"] });
+  const { headers } = await accessTokenFor(t, username);
+  const narrowed = (await accessTokenFor(t, username, ["events:read"])).headers;
+  await addPasskey(id);
   const enrolled = await enrol(t.app, headers);
   const deviceHeaders = (await unlock(t.app, enrolled.device.id, enrolled.secret)).headers;
-  return { id, username, email, headers, narrowed, passkey, deviceHeaders };
+  return { id, username, headers, narrowed, deviceHeaders };
 }
 
 // Reads a stream until it ends. False when it is still open after the budget.
@@ -128,104 +84,71 @@ const userOnly: Disable = (userId, active) =>
     .set({ status: active ? "active" : "disabled" })
     .where(eq(userTable.id, userId));
 
-// Every credential needs both statuses, so each one alone must cut it off.
-describe.each([
-  ["the principal alone", principalOnly, "principal"],
-  ["the user alone", userOnly, "user"],
-])("disabling %s", (_name, disable, tag) => {
-  it("cuts off every session, a narrowed one included, at once, and enabling gives them back", async () => {
-    const a = await account(`cut.${tag}`);
+// The resource server judges an access token by its principal's status. Every
+// way to disable an account (user disable, principal disable, the admin API)
+// sets the principal's; the user's status alone is the authorization server's
+// to judge: it stops new tokens and refreshes, and every write that
+// administers accounts or creates something durable.
+describe("disabling the principal", () => {
+  it("cuts off every token, a narrowed one included, at once, and enabling gives them back", async () => {
+    const a = await account("cut.principal");
     const credentials = [a.headers, a.narrowed];
     for (const headers of credentials) {
       expect((await get("/v1/me", headers)).status).toBe(200);
     }
-    await disable(a.id, false);
+    await principalOnly(a.id, false);
     for (const headers of credentials) {
-      expect((await get("/v1/me", headers)).status).toBe(401);
-      expect((await get("/v1/events", headers)).status).toBe(401);
-      expect((await get("/v1/events/stream", headers)).status).toBe(401);
-      expect((await get(`/v1/users/${a.id}/credentials`, headers)).status).toBe(401);
+      for (const path of ["/v1/me", "/v1/events", "/v1/events/stream", `/v1/users/${a.id}/credentials`]) {
+        const res = await get(path, headers);
+        expect(res.status, path).toBe(403);
+        expect(((await res.json()) as { type: string }).type).toBe(`${PROBLEM}principal_disabled`);
+      }
     }
-    const signedOut = await get("/v1/auth/get-session", a.headers);
-    expect(await signedOut.json()).toBeNull();
-    const credential = await get("/v1/auth/passkey/list-user-passkeys", a.headers);
-    expect(credential.status).toBe(403);
-    expect(await credential.json()).toMatchObject({
-      detail: "Credential management requires an active user",
-    });
-    expect((await enrolRequest(t.app, a.headers)).status).toBe(401);
+    expect((await enrolRequest(t.app, a.headers)).status).toBe(403);
     // A device belongs to its truck, not to whoever enrolled it.
     expect((await get("/v1/me", a.deviceHeaders)).status).toBe(200);
 
-    await disable(a.id, true);
+    await principalOnly(a.id, true);
     for (const headers of credentials) {
       expect((await get("/v1/me", headers)).status).toBe(200);
     }
     expect((await enrolRequest(t.app, a.headers)).status).toBe(201);
   });
 
-  it.each([
-    ["/v1/auth/sign-in", "username", "name"],
-    ["/v1/auth/sign-in/username", "username", "name"],
-    ["/v1/auth/sign-in/email", "email", "mail"],
-  ] as const)("refuses %s as a wrong password, with no session", async (path, field, key) => {
-    const username = `in.${tag}.${path.split("/").length}.${field}`;
-    const email = `${username}@example.com`;
-    const { id } = await createUser(t, { username, email, password: PASSWORD, roles: ["driver"] });
-    const identifier = field === "username" ? username : email;
-    const wrong = await post(path, { [field]: identifier, password: "not the password" });
-    expect(wrong.status).toBe(401);
-    // Past the backoff the wrong password earned.
-    await t.db.delete(authFailure);
-    await disable(id, false);
-    const res = await post(path, { [field]: identifier, password: PASSWORD });
-    expect(res.status).toBe(401);
-    expect(await res.json()).toEqual(await wrong.json());
-    expect(res.headers.get("set-auth-token")).toBeNull();
-    expect(res.headers.getSetCookie()).toEqual([]);
-    expect(await sessionTokens(id)).toEqual([]);
-    expect(await failures(`${key}:${identifier}`)).toBe(1);
-  });
-
-  it("refuses a passkey sign-in, with no session", async () => {
-    const a = await account(`passkey.${tag}`);
-    await disable(a.id, false);
-    const before = await sessionTokens(a.id);
-    const res = await passkeySignIn(a.passkey);
-    expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ message: "Authentication failed", code: "AUTHENTICATION_FAILED" });
-    expect(res.headers.get("set-auth-token")).toBeNull();
-    expect(res.headers.getSetCookie()).toEqual([]);
-    expect(await sessionTokens(a.id)).toEqual(before);
-    await disable(a.id, true);
-    expect((await passkeySignIn(a.passkey)).status).toBe(200);
-  });
-
-  it.each(["session", "narrowed session"] as const)(
+  it.each(["token", "narrowed token"] as const)(
     "ends an open %s stream within one heartbeat",
     async (credential) => {
-      const a = await account(`sse.${tag}.${credential.replaceAll(" ", ".").toLowerCase()}`);
-      const headers = {
-        session: a.headers,
-        "narrowed session": a.narrowed,
-      }[credential];
+      const a = await account(`sse.principal.${credential.replaceAll(" ", ".")}`);
+      const headers = credential === "token" ? a.headers : a.narrowed;
       const res = await get("/v1/events/stream", headers);
       expect(res.status).toBe(200);
       const baseline = t.eventBus.subscriberCount();
       await new Promise((resolve) => setImmediate(resolve));
-      await disable(a.id, false);
+      await principalOnly(a.id, false);
       expect(await endsWithin(res, HEARTBEAT_MS + 100)).toBe(true);
       expect(t.eventBus.subscriberCount()).toBeLessThanOrEqual(baseline);
     },
   );
 
   it("leaves another user alone", async () => {
-    const a = await account(`other.${tag}.a`);
-    const b = await account(`other.${tag}.b`);
-    await disable(a.id, false);
+    const a = await account("other.principal.a");
+    const b = await account("other.principal.b");
+    await principalOnly(a.id, false);
     for (const headers of [b.headers, b.narrowed]) {
       expect((await get("/v1/me", headers)).status).toBe(200);
     }
+  });
+});
+
+describe("disabling the user alone", () => {
+  it("stops new tokens and durable writes; a token already issued reads until it expires", async () => {
+    const a = await account("cut.user");
+    await userOnly(a.id, false);
+    await expect(accessTokenFor(t, a.username)).rejects.toThrow(/denied/);
+    expect((await enrolRequest(t.app, a.headers)).status).toBe(403);
+    expect((await get("/v1/me", a.headers)).status).toBe(200);
+    await userOnly(a.id, true);
+    expect((await enrolRequest(t.app, a.headers)).status).toBe(201);
   });
 });
 
@@ -246,21 +169,15 @@ describe("a principal whose id is not the user's", () => {
     return { ...a, principalId: row.id };
   }
 
-  it("is who every credential resolves to", async () => {
+  it("is who every token resolves to", async () => {
     const a = await split("split.resolve");
     expect(a.principalId).not.toBe(a.id);
-    const signedIn = await signInAs(t, a.username, PASSWORD);
-    for (const headers of [a.headers, a.narrowed, signedIn.headers]) {
+    const fresh = await accessTokenFor(t, a.username);
+    for (const headers of [a.headers, a.narrowed, fresh.headers]) {
       const res = await get("/v1/me", headers);
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({
-        id: a.principalId,
-        displayName: "Split Person",
-        username: a.username,
-        issuer: null,
-      });
+      expect(await res.json()).toMatchObject({ id: a.principalId, displayName: "Split Person" });
     }
-    expect((await passkeySignIn(a.passkey)).status).toBe(200);
   });
 
   it("still owns its account's credentials by user id", async () => {
@@ -285,9 +202,9 @@ describe("a principal whose id is not the user's", () => {
     const stream = await get("/v1/events/stream", a.headers);
     expect(await endsWithin(stream, HEARTBEAT_MS * 2)).toBe(false);
     await setStatus(t.db, a.principalId, "disabled");
-    expect((await get("/v1/me", a.headers)).status).toBe(401);
-    expect((await get("/v1/me", a.narrowed)).status).toBe(401);
-    expect((await post("/v1/auth/sign-in", { username: a.username, password: PASSWORD })).status).toBe(401);
+    expect((await get("/v1/me", a.headers)).status).toBe(403);
+    expect((await get("/v1/me", a.narrowed)).status).toBe(403);
+    await expect(accessTokenFor(t, a.username)).rejects.toThrow(/denied/);
   });
 
   it("resolves nobody when the builtin identity is gone", async () => {
@@ -295,8 +212,11 @@ describe("a principal whose id is not the user's", () => {
     await t.db
       .delete(principalTable)
       .where(and(eq(principalTable.issuer, BUILTIN_ISSUER), eq(principalTable.subject, a.id)));
-    expect((await get("/v1/me", a.headers)).status).toBe(401);
-    expect((await get("/v1/me", a.narrowed)).status).toBe(401);
-    expect((await post("/v1/auth/sign-in", { username: a.username, password: PASSWORD })).status).toBe(401);
+    for (const headers of [a.headers, a.narrowed]) {
+      const res = await get("/v1/me", headers);
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as { type: string }).type).toBe(`${PROBLEM}principal_not_provisioned`);
+    }
+    await expect(accessTokenFor(t, a.username)).rejects.toThrow(/denied/);
   });
 });

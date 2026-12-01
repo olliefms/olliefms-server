@@ -7,7 +7,7 @@ const TABLE: Record<string, RouteAuth> = {
   "GET /open": { kind: "public" },
   "GET /signed-in": { kind: "authenticated" },
   "GET /things/{id}": { kind: "scoped", scopes: [SCOPE.tripsRead, SCOPE.tripsReadSelf] },
-  "DELETE /things/{id}": { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
+  "DELETE /things/{id}": { kind: "scoped", scopes: [SCOPE.usersWrite] },
 };
 
 const authOf = (method: string, path: string) => TABLE[`${method} ${path}`];
@@ -63,13 +63,12 @@ describe("annotateScopes", () => {
     });
   });
 
-  it("marks an operation a user's own session may call without the scope", () => {
+  it("marks no operation as callable without its scope", () => {
     expect(annotate("p:").paths["/things/{id}"]?.delete).toEqual({
       operationId: "things.delete",
       responses: refusals,
       security: [{ bearer: [] }],
       "x-required-scopes": ["p:users:write"],
-      "x-own-session-without-scope": true,
     });
   });
 

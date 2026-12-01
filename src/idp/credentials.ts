@@ -29,6 +29,10 @@ const CredentialItem = z.object({
   lastUsedAt: z.date().nullable(),
 });
 
+// Administrative routes: users:read to list, and users:write under the
+// dominance rule to remove, for every caller. A user acting on its own account
+// is judged the same way; one without the scope asks an administrator for a
+// passkey-enrol link (POST /v1/idp/users/{id}/links).
 export const listCredentialsRoute = classifyRoute(
   "open",
   createRoute({
@@ -45,11 +49,11 @@ export const listCredentialsRoute = classifyRoute(
       },
     },
   }),
-  { kind: "scoped", scopes: [SCOPE.usersRead], orOwnSession: true },
+  { kind: "scoped", scopes: [SCOPE.usersRead] },
 );
 
 export const deleteCredentialRoute = classifyRoute(
-  "credential",
+  "open",
   createRoute({
     method: "delete",
     path: "/v1/users/{id}/credentials/{credId}",
@@ -63,14 +67,14 @@ export const deleteCredentialRoute = classifyRoute(
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
-  { kind: "scoped", scopes: [SCOPE.usersWrite], orOwnSession: true },
+  { kind: "scoped", scopes: [SCOPE.usersWrite] },
 );
 
 export function mountUserCredentials(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
   app.openapi(listCredentialsRoute, async (c) => {
     const p = c.get("principal");
     const userId = canonicalUserId(c.req.valid("param").id);
-    assertCanReadUser(p, userId, c.get("scopePrefix"));
+    assertCanReadUser(p, c.get("scopePrefix"));
     const keys = await deps.db.query.passkey.findMany({ where: eq(passkeyTable.userId, userId) });
     return c.json({
       items: keys.map((k) => ({
@@ -87,20 +91,15 @@ export function mountUserCredentials(app: OpenAPIHono<PrincipalEnv>, deps: IdpDe
     const p = c.get("principal");
     const { credId } = c.req.valid("param");
     const userId = canonicalUserId(c.req.valid("param").id);
-    assertCanWriteUser(p, userId, c.get("scopePrefix"));
+    assertCanWriteUser(p, c.get("scopePrefix"));
     const removed = await deps.db.transaction(
       async (tx) => {
-        // A user's own session removing its own passkey needs no scope, and its
-        // session was resolved from the account's live state: no owner lock.
-        // Anyone else is judged on its authority now, first
+        // The caller is judged on its authority now, first
         // (src/idp/authority.ts): the owner lock, then the caller's own rows.
-        let current = p;
-        if (!(p.kind === "user" && p.userId === userId)) {
-          const entitled = await entitlementOf(tx, p.principalId, deps.config.scopePrefix);
-          if (entitled === null) throw principalDisabled();
-          current = withEntitlement(p, entitled);
-          assertCanWriteUser(current, userId, c.get("scopePrefix"));
-        }
+        const entitled = await entitlementOf(tx, p.principalId, deps.config.scopePrefix);
+        if (entitled === null) throw principalDisabled();
+        const current = withEntitlement(p, entitled);
+        assertCanWriteUser(current, c.get("scopePrefix"));
         // Then the target's user row, as every writer that locks it does.
         const { owner, entitled: held } = await lockEntitlement(tx, userId);
         assertCanChangeUserCredentials(current, { userId, owner, entitled: held }, c.get("scopePrefix"));

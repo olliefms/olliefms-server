@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resetRegistry } from "../../src/actions/registry.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 import { registerWidgetActions } from "../helpers/widgets.js";
 
@@ -79,17 +79,22 @@ describe("the error contract in built-in mode", () => {
     ["GET", "/v1/system/actions"],
     ["POST", "/v1/widgets/w/poke"],
     ["GET", "/v1/no-such-route"],
-    ["GET", "/v1/auth/passkey/list-user-passkeys"],
     ["POST", "/v1/devices"],
     ["GET", "/v1/devices"],
   ])(
-    "%s %s with no usable credential is 401 unauthenticated and a challenge naming the metadata",
+    "%s %s with no credential is 401 unauthenticated, and with an unusable one 401 invalid_token, each naming the metadata",
     async (method, path) => {
-      for (const headers of [{}, { authorization: "Bearer nonsense" }, { authorization: "Bearer olld_no" }]) {
-        const res = await t.app.request(path, { method, headers });
+      const none = await t.app.request(path, { method });
+      expect(none.status).toBe(401);
+      expect(none.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${METADATA}"`);
+      expect(await none.json()).toMatchObject({ type: `${TYPE}unauthenticated` });
+      for (const authorization of ["Bearer nonsense", "Bearer olld_no", "Basic dTpw"]) {
+        const res = await t.app.request(path, { method, headers: { authorization } });
         expect(res.status).toBe(401);
-        expect(res.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${METADATA}"`);
-        expect(await res.json()).toMatchObject({ type: `${TYPE}unauthenticated` });
+        expect(res.headers.get("www-authenticate")).toBe(
+          `Bearer error="invalid_token", error_description="malformed token", resource_metadata="${METADATA}"`,
+        );
+        expect(await res.json()).toMatchObject({ type: `${TYPE}invalid_token` });
       }
     },
   );
@@ -113,14 +118,14 @@ describe("the error contract in built-in mode", () => {
   });
 
   it("answers a user resource refused for a scope the same way", async () => {
-    // Another user's account needs the scope, whoever asks without it: a driver,
-    // or an owner's session narrowed past it.
-    const narrowed = (await signInAs(t, "olive.owner", PASSWORD, [SCOPE.meRead])).headers;
-    // The credential route takes a legacy session only until it is removed.
-    const legacyDriver = (await signInAs(t, "dan.driver", PASSWORD)).headers;
+    // A user's account needs the scope, whoever asks without it, the user
+    // itself included: a driver, or an owner's token narrowed past it.
+    const narrowed = (await accessTokenFor(t, "olive.owner", [SCOPE.meRead])).headers;
     const probes = [
       ["GET", `/v1/users/${ownerId}/credentials`, driver, "users:read"],
-      ["DELETE", `/v1/users/${ownerId}/credentials/${randomUUID()}`, legacyDriver, "users:write"],
+      ["DELETE", `/v1/users/${ownerId}/credentials/${randomUUID()}`, driver, "users:write"],
+      ["GET", `/v1/users/${driverId}/credentials`, driver, "users:read"],
+      ["DELETE", `/v1/users/${driverId}/credentials/${randomUUID()}`, driver, "users:write"],
       ["GET", `/v1/users/${driverId}/credentials`, narrowed, "users:read"],
     ] as const;
     for (const [method, path, headers, scope] of probes) {
@@ -132,23 +137,13 @@ describe("the error contract in built-in mode", () => {
         requiredScope: `olliefms:${scope}`,
       });
     }
-    // The user's own session still needs no scope for its own account.
-    expect((await t.app.request(`/v1/users/${driverId}/credentials`, { headers: legacyDriver })).status).toBe(
-      200,
-    );
   });
 
-  it("leaves a wrong password and a failed unlock their own type, with no bearer challenge", async () => {
-    const attempts = [
-      await post("/v1/auth/sign-in", { username: "dan.driver", password: "wrong" }),
-      await post("/v1/auth/sign-in", { username: "No.Such", password: "wrong" }),
-      await post(`/v1/devices/${randomUUID()}/unlock`, { secret: "0".repeat(43) }),
-    ];
-    for (const res of attempts) {
-      expect(res.status).toBe(401);
-      expect(res.headers.get("www-authenticate")).toBeNull();
-      expect(await res.json()).toMatchObject({ type: `${TYPE}unauthorized` });
-    }
+  it("leaves a failed unlock its own type, with no bearer challenge", async () => {
+    const res = await post(`/v1/devices/${randomUUID()}/unlock`, { secret: "0".repeat(43) });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBeNull();
+    expect(await res.json()).toMatchObject({ type: `${TYPE}unauthorized` });
   });
 
   it("ignores a credential on the public system routes", async () => {
@@ -171,40 +166,34 @@ describe("CORS in built-in mode", () => {
     }
   });
 
-  it("marks sign-in, its failure and a guard refusal", async () => {
-    // A name of its own: the limiter holds back a second failure for one name.
-    const failed = await post(
+  it("marks a retired /v1/auth answer and a scope refusal", async () => {
+    const retired = await post(
       "/v1/auth/sign-in",
       { username: "cora.cors", password: "no" },
       { origin: ORIGIN },
     );
-    expect(failed.status).toBe(401);
-    expect(failed.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(retired.status).toBe(404);
+    expect(retired.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     const scoped = (await accessTokenFor(t, "olive.owner", [SCOPE.meRead])).headers;
-    const refused = await t.app.request("/v1/auth/passkey/list-user-passkeys", {
-      headers: { ...scoped, origin: ORIGIN },
-    });
+    const refused = await t.app.request("/v1/events", { headers: { ...scoped, origin: ORIGIN } });
     expect(refused.status).toBe(403);
     expect(refused.headers.get("access-control-allow-origin")).toBe(ORIGIN);
   });
 
-  it("marks a forwarded auth response and exposes the session token header", async () => {
-    const legacy = (await signInAs(t, "olive.owner", PASSWORD)).headers;
-    const res = await t.app.request("/v1/auth/get-session", { headers: { ...legacy, origin: ORIGIN } });
+  it("exposes no session token header, and allows no credentials", async () => {
+    const owner = (await accessTokenFor(t, "olive.owner")).headers;
+    const res = await t.app.request("/v1/me", { headers: { ...owner, origin: ORIGIN } });
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
-    expect(res.headers.get("access-control-expose-headers")).toBe(
-      "WWW-Authenticate,Retry-After,Location,set-auth-token",
-    );
+    expect(res.headers.get("access-control-expose-headers")).toBe("WWW-Authenticate,Retry-After,Location");
     expect(res.headers.get("access-control-allow-credentials")).toBeNull();
   });
 
-  it("leaves an unlisted origin no CORS header on a forwarded auth response", async () => {
-    const legacy = (await signInAs(t, "olive.owner", PASSWORD)).headers;
+  it("leaves an unlisted origin no CORS header on a retired path", async () => {
     const res = await t.app.request("/v1/auth/get-session", {
-      headers: { ...legacy, origin: "https://evil.example.com" },
+      headers: { origin: "https://evil.example.com" },
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(404);
     expect([...res.headers.keys()].filter((name) => name.startsWith("access-control-"))).toEqual([]);
   });
 

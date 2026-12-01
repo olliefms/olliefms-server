@@ -220,7 +220,7 @@ describe("IDP_CLIENTS_FILE", () => {
     write([spa, reports]);
     const config = loadConfig(cliEnv(t.url, { IDP_CLIENTS_FILE: file }));
     if (!t.authServer) throw new Error("built-in mode");
-    await createBuiltinAccounts({ db: t.db, config, auth: t.auth, authServer: t.authServer }).prepare();
+    await createBuiltinAccounts({ db: t.db, config, authServer: t.authServer }).prepare();
     expect(await clientRow("fleet-web")).toMatchObject({
       skipConsent: true,
       tokenEndpointAuthMethod: "none",

@@ -50,7 +50,6 @@ function externalStub(issuer: string, env: Record<string, string> = {}) {
     AUTH_SECRET: "x".repeat(32),
     PUBLIC_BASE_URL: "https://fleet.example.com",
     RP_ID: "fleet.example.com",
-    RP_ORIGIN: "https://fleet.example.com",
     OIDC_ISSUER: issuer,
     ...env,
   });

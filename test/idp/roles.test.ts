@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, isScope, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
-import { entitledScopes, narrowScopes, ROLES, roleScopes } from "../../src/idp/roles.js";
-import { principalFromUser } from "../../src/idp/session.js";
+import { entitledScopes, ROLES, roleScopes } from "../../src/idp/roles.js";
 
 const bundles: Array<[string, readonly Scope[]]> = [
   ...ROLES.map((role): [string, readonly Scope[]] => [role, roleScopes(role)]),
@@ -181,59 +180,9 @@ describe("entitledScopes", () => {
   });
 });
 
-describe("stored wildcards", () => {
-  const owner = {
-    id: "u1",
-    principalId: "p1",
-    displayName: "u1",
-    roles: ["owner"],
-    extraScopes: ["*", "users:*"],
-  };
-
-  const session = (scopes: string[] | null) => ({ id: "s1", scopes });
-
-  it("grant a session that stores * nothing, even for an owner", () => {
-    const p = principalFromUser(owner, session(["*"]), null);
-    expect(p.scopes).toEqual([]);
-    expect(p.scopedDown).toBe(true);
-  });
-
-  it("grant x:* nothing as a session scope or an extra scope", () => {
-    expect(principalFromUser(owner, session(["users:*"]), null).scopes).toEqual([]);
-    const driver = { ...owner, roles: ["driver"], extraScopes: ["users:*"] };
-    expect(principalFromUser(driver, session(["users:read"]), null).scopes).toEqual([]);
-    expect(sorted(principalFromUser(driver, session(null), null).scopes)).toEqual(sorted(DRIVER));
-  });
-});
-
-describe("narrowScopes", () => {
-  const dispatcher = roleScopes("dispatcher");
-  const driver = roleScopes("driver");
-  const refused = { deny: expect.any(String) };
-
-  it("returns the whole entitlement when nothing is requested", () => {
-    expect(narrowScopes(driver, undefined)).toEqual(driver);
-    expect(narrowScopes([], undefined)).toEqual([]);
-  });
-
-  it("accepts covered scopes, once each, in the requested form", () => {
-    expect(narrowScopes(dispatcher, ["trips:read", "stops:write:self", "trips:read"])).toEqual([
-      "trips:read",
-      "stops:write:self",
-    ]);
-  });
-
-  it("refuses an empty request", () => {
-    expect(narrowScopes(dispatcher, [])).toEqual(refused);
-  });
-
-  it("refuses the whole request when one scope is not covered", () => {
-    expect(narrowScopes(driver, ["me:read", "users:write"])).toEqual(refused);
-    expect(narrowScopes([], ["me:read"])).toEqual(refused);
-  });
-
-  it("never lets a :self entitlement satisfy a plain request", () => {
-    expect(narrowScopes(driver, ["trips:read"])).toEqual(refused);
-    expect(narrowScopes(driver, ["stops:write"])).toEqual(refused);
+describe("entitledScopes and unknown names", () => {
+  it("grants nothing for a role name it does not know, nor for a stored wildcard extra", () => {
+    expect(entitledScopes(["admin", "toString", "Driver"], [])).toEqual([]);
+    expect(sorted(entitledScopes(["driver"], ["users:*", "*"]))).toEqual(sorted(DRIVER));
   });
 });

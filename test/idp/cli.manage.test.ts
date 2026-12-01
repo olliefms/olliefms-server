@@ -8,10 +8,10 @@ import {
   user as userTable,
 } from "../../src/db/schema/index.js";
 import { builtinUserCommands } from "../../src/idp/cli/builtin.js";
-import { from, type TestApp, testApp } from "../helpers/app.js";
-import { auditDuring, cli, json, removeAllUsers, SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
-import { accessTokenFor } from "../helpers/tokens.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { auditDuring, cli, removeAllUsers, SECRETS } from "../helpers/cli.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor, passwordAttempt } from "../helpers/tokens.js";
 
 let t: TestApp;
 let ownerId: string;
@@ -32,8 +32,14 @@ beforeEach(async () => {
 const find = async (id: string) => (await t.db.select().from(userTable).where(eq(userTable.id, id)))[0];
 const me = (token: string) => t.app.request("/v1/me", { headers: { authorization: `Bearer ${token}` } });
 const myScopes = async (token: string) => ((await (await me(token)).json()) as { scopes: string[] }).scopes;
-const signIn = (username: string, password: string) =>
-  t.app.request("/v1/auth/sign-in", json({ username, password }), from("127.0.0.1"));
+// The scopes a token issued now carries: a role or scope change reaches the
+// next token, and one already issued when it expires.
+const freshScopes = async (username: string) => myScopes((await accessTokenFor(t, username)).token);
+// A password sign-in at the authorization server's page: 200 when it signs in.
+const signIn = async (username: string, password: string) => {
+  const { res } = await passwordAttempt(t, username, password);
+  return { status: res.status === 303 ? 200 : res.status };
+};
 
 const sessionsOf = (userId: string) =>
   t.db.select().from(sessionTable).where(eq(sessionTable.userId, userId));
@@ -58,27 +64,31 @@ async function addPasskey(userId: string, name: string) {
   return row.id;
 }
 
-// A signed-in user with two sessions, a full one and a narrowed one, and a
-// passkey of their own.
+// A signed-in user with two IdP sessions, each behind an access token (one
+// narrowed by the client), and a passkey of their own.
 async function credentials(userId: string, username: string) {
-  const full = await signInAs(t, username, SECRETS.first);
-  const narrowed = await signInAs(t, username, SECRETS.first, ["me:read"]);
+  const full = await accessTokenFor(t, username);
+  const narrowed = await accessTokenFor(t, username, ["me:read"]);
   const ownPasskey = await addPasskey(userId, "laptop");
   return { token: full.token, narrowedToken: narrowed.token, ownPasskey };
 }
 
 type Held = Awaited<ReturnType<typeof credentials>>;
 
-async function expectRevoked(userId: string, held: Held) {
-  expect((await me(held.token)).status).toBe(401);
-  expect((await me(held.narrowedToken)).status).toBe(401);
+// Signed out: every session (and refresh token) is gone. An access token
+// already issued is refused while the account is disabled, and otherwise
+// lasts until it expires: the accepted gap (plan §2.1, §4.4).
+async function expectRevoked(userId: string, held: Held, account: "disabled" | "active") {
+  for (const token of [held.token, held.narrowedToken]) {
+    expect((await me(token)).status).toBe(account === "disabled" ? 403 : 200);
+  }
   expect(await sessionsOf(userId)).toEqual([]);
 }
 
 describe("user disable", () => {
   it("cuts the user off at once, keeps their own passkey, reports it and audits it", async () => {
     const held = await credentials(bobId, "bob");
-    const other = await signInAs(t, "ops", SECRETS.first);
+    const other = await accessTokenFor(t, "ops");
     const { result, rows } = await auditDuring(t, () =>
       cli(t, ["user", "disable", "bob", "--reason", "left; mail bob@example.com", "--json"]),
     );
@@ -86,7 +96,7 @@ describe("user disable", () => {
     const report = { revoked: { sessions: 2 } };
     expect(result.json()).toMatchObject({ ok: true, user: { id: bobId, status: "disabled" }, ...report });
     expect((await find(bobId))?.status).toBe("disabled");
-    await expectRevoked(bobId, held);
+    await expectRevoked(bobId, held, "disabled");
     expect((await signIn("bob", SECRETS.first)).status).toBe(401);
     expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([held.ownPasskey]);
     expect((await me(other.token)).status).toBe(200);
@@ -161,7 +171,7 @@ describe("user enable", () => {
         detail: { username: "bob", previousStatus: "disabled" },
       },
     ]);
-    await expectRevoked(bobId, held);
+    await expectRevoked(bobId, held, "active");
     expect((await signIn("bob", SECRETS.first)).status).toBe(200);
     expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([held.ownPasskey]);
   });
@@ -221,9 +231,7 @@ describe("user enable", () => {
 });
 
 describe("user role", () => {
-  it("sets, adds and removes, taking effect on the next request", async () => {
-    const { headers, token } = await signInAs(t, "bob", SECRETS.first);
-    expect(headers).toBeDefined();
+  it("sets, adds and removes, taking effect on the next token", async () => {
     const step = async (verb: string, roles: string[], after: string[]) => {
       const before = (await find(bobId))?.roles;
       const { result, rows } = await auditDuring(t, () =>
@@ -237,11 +245,11 @@ describe("user role", () => {
       ]);
     };
     await step("add", ["driver", "fleet_manager"], ["dispatcher", "driver", "fleet_manager"]);
-    expect(await myScopes(token)).toContain("olliefms:users:write");
+    expect(await freshScopes("bob")).toContain("olliefms:users:write");
     await step("remove", ["fleet_manager", "owner"], ["dispatcher", "driver"]);
-    expect(await myScopes(token)).not.toContain("olliefms:users:write");
+    expect(await freshScopes("bob")).not.toContain("olliefms:users:write");
     await step("set", ["driver"], ["driver"]);
-    expect(await myScopes(token)).not.toContain("olliefms:loads:write");
+    expect(await freshScopes("bob")).not.toContain("olliefms:loads:write");
   });
 
   it("grants the owner role (break-glass)", async () => {
@@ -284,7 +292,6 @@ describe("user scope", () => {
     cli(t, ["user", "scope", verb, "bob", ...rest, "--json"]);
 
   it("grants and revokes extra scopes", async () => {
-    const { token } = await signInAs(t, "bob", SECRETS.first);
     const granted = await auditDuring(t, () => scope("grant", "olliefms:pay:read", "webhooks:read"));
     expect(granted.result.code).toBe(0);
     expect(granted.result.json().extraScopes).toEqual(["pay:read", "webhooks:read"]);
@@ -296,7 +303,7 @@ describe("user scope", () => {
         detail: { scopes: ["pay:read", "webhooks:read"], before: [], after: ["pay:read", "webhooks:read"] },
       },
     ]);
-    expect(await myScopes(token)).toContain("olliefms:pay:read");
+    expect(await freshScopes("bob")).toContain("olliefms:pay:read");
     expect((await scope("grant", "pay:read")).json().extraScopes).toEqual(["pay:read", "webhooks:read"]);
 
     const revoked = await auditDuring(t, () => scope("revoke", "olliefms:pay:read"));
@@ -305,7 +312,7 @@ describe("user scope", () => {
     expect(revoked.rows).toMatchObject([
       { command: "user scope revoke", result: "ok", detail: { after: ["webhooks:read"] } },
     ]);
-    expect(await myScopes(token)).not.toContain("olliefms:pay:read");
+    expect(await freshScopes("bob")).not.toContain("olliefms:pay:read");
   });
 
   it.each([
@@ -385,7 +392,7 @@ describe("user password set", () => {
     expect(result.code).toBe(0);
     expect(result.json()).toMatchObject({ revoked: { sessions: 2 } });
     expect(rows).toMatchObject([{ command: "user password set", target: bobId, result: "ok" }]);
-    await expectRevoked(bobId, held);
+    await expectRevoked(bobId, held, "active");
     expect((await signIn("bob", SECRETS.second)).status).toBe(200);
     expect((await signIn("bob", SECRETS.first)).status).toBe(401);
     expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([held.ownPasskey]);
@@ -470,7 +477,7 @@ describe("user passkey", () => {
     ]);
     expect(await passkeysOf(bobId)).toEqual([]);
     expect(await passkeysOf(ownerId)).toHaveLength(1);
-    await expectRevoked(bobId, held);
+    await expectRevoked(bobId, held, "active");
   });
 
   it("resets one passkey and leaves the others", async () => {
@@ -480,7 +487,7 @@ describe("user passkey", () => {
     expect(res.code).toBe(0);
     expect(res.json()).toMatchObject({ passkeysDeleted: 1, revoked: { sessions: 2 } });
     expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([kept]);
-    await expectRevoked(bobId, held);
+    await expectRevoked(bobId, held, "active");
   });
 
   it("exits 3 for a passkey the user does not have, and revokes nothing", async () => {
@@ -534,7 +541,7 @@ describe("user passkey", () => {
 describe("user sessions revoke", () => {
   it("removes every session and leaves the passkeys", async () => {
     const held = await credentials(bobId, "bob");
-    const other = await signInAs(t, "ops", SECRETS.first);
+    const other = await accessTokenFor(t, "ops");
     const { result, rows } = await auditDuring(t, () =>
       cli(t, ["user", "sessions", "revoke", "bob", "--json"]),
     );
@@ -544,7 +551,7 @@ describe("user sessions revoke", () => {
     expect(rows).toMatchObject([
       { command: "user sessions revoke", target: bobId, result: "ok", detail: report },
     ]);
-    await expectRevoked(bobId, held);
+    await expectRevoked(bobId, held, "active");
     expect((await passkeysOf(bobId)).map((p) => p.id)).toEqual([held.ownPasskey]);
     expect((await me(other.token)).status).toBe(200);
     expect((await signIn("bob", SECRETS.first)).status).toBe(200);

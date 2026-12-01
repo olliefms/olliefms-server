@@ -98,15 +98,7 @@ describe("revenue and driver money field masks", () => {
 });
 
 describe("changing an owner's credentials", () => {
-  const base = { principalId: "p", label: "user" as const, displayName: "x", userId: "u1" };
-  const session = (scopes: Scope[]): Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> => ({
-    ...base,
-    kind: "user",
-    sessionId: "s",
-    scopes,
-    scopedDown: false,
-  });
-  // Not a session, so never "its own account", even under the same id.
+  // The caller is u1 itself: acting on its own account asks the same as on any other.
   const token = (scopes: Scope[]): Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> => ({
     kind: "token",
     principalId: "u1",
@@ -119,50 +111,38 @@ describe("changing an owner's credentials", () => {
     expiresAt: new Date(),
   });
   const check =
-    (p: ReturnType<typeof session>, userId: string, owner: boolean, entitled: Scope[] = []) =>
+    (p: ReturnType<typeof token>, userId: string, owner: boolean, entitled: Scope[] = []) =>
     () =>
       assertCanChangeUserCredentials(p, { userId, owner, entitled }, "olliefms:");
 
   it("asks nothing more for a user who is not an owner", () => {
-    expect(check(session([SCOPE.usersWrite]), "u2", false)).not.toThrow();
+    expect(check(token([SCOPE.usersWrite]), "u2", false)).not.toThrow();
     expect(check(token([]), "u1", false)).not.toThrow();
   });
 
-  it("asks for system:admin by name for an owner", () => {
+  it("asks for system:admin by name for an owner, its own account included", () => {
     const others = ALL_SCOPES.filter((s) => s !== SCOPE.systemAdmin);
-    for (const p of [session(others), token(others)]) {
-      expect(check(p, "u2", true)).toThrow("olliefms:system:admin");
-    }
-    expect(check(session([SCOPE.systemAdmin]), "u2", true)).not.toThrow();
+    expect(check(token(others), "u2", true)).toThrow("olliefms:system:admin");
+    expect(check(token(others), "u1", true)).toThrow("olliefms:system:admin");
     expect(check(token([SCOPE.systemAdmin]), "u2", true)).not.toThrow();
   });
 
-  it("exempts a user session on its own account, and no other kind of credential", () => {
-    expect(check(session([]), "u1", true)).not.toThrow();
-    expect(check(token([SCOPE.usersWrite]), "u1", true)).toThrow("olliefms:system:admin");
-  });
-
-  it("asks the caller to cover every scope the user holds, except on its own session", () => {
+  it("asks the caller to cover every scope the user holds, its own account included", () => {
     const held = [SCOPE.usersRead, SCOPE.usersWrite, SCOPE.tripsRead];
-    expect(check(session([SCOPE.usersWrite]), "u2", false, held)).toThrow("olliefms:users:read");
-    expect(check(token([SCOPE.usersWrite, SCOPE.usersRead]), "u2", false, held)).toThrow(
+    expect(check(token([SCOPE.usersWrite]), "u2", false, held)).toThrow("olliefms:users:read");
+    expect(check(token([SCOPE.usersWrite, SCOPE.usersRead]), "u1", false, held)).toThrow(
       "olliefms:trips:read",
     );
-    expect(check(session(held), "u2", false, held)).not.toThrow();
+    expect(check(token(held), "u2", false, held)).not.toThrow();
     // A plain scope covers its :self form.
-    expect(check(session([SCOPE.tripsRead]), "u2", false, [SCOPE.tripsReadSelf])).not.toThrow();
-    expect(check(session([]), "u1", false, held)).not.toThrow();
+    expect(check(token([SCOPE.tripsRead]), "u2", false, [SCOPE.tripsReadSelf])).not.toThrow();
     expect(check(token([]), "u1", false, held)).toThrow("olliefms:users:read");
   });
 
-  it("lets only a user session reach its own account without the user scopes", () => {
-    expect(canReadUser(session([]), "u1")).toBe(true);
-    expect(canWriteUser(session([]), "u1")).toBe(true);
-    expect(canReadUser(token([]), "u1")).toBe(false);
-    expect(canWriteUser(token([SCOPE.usersRead]), "u1")).toBe(false);
-    expect(canReadUser(token([SCOPE.usersRead]), "u1")).toBe(true);
-    expect(canWriteUser(token([SCOPE.usersWrite]), "u1")).toBe(true);
-    expect(canReadUser(session([]), "u2")).toBe(false);
-    expect(canWriteUser(session([SCOPE.usersRead]), "u2")).toBe(false);
+  it("needs the user scopes on every account, its own included", () => {
+    expect(canReadUser(token([]))).toBe(false);
+    expect(canWriteUser(token([SCOPE.usersRead]))).toBe(false);
+    expect(canReadUser(token([SCOPE.usersRead]))).toBe(true);
+    expect(canWriteUser(token([SCOPE.usersWrite]))).toBe(true);
   });
 });

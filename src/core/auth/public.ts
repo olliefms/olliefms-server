@@ -13,13 +13,7 @@ export {
   assertNotSelf,
   presentAccount,
 } from "../../policy/accounts.js";
-export {
-  assertRoutesClassified,
-  classifyRoute,
-  declareRoute,
-  PASSKEY_MANAGEMENT_SUBPATHS,
-  UNLISTED_AUTH_METHOD,
-} from "../../policy/credentials.js";
+export { classifyRoute, declareRoute } from "../../policy/credentials.js";
 export {
   assertCanChangeUserCredentials,
   assertCanReadUser,
@@ -32,7 +26,7 @@ export {
   trustedProxySet,
 } from "../http/clientAddress.js";
 export { assertStillHolds, withEntitlement } from "./authority.js";
-export type { BuiltinAccounts, ForwardedRoute, OwnerGuard } from "./builtin.js";
+export type { BuiltinAccounts, OwnerGuard } from "./builtin.js";
 export { revokeUserCredentials } from "./builtinAccount.js";
 export {
   BUILTIN_ISSUER,
@@ -47,12 +41,6 @@ export {
 export { isReservedEmail } from "./email.js";
 export type { IssuerAlgorithm } from "./issuerConfig.js";
 export { fromWire, toWire } from "./prefix.js";
-export {
-  type Caller,
-  type PrincipalEnv,
-  requireCaller,
-  requireScope,
-  type UserPrincipal,
-} from "./principal.js";
+export { type Caller, type PrincipalEnv, requireCaller, requireScope } from "./principal.js";
 export { describeRevoked, NOTHING_REVOKED, type RevokedCounts } from "./revokeUser.js";
 export { ALL_SCOPES, covers, hasScope, isScope, SCOPE, SCOPE_CATALOG, type Scope } from "./scopes.js";

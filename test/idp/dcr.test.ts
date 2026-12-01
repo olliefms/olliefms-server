@@ -410,7 +410,6 @@ describe("narrowing at boot", () => {
     await createBuiltinAccounts({
       db: t.db,
       config: narrower,
-      auth: t.auth,
       authServer: t.authServer,
     }).prepare();
     expect((await row(clientId))?.scopes).toEqual([

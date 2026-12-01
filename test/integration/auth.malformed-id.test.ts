@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
@@ -17,9 +18,9 @@ beforeAll(async () => {
     roles: ["driver"],
   });
   driverId = driver.id;
-  driverHeaders = (await signInAs(t, "r9.driver", "correct horse battery")).headers;
+  driverHeaders = (await accessTokenFor(t, "r9.driver")).headers;
   await createUser(t, { username: "r9.owner", password: "correct horse battery", roles: ["owner"] });
-  ownerHeaders = (await signInAs(t, "r9.owner", "correct horse battery")).headers;
+  ownerHeaders = (await accessTokenFor(t, "r9.owner")).headers;
 });
 afterAll(async () => {
   await t.stop();
@@ -62,7 +63,7 @@ describe("non-UUID user and credential ids", () => {
     try {
       const credential = await t.app.request(`/v1/users/${driverId}/credentials/${NIL_UUID}`, {
         method: "DELETE",
-        headers: driverHeaders,
+        headers: ownerHeaders,
       });
       expect(credential.status).toBe(404);
       expect(credential.headers.get("content-type")).toContain("application/problem+json");
@@ -70,7 +71,7 @@ describe("non-UUID user and credential ids", () => {
         type: "https://olliefms.org/problems/not-found",
         status: 404,
       });
-      const list = await t.app.request(`/v1/users/${driverId}/credentials`, { headers: driverHeaders });
+      const list = await t.app.request(`/v1/users/${driverId}/credentials`, { headers: ownerHeaders });
       expect(list.status).toBe(200);
       expect(spy).not.toHaveBeenCalled();
     } finally {

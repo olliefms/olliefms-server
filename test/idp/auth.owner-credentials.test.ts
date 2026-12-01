@@ -11,10 +11,11 @@ import {
 import type { Role } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { removeAllUsers } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // users:write manages users other than the owner. Changing an owner's
-// credentials also takes system:admin, unless it is the owner's own session.
+// credentials also takes system:admin, for every caller, the owner included.
 
 const PASSWORD = "correct horse battery";
 
@@ -37,7 +38,7 @@ async function person(username: string, roles: Role[], extraScopes?: Scope[]) {
     roles,
     ...(extraScopes ? { extraScopes } : {}),
   });
-  const { headers } = await signInAs(t, username, PASSWORD);
+  const { headers } = await accessTokenFor(t, username);
   return { id, headers: headers as Record<string, string> };
 }
 type Person = Awaited<ReturnType<typeof person>>;

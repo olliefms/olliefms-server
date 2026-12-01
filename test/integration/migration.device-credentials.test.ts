@@ -5,31 +5,25 @@ import { join } from "node:path";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildApp } from "../../src/app.js";
-import { loadConfig } from "../../src/config.js";
-import { createDb, type Db } from "../../src/db/client.js";
+import { createDb } from "../../src/db/client.js";
 import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
-import { createEventBus } from "../../src/events/bus.js";
-import { createAuth } from "../../src/idp/betterAuth.js";
-import { createBuiltinAccounts } from "../../src/idp/index.js";
-import { cliEnv } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
 
 // The migration that removes device sessions and adds device credentials.
 const TARGET = 21;
+// 0029 removes every legacy session and the mail: limiter rows
+// (migration.remove-legacy-sessions.test.ts), so this file stops before it to
+// see what 0021 left.
+const LEGACY_SESSIONS_REMOVED = 29;
 
 let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;
-let db: Db;
-let app: ReturnType<typeof buildApp>;
-let bus: Awaited<ReturnType<typeof createEventBus>>;
-
-function previousMigrations(): string {
+function migrationsBefore(target: number): string {
   const dir = mkdtempSync(join(tmpdir(), "olliefms-migrations-"));
   cpSync(migrationsFolderPath(), dir, { recursive: true });
   const path = join(dir, "meta", "_journal.json");
   const journal = JSON.parse(readFileSync(path, "utf8")) as { entries: Array<{ idx: number }> };
-  journal.entries = journal.entries.filter((entry) => entry.idx < TARGET);
+  journal.entries = journal.entries.filter((entry) => entry.idx < target);
   writeFileSync(path, JSON.stringify(journal));
   return dir;
 }
@@ -51,8 +45,7 @@ beforeAll(async () => {
   container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
   const created = createDb(container.getConnectionUri());
   pool = created.pool;
-  db = created.db;
-  const before = previousMigrations();
+  const before = migrationsBefore(TARGET);
   const saved = process.env.MIGRATIONS_DIR;
   process.env.MIGRATIONS_DIR = before;
   try {
@@ -114,35 +107,25 @@ beforeAll(async () => {
     );
   }
 
-  await runMigrations(pool);
-
-  const config = loadConfig(cliEnv(container.getConnectionUri()));
-  const auth = createAuth(db, config);
-  bus = await createEventBus(db, pool);
-  app = buildApp({
-    db,
-    builtin: createBuiltinAccounts({ db, config, auth }),
-    config,
-    version: "test",
-    driverProfileIdFor: async () => null,
-    eventBus: bus,
-  });
+  const upTo = migrationsBefore(LEGACY_SESSIONS_REMOVED);
+  process.env.MIGRATIONS_DIR = upTo;
+  try {
+    await runMigrations(pool);
+  } finally {
+    if (saved === undefined) delete process.env.MIGRATIONS_DIR;
+    else process.env.MIGRATIONS_DIR = saved;
+    rmSync(upTo, { recursive: true, force: true });
+  }
 });
 
 afterAll(async () => {
-  await bus?.stop();
   await endPool(pool);
   await container.stop();
 });
 
-const me = (value: string) => app.request("/v1/me", { headers: { authorization: `Bearer ${value}` } });
-
 describe("removing device sessions", () => {
   it("deletes every session a device unlocked, and nothing else", async () => {
-    expect(await count("select token from session")).toBe(1);
-    expect((await me(tokens.plain)).status).toBe(200);
-    expect((await me(tokens.unlocked)).status).toBe(401);
-    expect((await me(tokens.child)).status).toBe(401);
+    expect((await pool.query("select token from session")).rows).toEqual([{ token: tokens.plain }]);
   });
 
   it("deletes every passkey a device registered, and keeps the user's own", async () => {

@@ -8,8 +8,7 @@ const SCOPE_NOTE =
   "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. " +
   "The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. " +
   "An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. " +
-  "With `x-own-session-without-scope`, a user session acting on its own account needs none of them. " +
-  "An operation can refuse a caller for other reasons too: credential management needs a full user session.";
+  "An operation can refuse a caller for other reasons too, such as a device on a route about people.";
 
 type Annotatable = { info: { title: string; description?: string }; components?: object; paths?: object };
 
@@ -89,7 +88,6 @@ export function annotateScopes<D extends Annotatable>(
       responses: { ...REFUSALS, ...(operation as { responses?: object }).responses },
       security: security(scopes),
       "x-required-scopes": scopes,
-      ...(auth.kind === "scoped" && auth.orOwnSession ? { "x-own-session-without-scope": true } : {}),
     };
   };
   const paths = Object.fromEntries(

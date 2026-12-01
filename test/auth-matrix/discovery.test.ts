@@ -47,7 +47,6 @@ function externalApp(
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: RESOURCE,
     RP_ID: "localhost",
-    RP_ORIGIN: RESOURCE,
     OIDC_ISSUER: local.issuer,
     ...env,
   });
@@ -544,15 +543,18 @@ describe("CORS", () => {
     allowed(res);
   });
 
-  it.each(["/v1/notes/n/touch", "/v1/auth/sign-out"])("marks a 413 on %s", async (path) => {
-    const res = await cors.request(path, {
-      method: "POST",
-      headers: { origin: ORIGIN, "content-type": "application/json" },
-      body: JSON.stringify({ pad: "x".repeat(2 * 1024 * 1024) }),
-    });
-    expect(res.status).toBe(413);
-    allowed(res);
-  });
+  it.each(["/v1/notes/n/touch", "/v1/devices/00000000-0000-7000-8000-000000000001/unlock"])(
+    "marks a 413 on %s",
+    async (path) => {
+      const res = await cors.request(path, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ pad: "x".repeat(2 * 1024 * 1024) }),
+      });
+      expect(res.status).toBe(413);
+      allowed(res);
+    },
+  );
 
   it("marks a 503 and a 500", async () => {
     const cold = withCors();

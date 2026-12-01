@@ -1,10 +1,10 @@
 import { eq } from "drizzle-orm";
-import type { Scope } from "../../src/core/auth/scopes.js";
+import { toWire } from "../../src/core/auth/prefix.js";
+import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { user as userTable } from "../../src/db/schema/auth.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
 import { entitledScopes } from "../../src/idp/roles.js";
 import { from, type TestApp } from "./app.js";
-import { onWire } from "./fixtures.js";
 import { oauthKit, pkce, queryOf, REDIRECT, RESOURCE } from "./oauth.js";
 
 // A built-in caller as a client gets one: an access token from the
@@ -29,6 +29,9 @@ export function firstPartyClient(t: TestApp): Promise<string> {
   return made;
 }
 
+// Scope names as this app's clients send them, under its configured prefix.
+const wire = (t: TestApp, scopes: readonly Scope[]) => scopes.map((s) => toWire(s, t.config.scopePrefix));
+
 const signed = (token: string): Signed => ({ token, headers: { authorization: `Bearer ${token}` } });
 
 async function userByName(t: TestApp, username: string) {
@@ -51,21 +54,22 @@ export async function accessTokenFor(t: TestApp, username: string, scopes?: read
   const tokens = await kit.codeFlow({
     cookie: kit.idpCookie(await kit.issueSession(user.id)),
     clientId,
-    scope: onWire(asked).join(" "),
+    scope: wire(t, asked).join(" "),
   });
   return signed(tokens.access_token);
 }
 
-// The same token, signed in by password at /idp/sign-in, for a test whose
-// point is that a password works or stops working. Throws when the page does
-// not sign the user in.
-export async function signInWithPassword(
+// One password attempt at /idp/sign-in, as a browser makes it: authorize, the
+// sign-in page, then the form post, from the address given. The post's answer
+// (303 with a code on success) and the PKCE verifier that spends the code.
+export async function passwordAttempt(
   t: TestApp,
   username: string,
   password: string,
-  scopes?: readonly Scope[],
+  options: { scopes?: readonly Scope[]; peer?: string } = {},
 ) {
   const clientId = await firstPartyClient(t);
+  const peer = options.peer ?? "127.0.0.1";
   const jar = new Map<string, string>();
   const cookie = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
   const take = (res: Response) => {
@@ -79,13 +83,13 @@ export async function signInWithPassword(
     const res = await t.app.request(
       new URL(path, RESOURCE).toString(),
       { headers: { cookie: cookie(), accept: "text/html" } },
-      from("127.0.0.1"),
+      from(peer),
     );
     take(res);
     return res;
   };
   const { verifier, challenge } = pkce();
-  const asked = scopes ? onWire(scopes) : ["olliefms:me:read"];
+  const asked = wire(t, options.scopes ?? [SCOPE.meRead]);
   const authorize = await get(
     `/idp/oauth2/authorize?${new URLSearchParams({
       response_type: "code",
@@ -118,8 +122,21 @@ export async function signInWithPassword(
         password,
       }).toString(),
     },
-    from("127.0.0.1"),
+    from(peer),
   );
+  return { res, verifier, clientId };
+}
+
+// The same token, signed in by password at /idp/sign-in, for a test whose
+// point is that a password works or stops working. Throws when the page does
+// not sign the user in.
+export async function signInWithPassword(
+  t: TestApp,
+  username: string,
+  password: string,
+  scopes?: readonly Scope[],
+) {
+  const { res, verifier, clientId } = await passwordAttempt(t, username, password, scopes ? { scopes } : {});
   const code = queryOf(res.headers.get("location") ?? "").get("code");
   if (res.status !== 303 || !code) throw new Error(`sign-in failed: ${res.status}`);
   const { res: tokenRes, body } = await oauthKit(t).tokenRequest({

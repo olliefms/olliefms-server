@@ -5,7 +5,6 @@ import { mountIdpClients } from "./admin/clients.js";
 import { mountIdpUsers } from "./admin/users.js";
 import { entitlementOf } from "./authority.js";
 import { type AuthServer, createAuthServer } from "./authServer.js";
-import { type Auth, createAuth } from "./betterAuth.js";
 import { bootstrapOwner } from "./bootstrap.js";
 import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
@@ -17,32 +16,27 @@ import { mountLinkPages } from "./linkPages.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
 import { ownerGuard, ownersWithoutPasskey } from "./ownerProtection.js";
 import { mountIdpPages } from "./pages.js";
-import { FORWARDED_AUTH_ROUTES, mountForwardedAuth } from "./routes.js";
-import { inactiveSession, resolveSession, sessionLive } from "./session.js";
-import { signInHandler, signInRoute } from "./signIn.js";
 
 // The built-in identity provider. A composition root (src/boot.ts, src/cli/run.ts)
 // imports this module dynamically, and only when OIDC_ISSUER is unset; nothing
 // in the core imports it. It owns better-auth, the local users, passwords,
 // passkeys, roles and their scope bundles, the sign-in limiter and the built-in
-// CLI commands.
+// CLI commands. Its only sign-in is the authorization server at /idp: no
+// session is a /v1 credential.
 
-// auth and authServer default to better-auth instances on db: the legacy one at
-// /v1/auth and the authorization server at /idp. Tests and the OpenAPI script
-// pass their own.
+// authServer defaults to the authorization server (better-auth at /idp) on db.
+// Tests and the OpenAPI script pass their own.
 export function createBuiltinAccounts(options: {
   db: Db;
   config: Config;
-  auth?: Auth;
   authServer?: AuthServer;
 }): BuiltinAccounts {
   const { db, config } = options;
   const idp = config.idp;
   if (!idp) throw new Error("the built-in identity provider needs built-in mode (OIDC_ISSUER unset)");
-  const auth = options.auth ?? createAuth(db, config);
   const authServer = options.authServer ?? createAuthServer(db, config);
   const proxies = trustedProxySet(config.trustedProxies);
-  const deps = { db, auth, config, proxies };
+  const deps = { db, config, proxies };
   // Read now, so a bad logo fails boot.
   const logo = loadLogo(idp);
   const branding = { instanceName: idp.instanceName, hasLogo: logo !== null };
@@ -90,17 +84,10 @@ export function createBuiltinAccounts(options: {
         if (narrowed > 0) console.log(`IDP_DCR_SCOPES: ${narrowed} dynamic client(s) narrowed`);
       }
     },
-    resolveSession: (headers, driverProfileIdFor) => resolveSession(db, auth, headers, driverProfileIdFor),
-    sessionLive: (principal) => sessionLive(db, principal),
-    inactiveSession: (headers) => inactiveSession(db, auth, headers),
-    mountSignIn: (app) => {
-      app.openapi(signInRoute, signInHandler(deps));
-    },
     mountAccountRoutes: (app) => {
       mountUserCredentials(app, deps);
       mountIdpUsers(app, deps);
       mountIdpClients(app, deps, () => authServer.$context);
-      mountForwardedAuth(app, deps);
     },
     mountAuthorizationServer: (app) => {
       mountAuthorizationServer(app, { db, config, authServer, branding });
@@ -112,9 +99,6 @@ export function createBuiltinAccounts(options: {
     limitedRoutes: idp.dcr
       ? [{ method: "POST", path: REGISTER_PATH, limitClass: "register", accepts: "application/json" }]
       : [],
-    forwardedRoutes: FORWARDED_AUTH_ROUTES,
-    // better-auth hands a new session token back in this header.
-    exposeHeaders: ["set-auth-token"],
     capabilities: ["idp.builtin"],
   };
 }

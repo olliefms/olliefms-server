@@ -5,7 +5,7 @@ import { OWNER_LOCK } from "../../src/idp/ownerProtection.js";
 import { setPasswordHashDelay } from "../../src/idp/passwordWork.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 // What the account routes hold while they work: no global owner lock for a
@@ -68,9 +68,7 @@ afterAll(async () => {
 });
 
 describe("a user removing its own passkey", () => {
-  it("does not wait on the owner lock", async () => {
-    // The own-session exemption: a legacy session until it is removed.
-    const session = (await signInAs(t, "fern", SECRETS.first)).headers;
+  it("is judged on its authority now, under the owner lock, like any other caller", async () => {
     const [row] = await t.db
       .insert(passkeyTable)
       .values({
@@ -83,19 +81,13 @@ describe("a user removing its own passkey", () => {
       })
       .returning({ id: passkeyTable.id });
     const release = await holdOwnerLock();
+    const own = call("DELETE", `/v1/users/${fleet.id}/credentials/${row?.id}`, fleet.headers);
     try {
-      const own = await within(call("DELETE", `/v1/users/${fleet.id}/credentials/${row?.id}`, session), 3000);
-      expect(own).not.toBe("timeout");
-      expect((own as { status: number }).status).toBe(204);
-      // A missing one too.
-      const missing = await within(
-        call("DELETE", `/v1/users/${fleet.id}/credentials/${randomUUID()}`, session),
-        3000,
-      );
-      expect((missing as { status: number }).status).toBe(404);
+      expect(await within(own, 1000)).toBe("timeout");
     } finally {
       await release();
     }
+    expect((await own).status).toBe(204);
   });
 });
 

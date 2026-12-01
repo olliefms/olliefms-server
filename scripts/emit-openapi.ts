@@ -13,7 +13,6 @@ const app = buildApp({
   builtin: createBuiltinAccounts({
     db: null as never,
     config,
-    auth: { handler: () => new Response() } as never,
     authServer: { handler: () => new Response() } as never,
   }),
   config,

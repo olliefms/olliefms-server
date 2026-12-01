@@ -29,7 +29,6 @@ beforeAll(async () => {
       AUTH_SECRET: "t".repeat(40),
       PUBLIC_BASE_URL: RESOURCE,
       RP_ID: "localhost",
-      RP_ORIGIN: RESOURCE,
       OIDC_ISSUER: local.issuer,
     }),
     version: "test",

@@ -13,7 +13,6 @@ import {
 import { oauthConsent, oauthRefreshToken } from "../../src/db/schema/idp.js";
 import { adminAudit, principal as principalTable } from "../../src/db/schema/index.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
-import { createAuth, createSessionIssuer } from "../../src/idp/betterAuth.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
 import { hashToken } from "../../src/idp/links.js";
@@ -441,16 +440,9 @@ describe("passwords", () => {
       AUTH_SECRET: "t".repeat(40),
       PUBLIC_BASE_URL: "http://localhost:3000",
       RP_ID: "localhost",
-      RP_ORIGIN: "http://localhost:3000",
       AUTH_LOCAL_SIGNIN: "false",
     });
-    const auth = createAuth(t.db, config);
-    const builtin = createBuiltinAccounts({
-      db: t.db,
-      config,
-      auth,
-      authServer: createAuthServer(t.db, config),
-    });
+    const builtin = createBuiltinAccounts({ db: t.db, config, authServer: createAuthServer(t.db, config) });
     const app = buildApp({
       db: t.db,
       builtin,
@@ -459,7 +451,8 @@ describe("passwords", () => {
       driverProfileIdFor: async () => null,
       eventBus: t.eventBus,
     });
-    const token = await createSessionIssuer(auth)(ids.fiona ?? "", null);
+    // The same database and signing key: the main app's token verifies here.
+    const { token } = await accessTokenFor(t, "fiona");
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     const post = (path: string, body: unknown) =>
       app.request(path, { method: "POST", headers, body: JSON.stringify(body) });

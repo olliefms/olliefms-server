@@ -29,7 +29,7 @@ import {
   unlock,
   unlockRequest,
 } from "../helpers/devices.js";
-import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
+import { createUser, onWire } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -269,7 +269,6 @@ describe("unlocking a device", () => {
       kind: "device",
       scopes: BUNDLE_WIRE,
       scopePrefix: "olliefms:",
-      scopedDown: false,
       driverProfileId: null,
       expiresAt: new Date(expires).toISOString(),
       issuer: null,
@@ -377,8 +376,8 @@ describe("a device bearer", () => {
       await problem(res, 401, "invalid_token");
       expect(res.headers.get("www-authenticate")).toContain('error="invalid_token"');
     }
-    // The removed API keys' prefix is still an ordinary unusable bearer.
-    await problem(await me({ authorization: "Bearer olld_abc" }), 401, "unauthenticated");
+    // The removed API keys' prefix is an ordinary invalid token.
+    await problem(await me({ authorization: "Bearer olld_abc" }), 401, "invalid_token");
   });
 
   it("holds exactly its stored scopes: every other scoped route is 403", async () => {
@@ -425,9 +424,8 @@ describe("a device bearer", () => {
     await problem(await get(`/v1/users/${ownerId}/credentials`, headers), 403, "forbidden");
     await problem(await get("/v1/principals", headers), 403, "forbidden");
     await problem(await post(`/v1/principals/${ownerId}/disable`, headers), 403, "forbidden");
-    expect((await get("/v1/auth/passkey/list-user-passkeys", headers)).status).toBe(403);
-    expect((await get("/v1/auth/get-session", headers)).status).toBe(403);
-    expect((await post("/v1/auth/sign-out", headers, { body: "{}" })).status).toBe(403);
+    // /v1/auth is retired for everyone (#18).
+    expect((await get("/v1/auth/get-session", headers)).status).toBe(404);
   });
 
   it("keys idempotency by principal, records the truck, writes events as the device", async () => {
@@ -659,11 +657,9 @@ describe("the legacy device sessions", () => {
     ["POST", "/v1/auth/device-sessions"],
     ["POST", "/v1/auth/unlock"],
   ])("%s %s is gone", async (method, path) => {
-    // A legacy session: the forwarded routes refuse an access token before routing.
-    const legacy = (await signInAs(t, "ops", PASSWORD)).headers;
     const res = await t.app.request(path, {
       method,
-      headers: { ...legacy, "content-type": "application/json" },
+      headers: { ...ownerH, "content-type": "application/json" },
       body: JSON.stringify({ deviceName: "x", platform: "ios", pin: "4821" }),
     });
     expect(res.status).toBe(404);

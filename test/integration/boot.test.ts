@@ -20,7 +20,6 @@ describe("boot", () => {
       AUTH_SECRET: "t".repeat(40),
       PUBLIC_BASE_URL: "http://localhost:3000",
       RP_ID: "localhost",
-      RP_ORIGIN: "http://localhost:3000",
     });
     const b = await boot(config, "9.9.9");
     const res = await b.app.request("/v1/system/version");
@@ -35,7 +34,6 @@ describe("boot", () => {
       AUTH_SECRET: "t".repeat(40),
       PUBLIC_BASE_URL: "http://localhost:3000",
       RP_ID: "localhost",
-      RP_ORIGIN: "http://localhost:3000",
       OIDC_ISSUER: "https://id.example.com",
       OIDC_BOOTSTRAP_SUBJECT: "first-owner-subject",
     });

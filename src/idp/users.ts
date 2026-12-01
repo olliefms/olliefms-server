@@ -3,7 +3,7 @@ import type { Config } from "../config.js";
 import { createBuiltinPrincipal, type Scope } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
 import { user as userTable } from "../db/schema/auth.js";
-import { createAuth } from "./betterAuth.js";
+import { createAccountStore } from "./accountStore.js";
 import { hashNewPassword } from "./passwordWork.js";
 import type { Role } from "./roles.js";
 
@@ -30,7 +30,7 @@ export async function createUserAccount(tx: Tx, config: Config, input: CreateUse
   }
   // better-auth bound to the transaction, so its field defaults and hash format
   // apply. Quiet: its log lines would bypass the CLI's presenter.
-  const ctx = await createAuth(tx, config, { quiet: true }).$context;
+  const ctx = await createAccountStore(tx, config, { quiet: true }).$context;
   const user = await ctx.internalAdapter.createUser(
     {
       name: input.displayName ?? input.username,

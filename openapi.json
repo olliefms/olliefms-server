@@ -3,7 +3,7 @@
   "info": {
     "title": "olliefms",
     "version": "3.0.0-alpha.1",
-    "description": "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. With `x-own-session-without-scope`, a user session acting on its own account needs none of them. An operation can refuse a caller for other reasons too: credential management needs a full user session."
+    "description": "`x-required-scopes` on an operation lists scope names with the `x-scope-prefix` prefix. The caller needs any one of them, and a scope without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without `x-required-scopes` is public. An operation can refuse a caller for other reasons too, such as a device on a route about people."
   },
   "components": {
     "schemas": {
@@ -254,312 +254,6 @@
     }
   },
   "paths": {
-    "/v1/auth/sign-in": {
-      "post": {
-        "tags": ["auth"],
-        "operationId": "auth.signIn",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "username": {
-                    "type": "string",
-                    "minLength": 3,
-                    "maxLength": 64
-                  },
-                  "password": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "scopes": {
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "enum": [
-                        "system:admin",
-                        "users:read",
-                        "users:write",
-                        "me:read",
-                        "me:write",
-                        "notifications:read",
-                        "notifications:write",
-                        "devices:read",
-                        "devices:write",
-                        "events:read",
-                        "webhooks:read",
-                        "webhooks:write",
-                        "loads:read",
-                        "loads:read:self",
-                        "loads:write",
-                        "loads:delete",
-                        "loads:invoice",
-                        "loads:cancel",
-                        "rates:read",
-                        "rates:write",
-                        "customers:read",
-                        "customers:write",
-                        "pay:read",
-                        "pay:write",
-                        "revenue-settlements:read",
-                        "revenue-settlements:write",
-                        "driver-settlements:read",
-                        "driver-settlements:write",
-                        "driver-settlements:read:self",
-                        "trips:read",
-                        "trips:read:self",
-                        "trips:write",
-                        "trips:delete",
-                        "stops:read",
-                        "stops:read:self",
-                        "stops:write",
-                        "stops:write:self",
-                        "check-calls:read",
-                        "check-calls:read:self",
-                        "check-calls:write",
-                        "check-calls:write:self",
-                        "drivers:read",
-                        "drivers:write",
-                        "drivers:delete",
-                        "assets:read",
-                        "assets:write",
-                        "assets:delete",
-                        "positions:read",
-                        "positions:write",
-                        "positions:write:self",
-                        "facilities:read",
-                        "facilities:write",
-                        "facilities:delete",
-                        "terminals:read",
-                        "terminals:write",
-                        "blobs:read",
-                        "blobs:write",
-                        "blobs:delete",
-                        "blobs:read:self",
-                        "blobs:write:self",
-                        "expenses:read",
-                        "expenses:write",
-                        "expenses:review",
-                        "expenses:delete",
-                        "expenses:read:self",
-                        "expenses:write:self",
-                        "maintenance:read",
-                        "maintenance:write",
-                        "maintenance:delete",
-                        "compliance:read",
-                        "compliance:write",
-                        "fuel:read",
-                        "fuel:write",
-                        "fuel:read:self",
-                        "fuel:write:self",
-                        "tolls:read",
-                        "tolls:write",
-                        "tolls:read:self",
-                        "tolls:write:self",
-                        "hos:read",
-                        "hos:write",
-                        "hos:read:self",
-                        "scale-tickets:read",
-                        "scale-tickets:write",
-                        "scale-tickets:read:self",
-                        "scale-tickets:write:self"
-                      ]
-                    }
-                  }
-                },
-                "required": ["username", "password"],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Signed in",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "token": {
-                      "type": "string"
-                    },
-                    "user": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "username": {
-                          "type": "string"
-                        },
-                        "scopes": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "enum": [
-                              "system:admin",
-                              "users:read",
-                              "users:write",
-                              "me:read",
-                              "me:write",
-                              "notifications:read",
-                              "notifications:write",
-                              "devices:read",
-                              "devices:write",
-                              "events:read",
-                              "webhooks:read",
-                              "webhooks:write",
-                              "loads:read",
-                              "loads:read:self",
-                              "loads:write",
-                              "loads:delete",
-                              "loads:invoice",
-                              "loads:cancel",
-                              "rates:read",
-                              "rates:write",
-                              "customers:read",
-                              "customers:write",
-                              "pay:read",
-                              "pay:write",
-                              "revenue-settlements:read",
-                              "revenue-settlements:write",
-                              "driver-settlements:read",
-                              "driver-settlements:write",
-                              "driver-settlements:read:self",
-                              "trips:read",
-                              "trips:read:self",
-                              "trips:write",
-                              "trips:delete",
-                              "stops:read",
-                              "stops:read:self",
-                              "stops:write",
-                              "stops:write:self",
-                              "check-calls:read",
-                              "check-calls:read:self",
-                              "check-calls:write",
-                              "check-calls:write:self",
-                              "drivers:read",
-                              "drivers:write",
-                              "drivers:delete",
-                              "assets:read",
-                              "assets:write",
-                              "assets:delete",
-                              "positions:read",
-                              "positions:write",
-                              "positions:write:self",
-                              "facilities:read",
-                              "facilities:write",
-                              "facilities:delete",
-                              "terminals:read",
-                              "terminals:write",
-                              "blobs:read",
-                              "blobs:write",
-                              "blobs:delete",
-                              "blobs:read:self",
-                              "blobs:write:self",
-                              "expenses:read",
-                              "expenses:write",
-                              "expenses:review",
-                              "expenses:delete",
-                              "expenses:read:self",
-                              "expenses:write:self",
-                              "maintenance:read",
-                              "maintenance:write",
-                              "maintenance:delete",
-                              "compliance:read",
-                              "compliance:write",
-                              "fuel:read",
-                              "fuel:write",
-                              "fuel:read:self",
-                              "fuel:write:self",
-                              "tolls:read",
-                              "tolls:write",
-                              "tolls:read:self",
-                              "tolls:write:self",
-                              "hos:read",
-                              "hos:write",
-                              "hos:read:self",
-                              "scale-tickets:read",
-                              "scale-tickets:write",
-                              "scale-tickets:read:self",
-                              "scale-tickets:write:self"
-                            ]
-                          }
-                        }
-                      },
-                      "required": ["id", "username", "scopes"]
-                    },
-                    "scopedDown": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": ["token", "user", "scopedDown"]
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Password sign-in is disabled",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "enum": ["https://olliefms.org/problems/local-sign-in-disabled"]
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "number",
-                      "enum": [403]
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status", "detail"]
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Request body exceeds 64 KiB",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "enum": ["https://olliefms.org/problems/payload-too-large"]
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "number",
-                      "enum": [413]
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  },
-                  "required": ["type", "title", "status", "detail"]
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many failed sign-ins for this username"
-          }
-        }
-      }
-    },
     "/v1/system/version": {
       "get": {
         "tags": ["system"],
@@ -925,8 +619,7 @@
             "oidc": ["olliefms:users:read"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:read"],
-        "x-own-session-without-scope": true
+        "x-required-scopes": ["olliefms:users:read"]
       }
     },
     "/v1/users/{id}/credentials/{credId}": {
@@ -991,7 +684,7 @@
             }
           },
           "403": {
-            "description": "Credential management requires a full user session, or the caller lacks a scope",
+            "description": "The caller lacks a scope, or does not cover the account (a device is always refused)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1059,8 +752,7 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"],
-        "x-own-session-without-scope": true
+        "x-required-scopes": ["olliefms:users:write"]
       }
     },
     "/v1/idp/users": {
@@ -5394,9 +5086,6 @@
                     "scopePrefix": {
                       "type": "string"
                     },
-                    "scopedDown": {
-                      "type": "boolean"
-                    },
                     "driverProfileId": {
                       "type": ["string", "null"]
                     },
@@ -5426,11 +5115,11 @@
                     "expiresAt": {
                       "type": ["string", "null"],
                       "format": "date-time",
-                      "description": "When the presented credential expires: an access token's exp, a device bearer's expiry, or a session's expiry. A session's expiry may be extended as it is used."
+                      "description": "When the presented credential expires: an access token's exp or a device bearer's expiry."
                     },
                     "issuer": {
                       "type": ["string", "null"],
-                      "description": "The identity provider that issued the access token presented: the external issuer, or the built-in one (IDP_ISSUER). Null for a built-in session and for a device."
+                      "description": "The identity provider that issued the access token presented: the external issuer, or the built-in one (IDP_ISSUER). Null for a device."
                     }
                   },
                   "required": [
@@ -5439,7 +5128,6 @@
                     "kind",
                     "scopes",
                     "scopePrefix",
-                    "scopedDown",
                     "driverProfileId",
                     "expiresAt",
                     "issuer"

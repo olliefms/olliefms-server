@@ -15,7 +15,6 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
-import { createSessionIssuer } from "../../src/idp/betterAuth.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { OWNER_LOCK } from "../../src/idp/ownerProtection.js";
 import { entitledScopes, type Role } from "../../src/idp/roles.js";
@@ -26,6 +25,7 @@ import { auditDuring, cli, removeAllUsers } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
+import { oauthKit } from "../helpers/oauth.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
@@ -79,7 +79,6 @@ function externalApp(): App {
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: BASE,
     RP_ID: "localhost",
-    RP_ORIGIN: BASE,
     OIDC_ISSUER: local.issuer,
   });
   return buildApp({
@@ -504,7 +503,7 @@ describe("disabling and enabling in built-in mode", () => {
     const fleet = await manager();
     expect((await disable(fleet.id, ops.headers)).status).toBe(200);
     // As a request already past its checks would leave it.
-    const late = await createSessionIssuer(t.auth)(fleet.id, null);
+    const late = await oauthKit(t).issueSession(fleet.id);
     const { result: res, rows } = await auditDuring(t, () => enable(fleet.id, ops.headers));
     expect(res.status).toBe(200);
     expect(await sessionsOf(fleet.id)).toEqual([]);
@@ -707,7 +706,7 @@ describe("owners in built-in mode", () => {
       });
       const app = buildApp({
         db,
-        builtin: createBuiltinAccounts({ db, config: t.config, auth: t.auth }),
+        builtin: createBuiltinAccounts({ db, config: t.config }),
         config: t.config,
         version: "test",
         driverProfileIdFor: async () => null,
@@ -972,7 +971,7 @@ describe("external mode", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: "disabled", issuer: null });
     expect(await sessionsOf(ops.id)).toEqual([]);
-    await createSessionIssuer(t.auth)(ops.id, null);
+    await oauthKit(t).issueSession(ops.id);
     expect((await enable(ops.id, admin.headers, ext)).status).toBe(200);
     expect(await sessionsOf(ops.id)).toEqual([]);
   });
@@ -1032,14 +1031,14 @@ describe("CLI principal disable and enable", () => {
     expect(rows).toMatchObject([{ detail: { previousStatus: "active", revoked } }]);
     expect(await sessionsOf(fleet.id)).toEqual([]);
 
-    await createSessionIssuer(t.auth)(fleet.id, null);
+    await oauthKit(t).issueSession(fleet.id);
     const back = await auditDuring(t, () => cli(t, ["principal", "enable", fleet.id]));
     expect(back.result.code).toBe(0);
     expect(back.result.stdout).toContain("sessions removed: 1");
     expect(back.rows).toMatchObject([{ detail: { previousStatus: "disabled", revoked: { sessions: 1 } } }]);
     expect(await sessionsOf(fleet.id)).toEqual([]);
 
-    await createSessionIssuer(t.auth)(fleet.id, null);
+    await oauthKit(t).issueSession(fleet.id);
     expect((await cli(t, ["principal", "enable", fleet.id])).code).toBe(0);
     expect(await sessionsOf(fleet.id)).toHaveLength(1);
   });

@@ -6,7 +6,6 @@ const base = {
   AUTH_SECRET: "x".repeat(32),
   PUBLIC_BASE_URL: "https://fleet.example.com",
   RP_ID: "fleet.example.com",
-  RP_ORIGIN: "https://fleet.example.com",
 };
 const ISSUER = "https://id.example.com";
 const external = { ...base, OIDC_ISSUER: ISSUER };

@@ -4,14 +4,7 @@ import { registerAction, resetRegistry } from "../../src/actions/registry.js";
 import { DEFAULT_SCOPE_PREFIX, fromWire, toWire } from "../../src/core/auth/prefix.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
-import { FORWARDED_AUTH_ROUTES } from "../../src/idp/routes.js";
-import {
-  AUTH_DISPATCHER_PATH,
-  declareRoute,
-  honoPath,
-  type RouteAuth,
-  routeAuthOf,
-} from "../../src/policy/credentials.js";
+import { declareRoute, honoPath, type RouteAuth, routeAuthOf } from "../../src/policy/credentials.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { stubApp } from "../helpers/stubApp.js";
@@ -19,19 +12,13 @@ import { stubApp } from "../helpers/stubApp.js";
 const PROBE = "POST /v1/probes/{id}/probe";
 
 // Operations in the document.
-const PUBLIC_OPERATIONS = [
-  "GET /v1/system/health",
-  "GET /v1/system/version",
-  "POST /v1/auth/sign-in",
-  "POST /v1/devices/{id}/unlock",
-];
+const PUBLIC_OPERATIONS = ["GET /v1/system/health", "GET /v1/system/version", "POST /v1/devices/{id}/unlock"];
 
 const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions"];
 
-type Published = { scopes: string[]; ownSession?: true };
+type Published = { scopes: string[] };
 const wire = (scope: Scope) => toWire(scope, DEFAULT_SCOPE_PREFIX);
 const any = (scope: Scope): Published => ({ scopes: [wire(scope)] });
-const orOwn = (scope: Scope): Published => ({ scopes: [wire(scope)], ownSession: true });
 
 const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/events": any(SCOPE.eventsRead),
@@ -40,8 +27,8 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/principals/{id}": any(SCOPE.usersRead),
   "POST /v1/principals/{id}/disable": any(SCOPE.usersWrite),
   "POST /v1/principals/{id}/enable": any(SCOPE.usersWrite),
-  "DELETE /v1/users/{id}/credentials/{credId}": orOwn(SCOPE.usersWrite),
-  "GET /v1/users/{id}/credentials": orOwn(SCOPE.usersRead),
+  "DELETE /v1/users/{id}/credentials/{credId}": any(SCOPE.usersWrite),
+  "GET /v1/users/{id}/credentials": any(SCOPE.usersRead),
   "GET /v1/idp/clients": any(SCOPE.systemAdmin),
   "GET /v1/idp/clients/{clientId}": any(SCOPE.systemAdmin),
   "POST /v1/idp/clients": any(SCOPE.systemAdmin),
@@ -66,32 +53,16 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   [PROBE]: any(SCOPE.maintenanceDelete),
 };
 
-// Mounted or forwarded routes the document does not describe.
+// Mounted routes the document does not describe.
 const PUBLIC_UNDOCUMENTED = [
   // The authorization server's routes: OAuth endpoints, documents and pages.
   ...AUTHORIZATION_SERVER_ROUTES.map((r) => `${r.method} ${r.path}`),
   "GET /.well-known/oauth-protected-resource",
   "GET /llms.txt",
   "GET /openapi.json",
-  "GET /v1/auth/error",
-  "GET /v1/auth/get-session",
-  "GET /v1/auth/ok",
-  "GET /v1/auth/passkey/generate-authenticate-options",
-  "POST /v1/auth/passkey/verify-authentication",
-  "POST /v1/auth/sign-in/email",
-  "POST /v1/auth/sign-in/username",
-  "POST /v1/auth/sign-out",
 ];
 
-const AUTHENTICATED_UNDOCUMENTED = [
-  "GET /v1/auth/passkey/generate-register-options",
-  "GET /v1/auth/passkey/list-user-passkeys",
-  "POST /v1/auth/passkey/delete-passkey",
-  "POST /v1/auth/passkey/update-passkey",
-  "POST /v1/auth/passkey/verify-registration",
-];
-
-const own = (scope: Scope): RouteAuth => ({ kind: "scoped", scopes: [scope], orOwnSession: true });
+const AUTHENTICATED_UNDOCUMENTED: string[] = [];
 
 const METHODS = new Set(["get", "put", "post", "delete", "options", "head", "patch", "trace"]);
 
@@ -120,11 +91,7 @@ beforeAll(async () => {
     handler: async (_ctx, row) => row,
   });
   const app = stubApp();
-  // The auth dispatcher is not itself a route: its forwarded sub-paths are.
-  const mounted = [
-    ...app.routes.filter((r) => r.method !== "ALL" && r.path !== AUTH_DISPATCHER_PATH),
-    ...FORWARDED_AUTH_ROUTES.map((r) => ({ method: r.method, path: `/v1/auth/${r.sub}` })),
-  ];
+  const mounted = app.routes.filter((r) => r.method !== "ALL");
   routes = new Map(mounted.map((r) => [`${r.method} ${r.path}`, routeAuthOf(r.method, r.path)]));
   const doc = (await (await app.request("/openapi.json")).json()) as {
     paths: Record<string, Record<string, Operation>>;
@@ -167,20 +134,15 @@ describe("document walk", () => {
   });
 
   it("publishes the scopes of every scoped operation, actions included", () => {
-    const published = scopedKeys().map((key) => {
-      const operation = operations.get(key);
-      const ownSession = operation?.["x-own-session-without-scope"];
-      return [
-        key,
-        { scopes: operation?.["x-required-scopes"], ...(ownSession !== undefined ? { ownSession } : {}) },
-      ];
-    });
+    const published = scopedKeys().map((key) => [
+      key,
+      { scopes: operations.get(key)?.["x-required-scopes"] },
+    ]);
     expect(Object.fromEntries(published)).toEqual(SCOPED_OPERATIONS);
   });
 
-  it("marks the own-session exemption on scoped operations only", () => {
-    const marked = [...operations].filter(([, operation]) => "x-own-session-without-scope" in operation);
-    expect(marked.map(([key]) => key).filter((key) => !scopedKeys().includes(key))).toEqual([]);
+  it("marks no own-session exemption: every caller needs the scope", () => {
+    expect([...operations].filter(([, operation]) => "x-own-session-without-scope" in operation)).toEqual([]);
   });
 });
 
@@ -200,7 +162,7 @@ const usedScopes = () =>
   );
 
 describe("route walk", () => {
-  it("declares an auth requirement for every mounted and forwarded route", () => {
+  it("declares an auth requirement for every mounted route", () => {
     expect([...routes].filter(([, auth]) => !auth).map(([key]) => key)).toEqual([]);
   });
 
@@ -232,7 +194,10 @@ describe("route walk", () => {
   });
 
   it("reads a requirement by OpenAPI or hono template", () => {
-    expect(routeAuthOf("get", "/v1/users/{id}/credentials")).toEqual(own(SCOPE.usersRead));
+    expect(routeAuthOf("get", "/v1/users/{id}/credentials")).toEqual({
+      kind: "scoped",
+      scopes: [SCOPE.usersRead],
+    });
     expect(routeAuthOf("PUT", "/v1/users/:id/credentials")).toBeUndefined();
   });
 });
@@ -250,7 +215,6 @@ describe("declaring a route twice", () => {
       { kind: "public" },
       { kind: "authenticated" },
       { kind: "scoped", scopes: [SCOPE.usersRead] },
-      { ...scoped, orOwnSession: true },
     ];
     for (const auth of different) {
       expect(() => declareRoute("GET", path, "open", auth)).toThrow(/different auth requirement/);

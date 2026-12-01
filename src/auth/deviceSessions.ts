@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import { SCOPE } from "../core/auth/scopes.js";
+import type { Tx } from "../db/client.js";
 import {
   apikey as apikeyTable,
   deviceSessions,
@@ -28,13 +29,14 @@ const MAX_FAILURES_BEFORE_LOCK = 5;
 const LOCK_MINUTES = 15;
 const MAX_FAILURES_BEFORE_REVOKE = 20;
 
-type Tx = Parameters<Parameters<AppDeps["db"]["transaction"]>[0]>[0];
+// What one revoke changed: devices newly revoked, and rows deleted.
+export type RevokedCounts = { devices: number; sessions: number; apiKeys: number; passkeys: number };
 
 // Revoke root and every device it minted, including grandchildren. Sessions,
 // API keys, and passkeys those devices minted go with them. Callers already
 // hold root FOR UPDATE. Rows are locked in id order, then children are read
 // again so a child that committed before the lock is not missed.
-export async function revokeDeviceTree(tx: Tx, rootId: string): Promise<void> {
+export async function revokeDeviceTree(tx: Tx, rootId: string): Promise<RevokedCounts> {
   const seen = new Set<string>([rootId]);
   let frontier = [rootId];
   for (;;) {
@@ -71,13 +73,29 @@ export async function revokeDeviceTree(tx: Tx, rootId: string): Promise<void> {
     if (frontier.length === 0) break;
   }
   const ids = [...seen].sort();
-  await tx
+  const devices = await tx
     .update(deviceSessions)
     .set({ revokedAt: new Date() })
-    .where(and(inArray(deviceSessions.id, ids), isNull(deviceSessions.revokedAt)));
-  await tx.delete(sessionTable).where(inArray(sessionTable.deviceSessionId, ids));
-  await tx.delete(apikeyTable).where(inArray(apikeyTable.mintedByDeviceSessionId, ids));
-  await tx.delete(passkeyTable).where(inArray(passkeyTable.mintedByDeviceSessionId, ids));
+    .where(and(inArray(deviceSessions.id, ids), isNull(deviceSessions.revokedAt)))
+    .returning({ id: deviceSessions.id });
+  const sessions = await tx
+    .delete(sessionTable)
+    .where(inArray(sessionTable.deviceSessionId, ids))
+    .returning({ id: sessionTable.id });
+  const apiKeys = await tx
+    .delete(apikeyTable)
+    .where(inArray(apikeyTable.mintedByDeviceSessionId, ids))
+    .returning({ id: apikeyTable.id });
+  const passkeys = await tx
+    .delete(passkeyTable)
+    .where(inArray(passkeyTable.mintedByDeviceSessionId, ids))
+    .returning({ id: passkeyTable.id });
+  return {
+    devices: devices.length,
+    sessions: sessions.length,
+    apiKeys: apiKeys.length,
+    passkeys: passkeys.length,
+  };
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");

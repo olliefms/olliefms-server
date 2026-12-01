@@ -8,8 +8,22 @@ transportation management API under `/v1`, with OpenAPI at `/openapi.json`.
 ```bash
 cp .env.example .env
 # Set AUTH_SECRET in .env, e.g. to the output of: openssl rand -base64 32
-docker compose up
+docker compose up -d
+# Create the first owner. It asks for a password twice.
+docker compose exec server olliefms create-owner --username ops
 ```
+
+To pass the password without a prompt, pipe it to stdin. `-T` turns off the
+terminal, and `--password-file -` reads stdin:
+
+```bash
+docker compose exec -T server olliefms create-owner --username ops \
+  --password-file - < owner-password.txt
+```
+
+Passwords are never taken from arguments. One trailing newline is removed, and
+the length must be 8 to 128 characters. The server applies database migrations
+when it starts. A command run before that finishes exits 5, so run it again.
 
 `AUTH_LOCAL_SIGNIN=false` refuses password sign-in on `/v1/auth/sign-in`,
 `/v1/auth/sign-in/username`, and `/v1/auth/sign-in/email`. The response is 403
@@ -40,14 +54,109 @@ recreated.
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
 gain access if roles return. To cut access off, set the user's `status` to
-anything other than `active`, for example `disabled`. No API sets it yet, so
-change it in the database. Nothing is deleted: setting it back to `active`
-restores the credentials.
+anything other than `active`. `olliefms user disable <user>` does that, and
+also deletes their sessions and revokes their devices; API keys stay and are
+refused until `olliefms user enable <user>`, which signs a disabled user out
+everywhere again before making them active. Changing `status` in the database
+instead deletes nothing, so setting it back to `active` there restores every
+credential. No HTTP API sets it yet.
 
 A response stored under an `Idempotency-Key` is replayed only to a caller that
 holds every scope the first caller held, with the same driver link. Any other
 caller sharing the key gets 422 `idempotency-mismatch`. The full rule is in
 section 7 of `docs/STATE_MACHINES.md`.
+
+## Admin CLI
+
+`olliefms` manages users from the host. It ships in the server image, reads the
+server's configuration, connects to the same database, and starts no listener.
+
+```bash
+docker compose exec server olliefms --help
+```
+
+Access to the host, or to `docker exec`, is the authority: the CLI asks for no
+sign-in, and it can grant the owner role and re-enable a disabled owner. Every
+command that changes something writes one row to the append-only `admin_audit`
+table, as does one that is refused or names a missing user, and none writes an
+event. The row's `os_user` is the account the process ran as in
+the container (`olliefms`, unless `docker compose exec -u` chose another), not
+the person on the host.
+
+`<user>` is a username or a user id.
+
+| Command | What it does |
+| --- | --- |
+| `create-owner --username U [--name N] [--email E] [--password-file F \| --prompt] [--if-none]` | Create the first owner. Refused when any user, active or disabled, holds `owner`; with `--if-none` that is a silent success. |
+| `user add --username U --role R... [--scope S...] [--name N] [--email E [--email-verified]] [--password-file F] [--allow-privileged]` | Create a user. Repeat `--role` and `--scope` for each value. Roles: `owner`, `fleet_manager`, `dispatcher`, `driver`. |
+| `user list [--status active\|disabled] [--role R]` | List users. `disabled` matches every status other than `active`. |
+| `user show <user>` | One user, with counts of their credentials. |
+| `user disable <user> [--reason T]` | Disable and sign out everywhere. The reason goes in the audit row, so put no secrets in it. |
+| `user enable <user>` | Sign out everywhere and set the user active. API keys that stayed work again. |
+| `user role set\|add\|remove <user> <role>...` | Change roles. Applies to the user's next request. |
+| `user scope grant <user> <scope>... [--allow-privileged]` | Add extra scopes. |
+| `user scope revoke <user> <scope>...` | Remove stored extra scopes, including invalid ones. Quote `'*'`. |
+| `user scope list <user>` | Scopes from roles, and extra scopes. |
+| `user password set <user> [--password-file F]` | Set a password and sign out everywhere. |
+| `user passkey list <user>` | Passkey ids, names and dates. |
+| `user passkey reset <user> [--credential ID]` | Delete one or all passkeys and sign out everywhere. |
+| `user sessions revoke <user>` | Sign out everywhere. |
+
+Without `--password-file`, a command that needs a password prompts on a
+terminal and is a usage error otherwise. With `AUTH_LOCAL_SIGNIN=false` the
+password is stored, with a warning that it cannot be used to sign in.
+
+"Sign out everywhere" deletes the user's sessions and revokes their device
+sessions. Revoking a device also deletes the passkeys and API keys that device
+created. Other API keys are left alone, and the command prints how many remain.
+A request already in progress can still finish after the command and leave a
+new credential behind; see [Account compromise](#account-compromise).
+
+No command takes away the last active owner.
+
+Scopes are the names in `docs/scopes.md`, alone or with the configured
+`OIDC_SCOPE_PREFIX`. `system:admin` comes only with the `owner` role.
+`users:write` needs `--allow-privileged`. Scopes marked backlog, held by
+nobody, or for service accounts only cannot be granted.
+
+Every command takes `--json` for machine output, errors included, and
+`--migrate` to apply pending database migrations first.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | Error |
+| 2 | Usage error |
+| 3 | Not found |
+| 4 | Refused (owner protection, a scope that cannot be granted, a duplicate or reserved username or email) |
+| 5 | Migrations are pending, or the database is newer than this build |
+
+### Account compromise
+
+When someone else may hold a user's password, passkey or session, run these in
+this order. The last active owner cannot be disabled, so for that user first
+give another account the `owner` role (`user add --role owner` or
+`user role add <user> owner`).
+
+1. `olliefms user disable <user>`. The user is signed out everywhere, and from
+   here their credentials are refused and new requests cannot create more.
+2. `olliefms user password set <user>`, `olliefms user passkey reset <user>`,
+   or both, for whatever may be known to someone else. An intruder who was
+   signed in may have added a passkey, so reset passkeys then too. Doing this
+   while the user is disabled means the old password or passkey is never usable
+   again.
+3. Check the user's API keys: the CLI keeps them, and they work again once the
+   user is active. `user show` counts them. Delete any you cannot account for
+   with `DELETE /v1/users/{id}/api-keys/{keyId}`
+   (`GET /v1/users/{id}/api-keys` lists them).
+4. `olliefms user enable <user>`.
+
+The order matters because a request already in flight when credentials are
+revoked can still commit one: a session, a device session, a passkey or an API
+key. `user enable` signs the user out everywhere once more, which removes a
+late session or device session, with anything that device created. A late
+passkey goes only with `passkey reset`, and a late API key only when deleted,
+which is why steps 2 and 3 come after `disable`.
 
 ## Self-hosting
 
@@ -122,6 +231,7 @@ Until this check has been run, per-IP limiting is not verified.
 ```bash
 npm install
 npm run dev
+node --env-file=.env --import tsx src/cli/index.ts --help   # the admin CLI
 ```
 
 Commands:

@@ -3,12 +3,13 @@ import type { Db } from "../db/client.js";
 import type { Auth } from "./betterAuth.js";
 import type { Role } from "./roles.js";
 
-const USERNAME_RE = /^[a-z0-9._-]{3,64}$/;
+export const USERNAME_RE = /^[a-z0-9._-]{3,64}$/;
 
 export type CreateUserInput = {
   username: string;
   password?: string;
   email?: string;
+  emailVerified?: boolean;
   displayName?: string;
   roles: Role[];
   extraScopes?: Scope[];
@@ -23,7 +24,7 @@ export async function createUserAccount(auth: Auth, _db: Db, input: CreateUserIn
     {
       name: input.displayName ?? input.username,
       email: input.email ?? `${input.username}@local.invalid`,
-      emailVerified: false,
+      emailVerified: input.emailVerified ?? false,
       username: input.username,
       displayUsername: input.username,
       roles: input.roles,

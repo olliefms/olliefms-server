@@ -39,8 +39,11 @@ export type SessionWriter = {
   update: Db["update"];
 };
 
-export function createAuth(db: Db, config: Config) {
+// quiet turns better-auth's own logging off, for a caller that controls what is
+// printed. The server leaves it on.
+export function createAuth(db: Db, config: Config, options: { quiet?: boolean } = {}) {
   return betterAuth({
+    logger: { disabled: options.quiet ?? false },
     basePath: "/v1/auth",
     baseURL: config.publicBaseUrl,
     secret: config.authSecret,

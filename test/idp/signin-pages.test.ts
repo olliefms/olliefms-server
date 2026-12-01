@@ -6,6 +6,7 @@ import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import {
   authFailure,
+  authKnownNetwork,
   passkey as passkeyTable,
   session as sessionTable,
   user as userTable,
@@ -1040,11 +1041,11 @@ describe("the pace, when an attempt is neither a success nor a wrong password", 
 describe("a network the identifier signed in from with a password", () => {
   const NET_C = "192.0.2.44";
   const knownKeys = async () => {
-    const result = await t.db.execute(sql`select key from auth_known_network order by key`);
-    return ((result as { rows?: Array<{ key: string }> }).rows ?? []).map((row) => row.key);
+    const rows = await t.db.select({ key: authKnownNetwork.key }).from(authKnownNetwork);
+    return rows.map((row) => row.key).sort();
   };
-  const viaUsername = (peer: string, pw: string) =>
-    forwarded("username", { username: "dana", password: pw }, peer).then((r) => r.status);
+  const viaUsername = async (peer: string, pw: string) =>
+    (await forwarded("username", { username: "dana", password: pw }, peer)).status;
 
   it("is remembered, skips the pace, and stays under its own exponential wait", async () => {
     expect(await viaUsername(NET_A, SECRETS.first)).toBe(200);

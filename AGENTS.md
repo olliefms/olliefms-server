@@ -23,5 +23,6 @@ rejects unknown fields with a 400 without needing `.strict()` written at
 each call site.
 
 The better-auth CLI config lives at scripts/better-auth-cli-config.ts (not
-under src/, so it isn't compiled into dist): `npx @better-auth/cli generate
---config scripts/better-auth-cli-config.ts`.
+under src/, so it isn't compiled into dist): `npx auth@<installed better-auth version>
+generate --config scripts/better-auth-cli-config.ts --output <file>`, then compare
+the output with src/db/schema.

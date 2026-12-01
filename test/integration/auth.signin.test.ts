@@ -35,44 +35,43 @@ afterAll(async () => {
 });
 
 describe("sign-in", () => {
-  it("returns a bearer token and full roles", async () => {
+  it("returns a bearer token and the whole entitlement", async () => {
     const s = await signInAs(t, "jim.phillips", "correct horse battery");
     const me = await t.app.request("/v1/me", { headers: s.headers });
     expect(me.status).toBe(200);
     const body = (await me.json()) as { scopes: string[] };
-    expect(body).toMatchObject({
-      username: "jim.phillips",
-      roles: ["owner", "driver"],
-      scopedDown: false,
-    });
+    expect(body).toMatchObject({ username: "jim.phillips", scopedDown: false });
+    expect(body).not.toHaveProperty("roles");
     expect([...body.scopes].sort()).toEqual(
       [...new Set([...roleScopes("owner"), ...roleScopes("driver")])].sort(),
     );
   });
-  it("scopes a session down to a subset of roles", async () => {
-    const s = await signInAs(t, "jim.phillips", "correct horse battery", ["driver"]);
+  it("scopes a session down to a subset of scopes", async () => {
+    const s = await signInAs(t, "jim.phillips", "correct horse battery", roleScopes("driver"));
     const me = await (await t.app.request("/v1/me", { headers: s.headers })).json();
-    expect(me).toMatchObject({ roles: ["driver"], scopedDown: true });
+    expect(me).toMatchObject({ scopedDown: true });
+    expect([...(me as { scopes: string[] }).scopes].sort()).toEqual(roleScopes("driver").sort());
     expect((me as { scopes: string[] }).scopes).not.toContain("system:admin");
   });
-  it("refuses roles the user does not hold", async () => {
+  it("refuses scopes the user does not hold", async () => {
+    await createUser(t, { username: "less.held", password: "correct horse battery", roles: ["dispatcher"] });
     const res = await signIn(t.app, "127.0.0.1", {
-      username: "jim.phillips",
+      username: "less.held",
       password: "correct horse battery",
-      roles: ["dispatcher"],
+      scopes: ["users:write"],
     });
     expect(res.status).toBe(403);
   });
-  it("a refused role set leaves no new session row", async () => {
+  it("a refused scope set leaves no new session row", async () => {
     const user = await createUser(t, {
-      username: "role.deny",
+      username: "scope.deny",
       password: "correct horse battery",
       roles: ["driver"],
     });
     const res = await signIn(t.app, "198.51.100.77", {
-      username: "role.deny",
+      username: "scope.deny",
       password: "correct horse battery",
-      roles: ["owner"],
+      scopes: ["system:admin"],
     });
     expect(res.status).toBe(403);
     const rows = await t.db.select().from(sessionTable).where(eq(sessionTable.userId, user.id));

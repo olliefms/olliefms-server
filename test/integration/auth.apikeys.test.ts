@@ -60,6 +60,22 @@ describe("api keys", () => {
       expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/validation" });
     },
   );
+  // Dropped silently, a misspelled narrowing would mint the widest key.
+  it.each([{ scope: ["trips:read"] }, { scope: "trips:read" }, { Scopes: ["trips:read"] }])(
+    "rejects the unknown field in %o with 400 and mints no key",
+    async (extra) => {
+      const keys = () => t.db.select().from(apikeyTable).where(eq(apikeyTable.referenceId, userId));
+      const before = (await keys()).length;
+      const res = await t.app.request(`/v1/users/${userId}/api-keys`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ name: "typo", ...extra }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/validation" });
+      expect((await keys()).length).toBe(before);
+    },
+  );
   it("stores an unnarrowed request as a concrete list", async () => {
     const res = await t.app.request(`/v1/users/${userId}/api-keys`, {
       method: "POST",
@@ -203,13 +219,13 @@ describe("api keys: owner minting a key for another user", () => {
 });
 
 describe("api keys: a scoped-down session cannot mint a key", () => {
-  it("refuses a session scoped to a subset of the user's roles", async () => {
+  it("refuses a session scoped to a subset of the user's scopes", async () => {
     const multiRole = await createUser(t, {
       username: "multi.role",
       password: "correct horse battery",
       roles: ["owner", "driver"],
     });
-    const scopedHeaders = (await signInAs(t, "multi.role", "correct horse battery", ["driver"])).headers;
+    const scopedHeaders = (await signInAs(t, "multi.role", "correct horse battery", ["users:write"])).headers;
     const before = (await t.db.select({ id: apikeyTable.id }).from(apikeyTable)).map((row) => row.id).sort();
     const res = await t.app.request(`/v1/users/${multiRole.id}/api-keys`, {
       method: "POST",

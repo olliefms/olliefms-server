@@ -21,7 +21,7 @@ afterAll(async () => {
 });
 
 describe("a scoped-down sign-in", () => {
-  it("writes the narrowed roles on the session insert, never a full-role row first", async () => {
+  it("writes the narrowed scopes on the session insert, never an unrestricted row first", async () => {
     // Any follow-up UPDATE of the session row fails, as a dropped connection would.
     await t.db.execute(sql`
       create function session_no_update() returns trigger language plpgsql as $$
@@ -38,18 +38,18 @@ describe("a scoped-down sign-in", () => {
           body: JSON.stringify({
             username: "dora.dispatcher",
             password: "correct horse battery",
-            roles: ["dispatcher"],
+            scopes: ["trips:read"],
           }),
         },
         from("127.0.0.1"),
       );
       const rows = await t.db
-        .select({ roles: sessionTable.roles })
+        .select({ scopes: sessionTable.scopes })
         .from(sessionTable)
         .where(eq(sessionTable.userId, userId));
-      expect(rows.filter((r) => r.roles === null)).toEqual([]);
+      expect(rows.filter((r) => r.scopes === null)).toEqual([]);
       expect(res.status).toBe(200);
-      expect(rows).toEqual([{ roles: ["dispatcher"] }]);
+      expect(rows).toEqual([{ scopes: ["trips:read"] }]);
     } finally {
       await t.db.execute(sql`drop trigger session_no_update on session`);
       await t.db.execute(sql`drop function session_no_update()`);

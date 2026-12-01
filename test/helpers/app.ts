@@ -17,7 +17,7 @@ export const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAd
 
 export async function testApp(
   env: Record<string, string> = {},
-  options: { sseHeartbeatMs?: number } = {},
+  options: { sseHeartbeatMs?: number; driverProfileIdFor?: (userId: string) => Promise<string | null> } = {},
 ): Promise<TestApp> {
   const t = await startTestDb();
   const config = loadConfig({
@@ -35,7 +35,7 @@ export async function testApp(
     auth,
     config,
     version: "test",
-    driverProfileIdFor: async () => null,
+    driverProfileIdFor: options.driverProfileIdFor ?? (async () => null),
     issueSession: createSessionIssuer(auth, t.db),
     eventBus,
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),

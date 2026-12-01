@@ -4,7 +4,6 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { createSessionIssuer } from "../../src/auth/betterAuth.js";
-import type { Role } from "../../src/auth/roles.js";
 import * as schema from "../../src/db/schema/index.js";
 import { deviceSessions, session as sessionTable } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
@@ -137,10 +136,10 @@ describe("revoked device sessions", () => {
     // unlock has finished its re-read. Opening it earlier hides the old race.
     // Waiting for the COMMIT before opening the issue gate deadlocks the new
     // code, because revoke cannot take the row until the unlock commits.
-    const issueSession = async (userId: string, roles: Role[] | null, ...rest: unknown[]) => {
+    const issueSession = async (userId: string, scopes: string[] | null, ...rest: unknown[]) => {
       atIssue.resolve();
       await issueGate.promise;
-      return (realIssue as unknown as (...args: unknown[]) => Promise<string>)(userId, roles, ...rest);
+      return (realIssue as unknown as (...args: unknown[]) => Promise<string>)(userId, scopes, ...rest);
     };
 
     const gatedPool = new pg.Pool({ connectionString: t.url, max: 4 });

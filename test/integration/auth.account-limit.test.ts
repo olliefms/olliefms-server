@@ -27,8 +27,8 @@ const post = (path: string, body: unknown, ip: string, type = "application/json"
     from(ip),
   );
 
-const direct = (username: string, password: string, ip: string, roles?: string[]) =>
-  post("/v1/auth/sign-in", { username, password, ...(roles ? { roles } : {}) }, ip);
+const direct = (username: string, password: string, ip: string, scopes?: string[]) =>
+  post("/v1/auth/sign-in", { username, password, ...(scopes ? { scopes } : {}) }, ip);
 
 async function waitSeconds(key: string): Promise<number> {
   try {
@@ -306,9 +306,11 @@ describe("per-account sign-in limit", () => {
     expect((await direct("plain.user", PASSWORD, "198.51.100.25")).status).toBe(200);
   });
 
-  it("does not start a backoff when the role set is refused", async () => {
+  it("does not start a backoff when the scope set is refused", async () => {
     await createUser(t, { username: "role.user", password: PASSWORD, roles: ["driver"] });
-    expect((await direct("role.user", PASSWORD, "198.51.100.26", ["owner"])).status).toBe(403);
+    expect((await direct("role.user", PASSWORD, "198.51.100.26", ["users:write"])).status).toBe(403);
+    expect(await waitSeconds("name:role.user")).toBe(0);
+    expect((await direct("role.user", PASSWORD, "198.51.100.26", [])).status).toBe(403);
     expect(await waitSeconds("name:role.user")).toBe(0);
   });
 

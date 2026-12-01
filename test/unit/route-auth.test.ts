@@ -34,8 +34,6 @@ const PUBLIC = [
 const AUTHENTICATED = [
   "GET /v1/auth/passkey/generate-register-options",
   "GET /v1/auth/passkey/list-user-passkeys",
-  "GET /v1/events",
-  "GET /v1/events/stream",
   "GET /v1/me",
   "GET /v1/system/actions",
   "POST /v1/auth/device-sessions",
@@ -47,6 +45,8 @@ const AUTHENTICATED = [
 const own = (scope: Scope): RouteAuth => ({ kind: "scoped", scopes: [scope], orOwnSession: true });
 
 const SCOPED: Record<string, RouteAuth> = {
+  "GET /v1/events": { kind: "scoped", scopes: [SCOPE.eventsRead] },
+  "GET /v1/events/stream": { kind: "scoped", scopes: [SCOPE.eventsRead] },
   "DELETE /v1/users/:id/api-keys/:keyId": own(SCOPE.usersWrite),
   "DELETE /v1/users/:id/credentials/:credId": own(SCOPE.usersWrite),
   "GET /v1/users/:id/api-keys": own(SCOPE.usersRead),

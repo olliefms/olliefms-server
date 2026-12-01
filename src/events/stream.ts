@@ -2,7 +2,8 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, eq, gt, type SQL } from "drizzle-orm";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
 import type { AppDeps } from "../app.js";
-import { type PrincipalEnv, requireUser, streamPrincipalLive } from "../auth/principal.js";
+import { type PrincipalEnv, requireScope, streamPrincipalLive } from "../auth/principal.js";
+import { SCOPE } from "../core/auth/scopes.js";
 import { events } from "../db/schema/index.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
 import { Problem } from "../http/problems.js";
@@ -88,7 +89,7 @@ const listEventsRoute = classifyRoute(
     path: "/v1/events",
     tags: ["events"],
     operationId: "events.list",
-    middleware: [requireUser()],
+    middleware: [requireScope(SCOPE.eventsRead)],
     request: { query: ListQuery },
     responses: {
       200: {
@@ -101,7 +102,7 @@ const listEventsRoute = classifyRoute(
       },
     },
   }),
-  { kind: "authenticated" },
+  { kind: "scoped", scopes: [SCOPE.eventsRead] },
 );
 
 const streamEventsRoute = classifyRoute(
@@ -111,7 +112,7 @@ const streamEventsRoute = classifyRoute(
     path: "/v1/events/stream",
     tags: ["events"],
     operationId: "events.stream",
-    middleware: [requireUser()],
+    middleware: [requireScope(SCOPE.eventsRead)],
     request: { query: Filter },
     responses: {
       200: {
@@ -120,7 +121,7 @@ const streamEventsRoute = classifyRoute(
       },
     },
   }),
-  { kind: "authenticated" },
+  { kind: "scoped", scopes: [SCOPE.eventsRead] },
 );
 
 export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
@@ -216,7 +217,8 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         unsubscribe();
         resolveWait?.();
       };
-      // One indexed lookup. Failure, including a thrown read, is not live.
+      // One indexed lookup, which also re-resolves the principal's scopes. A
+      // lost scope, or a failure including a thrown read, is not live.
       // A closed pool during abort is the same end, without a log line.
       // Hono's write swallows writer errors, so a dead client is not visible
       // here. onAbort runs end() and drops this timer.

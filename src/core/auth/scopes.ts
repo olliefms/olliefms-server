@@ -94,7 +94,6 @@ export type Scope = (typeof SCOPE)[keyof typeof SCOPE];
 
 // The change that adds the first route requiring a scope no route uses yet.
 export type ReservedRef =
-  | "P3"
   | "P12"
   | "P16"
   | "R19"
@@ -139,7 +138,7 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.meRead]: {
     description: "Own principal details and driver profile, or a truck device's truck and roster",
     reach: "own",
-    reserved: "P3",
+    reserved: "R25",
   },
   [SCOPE.meWrite]: { description: "Edit own preferences and profile fields", reach: "own", reserved: "R25" },
   [SCOPE.notificationsRead]: {
@@ -165,7 +164,6 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.eventsRead]: {
     description: "The event list and stream, each event still filtered by policy",
     reach: "per-event",
-    reserved: "P3",
   },
   [SCOPE.webhooksRead]: {
     description: "List webhook subscriptions and delivery logs",
@@ -475,5 +473,17 @@ export function isScope(value: string): value is Scope {
 // Exact match only. No wildcard, and a plain scope does not satisfy its :self form.
 export function hasScope(scopes: Iterable<string> | readonly string[], required: Scope): boolean {
   for (const scope of scopes) if (scope === required) return true;
+  return false;
+}
+
+const SELF_SUFFIX = ":self";
+
+// Whether the held scopes carry at least the authority of the required one: the
+// same name, or the plain scope when its :self form is required. Never the
+// reverse. The held names are not checked against the catalog, so a stored name
+// must pass isScope before it is given here as the required one.
+export function covers(held: Iterable<string>, required: Scope): boolean {
+  const plain = required.endsWith(SELF_SUFFIX) ? required.slice(0, -SELF_SUFFIX.length) : required;
+  for (const scope of held) if (scope === required || scope === plain) return true;
   return false;
 }

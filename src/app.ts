@@ -15,7 +15,6 @@ import {
   sessionUserInactive,
 } from "./auth/principal.js";
 import { withMintedBy, withSignInDevice } from "./auth/provenance.js";
-import type { Role } from "./auth/roles.js";
 import { isOwnershipSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
@@ -104,7 +103,7 @@ function limitAuthenticatedBody() {
 }
 
 // better-auth's verify-registration calls internalAdapter.createSession when
-// this field is set. That session has no roles and no device, so it is a full
+// this field is set. That session has no narrowing and no device, so it is a full
 // session that survives device revoke. Drop the field before the handler.
 export async function stripCreateSession(req: Request): Promise<Request> {
   if (!JSON_TYPE.test(req.headers.get("content-type") ?? "")) return req;
@@ -177,7 +176,7 @@ export type AppDeps = {
   driverProfileIdFor: (userId: string) => Promise<string | null>;
   issueSession: (
     userId: string,
-    roles: Role[] | null,
+    scopes: string[] | null,
     store?: SessionWriter,
     deviceSessionId?: string,
   ) => Promise<string>;
@@ -202,7 +201,6 @@ const meRoute = classifyRoute(
             schema: z.object({
               id: z.string(),
               username: z.string().optional(),
-              roles: z.array(z.string()),
               scopes: z.array(z.string()),
               scopedDown: z.boolean(),
               driverProfileId: z.string().nullable(),
@@ -311,7 +309,6 @@ export function buildApp(deps: AppDeps) {
     return c.json({
       id: p.userId,
       username: c.get("username"),
-      roles: p.roles,
       scopes: p.scopes,
       scopedDown: p.scopedDown,
       driverProfileId: p.driverProfileId ?? null,

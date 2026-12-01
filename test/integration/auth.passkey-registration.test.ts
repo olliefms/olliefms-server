@@ -26,7 +26,7 @@ beforeAll(async () => {
   });
   userId = user.id;
   fullHeaders = (await signInAs(t, "r10.owner", PASSWORD)).headers;
-  scopedHeaders = (await signInAs(t, "r10.owner", PASSWORD, ["driver"])).headers;
+  scopedHeaders = (await signInAs(t, "r10.owner", PASSWORD, ["trips:read:self"])).headers;
 });
 afterAll(async () => {
   await t.stop();
@@ -133,14 +133,14 @@ describe("passkey registration cannot mint a full session", () => {
     expect(await sessionTokens()).toEqual(before);
     expect(await passkeyCount()).toBe(passkeys);
     const who = await (await t.app.request("/v1/me", { headers: scopedHeaders })).json();
-    expect(who).toMatchObject({ roles: ["driver"], scopedDown: true });
+    expect(who).toMatchObject({ scopes: ["trips:read:self"], scopedDown: true });
   });
 
   it("refuses a device-unlocked session, scoped or not", async () => {
     const scopedDevice = await enrol(fullHeaders, "scoped phone");
     await t.db
       .update(deviceSessions)
-      .set({ roles: ["driver"] })
+      .set({ scopes: ["trips:read:self"] })
       .where(eq(deviceSessions.id, scopedDevice.deviceSessionId));
     const scopedUnlock = await unlockToken(scopedDevice.deviceSessionId, scopedDevice.deviceSecret);
     expect(scopedUnlock.scopedDown).toBe(true);
@@ -159,7 +159,7 @@ describe("passkey registration cannot mint a full session", () => {
     expect(await sessionTokens()).toEqual(before);
     expect(await passkeyCount()).toBe(passkeys);
     const who = await (await me(scopedUnlock.token)).json();
-    expect(who).toMatchObject({ roles: ["driver"], scopedDown: true });
+    expect(who).toMatchObject({ scopes: ["trips:read:self"], scopedDown: true });
   });
 
   it("a full user session registers a passkey, and createSession is stripped", async () => {

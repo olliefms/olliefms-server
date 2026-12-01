@@ -12,7 +12,7 @@ import {
   user as userTable,
 } from "../db/schema/index.js";
 import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
-import { notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
+import { forbidden, notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
@@ -20,7 +20,6 @@ import { chargeFailure, deviceFailureKey, pruneExpiredFailures, resetFailures } 
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
 import { requireUser, sessionDeviceId } from "./principal.js";
-import type { Role } from "./roles.js";
 
 // requireUser is mounted as ALL on the enrol path. Declared so boot accepts it.
 declareRoute("ALL", "/v1/auth/device-sessions", "open");
@@ -275,6 +274,11 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(enrolRoute, async (c) => {
     const p = c.get("principal");
     if (p.kind !== "user") throw unauthorized("A user session is required to enrol a device");
+    // The credential guard already refuses a narrowed session. Should one get
+    // here with nothing left, it must not enrol: NULL would be unrestricted.
+    if (p.scopedDown && p.scopes.length === 0) {
+      throw forbidden("Credential management requires a full user session");
+    }
     const body = c.req.valid("json");
     const secret = randomBytes(32).toString("hex");
     const pinHash = await bcrypt.hash(body.pin, 10);
@@ -299,7 +303,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
           secretHash: sha256(secret),
           pinHash,
           passkeyId,
-          roles: p.scopedDown ? p.roles : null,
+          scopes: p.scopedDown ? p.scopes : null,
           mintedByDeviceSessionId: mintedBy,
         })
         .returning({ id: deviceSessions.id });
@@ -367,7 +371,6 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         failures,
         pinHash: ds.pinHash,
         userId: ds.userId,
-        roles: ds.roles,
         id: ds.id,
       } as const;
     });
@@ -410,14 +413,14 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         .set({ pinFailures: 0, lockedUntil: null, lastUnlockAt: new Date() })
         .where(eq(deviceSessions.id, ds.id));
       await resetFailures(tx, deviceFailureKey(ds.id));
-      const token = await deps.issueSession(ds.userId, ds.roles as Role[] | null, tx, ds.id);
+      const token = await deps.issueSession(ds.userId, ds.scopes, tx, ds.id);
       const [fresh] = await tx
         .select({ revokedAt: deviceSessions.revokedAt })
         .from(deviceSessions)
         .where(eq(deviceSessions.id, ds.id))
         .for("update");
       if (fresh?.revokedAt) throw unauthorized("Unknown device session");
-      return { token, scopedDown: ds.roles !== null };
+      return { token, scopedDown: ds.scopes !== null };
     });
     return c.json({ token: unlocked.token, scopedDown: unlocked.scopedDown });
   });

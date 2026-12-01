@@ -1,6 +1,5 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Role } from "../../src/auth/roles.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { writeEvent } from "../../src/events/journal.js";
@@ -20,16 +19,16 @@ async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs: numbe
 
 let t: TestApp;
 let ownerH: Record<string, string>;
-let driverH: Record<string, string>;
+let dispatcherH: Record<string, string>;
 let ownerId: string;
 beforeAll(async () => {
   t = await testApp();
   ownerId = (
     await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] })
   ).id;
-  await createUser(t, { username: "dan.driver", password: "correct horse battery", roles: ["driver"] });
+  await createUser(t, { username: "dee.dispatch", password: "correct horse battery", roles: ["dispatcher"] });
   ownerH = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
-  driverH = (await signInAs(t, "dan.driver", "correct horse battery")).headers;
+  dispatcherH = (await signInAs(t, "dee.dispatch", "correct horse battery")).headers;
   registerEventVisibility(
     "widget",
     (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes(SCOPE.systemAdmin),
@@ -150,7 +149,6 @@ describe("events", () => {
           kind: "user",
           userId: ownerId,
           sessionId: "s",
-          roles: ["owner"] as Role[],
           scopes: [SCOPE.systemAdmin],
           scopedDown: false,
         },
@@ -181,7 +179,6 @@ describe("events", () => {
           kind: "user",
           userId: ownerId,
           sessionId: "s",
-          roles: ["owner"] as Role[],
           scopes: [SCOPE.systemAdmin],
           scopedDown: false,
         },
@@ -194,7 +191,8 @@ describe("events", () => {
   });
 
   it("does not stream to a subscriber the policy denies", async () => {
-    const res = await t.app.request("/v1/events/stream?entityKind=widget", { headers: driverH });
+    const res = await t.app.request("/v1/events/stream?entityKind=widget", { headers: dispatcherH });
+    expect(res.status).toBe(200);
     const pending = readOneSse(res, 1500).catch((e) => e);
     await t.db.transaction((tx) =>
       writeEvent(tx, {
@@ -205,7 +203,6 @@ describe("events", () => {
           kind: "user",
           userId: ownerId,
           sessionId: "s",
-          roles: ["owner"] as Role[],
           scopes: [SCOPE.systemAdmin],
           scopedDown: false,
         },
@@ -224,7 +221,6 @@ describe("events", () => {
           kind: "user",
           userId: ownerId,
           sessionId: "s",
-          roles: ["owner"] as Role[],
           scopes: [SCOPE.systemAdmin],
           scopedDown: false,
         },
@@ -243,7 +239,6 @@ describe("events", () => {
       kind: "user" as const,
       userId: ownerId,
       sessionId: "s",
-      roles: ["owner"] as Role[],
       scopes: [SCOPE.systemAdmin],
       scopedDown: false,
     };
@@ -267,7 +262,6 @@ describe("events", () => {
       kind: "user" as const,
       userId: ownerId,
       sessionId: "s",
-      roles: ["owner"] as Role[],
       scopes: [SCOPE.systemAdmin],
       scopedDown: false,
     };
@@ -288,7 +282,6 @@ describe("events", () => {
       kind: "user" as const,
       userId: ownerId,
       sessionId: "s",
-      roles: ["owner"] as Role[],
       scopes: [SCOPE.systemAdmin],
       scopedDown: false,
     };
@@ -354,7 +347,6 @@ describe("events", () => {
       kind: "user" as const,
       userId: ownerId,
       sessionId: "s",
-      roles: ["owner"] as Role[],
       scopes: [SCOPE.systemAdmin],
       scopedDown: false,
     };

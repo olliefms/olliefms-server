@@ -69,7 +69,7 @@ beforeAll(async () => {
   const user = await createUser(t, { username: "r12.guard", password: PASSWORD, roles: ["owner", "driver"] });
   userId = user.id;
   fullHeaders = (await signInAs(t, "r12.guard", PASSWORD)).headers;
-  scopedHeaders = (await signInAs(t, "r12.guard", PASSWORD, ["driver"])).headers;
+  scopedHeaders = (await signInAs(t, "r12.guard", PASSWORD, ["trips:read:self"])).headers;
   const enrol = await t.app.request(
     "/v1/auth/device-sessions",
     json({ deviceName: "guard phone", platform: "ios", pin: "4821" }, fullHeaders),

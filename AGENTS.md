@@ -4,6 +4,7 @@ API contract: openapi.json (regenerate with `npm run openapi`). Agent-facing ove
 
 Rules that are structural, not advisory:
 - Access decisions live only in policies. Handlers return presented rows only.
+- Authorization reads scopes only. Role names exist only in src/auth, which expands them to scopes when it resolves a principal. A policy decides record reach with reachOf (src/core/auth/reach.ts) and field visibility with scopeMask (src/policy/scopeMask.ts). A stop write goes through checkStopWrite (src/policy/stopWrite.ts).
 - Scope strings are declared only in src/core/auth/scopes.ts; a new scope needs a catalog entry, bundle, route declaration and regenerated docs/scopes.md (`npm run scopes`).
 - registerAction adds a scoped POST route. Its handler runs in one transaction, the same one that records its Idempotency-Key response, and writes an event only when it calls writeEvent. writeEvent holds a lock until commit so event ids commit in order: call it last. Production boot registers no actions. Sign-in, unlock, credential revoke, and API-key create and delete write their rows and do not write events.
 - Boot order: migrate, seed install_id when it is missing, create auth, await the events LISTEN, build the app, then bind HTTP in src/index.ts. There is no job runner and no recovery pass.

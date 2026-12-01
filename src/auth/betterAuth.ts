@@ -10,7 +10,6 @@ import * as schema from "../db/schema/index.js";
 import { session as sessionTable } from "../db/schema/index.js";
 import { USERNAME_KEY_MAX } from "./accountLimit.js";
 import { mintedByDevice, signInDeviceCandidate } from "./provenance.js";
-import type { Role } from "./roles.js";
 import { deviceIdForSignInSession } from "./signIn.js";
 
 // Written on the INSERT. A follow-up UPDATE can commit the row and then fail,
@@ -66,7 +65,9 @@ export function createAuth(db: Db, config: Config) {
       expiresIn: 60 * 60 * 24 * 30,
       updateAge: 60 * 60 * 24,
       additionalFields: {
-        roles: { type: "string[]", required: false, input: false },
+        // No default. NULL is an unnarrowed session, which every sign-in that
+        // does not ask for scopes must write.
+        scopes: { type: "string[]", required: false, input: false },
         // No default. The ownership hook sets this on a listed sign-in, and
         // unlock writes the column itself. A mintedByDevice() default would
         // stamp a sign-in route that is not on that list.
@@ -132,7 +133,8 @@ export type Auth = ReturnType<typeof createAuth>;
 export function createSessionIssuer(auth: Auth, db: Db) {
   return async (
     userId: string,
-    roles: Role[] | null,
+    // null is an unnarrowed session. An empty list is refused by the database.
+    scopes: string[] | null,
     store: SessionWriter = db,
     deviceSessionId?: string,
   ) => {
@@ -140,11 +142,11 @@ export function createSessionIssuer(auth: Auth, db: Db) {
     // device lock commit together. Password sign-in uses better-auth's insert.
     if (deviceSessionId === undefined) {
       const ctx = await auth.$context;
-      // Roles on the INSERT, as in password sign-in: no full-role row first.
+      // Scopes on the INSERT, as in password sign-in: no unnarrowed row first.
       const s = await ctx.internalAdapter.createSession(
         userId,
         false,
-        roles !== null ? { roles } : undefined,
+        scopes !== null ? { scopes } : undefined,
       );
       if (!s?.token) throw new Error("Failed to create session");
       return s.token;
@@ -157,7 +159,7 @@ export function createSessionIssuer(auth: Auth, db: Db) {
       expiresAt: new Date(now.getTime() + SESSION_SECONDS * 1000),
       createdAt: now,
       updatedAt: now,
-      roles,
+      scopes,
       deviceSessionId,
     });
     return token;

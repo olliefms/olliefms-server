@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { principalFromApiKey } from "../../src/auth/principal.js";
-import { effectiveScopes, narrowRoles, ROLES, roleScopes } from "../../src/auth/roles.js";
+import { entitledScopes, narrowScopes, ROLES, roleScopes } from "../../src/auth/roles.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, isScope, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 
@@ -55,18 +55,27 @@ const DISPATCHER: Scope[] = [
 ];
 
 const DRIVER: Scope[] = [
-  "trips:read",
-  "stops:write",
-  "check-calls:read",
-  "check-calls:write",
-  "blobs:read",
-  "blobs:write",
-  "expenses:read",
-  "expenses:write",
-  "notifications:read",
-  "notifications:write",
   "me:read",
   "me:write",
+  "notifications:read",
+  "notifications:write",
+  "driver-settlements:read:self",
+  "trips:read:self",
+  "stops:read:self",
+  "stops:write:self",
+  "check-calls:read:self",
+  "check-calls:write:self",
+  "positions:write:self",
+  "blobs:read:self",
+  "blobs:write:self",
+  "expenses:read:self",
+  "expenses:write:self",
+  "fuel:read:self",
+  "fuel:write:self",
+  "tolls:read:self",
+  "tolls:write:self",
+  "scale-tickets:read:self",
+  "scale-tickets:write:self",
 ];
 
 const TRUCK: Scope[] = [
@@ -118,7 +127,19 @@ describe("role bundles", () => {
   });
 
   it("driver bundle is fixed", () => {
+    expect(roleScopes("driver")).toHaveLength(21);
     expect(sorted(roleScopes("driver"))).toEqual(sorted(DRIVER));
+  });
+
+  // Only me and notifications, which are always the caller's own, lack the :self suffix.
+  it("driver holds no plain domain scope", () => {
+    const plain = roleScopes("driver").filter((s) => !s.endsWith(":self"));
+    expect(plain.filter((s) => !/^(me|notifications):/.test(s))).toEqual([]);
+  });
+
+  it.each(["admin", "Driver", "toString", "__proto__", ""])("gives the unknown role %j nothing", (role) => {
+    expect(roleScopes(role)).toEqual([]);
+    expect(entitledScopes([role], [])).toEqual([]);
   });
 
   it("truck device bundle is fixed", () => {
@@ -147,16 +168,16 @@ describe("role bundles", () => {
   });
 });
 
-describe("effectiveScopes", () => {
+describe("entitledScopes", () => {
   it("unions roles and extras without duplicates", () => {
-    const s = effectiveScopes(["dispatcher", "driver"], [SCOPE.usersRead, SCOPE.tripsRead]);
-    expect(sorted(s)).toEqual(sorted([...DISPATCHER, "users:read"]));
+    const s = entitledScopes(["dispatcher", "driver"], [SCOPE.usersRead, SCOPE.tripsRead]);
+    expect(sorted(s)).toEqual(sorted([...new Set([...DISPATCHER, ...DRIVER, "users:read"])]));
   });
 
   it("drops stored wildcards and unknown names without expanding them", () => {
     const stored = ["*", "assets:*", "users:*", "loads:settle", "toString", "olliefms:users:read"];
-    expect(effectiveScopes([], stored)).toEqual([]);
-    expect(sorted(effectiveScopes(["driver"], stored))).toEqual(sorted(DRIVER));
+    expect(entitledScopes([], stored)).toEqual([]);
+    expect(sorted(entitledScopes(["driver"], stored))).toEqual(sorted(DRIVER));
   });
 });
 
@@ -177,11 +198,34 @@ describe("stored wildcards", () => {
   });
 });
 
-describe("narrowRoles", () => {
-  it("accepts subsets and rejects escalation", () => {
-    expect(narrowRoles(["owner", "driver"], ["driver"])).toEqual(["driver"]);
-    expect(narrowRoles(["owner", "driver"], undefined)).toEqual(["owner", "driver"]);
-    expect(narrowRoles(["driver"], ["owner"])).toEqual({ deny: "role_not_held" });
-    expect(narrowRoles(["driver"], [])).toEqual({ deny: "empty_roles" });
+describe("narrowScopes", () => {
+  const dispatcher = roleScopes("dispatcher");
+  const driver = roleScopes("driver");
+  const refused = { deny: expect.any(String) };
+
+  it("returns the whole entitlement when nothing is requested", () => {
+    expect(narrowScopes(driver, undefined)).toEqual(driver);
+    expect(narrowScopes([], undefined)).toEqual([]);
+  });
+
+  it("accepts covered scopes, once each, in the requested form", () => {
+    expect(narrowScopes(dispatcher, ["trips:read", "stops:write:self", "trips:read"])).toEqual([
+      "trips:read",
+      "stops:write:self",
+    ]);
+  });
+
+  it("refuses an empty request", () => {
+    expect(narrowScopes(dispatcher, [])).toEqual(refused);
+  });
+
+  it("refuses the whole request when one scope is not covered", () => {
+    expect(narrowScopes(driver, ["me:read", "users:write"])).toEqual(refused);
+    expect(narrowScopes([], ["me:read"])).toEqual(refused);
+  });
+
+  it("never lets a :self entitlement satisfy a plain request", () => {
+    expect(narrowScopes(driver, ["trips:read"])).toEqual(refused);
+    expect(narrowScopes(driver, ["stops:write"])).toEqual(refused);
   });
 });

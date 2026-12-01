@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Scope } from "../../src/core/auth/scopes.js";
 import {
   apikey as apikeyTable,
   deviceSessions,
@@ -261,6 +262,139 @@ describe("SSE streams end when the principal is revoked", () => {
   });
 });
 
+// Long enough for two heartbeats, so a re-check has certainly run.
+const OPEN_FOR_MS = HEARTBEAT_MS * 2 + 100;
+
+describe("SSE streams end when the principal loses a scope", () => {
+  type Roles = Parameters<typeof createUser>[1]["roles"];
+
+  async function account(username: string, roles: Roles, extraScopes: Scope[] = [], asked?: Scope[]) {
+    const row = await createUser(t, { username, password: PASSWORD, roles, extraScopes });
+    const signed = await signInAs(t, username, PASSWORD, asked);
+    return { id: row.id, headers: signed.headers };
+  }
+
+  const change = (id: string, values: { roles?: string[]; extraScopes?: string[] }) =>
+    t.db.update(userTable).set(values).where(eq(userTable.id, id));
+
+  async function apiKey(owner: { id: string; headers: Record<string, string> }, scopes?: Scope[]) {
+    const res = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
+      method: "POST",
+      headers: { ...owner.headers, "content-type": "application/json" },
+      body: JSON.stringify({ name: "stream-key", ...(scopes ? { scopes } : {}) }),
+    });
+    expect(res.status).toBe(201);
+    const key = (await res.json()) as { id: string; key: string };
+    return { id: key.id, headers: { authorization: `Bearer ${key.key}` } };
+  }
+
+  async function expectEndsAfter(headers: Record<string, string>, act: () => Promise<unknown>) {
+    const baseline = t.eventBus.subscriberCount();
+    const res = await openStream(headers);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
+    await act();
+    await expectClosedWithin(res, Date.now());
+    expect(t.eventBus.subscriberCount()).toBe(baseline);
+  }
+
+  async function expectStaysOpenAfter(headers: Record<string, string>, act: () => Promise<unknown>) {
+    const baseline = t.eventBus.subscriberCount();
+    const res = await openStream(headers);
+    await new Promise((resolve) => setImmediate(resolve));
+    await act();
+    const body = await collectUntil(res, OPEN_FOR_MS);
+    expect(body.ended).toBe(false);
+    expect(body.text).toContain(": keepalive");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(t.eventBus.subscriberCount()).toBe(baseline);
+  }
+
+  it("closes a demoted user's stream within one heartbeat, though events:read remains", async () => {
+    const user = await account("sse.demoted", ["owner"]);
+    await expectEndsAfter(user.headers, () => change(user.id, { roles: ["dispatcher"] }));
+    // The demoted user may open a new stream, filtered by what they hold now.
+    const again = await openStream(user.headers);
+    await again.body?.cancel();
+  });
+
+  it("closes the stream of a user left with no roles, who then gets 403", async () => {
+    const user = await account("sse.stripped", ["dispatcher"]);
+    await expectEndsAfter(user.headers, () => change(user.id, { roles: [] }));
+    expect((await me(user.headers)).status).toBe(200);
+    expect((await t.app.request("/v1/events/stream", { headers: user.headers })).status).toBe(403);
+  });
+
+  it("closes the stream when an extra scope it opened with is removed", async () => {
+    const user = await account("sse.extra", ["dispatcher"], ["users:read"]);
+    await expectEndsAfter(user.headers, () => change(user.id, { extraScopes: [] }));
+  });
+
+  it("closes a narrowed session's stream when the demotion reaches its scopes", async () => {
+    const asked: Scope[] = ["events:read", "users:read"];
+    const user = await account("sse.narrow", ["owner"], [], asked);
+    await expectEndsAfter(user.headers, () => change(user.id, { roles: ["dispatcher"] }));
+  });
+
+  it("closes a narrowed session's stream when the session's own list shrinks", async () => {
+    const user = await account("sse.shrunk", ["owner"], [], ["events:read", "users:read"]);
+    await expectEndsAfter(user.headers, () =>
+      t.db
+        .update(sessionTable)
+        .set({ scopes: ["events:read"] })
+        .where(eq(sessionTable.userId, user.id)),
+    );
+  });
+
+  it("closes an api key's stream when its owner is demoted", async () => {
+    const owner = await account("sse.key.demoted", ["owner"]);
+    const key = await apiKey(owner);
+    await expectEndsAfter(key.headers, () => change(owner.id, { roles: ["dispatcher"] }));
+  });
+
+  it("closes an api key's stream when the key's metadata drops a scope", async () => {
+    const owner = await account("sse.key.edited", ["owner"]);
+    const key = await apiKey(owner, ["events:read", "users:read"]);
+    await expectEndsAfter(key.headers, () =>
+      t.db
+        .update(apikeyTable)
+        .set({ metadata: JSON.stringify({ scopes: ["events:read"] }) })
+        .where(eq(apikeyTable.id, key.id)),
+    );
+  });
+
+  it("closes an api key's stream when its metadata no longer parses", async () => {
+    const owner = await account("sse.key.broken", ["owner"]);
+    const key = await apiKey(owner);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expectEndsAfter(key.headers, () =>
+        t.db.update(apikeyTable).set({ metadata: "{" }).where(eq(apikeyTable.id, key.id)),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps a stream open while every scope is still held, through a role change", async () => {
+    const user = await account("sse.kept", ["dispatcher"]);
+    await expectStaysOpenAfter(user.headers, () => change(user.id, { roles: ["dispatcher", "driver"] }));
+  });
+
+  it("keeps a narrowed session's stream open when a demotion misses its scopes", async () => {
+    const user = await account("sse.kept.narrow", ["owner"], [], ["events:read", "stops:write:self"]);
+    await expectStaysOpenAfter(user.headers, () => change(user.id, { roles: ["dispatcher"] }));
+  });
+
+  it("keeps an api key's stream open, narrowed or not, while nothing changes", async () => {
+    const owner = await account("sse.kept.key", ["dispatcher"]);
+    for (const scopes of [undefined, ["events:read"] as Scope[]]) {
+      const key = await apiKey(owner, scopes);
+      await expectStaysOpenAfter(key.headers, async () => {});
+    }
+  });
+});
+
 describe("SSE replay close-and-resume", () => {
   it("delivers 101–701 with no gap and no duplicates across a Last-Event-ID reconnect", async () => {
     const owner = await user("sse.replay");
@@ -478,6 +612,16 @@ async function expectRevokeDuringReplay(
 }
 
 describe("SSE replay stops when the principal is revoked", () => {
+  it("ends within one heartbeat when the user is demoted during replay, before the full page is sent", async () => {
+    const owner = await user("sse.replay.demoted");
+    await expectRevokeDuringReplay(owner.headers, "sse.replay.demoted", async () => {
+      await t.db
+        .update(userTable)
+        .set({ roles: ["dispatcher"] })
+        .where(eq(userTable.id, owner.id));
+    });
+  });
+
   it("ends within one heartbeat when the session is revoked during replay, with no error frame, before the full page is sent", async () => {
     const owner = await user("sse.replay.session");
     await expectRevokeDuringReplay(owner.headers, "sse.replay.session", async () => {

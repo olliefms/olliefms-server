@@ -15,7 +15,8 @@ server {
 	listen 80;
 	listen [::]:80;
 
-	location /v1/auth/ {
+	# The authorization server's sign-in page, the only password form.
+	location = /idp/sign-in {
 		limit_req zone=auth_ip burst=10 nodelay;
 		proxy_pass http://127.0.0.1:13000;
 		proxy_set_header Host $host;

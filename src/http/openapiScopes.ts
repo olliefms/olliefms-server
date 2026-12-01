@@ -57,8 +57,7 @@ const OIDC_SCHEME = "oidc";
 // Writes what the route auth registry says about each operation into the document:
 //   public: nothing
 //   authenticated: x-required-scopes: []
-//   scoped: x-required-scopes in wire form, an any-of list, and
-//           x-own-session-without-scope when the route allows the caller's own session
+//   scoped: x-required-scopes in wire form, an any-of list
 // An operation that is not public also gets its security requirement and the 401
 // and 403 problems. With oidcDiscoveryUrl, the document declares the identity
 // provider too, and each such scope is an alternative of its own. No oauth2

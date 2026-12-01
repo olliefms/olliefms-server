@@ -41,14 +41,15 @@ that passkey as the user who kept it, or register another. Check for them
 first with `select credential_id, count(*) from passkey group by credential_id
 having count(*) > 1;`.
 
-`AUTH_LOCAL_SIGNIN=false` refuses password sign-in on `/v1/auth/sign-in`,
-`/v1/auth/sign-in/username`, and `/v1/auth/sign-in/email`. The response is 403
-with problem type `local-sign-in-disabled`, and those routes charge no limiter
-row. A direct sign-in body that fails schema validation still returns that
-validation error, and it is not charged. The default is true. Passkey routes
-stay available. At the authorization server's sign-in page it removes the
-password form and refuses a password post before any limiter write; passkey
-sign-in still works there, and boot warns when an active owner has no passkey.
+Upgrading past migration `0029` removes the legacy session bearer (see
+[Upgrading past migration 0029](#upgrading-past-migration-0029)): stop servers
+running an older version before migrating.
+
+`AUTH_LOCAL_SIGNIN=false` turns password sign-in off at the authorization
+server's sign-in page (`/idp/sign-in`), the only place a password is accepted:
+it removes the password form and refuses a password post before any limiter
+write. Passkey sign-in still works there, and boot warns when an active owner
+has no passkey. The default is true.
 
 `OIDC_SCOPE_PREFIX` is the prefix on scope names as an identity provider or
 client sees them. Unset means `olliefms:`, and an empty value means plain
@@ -57,15 +58,15 @@ does not start. Names carry the prefix in `GET /v1/me`,
 `GET /v1/system/version`, `GET /v1/system/actions`, `x-required-scopes` and the
 `openIdConnect` requirements in `/openapi.json`, `scopes_supported` in the
 protected-resource metadata, and a 403 `insufficient_scope` (its
-`WWW-Authenticate`, `detail`, `requiredScope` and `alsoAccepted`). Sign-in
-(`scopes` and `user.scopes`) and the database use names without it. The
+`WWW-Authenticate`, `detail`, `requiredScope` and `alsoAccepted`), and in every
+`scope` a client asks the authorization server for. The database uses names
+without it. The
 committed `openapi.json` uses the default prefix. The scopes are listed in
 `docs/scopes.md`.
 
-Authorization reads scopes. `POST /v1/auth/sign-in` takes an optional `scopes`
-list that narrows the session, and `GET /v1/events` and `/v1/events/stream`
-need `events:read`. Upgrading from a version that narrowed sessions by role
-deletes those sessions, so those clients sign in again.
+Authorization reads scopes. A client narrows what an access token carries by
+the `scope` it asks the authorization server for, and `GET /v1/events` and
+`/v1/events/stream` need `events:read`.
 
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
@@ -228,7 +229,11 @@ give another account the `owner` role (`user add --role owner` or
    signed in may have added a passkey, so reset passkeys then too. Doing this
    while the user is disabled means the old password or passkey is never usable
    again.
-3. `olliefms user enable <user>`.
+3. Wait at least one access-token lifetime (`IDP_ACCESS_TOKEN_TTL`, 15 minutes
+   by default) after step 1, then `olliefms user enable <user>`. Disabling
+   refuses every access token of the user at once, but does not revoke them:
+   one issued before step 1 works again once the user is enabled, until it
+   expires.
 
 The order matters because a request already in flight when credentials are
 revoked can still commit one: a session or a passkey. `user enable` signs the
@@ -239,9 +244,55 @@ learned a device's secret, `olliefms device list` and `device revoke` (or
 rotate its secret over HTTP).
 
 Over HTTP, deleting the credentials of a user who holds `owner` (passkeys)
-takes `system:admin`, so another owner, unless it is
-that user's own session; `users:write` alone is refused (403
-`insufficient_scope`).
+takes `system:admin`, for every caller, that owner included; `users:write`
+alone is refused (403 `insufficient_scope`).
+
+## Upgrading past migration 0029
+
+Built-in mode no longer has a session bearer (`/v1/auth`). A person's client
+signs in at the authorization server (`IDP_ISSUER`, found through
+`/.well-known/oauth-protected-resource`) with the authorization code flow and
+PKCE, and sends the access token. Stop servers running an older version before
+migrating: the migration deletes every `/v1/auth` session, and the grants made
+in one, and a session an older server writes afterwards fails the database's
+check.
+
+| A client did | It now gets |
+| --- | --- |
+| `POST /v1/auth/sign-in`, or any `/v1/auth` path, any method, any credential | 404 `not-found`, naming the protected-resource metadata, in both modes |
+| `Authorization: Bearer <session token>` | 401 `invalid_token` (`malformed token`): start the code flow |
+| `Bearer olld_...` (the removed API keys) | 401 `invalid_token`, as in external mode |
+| The `better-auth.session_token` cookie on `/v1` | Ignored: 401 `unauthenticated` where a caller is needed. The cookie is harmless and is not cleared |
+| An open event stream on a session | Ends at the next heartbeat after the migration. Reconnect with a token and `Last-Event-ID` |
+| `/v1/me` | No `scopedDown` |
+| `/openapi.json` | No `auth.signIn` operation and no `x-own-session-without-scope` |
+
+What stays: passwords, passkeys (registered through the old routes too: the
+same table and `RP_ID`), IdP browser sessions and the refresh tokens and
+consents made through `/idp`, principals, devices and the username limiter
+rows. The email limiter rows go: no sign-in takes an email. `RP_ORIGIN` is no
+longer read; a deployment that still sets it boots as before.
+
+**Self-service passkey management is gone.** A user without `users:write` can
+no longer add, list, rename or delete their own passkeys. An administrator
+issues a one-time passkey enrolment link (`olliefms user passkey reset <user>
+--link`, or `POST /v1/idp/users/{id}/links` with `purpose: "passkey-enrol"`),
+lists passkeys with `GET /v1/users/{id}/credentials` (`users:read`) and removes
+one with `DELETE /v1/users/{id}/credentials/{credId}` (`users:write`, judged by
+the same dominance rule for every caller, the user included). A passkey has no
+rename. A password was never self-service: an administrator sets one or issues
+a password-reset link.
+
+A demotion (fewer roles or extra scopes) reaches a new token at once, and one
+already issued when it expires: at most one access-token lifetime
+(`IDP_ACCESS_TOKEN_TTL`, 15 minutes by default) for data routes and event
+streams. Writes that administer accounts or create something durable judge the
+caller's current entitlement. A user with no roles gets no token at all
+(`access_denied`). For an immediate cut-off, disable: `olliefms user disable`,
+`principal disable` or the admin API refuse every token of that principal on
+its next request and end its streams within a heartbeat. `password set` and
+`sessions revoke` end the sessions and refresh tokens, not access tokens
+already issued.
 
 ## Machine access
 
@@ -307,7 +358,8 @@ served at `{IDP_ISSUER}/.well-known/openid-configuration` and at
 `/.well-known/oauth-authorization-server/idp` (RFC 8414), its public keys at
 `{IDP_ISSUER}/jwks`. The API accepts the access tokens it signs (JWT,
 `typ: at+jwt`, `aud` = `API_RESOURCE`) through the same rules as an external
-provider's, alongside built-in sessions.
+provider's. In built-in mode they are the only credential a person presents to
+`/v1`: no session is a `/v1` credential.
 
 It offers the authorization code flow with PKCE (S256 only), refresh tokens
 (issued only with `offline_access`, rotated on every use; reusing one revokes
@@ -317,8 +369,7 @@ must name `resource=<API_RESOURCE>`: the server issues no other kind of access
 token. A token carries the scopes requested, less any the user's roles and
 extra scopes do not give and any the client may not ask for (`scope` and
 `scp`, with the prefix); a request left with no API scope is refused with
-`access_denied`, and so is a narrowed sign-in session or an account that is not
-active. A refresh re-checks all of this, so a demotion reaches the next token.
+`access_denied`, and so is an account that is not active. A refresh re-checks all of this, so a demotion reaches the next token.
 The address of a user who has none is never in a token or in userinfo.
 
 ### Sign-in, consent and sign-out pages
@@ -343,8 +394,8 @@ The sign-in makes an IdP session of its own, in a cookie named
 `__Host-olliefms-idp.session_token` on HTTPS (host-only, `Secure`, `Path=/`,
 `HttpOnly`, `SameSite=Lax`; no prefix on plain http). It lasts 30 days from its
 last use and at most 90 days from sign-in, then the browser signs in again.
-It is not a `/v1` session: it is refused as a bearer or a `/v1/auth` cookie, and
-a `/v1/auth` session is refused at `/idp`. Signing a user out everywhere
+It is not a `/v1` credential: sent as a bearer it is refused as a malformed
+token, and `/v1` never reads a cookie. Signing a user out everywhere
 (`user disable`, `password set`, `sessions revoke`, ...) ends it too.
 
 RP-initiated logout ends only the session of the browser asking. With an
@@ -798,18 +849,18 @@ in external mode only.
 
 | Situation | Status and type | `WWW-Authenticate` |
 | --- | --- | --- |
-| No credential (in built-in mode, also a session token that is not usable) | 401 `unauthenticated` | `Bearer <metadata>`; `Bearer` alone in built-in mode. No `error` |
-| A bad access token: expired, another issuer or audience, a bad signature, an ID token, malformed; in built-in mode, any JWT; in either mode, an `olldv_` bearer that does not resolve | 401 `invalid_token` | `Bearer error="invalid_token", error_description="<fixed reason>", <metadata>` |
+| No credential (a cookie is not one) | 401 `unauthenticated` | `Bearer <metadata>`. No `error` |
+| A bad access token: expired, another issuer or audience, a bad signature, an ID token, malformed (a session token, an `olld_` value or a header that is not `Bearer` included); an `olldv_` bearer that does not resolve | 401 `invalid_token` | `Bearer error="invalid_token", error_description="<fixed reason>", <metadata>` |
 | A missing scope | 403 `insufficient_scope`, with `requiredScope` and, where another scope would also do, `alsoAccepted` | `Bearer error="insufficient_scope", scope="<requiredScope>", <metadata>` |
 | A principal that is disabled, unknown or ambiguous | 403 `principal_disabled`, `principal_not_provisioned`, `principal_ambiguous` | none |
 | The identity provider cannot be reached | 503 `dependency_unavailable` with `Retry-After`: keep the token and retry | none |
-| Any other refusal, such as credential management without a full session | 403 `forbidden` | none |
+| Any other refusal, such as a device on a route about people | 403 `forbidden` | none |
 
 401 means the credential is not good, 403 that it is good and not enough. A
-wrong password on `/v1/auth/sign-in`, or a wrong device secret on
-`/v1/devices/{id}/unlock`, is 401 `unauthorized` with no challenge: it is not a bearer credential. The routes
-forwarded to better-auth (`/v1/auth/sign-in/username` and the others) answer
-their own failures in better-auth's shape.
+wrong device secret on `/v1/devices/{id}/unlock` is 401 `unauthorized` with no
+challenge: it is not a bearer credential. Any `/v1/auth` path, every method, in
+both modes, is 404 `not-found` pointing at the protected-resource metadata; it
+reads no body and judges no credential.
 
 A public route (`/v1/system/health`, `/v1/system/version`, `/openapi.json`,
 `/llms.txt`, the metadata) needs no credential and refuses none. In external
@@ -873,22 +924,17 @@ means no CORS headers at all.
 
 For a listed origin, `/v1/*`, `/openapi.json`, `/llms.txt` and `/.well-known/*`
 answer with `Access-Control-Allow-Origin`, errors and event streams included,
-and expose `WWW-Authenticate`, `Retry-After` and `Location` (and
-`set-auth-token` in built-in mode). A preflight needs no token, allows `GET`,
+and expose `WWW-Authenticate`, `Retry-After` and `Location`. A preflight needs no token, allows `GET`,
 `HEAD`, `POST` and `DELETE` with `Authorization`, `Content-Type`,
 `Idempotency-Key` and `Last-Event-ID`, and may be cached for 10 minutes. An
 origin that is not listed gets no CORS header, so its browser blocks the
 answer. Credentials are never allowed: send the token in `Authorization`, not a
 cookie. CORS grants no access of its own; every request is still authorized.
 
-In built-in mode a session can also arrive as a cookie. A write (any method but
-`GET`, `HEAD` and `OPTIONS`) on a `/v1` route made with only that cookie is
-refused (403 `forbidden`) when its `Origin` is neither a listed origin nor the
-API's own (`PUBLIC_BASE_URL`, or the request's own host with its scheme), or when
-`Sec-Fetch-Site` says `cross-site` or `same-site` without such an `Origin`, so a
-page on a sibling subdomain cannot act with a signed-in browser's cookie. The
-forwarded `/v1/auth/*` routes keep their own checks, and a client that sends
-neither header, or sends a bearer token, is not affected.
+`/v1` never reads a cookie, in either mode, so a page on another site or a
+sibling subdomain cannot act with a signed-in browser's cookie there. The
+authorization server's pages at `/idp` use their own cookies, with `Origin` and
+CSRF checks on every post.
 
 ## Self-hosting
 
@@ -936,7 +982,7 @@ Caddy, `real_ip` in nginx).
 
 `nginx.conf.example` is an `limit_req` config keyed on `$binary_remote_addr`.
 To use Caddy instead, build an image with the module and add a zone. The
-global `order` option and the `/v1/auth/*` matcher are required for the
+global `order` option and the `/idp/sign-in` matcher are required for the
 snippet to load. The shipped image does not load it. The numbers are a
 starting point.
 
@@ -950,7 +996,7 @@ xcaddy build --with github.com/mholt/caddy-ratelimit
 }
 
 :3000 {
-	rate_limit /v1/auth/* {
+	rate_limit /idp/sign-in {
 		zone auth_ip {
 			key {remote_host}
 			events 30

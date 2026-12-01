@@ -23,6 +23,7 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 13. [Credential resolution](#13-credential-resolution)
 14. [Built-in authorization server](#14-built-in-authorization-server)
 15. [Findings](#15-findings)
+16. [Account link](#16-account-link)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -30,7 +31,7 @@ Notation: `→` is a transition, `[guard]` is a condition checked before it, and
 
 ## 1. User status
 
-Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). It is set at creation (`src/idp/users.ts`), by the admin CLI (`src/idp/cli/user.ts`, section 11), or directly in the database. No HTTP API changes it.
+Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). It is set at creation (`src/idp/users.ts`), by the admin CLI (`src/idp/cli/user.ts`, section 11), by the admin API's `POST /v1/idp/users/{id}/disable|enable` (`src/idp/admin/users.ts`, the same operation, `src/idp/accountOps.ts`), or directly in the database. That operation is the IdP-to-core status hook: in the account's transaction it writes the user's status, then the principal's (`setStatus`), then signs the user out, so the next request with any of the user's tokens is refused.
 
 | State | Meaning |
 | --- | --- |
@@ -41,10 +42,10 @@ A user is one half of a built-in **account**; the other half is its principal (s
 
 | From (user, principal) | Event | To | Effect |
 | --- | --- | --- | --- |
-| (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active, active | One transaction writes the user and the principal. |
-| any | CLI `user disable` [not the last active owner] | `disabled`, disabled | In one transaction: both statuses written, every session and refresh token deleted, and every consent to a client (section 14). |
-| account not active | CLI `user enable` | Active, active | In one transaction: both statuses written and every session and refresh token deleted, as for `user disable`, so a session committed after the disable is removed. Restores nothing. Passkeys stay and work again. This also re-enables an account only one half of which was disabled. |
-| Active, active | CLI `user enable` | unchanged | Nothing is removed. |
+| (none) | `createUserAccount` (CLI `create-owner`, `user add`, `POST /v1/idp/users`, `IDP_BOOTSTRAP_OWNER_*` at boot) | Active, active | One transaction writes the user and the principal. |
+| any | CLI `user disable` or `POST /v1/idp/users/{id}/disable` [not the last active owner; over HTTP not the caller itself, and the dominance rule (section 11)] | `disabled`, disabled | In one transaction: both statuses written, every session and refresh token deleted, and every consent to a client (section 14). |
+| account not active | CLI `user enable` or `POST /v1/idp/users/{id}/enable` | Active, active | In one transaction: both statuses written and every session and refresh token deleted, as for `user disable`, so a session committed after the disable is removed. Restores nothing. Passkeys stay and work again. This also re-enables an account only one half of which was disabled. |
+| Active, active | CLI `user enable` or the API's enable | unchanged | Nothing is removed. |
 | Active, any | user status changed in the database | Inactive, same | Nothing is deleted. Every credential below stops resolving. |
 | Inactive, any | user status changed back in the database | Active, same | Credentials that were not deleted or revoked work again only if the principal is active too. |
 | any, active or disabled | principal disable or enable, CLI or API (section 12) | same, as set | The user is not written. A built-in account is signed out on disable, and on enabling a disabled principal. |
@@ -61,13 +62,14 @@ Invariants, enforced at each use, not at the transition:
 
 A truck device (section 3) is not a credential of the account that enrolled it. Disabling that account, or any change to it, leaves the device working.
 
-A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/idp/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. In the server, role names are read only in `src/idp/`; policies, route guards and field masks read scopes. The admin CLI also takes them as input and stores them. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled. The admin CLI does both (section 11).
+A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/idp/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. In the server, role names are read only in `src/idp/`; policies, route guards and field masks read scopes. The admin CLI also takes them as input and stores them. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled. The admin CLI does both, and so does the admin API (`/v1/idp/users`, `users:write` and the dominance rule, section 11).
 
 Owner protection (`src/idp/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner also has an active account, both statuses. An owner whose principal alone is disabled is not active, so it does not cover for another owner.
 
-- **U1.** No CLI command or API route takes away the last active owner in built-in mode. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove`, `user role add` when it names `owner`, and in built-in mode the `principal` commands and the principal disable and enable routes (section 12) take the transaction lock `OWNER_LOCK` before any user row. `user disable`, `user role set|remove`, `principal relink|unlink|disable` and the disable route refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
+- **U1.** No CLI command or API route takes away the last active owner in built-in mode. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove`, `user role add` when it names `owner`, the bootstrap owner (section 10), `POST /v1/idp/users` with `owner`, `POST /v1/idp/users/{id}/disable`, `PUT /v1/idp/users/{id}/roles`, and in built-in mode the `principal` commands and the principal disable and enable routes (section 12) take the transaction lock `OWNER_LOCK` before any user row. The API's disable and roles routes refuse (409 `last_owner`) a change that would leave no active owner. `user disable`, `user role set|remove`, `principal relink|unlink|disable` and the disable route refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
 - **U2.** `create-owner` creates a user only when no user, active or not, holds `owner`, checked under `OWNER_LOCK`. Concurrent runs create one.
 - **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. A `role add … owner` and a `create-owner` run one after the other: a `create-owner` that comes second creates nothing, and a `role add` that comes second adds another owner. `user enable` does not take the lock, as it neither grants nor removes the role.
+- **U5.** Over HTTP (`/v1/idp/users`), every change to a user needs `users:write` and the caller's scopes to cover every scope the user holds before and after the change (a new user: after only), plain covering `:self`, judged from the locked rows (`assertCanChangeAccount`, `src/policy/accounts.ts`); granting or removing `owner` also needs `system:admin` by name. So an owner's account needs `system:admin`, nobody grants what they do not hold, and HTTP cannot create the first owner while none is active. A caller may change its own account under the same rule but not disable it.
 - **U4.** Over HTTP, deleting the passkey of a user who holds `owner`, active or not, needs `system:admin`, held by that name, as well as `users:write`, unless the caller is a user session on its own account (`assertCanChangeUserCredentials`, `src/policy/users.ts`). The refusal is 403 `insufficient_scope` naming `system:admin`, whether or not the credential named exists. Reads need only what they did. The delete route reads the role from the user row in the transaction of the delete, read committed, with the row locked `for share`, so a grant or removal of the role in progress is waited for.
 - Every transaction that takes the lock runs at read committed, whatever the database's default, so what it reads after the lock is current.
 - A change made directly in the database is not guarded, and neither is `setStatus`: it knows nothing about roles. A caller that can disable an owner through it has to take `OWNER_LOCK` and check first. `user disable` does (U1) before it writes either status, and `setPrincipalStatus` (`src/core/auth/principalStatus.ts`) does for principals.
@@ -406,6 +408,10 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | API disable or enable refused after `users:write` was checked: not found, a revoked device's principal, self, owner without `system:admin`, last owner, relinked meanwhile, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction after any change rolled back |
 | API device enrol, rotate or revoke done | `ok`, in the transaction of the change |
 | API device call refused after `devices:write` was checked: the caller is a device, an enroller missing a bundle scope, not found, revoked (rotate), or an `Idempotency-Key` mismatch or still in progress (revoke) | `refused`, `detail.refusal` the problem type, in its own transaction |
+| Admin API user change (`/v1/idp/users`) done | `ok`, command as the CLI's (`user add`, `user disable`, `user enable`, `user role set`, `user password set`, `user password reset-link`) or the API's own (`user scope set`, `user passkey enrol-link`), `os_user` `(api)`, the caller's principal, `credentialKind`, in the transaction of the change |
+| Admin API client change (`/v1/idp/clients`) done | `ok`, the CLI's `idp client …` command, `os_user` `(api)`, the caller's principal, `credentialKind` |
+| Admin API user or client change refused after its scope was checked: not found, dominance (`insufficient_scope`), self, last owner, taken, reserved or ungrantable, local sign-in off, account inactive, public client, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction |
+| A one-time link redeemed (section 16) | `ok`, command `user link redeem`, `os_user` `(server)`, `actor_principal_id` the user's own principal, `detail` the user, purpose, link id and what was signed out or the passkey id |
 | API response replayed under an `Idempotency-Key` | none |
 | API call refused earlier (no credential, no `users:write`, body over the limit), or any other failure | none, and nothing changed |
 | `GET /v1/principals` and `GET /v1/principals/{id}` | none |
@@ -774,3 +780,23 @@ Each finding was confirmed by a test that failed before its fix and passes after
 - ADV-10: the sign-in limiter can lock a user out of their account; the live write queue is unbounded for a slow reader; event visibility is not registered in production (all on #7).
 - SSE heartbeat overlap and hidden-page cap (#12).
 - The global events write lock (throughput, the unenforced write-last rule) and streams with no cursor across a gap (#19).
+
+---
+
+## 16. Account link
+
+Explicit: `account_link` rows (`src/db/schema/auth.ts`, migration `0027`; `src/idp/links.ts`, pages in `src/idp/linkPages.ts`). At most one per user and purpose (`password-reset`, `passkey-enrol`). The token is 32 random bytes, shown once in the URL's fragment; only its SHA-256 is stored.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | CLI `user password reset-link`, `user passkey reset --link`, or `POST /v1/idp/users/{id}/links` [account active; a reset needs `AUTH_LOCAL_SIGNIN`; over HTTP the dominance rule] | Live | upserted on (user, purpose) under the user's row lock; audited with the link id, purpose and expiry, never the token or URL. `passkey reset --link` and `resetPasskeys` delete the passkeys and sign out first |
+| Live | another link of the same purpose issued | (none), and a new Live row | the old token stops working |
+| Live | `POST /idp/account/reset` [Origin, CSRF, form shape, unexpired, account active, passwords match and in bounds] | (none) | in one read-committed transaction: user row locked, link deleted, password written, `revokeUserCredentials` (sessions, refresh tokens, known networks and the user's other link; consents stay), limiter rows cleared, `user link redeem` audit row (`(server)`, the user's principal). No session is made |
+| Live | `POST /idp/account/enrol` [Origin, CSRF, form shape, a challenge from `/idp/account/enrol/options` for this link, unexpired, account active, the issuer's origin, user verification, a credential id not registered] | (none) | the challenge is spent first in its own statement; then user row locked, link deleted, passkey inserted as the passkey plugin writes it, audit row. Nobody is signed out |
+| Live | expiry | (Live row, unusable) | refused as any bad link; pruned (32 at a time) when a link is issued |
+| Live | any sign-out everywhere: `user disable`, `enable` of a disabled user, `password set`, `passkey reset`, `sessions revoke`, principal disable, the API's equivalents, a reset redemption | (none) | deleted in that transaction |
+| Live | user deleted | (none) | cascade |
+
+- **AL1.** A link is redeemed at most once: the redeeming transaction deletes it (`delete … returning`) after locking the user row, so two redemptions racing see one row.
+- **AL2.** Unknown, expired, used, replaced, other-purpose and inactive-account links all answer the same page (`link_invalid`) and write no audit row; a refused verification or a duplicate credential keeps the link.
+- **AL3.** An enrolment challenge lives 5 minutes, is stored by its hash under `idp-passkey-enrol:`, names the link it was made for, and is answered once.

@@ -21,6 +21,14 @@ docker compose exec -T server olliefms create-owner --username ops \
   --password-file - < owner-password.txt
 ```
 
+Or let the server create the owner unattended on its first boot: set
+`IDP_BOOTSTRAP_OWNER_USERNAME` and `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` (a file
+the container can read, such as a Docker secret). They are honoured only while
+the server has no users at all; after that they are ignored with one log line
+and the file is never opened, so delete it and unset both. A problem with the
+file or the username fails boot, naming the setting. The owner can enrol a
+passkey later from a one-time link (`olliefms user passkey reset ops --link`).
+
 Passwords are never taken from arguments. One trailing newline is removed, and
 the length must be 8 to 128 characters. The server applies database migrations
 when it starts. A command run before that finishes exits 5, so run it again.
@@ -126,8 +134,9 @@ the person on the host.
 | `user scope revoke <user> <scope>...` | Remove stored extra scopes, including invalid ones. Quote `'*'`. |
 | `user scope list <user>` | Scopes from roles, and extra scopes. |
 | `user password set <user> [--password-file F]` | Set a password and sign out everywhere. |
+| `user password reset-link <user> [--ttl D]` | Print a one-time link where the user chooses a new password (there is no mailer). |
 | `user passkey list <user>` | Passkey ids, names and dates. |
-| `user passkey reset <user> [--credential ID]` | Delete one or all passkeys and sign out everywhere. |
+| `user passkey reset <user> [--credential ID] [--link [--ttl D]]` | Delete one or all passkeys and sign out everywhere; `--link` also prints a one-time link to enrol a new passkey. |
 | `user sessions revoke <user>` | Sign out everywhere. |
 | `user unlock <user>` | Clear the user's sign-in limiter rows on every network (break-glass after failed sign-ins). |
 
@@ -141,6 +150,17 @@ and so are the truck devices the user enrolled: a device belongs to its truck
 new credential behind; see [Account compromise](#account-compromise).
 
 No command takes away the last active owner.
+
+A one-time link (`reset-link`, `passkey reset --link`, or the admin API) is
+printed once: hand it to the user. It works once, expires after `--ttl`
+(default `1h`, `5m` to `72h`), is replaced by a newer link of its kind, and
+stops working when the user is signed out everywhere. The token is in the
+link's `#` fragment, which browsers never send to a server, so it reaches no
+access log; the page needs JavaScript. Only its hash is stored, and the audit
+row records the link's id and expiry, never the link. Redeeming a reset link
+sets the password, signs the user out everywhere (as `user password set`) and
+clears their sign-in limiter rows; an enrolment link adds one passkey without
+signing anyone in or out.
 
 Scopes are the names in `docs/scopes.md`, alone or with the configured
 `OIDC_SCOPE_PREFIX`. `system:admin` comes only with the `owner` role.
@@ -353,6 +373,7 @@ page.
 | `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
 | `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
 | `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
+| `IDP_BOOTSTRAP_OWNER_USERNAME`, `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` | unset | Both or neither: the first owner, created at boot only while there are no users ([Quick start](#quick-start)) |
 | `IDP_INSTANCE_NAME`, `IDP_LOGO_FILE` | | The pages' branding (above) |
 
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
@@ -388,7 +409,7 @@ olliefms idp client add --name "Fleet web" --redirect-uri https://fleet.example.
 olliefms idp client add --name Reports --redirect-uri https://reports.example.com/cb --scope trips:read
 olliefms idp client list
 olliefms idp client rotate-secret <client>
-olliefms idp client disable <client>    # also removes its refresh tokens
+olliefms idp client disable <client>    # also removes its refresh tokens and unspent codes
 olliefms idp client enable <client>
 olliefms idp client remove <client>
 ```
@@ -396,7 +417,35 @@ olliefms idp client remove <client>
 A confidential client's secret is printed once and stored only as a hash.
 `--first-party` skips the consent page; `--scope` limits what a client may ask
 for (the user's own scopes always cap it). Each change writes an `admin_audit`
-row, never the secret.
+row, never the secret. Disabling and enabling a client keep the consents users
+gave it; removing it deletes them.
+
+Holders of `system:admin` can do the same over HTTP with `/v1/idp/clients`
+(see [Admin API](#admin-api)).
+
+### Admin API
+
+Built-in mode only (`capabilities` lists `idp.builtin`); each route is
+described in `/openapi.json` under the `idp` tag.
+
+- `/v1/idp/users`: list and read need `users:read`. Creating a user, disabling
+  or enabling one (both the user's status and its principal's, unlike
+  `/v1/principals/{id}/disable`), replacing roles or extra scopes, setting a
+  password and issuing a one-time link need `users:write`, and the caller must
+  hold every scope the user holds before and after the change: an owner's
+  account, and giving or taking the owner role, need `system:admin`, and nobody
+  grants what they do not hold. A caller may change its own account under the
+  same rule, but cannot disable itself. The last active owner is never disabled
+  or demoted. With `AUTH_LOCAL_SIGNIN=false` a password and a password-reset
+  link are refused (409); issue a passkey-enrolment link instead.
+- `/v1/idp/clients`: `system:admin` for every route. Registering a client and
+  rotating its secret answer the secret once; `IDP_CLIENTS_FILE` wins at the
+  next boot for a client it names, except whether it is disabled.
+
+A link or a client secret is answered once with `Cache-Control: no-store`, and
+those routes refuse `Idempotency-Key`; the others accept it. Every change
+writes an `admin_audit` row with `os_user` `(api)` and the caller's principal,
+and no event.
 
 Or declare them in `IDP_CLIENTS_FILE`, applied after the migrations at every
 boot. A client the file names is created, or brought to what the file says; a

@@ -1,7 +1,9 @@
 # In-app per-IP rate limiter (standalone deployments)
 
-Status: design only. Nothing here is implemented yet. The per-account limiter is
-`src/idp/LIMITER.md`.
+Status: design only, except two parts built with the sign-in pages (#15): the
+client address and proxy trust (`src/core/http/clientAddress.ts`, `TRUSTED_PROXIES`),
+and the sign-in lockout requirement below. The per-IP token buckets are not built.
+The per-account limiter is `src/idp/LIMITER.md`.
 
 ## Why
 The per-account failure limiter (`auth_failure`, LIMITER.md) slows guessing on one
@@ -74,6 +76,11 @@ Requirement for the sign-in pages item:
 4. Break-glass: `olliefms user unlock <user>` clears the rows and writes `admin_audit`.
 Network keying depends on correct proxy trust, so (1) falls back to identifier-only
 keying when the address is the shared-bucket case above.
+Built in #15 as stated, for the IdP sign-in page and the legacy password routes. The
+fallback applies when there is no socket or the client address is loopback. Boot warns
+whenever `TRUSTED_PROXIES` is empty (the server cannot tell which address it binds
+behind a container's port proxy). The shipped compose file trusts loopback and Docker's
+private ranges, because the API sees the host-network Caddy through Docker's port proxy.
 
 ## Tests
 Injected clock; XFF parsing table (trusted chain, spoofed XFF from an untrusted peer,

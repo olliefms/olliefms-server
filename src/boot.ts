@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { createAuth, createSessionIssuer } from "./auth/betterAuth.js";
 import type { Config } from "./config.js";
+import { bootstrapIgnored } from "./core/auth/provisioning.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
@@ -20,6 +21,10 @@ export async function boot(config: Config, version: string) {
   const { db, pool } = createDb(config.databaseUrl);
   await runMigrations(pool);
   await ensureInstallId(db);
+  // A read only. The subject itself is never logged.
+  if (await bootstrapIgnored(db, config.provisioning)) {
+    console.log("OIDC_BOOTSTRAP_SUBJECT is ignored: a user or service principal already exists");
+  }
   const auth = createAuth(db, config);
   const eventBus = await createEventBus(db, pool);
   const app = buildApp({

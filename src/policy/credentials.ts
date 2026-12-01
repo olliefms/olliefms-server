@@ -134,6 +134,17 @@ export function routeAccessOf(method: string, path: string): RouteAccess | undef
   return found[0]?.access;
 }
 
+// The auth requirement of the declared route a request reaches, or undefined
+// for a path and method no route declares.
+export function routeAuthFor(method: string, path: string): RouteAuth | undefined {
+  const verb = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
+  const concrete = normalizePath(path);
+  const found = declared
+    .filter((route) => route.method === verb && route.pattern.test(concrete))
+    .sort((a, b) => specificity(b.path) - specificity(a.path) || b.path.length - a.path.length);
+  return found[0]?.auth;
+}
+
 export function credentialDecision(method: string, path: string): CredentialDecision {
   const access = routeAccessOf(method, path);
   if (access === "credential") return "guard";

@@ -7,6 +7,12 @@ import {
   jwksUrlProblem,
 } from "./core/auth/issuerConfig.js";
 import { DEFAULT_SCOPE_PREFIX, SCOPE_PREFIX_PATTERN } from "./core/auth/prefix.js";
+import {
+  PROVISIONING_MODES,
+  type ProvisioningConfig,
+  type ProvisioningMode,
+  type UserinfoMode,
+} from "./core/auth/provisioningConfig.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const int = (def: number) => z.coerce.number().int().positive().default(def);
@@ -53,6 +59,9 @@ const OIDC_SETTINGS = [
   "OIDC_REQUIRE_AT_JWT",
   "OIDC_SCOPE_CLAIM",
   "OIDC_SCOPE_PREFIX",
+  "OIDC_PROVISIONING",
+  "OIDC_BOOTSTRAP_SUBJECT",
+  "OIDC_USERINFO",
 ] as const;
 // Applies in both modes.
 const BOTH_MODES = new Set<string>(["OIDC_SCOPE_PREFIX"]);
@@ -60,6 +69,9 @@ const BOTH_MODES = new Set<string>(["OIDC_SCOPE_PREFIX"]);
 const DEFAULT_ALGORITHMS: IssuerAlgorithm[] = ["RS256", "ES256", "PS256", "EdDSA"];
 const MAX_CLOCK_TOLERANCE_SECONDS = 600;
 const SCOPE_CLAIM_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+const MAX_SUBJECT_LENGTH = 1024;
+// C0, DEL and C1 control characters.
+const CONTROL = /\p{Cc}/u;
 
 class ConfigError extends Error {
   constructor(name: string, message: string) {
@@ -187,6 +199,42 @@ function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig
   };
 }
 
+// How an unmapped (issuer, sub) is handled, external mode only. See
+// src/core/auth/provisioning.ts.
+function provisioningConfig(env: NodeJS.ProcessEnv): ProvisioningConfig {
+  let mode: ProvisioningMode = "off";
+  if (isSet(env.OIDC_PROVISIONING)) {
+    const raw = env.OIDC_PROVISIONING as string;
+    if (!(PROVISIONING_MODES as readonly string[]).includes(raw)) {
+      fail("OIDC_PROVISIONING", `must be one of ${PROVISIONING_MODES.join(", ")}`);
+    }
+    mode = raw as ProvisioningMode;
+  }
+  let userinfo: UserinfoMode = "auto";
+  if (isSet(env.OIDC_USERINFO)) {
+    const raw = env.OIDC_USERINFO as string;
+    if (raw !== "auto" && raw !== "off") fail("OIDC_USERINFO", "must be auto or off");
+    userinfo = raw as UserinfoMode;
+  }
+  let bootstrapSubject: string | null = null;
+  if (isSet(env.OIDC_BOOTSTRAP_SUBJECT)) {
+    const raw = env.OIDC_BOOTSTRAP_SUBJECT as string;
+    // Compared with sub exactly, so it is kept as given, and refused where it
+    // could not be what the operator meant.
+    if (raw.trim() !== raw) {
+      fail("OIDC_BOOTSTRAP_SUBJECT", "must not be blank or have leading or trailing whitespace");
+    }
+    if (raw.length > MAX_SUBJECT_LENGTH || CONTROL.test(raw)) {
+      fail(
+        "OIDC_BOOTSTRAP_SUBJECT",
+        `must be at most ${MAX_SUBJECT_LENGTH} characters with no control characters`,
+      );
+    }
+    bootstrapSubject = raw;
+  }
+  return { mode, bootstrapSubject, userinfo };
+}
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -205,6 +253,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     : e.PUBLIC_BASE_URL;
   const oidc = issuerConfig(env, apiResource);
   if (oidc && !explicitResource) origin("API_RESOURCE", apiResource);
+  const provisioning = oidc ? provisioningConfig(env) : null;
   return {
     databaseUrl: e.DATABASE_URL,
     authSecret: e.AUTH_SECRET,
@@ -217,5 +266,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     apiResource,
     // Set: external mode, and this is the one trusted issuer. Null: built-in mode.
     oidc,
+    // Set exactly when oidc is.
+    provisioning,
   };
 }

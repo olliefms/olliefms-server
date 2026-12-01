@@ -59,7 +59,7 @@ describe("built-in mode", () => {
   it("ignores an empty OIDC_* value", () => {
     expect(loadConfig({ ...base, OIDC_AUDIENCE: "" }).oidc).toBeNull();
   });
-  it.each(["OIDC_ISSUERS_FILE", "OIDC_ISSUER_URL", "OIDC_PROVISIONING"])(
+  it.each(["OIDC_ISSUERS_FILE", "OIDC_ISSUER_URL", "OIDC_ROLE_CLAIM"])(
     "refuses the unknown name %s",
     (name) => {
       fails({ ...base, [name]: "x" }, new RegExp(`^Invalid configuration: ${name}: unknown setting`));
@@ -230,6 +230,69 @@ describe("external mode", () => {
       expect.unreachable();
     } catch (err) {
       expect(String(err)).not.toContain("secret-host");
+    }
+  });
+});
+
+describe("provisioning settings", () => {
+  it("default to off, no bootstrap subject and userinfo auto", () => {
+    expect(loadConfig(external).provisioning).toEqual({
+      mode: "off",
+      bootstrapSubject: null,
+      userinfo: "auto",
+    });
+  });
+  it("are null in built-in mode", () => {
+    expect(loadConfig(base).provisioning).toBeNull();
+  });
+  it.each(["off", "link-verified-email", "create"])("read OIDC_PROVISIONING=%s", (mode) => {
+    expect(loadConfig({ ...external, OIDC_PROVISIONING: mode }).provisioning?.mode).toBe(mode);
+  });
+  it.each(["auto", "off"])("read OIDC_USERINFO=%s", (value) => {
+    expect(loadConfig({ ...external, OIDC_USERINFO: value }).provisioning?.userinfo).toBe(value);
+  });
+  it("reads the bootstrap subject exactly", () => {
+    expect(
+      loadConfig({ ...external, OIDC_BOOTSTRAP_SUBJECT: "Owner| 1" }).provisioning?.bootstrapSubject,
+    ).toBe("Owner| 1");
+  });
+  it.each([" ", "   ", " owner", "owner ", "\u00a0owner", "owner\u2003"])(
+    "refuse a blank bootstrap subject, or one with surrounding whitespace: %j",
+    (value) => {
+      fails(
+        { ...external, OIDC_BOOTSTRAP_SUBJECT: value },
+        /^Invalid configuration: OIDC_BOOTSTRAP_SUBJECT: .*whitespace/,
+      );
+    },
+  );
+  it.each(["on", "link", "Create", "link-email"])("refuse OIDC_PROVISIONING=%j", (value) => {
+    fails({ ...external, OIDC_PROVISIONING: value }, /^Invalid configuration: OIDC_PROVISIONING: /);
+  });
+  it.each(["on", "true", "required"])("refuse OIDC_USERINFO=%j", (value) => {
+    fails({ ...external, OIDC_USERINFO: value }, /^Invalid configuration: OIDC_USERINFO: /);
+  });
+  it.each(["a\u0000b", "x".repeat(1025)])(
+    "refuse a bootstrap subject with a control character or too long",
+    (value) => {
+      fails(
+        { ...external, OIDC_BOOTSTRAP_SUBJECT: value },
+        /^Invalid configuration: OIDC_BOOTSTRAP_SUBJECT: /,
+      );
+    },
+  );
+  it.each([
+    ["OIDC_PROVISIONING", "create"],
+    ["OIDC_BOOTSTRAP_SUBJECT", "owner"],
+    ["OIDC_USERINFO", "off"],
+  ])("refuse %s without OIDC_ISSUER", (name, value) => {
+    fails({ ...base, [name]: value }, new RegExp(`^Invalid configuration: ${name}: .*OIDC_ISSUER`));
+  });
+  it("never names the bootstrap subject in an error", () => {
+    try {
+      loadConfig({ ...base, OIDC_BOOTSTRAP_SUBJECT: "secret-subject" });
+      expect.unreachable();
+    } catch (err) {
+      expect(String(err)).not.toContain("secret-subject");
     }
   });
 });

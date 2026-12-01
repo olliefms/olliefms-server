@@ -27,6 +27,11 @@ const DETAIL_FIELDS = {
     "apiKeysRemaining",
   ],
   "user sessions revoke": ["username", "userId", "revoked", "apiKeysRemaining"],
+  "principal add": ["principalId", "issuer", "subject", "kind"],
+  "principal relink": ["principalId", "fromIssuer", "fromSubject", "toIssuer", "toSubject", "map"],
+  "principal unlink": ["principalId", "fromIssuer", "fromSubject"],
+  "principal disable": ["principalId", "previousStatus"],
+  "principal enable": ["principalId", "previousStatus"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditedCommand = keyof typeof DETAIL_FIELDS;
@@ -83,6 +88,34 @@ async function write(
     result: outcome.result,
     detail: outcome.result === "refused" ? { ...detail, refusal: outcome.refusal } : detail,
   });
+}
+
+// audited for a command that changes several targets at once (principal
+// relink --map): one row per draft, all in the change's transaction, or one
+// refused row per draft after it rolled back.
+export async function auditedEach<T>(
+  db: Db,
+  command: AuditedCommand,
+  drafts: readonly AuditDraft[],
+  change: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  try {
+    return await db.transaction(
+      async (tx) => {
+        const result = await change(tx);
+        for (const draft of drafts) await write(tx, command, draft, { result: "ok" });
+        return result;
+      },
+      { isolationLevel: "read committed" },
+    );
+  } catch (err) {
+    if (err instanceof CliError && (err.code === "refused" || err.code === "not_found")) {
+      for (const draft of drafts) {
+        await write(db, command, draft, { result: "refused", refusal: err.reason });
+      }
+    }
+    throw err;
+  }
 }
 
 // Runs a mutating command. The change and its audit row commit together. A

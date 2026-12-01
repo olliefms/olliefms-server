@@ -382,6 +382,7 @@ Invariants:
 - **B1.** Migrations run one instance at a time.
 - **B2.** `install_id` is written once and never replaced.
 - **B3.** Boot never contacts the identity provider. In external mode its discovery document and keys are fetched when the first token arrives (section 14).
+- **B4.** In external mode with `OIDC_BOOTSTRAP_SUBJECT` set, boot reads whether a user or service principal exists after seeding `install_id`, and logs that the setting is ignored when one does. It is a read; it writes nothing and never logs the subject.
 
 Migration `0018` creates the `principal` table, copies every user into it (section 13), and then adds the key from `user.id` to `principal.id`. It locks `user` against writes from the copy until it commits, and changes no user, session, device or API key. A server or CLI from before it, run against the migrated database, can no longer create a user, and its `user disable` and `user enable` write the user's status only.
 
@@ -393,7 +394,9 @@ The admin CLI does not boot: it seeds nothing and starts no listener. Before any
 
 `olliefms` (`src/cli/`) changes users and their credentials from the host. Whoever can run it is the actor: there is no sign-in. `admin_audit` (`src/db/schema/adminAudit.ts`) records each mutating command: command, target, the OS user the process ran as, `ok` or `refused`, and a detail object.
 
-A command that changes a user locks the user row and then the principal row, both `for no key update`, and holds them to commit. Any transaction that writes both takes them in that order. `user disable` and `user enable` write both statuses in that transaction. `previousStatus` in the audit detail is the account's status as the CLI shows it. A user with no builtin principal, which only a change made in the database can produce, is shown as not active, and `disable` and `enable` fail without changing anything.
+A command that changes a user locks the user row and then the principal row, both `for no key update`, and holds them to commit. Any transaction that writes both takes them in that order. `user disable` and `user enable` write both statuses in that transaction.
+
+The `principal` commands (section 13) take, in built-in mode, the owner lock, then the user rows of every built-in pair the change touches (the principal's own and, for a relink to the built-in issuer, the target's), in id order, then the principal rows, in id order. They read whether an active owner exists before and after the change and refuse (`last-owner`) a change that takes the last one away. In external mode they take no owner lock and have no such guard, because roles live at the provider; `disable`, `relink` and `unlink` warn instead. `principal disable` and `enable` write the principal's status only, never the user's, and refuse (`device-principal`) a device principal, as `relink` and `unlink` do. `principal relink --map` writes one row per principal, all in one transaction, or one `refused` row per principal after it rolled back. `previousStatus` in the audit detail is the account's status as the CLI shows it. A user with no builtin principal, which only a change made in the database can produce, is shown as not active, and `disable` and `enable` fail without changing anything.
 
 Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommitted → rolled back.
 
@@ -403,14 +406,15 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | Refused, or the target not found | `refused` with `detail.refusal`, in its own transaction after the change rolled back |
 | Usage error, or any other failure | none, and nothing changed |
 | `create-owner` or any `user …` command while `OIDC_ISSUER` is set | none: exit 4 `managed_by_idp` before the arguments are checked or the database is opened |
-| Read command | none |
+| Read command, `oidc verify` and `oidc check` included | none |
+| The server links a principal by verified email (section 13) | `ok`, command `provisioning link`, OS user `(server)`, in the transaction of the link |
 
 Invariants:
 
 - **A1.** Triggers refuse UPDATE, DELETE, and TRUNCATE from ordinary use (migration `0017`). The table owner (the role that ran the migrations) or a superuser can still disable or drop them, so the table is not tamper-proof.
 - **A2.** A change and its row commit together or not at all.
 - **A3.** `detail` holds only the fields listed per command in `src/cli/audit.ts`. No password, hash, token or email address is recorded; a word containing `@` in free text such as `--reason` is replaced. Free text is otherwise stored as typed, up to 500 characters.
-- **A4.** `target` is the user id. For a user that was not found it is the typed reference only if that is a UUID, otherwise null, so a secret typed in the wrong place is not stored. A refused `create-owner` or `user add` records the requested username.
+- **A4.** `target` is the user id. For a user that was not found it is the typed reference only if that is a UUID, otherwise null, so a secret typed in the wrong place is not stored. A refused `create-owner` or `user add` records the requested username. For a `principal` command and `provisioning link`, `target` is the principal id (null for a refused `principal add`), and a subject that contains `@` is recorded as `[address]`.
 
 ---
 
@@ -420,22 +424,52 @@ Explicit: `principal.status` (`src/db/schema/principal.ts`). One row per identit
 
 A built-in account's principal has `issuer = 'builtin'`, `subject` = the user id as text, and the user's id as its own id. `builtin` is a stored sentinel, not a URL: migration `0018` needed no configuration to write it, a change of public URL orphans nobody, and no OIDC `iss`, which is a URL, can collide with it. It is never sent to a client or printed. Other principals will have ids of their own, so code finds an account's principal by `(issuer, subject)` and never assumes the two ids are equal.
 
-| State | Condition |
+A principal has two independent parts: its **status** and its **link**, the `(issuer, subject)` pair a credential is matched by.
+
+| Status | Condition |
 | --- | --- |
 | Active | `status = 'active'` |
 | Disabled | `status = 'disabled'` |
 
+| Link | Condition | Matches |
+| --- | --- | --- |
+| Built-in | `issuer = 'builtin'`, `subject` a user id | that user's sessions and API keys, in built-in mode |
+| Current | `issuer` = `OIDC_ISSUER` | that issuer's tokens with that `sub`, in external mode |
+| Orphaned | any other issuer URL, or `builtin` in external mode | nothing |
+| Unlinked | `issuer = 'unlinked'`, `subject` = the principal's id | nothing, and never linked by email |
+| Device | `issuer = 'device'` | reserved for device principals (#12); no token; never linked, relinked, unlinked, disabled or enabled |
+
+The CLI shows the built-in issuer as its URL (`PUBLIC_BASE_URL` + `/idp`) and never prints `builtin`. `principal list --orphaned` lists every principal whose issuer is neither the configured one (stored form) nor `device`, so unlinked ones too.
+
 | From | Event | To | Effect |
 | --- | --- | --- | --- |
-| (none) | migration `0018`, user status `active` | Active | one per existing user |
-| (none) | migration `0018`, any other user status | Disabled | |
-| (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active | in the transaction that creates the user |
+| (none) | migration `0018`, user status `active` | Active, Built-in | one per existing user |
+| (none) | migration `0018`, any other user status | Disabled, Built-in | |
+| (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active, Built-in | in the transaction that creates the user |
+| (none) | CLI `principal add --issuer I --subject S` | Active, the link named | refused (4) when the pair exists. Holds the bootstrap lock shared |
+| (none) | bootstrap: a verified token, `sub` = `OIDC_BOOTSTRAP_SUBJECT` exactly, [no user or service principal exists] | Active, Current | any mode, no scope needed. Count and insert under the exclusive bootstrap lock, in one transaction. Kind `service` when `sub` = client id, else `user` |
+| (none) | provisioning `create`, or `link-verified-email` with no match: a verified token with at least one catalog scope | Active, Current | `insert … on conflict (issuer, subject) do nothing`, then the row holding the pair is read back. Holds the bootstrap lock shared |
+| Built-in, Orphaned | provisioning `link-verified-email`: a person's token whose verified email equals this row's (section 13, R9), [exactly one such row] | Current, status unchanged | compare-and-set on the old pair; `issuer`, `subject` and the display fields replaced; one `provisioning link` audit row; no event. A lost race starts resolution over (at most 4 tries) |
+| any but Device | CLI `principal relink <principal> --issuer I --subject S`, or `--map FILE` | the link named | compare-and-set on the old pair; refused (4) when another principal holds the new pair. Keeps the id. Owner-guarded in built-in mode (section 12) |
+| any but Device | CLI `principal unlink` | Unlinked | `subject` becomes the principal's id. Owner-guarded in built-in mode |
 | any | CLI `user disable` | Disabled | with the user's status and the sign-out (section 1) |
 | any | CLI `user enable` | Active | with the user's status (section 1) |
+| any but Device | CLI `principal disable` | Disabled | the principal's status only. Owner-guarded in built-in mode, not in external mode |
+| any but Device | CLI `principal enable` | Active | the principal's status only. A built-in account also needs its user active |
 | Active | `setStatus(id, 'disabled')` | Disabled | Nothing is deleted. Its credentials stop resolving at once. Not owner-guarded (section 1) |
 | Disabled | `setStatus(id, 'active')` | Active | Credentials that were not deleted or revoked work again, if the user is active too |
 
 There is no deleted state.
+
+**Resolving an unmapped subject** (`Provisioner`, `src/core/auth/provisioning.ts`), external mode only, for a token that passed every verifier check, on a route that is declared and not public:
+
+1. Bootstrap, as above. When it does not apply (a user or service principal exists), go on.
+2. `off`: 403 `principal_not_provisioned`, nothing written.
+3. No catalog scope: 403 `principal_not_provisioned`, nothing written (bootstrap excepted).
+4. `link-verified-email`, a token whose `sub` is not its client id: the candidate address is the token's `email` when `email_verified === true`, else, with `OIDC_USERINFO=auto`, userinfo's on the same terms. userinfo unavailable (timeout, network, 5xx, here or at discovery): 503 `dependency_unavailable`, nothing written. userinfo answers 401 or 403: 403 `principal_not_provisioned` (a fixed detail saying the provider refused to describe the user), nothing written, so a better token can still link. No verified address from it otherwise (any other 4xx, a `sub` mismatch, another unusable answer, no endpoint): create. More than one linkable row: 403 `principal_ambiguous`, nothing written, principal ids logged. Exactly one: link.
+5. Otherwise create.
+
+Whatever row comes back then gets the same checks as a mapped one: a device row or a pair that is not `(OIDC_ISSUER, sub)` is 403 `principal_not_provisioned`, a disabled row 403 `principal_disabled`.
 
 Invariants:
 
@@ -445,7 +479,11 @@ Invariants:
 - **R4.** Email is never a key and is not unique. It is NULL, and unverified, unless it is a real address: a placeholder in the `.invalid` domain is never copied (`src/core/auth/email.ts`).
 - **R5.** The built-in issuer is never emitted. Anything that shows an issuer shows null for it (`shownIssuer`).
 - **R6.** A principal has no roles. `kind`, and the `label` a resolved principal carries, are for audit and filtering and grant nothing.
-- **R7.** `display_name` (the username, else the name, else the id), `username`, `name` and `email` are copied when the account is created. Nothing syncs them afterwards.
+- **R7.** `display_name` (the username, else the name, else the id), `username`, `name` and `email` are copied when the account is created. For an issuer's principal, the label is `preferred_username`, else `name`, else `sub`, from the token's claims, else from userinfo, copied at creation and at link time only (a link with neither keeps the row's label). Nothing syncs them afterwards.
+- **R8.** Bootstrap creates a principal only while no principal of kind `user` or `service` exists, any issuer or status. It counts under the exclusive bootstrap lock; every other write that creates or links a principal while an issuer is trusted holds that lock shared, so the count cannot miss a row being written.
+- **R9.** A link needs a verified address on both sides: the token's (or userinfo's) `email_verified === true`, and the row's `email_verified = true`, `kind = 'user'`, its email equal after trimming and lowercasing ASCII letters on both sides (`translate`, never `lower()`, whose Unicode case mapping folds distinct addresses together; a candidate with any character outside printable ASCII never links; no other folding; `.invalid` never), and its issuer neither `OIDC_ISSUER`, `device` nor `unlinked`. A token whose `sub` equals its client id is never linked. Linking never changes `status`.
+- **R10.** Provisioning runs only after the token passed every check, only on a declared route that is not public, and never for a device. userinfo is called only by it, for a subject with no principal: never under `off`, never with `OIDC_USERINFO=off`, never for a client-credentials token, never for permissions (roles and scope in its answer are ignored), and with the token's own `sub` checked against its answer. One call runs at a time per subject and token (keyed by a hash of the token): one token's answer is never used for another. Its endpoint, from discovery, is kept for five minutes; a failed discovery, or an endpoint that may not be used, for 10 seconds. A refusal (401 or 403) matters only where linking needs the address; a lookup for display ignores it.
+- **R11.** Unlinked and device principals are never linked by provisioning, and device principals are never relinked, unlinked, disabled or enabled by the CLI.
 
 `last_seen_at` is not written yet.
 
@@ -475,7 +513,10 @@ Only an access token from that one issuer authenticates. better-auth may be cons
 | no `Authorization` header (a cookie is ignored) | `anonymous` | 401 `unauthorized` |
 | a header that is not `Bearer <value>`, or a value the verifier refuses | `anonymous` with a refusal | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", error_description="<fixed reason>"` |
 | a token judged while no usable key set exists | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After` |
-| a good token, no principal `(OIDC_ISSUER, sub)`, or that row is a device | `anonymous` with a refusal | 403 `principal_not_provisioned`, no challenge |
+| a good token, no principal `(OIDC_ISSUER, sub)`, and provisioning (section 13) refuses or does not apply (a public or undeclared route), or that row is a device | `anonymous` with a refusal | 403 `principal_not_provisioned`, no challenge |
+| a good token, no principal, and its verified email matches more than one principal under `link-verified-email` | `anonymous` with a refusal | 403 `principal_ambiguous` |
+| a good token, no principal, linking needs userinfo and it answers 401 or 403 | `anonymous` with a refusal | 403 `principal_not_provisioned`, its `detail` saying the provider refused to describe the user, no challenge |
+| a good token, no principal, linking needs userinfo and it does not answer | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After: 10` |
 | a good token, principal `disabled` | `anonymous` with a refusal | 403 `principal_disabled` |
 | a good token, principal `active` | `token` principal | |
 | any error while resolving | `anonymous` with a refusal | 500 |

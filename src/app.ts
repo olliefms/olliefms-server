@@ -7,6 +7,7 @@ import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth, SessionWriter } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
 import {
+  type IssuerMode,
   type PrincipalEnv,
   requireUser,
   resolvePrincipal,
@@ -22,7 +23,9 @@ import type { Config } from "./config.js";
 import { shownIssuer } from "./core/auth/directory.js";
 import { type IssuerVerifier, remoteIssuerVerifier } from "./core/auth/issuer.js";
 import { toWire } from "./core/auth/prefix.js";
+import { Provisioner } from "./core/auth/provisioning.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
+import { RemoteUserinfo, type UserinfoSource } from "./core/auth/userinfo.js";
 import type { Db } from "./db/client.js";
 import { session as sessionTable } from "./db/schema/index.js";
 import type { EventBus } from "./events/stream.js";
@@ -189,6 +192,9 @@ export type AppDeps = {
   // External mode only. Defaults to a verifier that fetches the configured
   // issuer's keys. Tests pass one with their own clock.
   issuerVerifier?: IssuerVerifier;
+  // External mode only. Defaults to the configured issuer's userinfo endpoint,
+  // unless OIDC_USERINFO is off. Tests pass one with a shorter timeout.
+  userinfo?: UserinfoSource;
 };
 
 const Me = z.object({
@@ -241,24 +247,35 @@ const meRoute = classifyRoute(
   { kind: "authenticated" },
 );
 
-// The verifier for external mode, or null in built-in mode. Built when the app
-// is: it fetches nothing until a token arrives, so boot never needs the issuer.
-function issuerVerifierFor(deps: AppDeps): IssuerVerifier | null {
-  const { oidc, scopePrefix } = deps.config;
-  if (!oidc) {
-    if (deps.issuerVerifier) throw new Error("an issuer verifier was given but OIDC_ISSUER is not set");
+// The verifier and provisioner for external mode, or null in built-in mode.
+// Built when the app is: they fetch nothing until a token arrives, so boot
+// never needs the issuer.
+function issuerModeFor(deps: AppDeps): IssuerMode | null {
+  const { oidc, provisioning, scopePrefix } = deps.config;
+  if (!oidc || !provisioning) {
+    if (deps.issuerVerifier || deps.userinfo) {
+      throw new Error("an issuer verifier or userinfo source was given but OIDC_ISSUER is not set");
+    }
     return null;
   }
-  return deps.issuerVerifier ?? remoteIssuerVerifier(oidc, { scopePrefix });
+  const verifier = deps.issuerVerifier ?? remoteIssuerVerifier(oidc, { scopePrefix });
+  const userinfo =
+    provisioning.userinfo === "off" ? null : (deps.userinfo ?? new RemoteUserinfo({ issuer: oidc.issuer }));
+  // Nothing to do under off without a bootstrap subject: every unmapped subject is refused.
+  const idle = provisioning.mode === "off" && provisioning.bootstrapSubject === null;
+  const provisioner = idle
+    ? null
+    : new Provisioner({ db: deps.db, issuer: oidc.issuer, settings: provisioning, userinfo });
+  return { verifier, provisioner };
 }
 
 export function buildApp(deps: AppDeps) {
   const bound = deps;
-  const verifier = issuerVerifierFor(deps);
+  const issuerMode = issuerModeFor(deps);
   // External mode: only the issuer's tokens authenticate, and the built-in
   // account routes (sign-in, sessions, passkeys, API keys, device sessions)
   // are not mounted. better-auth may exist but is never consulted.
-  const external = verifier !== null;
+  const external = issuerMode !== null;
   const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
       if (!result.success) return validation(result.error.issues).respond(c);
@@ -270,7 +287,7 @@ export function buildApp(deps: AppDeps) {
   // reaches the wider limit that covers the authenticated routes.
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
-  app.use("/v1/*", resolvePrincipal(bound, verifier));
+  app.use("/v1/*", resolvePrincipal(bound, issuerMode));
   // A device-unlocked session stamps provenance on inserts this request
   // reaches. The credential guard below refuses those routes; the stamp is
   // there for a handler that runs anyway. Passkeys and API keys still take

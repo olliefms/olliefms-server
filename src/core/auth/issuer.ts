@@ -44,6 +44,16 @@ export type InvalidTokenReason =
   | "malformed scope claim"
   | "invalid token";
 
+// Profile claims as the token carries them, unchecked: provisioning reads them,
+// for display and for linking by verified email, and checks each type itself.
+// They grant nothing.
+export type TokenProfile = {
+  email: unknown;
+  emailVerified: unknown;
+  preferredUsername: unknown;
+  name: unknown;
+};
+
 export type VerifiedToken = {
   issuer: string;
   subject: string;
@@ -51,6 +61,7 @@ export type VerifiedToken = {
   // Catalog names, prefix stripped, in catalog order. May be empty.
   scopes: Scope[];
   expiresAt: Date;
+  profile: TokenProfile;
 };
 
 export type VerifyResult =
@@ -84,7 +95,7 @@ const PRIVATE_MEMBERS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] as const;
 
 // A published key the verifier may use: asymmetric, public only, for
 // signatures, with a kid. Anything else is dropped from the set.
-function usableKey(entry: unknown): entry is JWK & { kid: string; kty: string } {
+export function usableKey(entry: unknown): entry is JWK & { kid: string; kty: string } {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
   const jwk = entry as Record<string, unknown>;
   if (jwk.kty !== "RSA" && jwk.kty !== "EC" && jwk.kty !== "OKP") return false;
@@ -139,7 +150,7 @@ export const UNKNOWN_KID_REFETCH_MS = 30_000;
 export const FETCH_FAILURE_BACKOFF_MS = 10_000;
 export const MAX_DOCUMENT_BYTES = 256 * 1024;
 export const MAX_KEYS = 100;
-const FETCH_TIMEOUT_MS = 10_000;
+export const FETCH_TIMEOUT_MS = 10_000;
 
 export type RemoteJwksOptions = {
   issuer: string;
@@ -153,25 +164,57 @@ export type RemoteJwksOptions = {
   log?: (message: string) => void;
 };
 
-class FetchFailed extends Error {}
+// A fetch that did not yield a document. message is safe to log. transient
+// is true for what may pass on its own: no answer, a timeout, or a 5xx.
+export class FetchFailed extends Error {
+  constructor(
+    message: string,
+    readonly transient = false,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+export type FetchJsonOptions = {
+  maxBytes?: number;
+  // Sent as they are. The caller never logs them.
+  headers?: Record<string, string>;
+  // Refuse any media type but application/json (parameters allowed).
+  requireJsonType?: boolean;
+};
+
+const isJsonType = (value: string | null) =>
+  (value ?? "").split(";")[0]?.trim().toLowerCase() === "application/json";
 
 // Reads a JSON document without following redirects, within a time and size
 // limit. Any failure throws FetchFailed with a message safe to log.
-async function fetchJson(fetchFn: typeof fetch, url: string, timeoutMs: number): Promise<unknown> {
+export async function fetchJson(
+  fetchFn: typeof fetch,
+  url: string,
+  timeoutMs: number,
+  options: FetchJsonOptions = {},
+): Promise<unknown> {
+  const maxBytes = options.maxBytes ?? MAX_DOCUMENT_BYTES;
   let res: Response;
   try {
     res = await fetchFn(url, {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json", ...options.headers },
     });
   } catch {
-    throw new FetchFailed("request failed or timed out");
+    throw new FetchFailed("request failed or timed out", true);
   }
   try {
-    if (res.status !== 200) throw new FetchFailed(`status ${res.status}`);
+    if (res.status !== 200) {
+      throw new FetchFailed(`status ${res.status}`, res.status >= 500, res.status);
+    }
+    if (options.requireJsonType && !isJsonType(res.headers.get("content-type"))) {
+      throw new FetchFailed("not application/json");
+    }
     const declared = Number(res.headers.get("content-length") ?? "0");
-    if (declared > MAX_DOCUMENT_BYTES) throw new FetchFailed("document too large");
+    if (declared > maxBytes) throw new FetchFailed("document too large");
     if (!res.body) throw new FetchFailed("empty document");
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
@@ -181,11 +224,11 @@ async function fetchJson(fetchFn: typeof fetch, url: string, timeoutMs: number):
       try {
         chunk = await reader.read();
       } catch {
-        throw new FetchFailed("read failed or timed out");
+        throw new FetchFailed("read failed or timed out", true);
       }
       if (chunk.done) break;
       size += chunk.value.byteLength;
-      if (size > MAX_DOCUMENT_BYTES) throw new FetchFailed("document too large");
+      if (size > maxBytes) throw new FetchFailed("document too large");
       chunks.push(chunk.value);
     }
     try {
@@ -196,6 +239,26 @@ async function fetchJson(fetchFn: typeof fetch, url: string, timeoutMs: number):
   } finally {
     await res.body?.cancel().catch(() => {});
   }
+}
+
+// An issuer's discovery document, checked: its issuer must be the configured
+// one exactly. The caller checks any URL it takes from it.
+export async function fetchDiscovery(
+  fetchFn: typeof fetch,
+  issuer: string,
+  timeoutMs: number,
+): Promise<Record<string, unknown>> {
+  const url = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+  let doc: unknown;
+  try {
+    doc = await fetchJson(fetchFn, url, timeoutMs);
+  } catch (err) {
+    if (err instanceof FetchFailed) throw new FetchFailed(`discovery: ${err.message}`, err.transient);
+    throw new FetchFailed("discovery: failed");
+  }
+  const meta = (doc && typeof doc === "object" && !Array.isArray(doc) ? doc : {}) as Record<string, unknown>;
+  if (meta.issuer !== issuer) throw new FetchFailed("discovery: issuer does not match OIDC_ISSUER");
+  return meta;
 }
 
 // The issuer's published keys, fetched on demand and cached. Fresh for five
@@ -279,15 +342,7 @@ export class RemoteJwks implements KeySource {
     if (this.options.jwksUri) return this.options.jwksUri;
     if (this.discoveredUri) return this.discoveredUri;
     const { issuer } = this.options;
-    const url = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
-    let doc: unknown;
-    try {
-      doc = await fetchJson(this.fetchFn, url, this.timeoutMs);
-    } catch (err) {
-      throw new FetchFailed(`discovery: ${err instanceof FetchFailed ? err.message : "failed"}`);
-    }
-    const meta = (doc && typeof doc === "object" ? doc : {}) as Record<string, unknown>;
-    if (meta.issuer !== issuer) throw new FetchFailed("discovery: issuer does not match OIDC_ISSUER");
+    const meta = await fetchDiscovery(this.fetchFn, issuer, this.timeoutMs);
     const uri = meta.jwks_uri;
     if (typeof uri !== "string" || jwksUrlProblem(uri, issuer) !== null) {
       throw new FetchFailed("discovery: jwks_uri is missing or not https");
@@ -485,6 +540,12 @@ export class IssuerVerifier {
         clientId,
         scopes: ALL_SCOPES.filter((scope) => held.has(scope)),
         expiresAt,
+        profile: {
+          email: payload.email,
+          emailVerified: payload.email_verified,
+          preferredUsername: payload.preferred_username,
+          name: payload.name,
+        },
       },
     };
   }

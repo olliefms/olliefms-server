@@ -50,3 +50,16 @@ export async function removesLastActiveOwner(
     .limit(1);
   return others.length === 0;
 }
+
+// Whether any owner is active now: the user and its principal both active. The
+// caller holds the owner lock. A change that can take an owner's principal away
+// (principal relink or unlink) compares this before and after itself.
+export async function activeOwnerExists(tx: Tx): Promise<boolean> {
+  const rows = await tx
+    .select({ id: userTable.id })
+    .from(userTable)
+    .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
+    .where(and(accountActive, arrayContains(userTable.roles, [OWNER_ROLE])))
+    .limit(1);
+  return rows.length > 0;
+}

@@ -1,15 +1,14 @@
 import { and, arrayContains, asc, eq, sql } from "drizzle-orm";
 import { nameArg, scopeArgs, UUID_RE } from "../../cli/args.js";
 import { type AuditedCommand, audited } from "../../cli/audit.js";
-import { failed, notFound, refused, usage } from "../../cli/errors.js";
-import { effectiveStatus, list, presentUser, table, type UserRecord } from "../../cli/output.js";
+import { notFound, usage } from "../../cli/errors.js";
+import { list, presentUser, table } from "../../cli/output.js";
 import type { Command, Input } from "../../cli/runner.js";
 import {
   builtinPrincipalOf,
   covers,
   isReservedEmail,
   isScope,
-  NOTHING_REVOKED,
   revokeUserCredentials,
 } from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
@@ -22,37 +21,33 @@ import {
 import { principal as principalTable } from "../../db/schema/index.js";
 import { accountActive } from "../account.js";
 import { clearIdentifier, signInFailureKey } from "../accountLimit.js";
-import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "../ownerProtection.js";
+import {
+  addAccount,
+  changeExtraScopes,
+  changeRoles,
+  disableAccount,
+  enableAccount,
+  setAccountPassword,
+} from "../accountOps.js";
+import { OWNER_ROLE } from "../ownerProtection.js";
 import { entitledScopes, type Role, roleScopes } from "../roles.js";
 import {
-  authOn,
-  createAccount,
   findUser,
   lockUser,
   passwordLimits,
   requireUser,
   revocation,
   revocationLines,
-  setAccountStatus,
   signInWarnings,
   USER_COLUMNS,
   updateUser,
   userDraft,
 } from "./accounts.js";
-import { assertGrantable, assertUsableEmail, emailArg, roleArg, roleArgs, usernameArg } from "./args.js";
+import { emailArg, roleArg, roleArgs, usernameArg } from "./args.js";
 import { passwordSource, readPassword } from "./password.js";
 
 // The first positional. The runner has checked it is there.
 const userRef = (input: Input) => input.positionals[0] ?? "";
-
-// What owner protection weighs: a user counts as active only when both statuses are.
-const standing = (user: UserRecord): Standing => ({ roles: user.roles, status: effectiveStatus(user) });
-
-async function keepAnOwner(tx: Tx, userId: string, before: Standing, after: Standing) {
-  if (await removesLastActiveOwner(tx, userId, before, after)) {
-    throw refused("last-owner", "that would leave no active owner");
-  }
-}
 
 const hasPassword = async (store: Db | Tx, userId: string) =>
   (
@@ -95,23 +90,23 @@ const add: Command = {
         target: username,
         detail: { username, roles, extraScopes, emailVerified, allowPrivileged } as Record<string, unknown>,
       };
-      const user = await audited(db, "user add", draft, async (tx) => {
-        if (roles.includes(OWNER_ROLE)) await lockOwners(tx);
-        assertUsableEmail(email);
-        assertGrantable(extraScopes, allowPrivileged);
-        const created = await createAccount(tx, config, {
-          username,
-          password,
-          roles,
-          extraScopes,
-          emailVerified,
-          ...(displayName !== undefined ? { displayName } : {}),
-          ...(email !== undefined ? { email } : {}),
-        });
-        draft.target = created.id;
-        draft.detail.userId = created.id;
-        return created;
-      });
+      const user = await audited(db, "user add", draft, (tx) =>
+        addAccount(
+          tx,
+          config,
+          {
+            username,
+            password,
+            roles,
+            extraScopes,
+            allowPrivileged,
+            emailVerified,
+            ...(displayName !== undefined ? { displayName } : {}),
+            ...(email !== undefined ? { email } : {}),
+          },
+          draft,
+        ),
+      );
       return {
         data: { user: presentUser(user) },
         text: [`created user ${username} (${user.id})`],
@@ -212,15 +207,7 @@ const disable: Command = {
     const reason = input.string("reason");
     return async ({ db }) => {
       const draft = userDraft(ref, { reason });
-      const done = await audited(db, "user disable", draft, async (tx) => {
-        await lockOwners(tx);
-        const user = await lockUser(tx, ref, draft);
-        await keepAnOwner(tx, user.id, standing(user), { roles: user.roles, status: "disabled" });
-        const updated = await setAccountStatus(tx, user, "disabled");
-        const removed = revocation(await revokeUserCredentials(tx, user.id, { consents: true }));
-        Object.assign(draft.detail, { previousStatus: effectiveStatus(user), ...removed });
-        return { user: updated, removed };
-      });
+      const done = await audited(db, "user disable", draft, (tx) => disableAccount(tx, ref, draft));
       return {
         data: { user: presentUser(done.user), ...done.removed },
         text: [`disabled ${done.user.username}`, ...revocationLines(done.removed)],
@@ -229,10 +216,7 @@ const disable: Command = {
   },
 };
 
-// A request in flight during `user disable` can commit a credential after it.
-// Nothing legitimate is created while a user is not active, so enable signs such
-// a user out again before they become usable. Enabling an active user removes
-// nothing. A user is not active while either status is not.
+// A disabled user is signed out again first (src/idp/accountOps.ts).
 const enable: Command = {
   name: "user enable",
   synopsis: "<user>",
@@ -242,15 +226,7 @@ const enable: Command = {
     const ref = userRef(input);
     return async ({ db }) => {
       const draft = userDraft(ref);
-      const done = await audited(db, "user enable", draft, async (tx) => {
-        const user = await lockUser(tx, ref, draft);
-        const updated = await setAccountStatus(tx, user, "active");
-        const counts =
-          effectiveStatus(user) === "active" ? NOTHING_REVOKED : await revokeUserCredentials(tx, user.id);
-        const removed = revocation(counts);
-        Object.assign(draft.detail, { previousStatus: effectiveStatus(user), ...removed });
-        return { user: updated, removed };
-      });
+      const done = await audited(db, "user enable", draft, (tx) => enableAccount(tx, ref, draft));
       return {
         data: { user: presentUser(done.user), ...done.removed },
         text: [`enabled ${done.user.username}`, ...revocationLines(done.removed)],
@@ -280,14 +256,9 @@ function roleCommand(
       const roles = roleArgs(input.positionals.slice(1));
       return async ({ db }) => {
         const draft = userDraft(ref, { roles });
-        const user = await audited(db, name, draft, async (tx) => {
-          if (needsOwnerLock(roles)) await lockOwners(tx);
-          const held = await lockUser(tx, ref, draft);
-          const after = change(held.roles, roles);
-          await keepAnOwner(tx, held.id, standing(held), { roles: after, status: effectiveStatus(held) });
-          Object.assign(draft.detail, { before: held.roles, after });
-          return updateUser(tx, held.id, { roles: after });
-        });
+        const user = await audited(db, name, draft, (tx) =>
+          changeRoles(tx, ref, draft, (held) => change(held, roles), needsOwnerLock(roles)),
+        );
         return {
           data: { user: presentUser(user) },
           text: [`${user.username} now has roles: ${list(user.roles)}`],
@@ -324,14 +295,12 @@ const scopeGrant: Command = {
     const allowPrivileged = input.flag("allow-privileged");
     return async ({ db }) => {
       const draft = userDraft(ref, { scopes, allowPrivileged });
-      const user = await audited(db, "user scope grant", draft, async (tx) => {
-        const held = await lockUser(tx, ref, draft);
-        assertGrantable(scopes, allowPrivileged);
-        const before = held.extraScopes ?? [];
-        const after = [...new Set([...before, ...scopes])];
-        Object.assign(draft.detail, { before, after });
-        return updateUser(tx, held.id, { extraScopes: after });
-      });
+      const user = await audited(db, "user scope grant", draft, (tx) =>
+        changeExtraScopes(tx, ref, draft, (before) => [...new Set([...before, ...scopes])], {
+          scopes,
+          allowPrivileged,
+        }),
+      );
       const extraScopes = user.extraScopes ?? [];
       return {
         data: { user: presentUser(user), extraScopes },
@@ -445,29 +414,9 @@ const passwordSet: Command = {
         ? await readPassword(source, io, await passwordLimits(db, config))
         : undefined;
       const draft = userDraft(ref);
-      const done = await audited(db, "user password set", draft, async (tx) => {
-        const user = await lockUser(tx, ref, draft);
-        if (password === undefined) throw failed("the user changed while this ran; run it again");
-        const ctx = await authOn(tx, config).$context;
-        const hash = await ctx.password.hash(password);
-        // By row id: sign-in reads any credential row of the user.
-        const rows = await tx
-          .select({ id: accountTable.id })
-          .from(accountTable)
-          .where(and(eq(accountTable.userId, user.id), eq(accountTable.providerId, "credential")));
-        for (const row of rows) await ctx.internalAdapter.updateAccount(row.id, { password: hash });
-        if (!rows.length) {
-          await ctx.internalAdapter.linkAccount({
-            userId: user.id,
-            providerId: "credential",
-            accountId: user.id,
-            password: hash,
-          });
-        }
-        const removed = revocation(await revokeUserCredentials(tx, user.id));
-        Object.assign(draft.detail, { credentialCreated: !rows.length, ...removed });
-        return { user, removed };
-      });
+      const done = await audited(db, "user password set", draft, (tx) =>
+        setAccountPassword(tx, config, ref, password, draft),
+      );
       return {
         data: { user: presentUser(done.user), ...done.removed },
         text: [`password set for ${done.user.username}`, ...revocationLines(done.removed)],

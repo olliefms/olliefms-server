@@ -78,11 +78,21 @@ function osUser(): string {
   }
 }
 
-async function write(
+// Who acted: the OS account for the CLI; "(api)" and the caller's principal
+// for the admin API; "(server)" for what the server does on its own.
+export type AuditActor = { osUser: string; actorPrincipalId: string | null };
+
+export type AuditOutcome = { result: "ok" } | { result: "refused"; refusal: string | undefined };
+
+// One admin_audit row, through the allow-list. The CLI writes its rows through
+// audited; the admin API and the server's own changes call this directly, in
+// the change's transaction or, for a refusal, on their own.
+export async function recordAudit(
   store: Pick<Db, "insert">,
   command: AuditedCommand,
   draft: AuditDraft,
-  outcome: { result: "ok" } | { result: "refused"; refusal: string | undefined },
+  outcome: AuditOutcome,
+  actor?: AuditActor,
 ) {
   const allowed: readonly string[] = DETAIL_FIELDS[command];
   const detail = Object.fromEntries(
@@ -93,11 +103,16 @@ async function write(
   await store.insert(adminAudit).values({
     command,
     target: draft.target === null ? null : safeText(draft.target),
-    osUser: osUser(),
+    osUser: actor?.osUser ?? osUser(),
+    actorPrincipalId: actor?.actorPrincipalId ?? null,
     result: outcome.result,
     detail: outcome.result === "refused" ? { ...detail, refusal: outcome.refusal } : detail,
   });
 }
+
+// A refusal or a missing target: what is audited on its own after a rollback.
+export const isRefusal = (err: unknown): err is CliError =>
+  err instanceof CliError && (err.code === "refused" || err.code === "not_found");
 
 // audited for a command that changes several targets at once (principal
 // relink --map): one row per draft, all in the change's transaction, or one
@@ -112,15 +127,15 @@ export async function auditedEach<T>(
     return await db.transaction(
       async (tx) => {
         const result = await change(tx);
-        for (const draft of drafts) await write(tx, command, draft, { result: "ok" });
+        for (const draft of drafts) await recordAudit(tx, command, draft, { result: "ok" });
         return result;
       },
       { isolationLevel: "read committed" },
     );
   } catch (err) {
-    if (err instanceof CliError && (err.code === "refused" || err.code === "not_found")) {
+    if (isRefusal(err)) {
       for (const draft of drafts) {
-        await write(db, command, draft, { result: "refused", refusal: err.reason });
+        await recordAudit(db, command, draft, { result: "refused", refusal: err.reason });
       }
     }
     throw err;
@@ -140,15 +155,15 @@ export async function audited<T>(
     return await db.transaction(
       async (tx) => {
         const result = await change(tx);
-        await write(tx, command, draft, { result: "ok" });
+        await recordAudit(tx, command, draft, { result: "ok" });
         return result;
       },
       // Set here: owner protection depends on it, and the database default can differ.
       { isolationLevel: "read committed" },
     );
   } catch (err) {
-    if (err instanceof CliError && (err.code === "refused" || err.code === "not_found")) {
-      await write(db, command, draft, { result: "refused", refusal: err.reason });
+    if (isRefusal(err)) {
+      await recordAudit(db, command, draft, { result: "refused", refusal: err.reason });
     }
     throw err;
   }

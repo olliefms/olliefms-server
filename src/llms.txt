@@ -53,9 +53,10 @@ The server runs in one of two modes, which /v1/system/version shows through its 
 
 - Built-in accounts (`idp.builtin` listed): sign in with POST /v1/auth/sign-in and send the session
   token as `Authorization: Bearer <token>`. The server is also an authorization server at its issuer (see
-  /.well-known/oauth-protected-resource); its access tokens are accepted as `Authorization: Bearer <token>`, but
-  its authorize and token endpoints are not open yet. There are no API keys, and no machine credential in this
-  mode yet.
+  /.well-known/oauth-protected-resource) with the authorization code flow (PKCE S256), refresh tokens with
+  offline_access, userinfo, revocation and end-session; request every token with `resource` set to this server's
+  origin and the prefixed scopes you need, and send it as `Authorization: Bearer <token>`. A token holds only the
+  scopes the account and the client may have. There are no API keys, and no machine credential in this mode yet.
 - An external identity provider (`auth.oidc` listed, `idp.builtin` not): send that provider's OAuth access token (a JWT) as
   `Authorization: Bearer <token>`. Request it with `resource` set to this server's origin and the prefixed scopes
   you need. An integration uses a service account at that provider (client credentials). Sessions and the

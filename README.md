@@ -278,17 +278,28 @@ served at `{IDP_ISSUER}/.well-known/openid-configuration` and at
 `typ: at+jwt`, `aud` = `API_RESOURCE`) through the same rules as an external
 provider's, alongside built-in sessions.
 
-The endpoints that issue codes and tokens (authorize, token, userinfo,
-revocation, end-session) are not open yet: they answer 404 until every token
-they issue is limited to what the user and the client may hold, and the
-sign-in and consent pages exist. Discovery already names them.
+It offers the authorization code flow with PKCE (S256 only), refresh tokens
+(issued only with `offline_access`, rotated on every use; reusing one revokes
+the client's whole grant for that user), userinfo, RFC 7009 revocation of
+refresh tokens and RP-initiated logout (`end_session_endpoint`). Every request
+must name `resource=<API_RESOURCE>`: the server issues no other kind of access
+token. A token carries the scopes requested, less any the user's roles and
+extra scopes do not give and any the client may not ask for (`scope` and
+`scp`, with the prefix); a request left with no API scope is refused with
+`access_denied`, and so is a narrowed sign-in session or an account that is not
+active. A refresh re-checks all of this, so a demotion reaches the next token.
+The address of a user who has none is never in a token or in userinfo.
+
+The sign-in and consent pages are placeholders until the next release: until
+then a browser cannot complete a sign-in here, and only a client with a session
+made some other way can.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `IDP_ISSUER` | `PUBLIC_BASE_URL` + `/idp` | The `iss` of every token it signs. An origin followed by `/idp`, no trailing slash; https, or http on a loopback host or on the server's own http origin. Set it when `PUBLIC_BASE_URL` has a path |
 | `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
 | `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
-| `IDP_CLIENTS_FILE` | unset | A seed file of OAuth clients (read once clients can be registered) |
+| `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
 
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
 modes.
@@ -301,6 +312,66 @@ see the new key within a minute. Boot refuses a key that does not match
 `IDP_SIGNING_ALG`, or one `AUTH_SECRET` no longer decrypts (it was changed):
 run `idp key rotate`, then start the server. The command writes an
 `admin_audit` row with the key ids, never key material.
+
+### Clients
+
+Every client uses the code flow with PKCE, is linked to `API_RESOURCE` and
+nothing else, and authenticates at the token endpoint by exactly the method it
+was registered with (`none` for a public client, `client_secret_basic` or
+`client_secret_post`); another method is `invalid_client` and spends nothing.
+Redirect URIs match exactly (a native client's http loopback address may change
+its port). Register clients with the CLI:
+
+```sh
+olliefms idp client add --name "Fleet web" --redirect-uri https://fleet.example.com/callback \
+  --post-logout-redirect-uri https://fleet.example.com/ --public --first-party
+olliefms idp client add --name Reports --redirect-uri https://reports.example.com/cb --scope trips:read
+olliefms idp client list
+olliefms idp client rotate-secret <client>
+olliefms idp client disable <client>    # also removes its refresh tokens
+olliefms idp client enable <client>
+olliefms idp client remove <client>
+```
+
+A confidential client's secret is printed once and stored only as a hash.
+`--first-party` skips the consent page; `--scope` limits what a client may ask
+for (the user's own scopes always cap it). Each change writes an `admin_audit`
+row, never the secret.
+
+Or declare them in `IDP_CLIENTS_FILE`, applied after the migrations at every
+boot. A client the file names is created, or brought to what the file says; a
+client it does not name is left alone, and so is a client someone disabled. A
+confidential client's secret is read from its own file (`clientSecretFile`,
+relative to the clients file, at least 32 characters), never from this one. A
+file that does not parse fails boot and changes nothing.
+
+```json
+{
+  "clients": [
+    {
+      "clientId": "fleet-web",
+      "name": "Fleet web",
+      "authMethod": "none",
+      "redirectUris": ["https://fleet.example.com/callback"],
+      "postLogoutRedirectUris": ["https://fleet.example.com/"],
+      "scopes": ["olliefms:trips:read", "openid"],
+      "firstParty": true
+    },
+    {
+      "clientId": "reports",
+      "name": "Reports",
+      "authMethod": "client_secret_basic",
+      "clientSecretFile": "reports.secret",
+      "redirectUris": ["https://reports.example.com/cb"]
+    }
+  ]
+}
+```
+
+`user disable`, `principal disable`, `user password set`, `user passkey reset`
+and `user sessions revoke` also remove the user's refresh tokens (a disable
+removes their consents too). An access token already issued stops at once when
+the principal is disabled; otherwise it runs out (at most `IDP_ACCESS_TOKEN_TTL`).
 
 ## External identity provider
 

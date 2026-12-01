@@ -396,7 +396,7 @@ The admin CLI does not boot: it seeds nothing and starts no listener. Before any
 
 A command that changes a user locks the user row and then the principal row, both `for no key update`, and holds them to commit. Any transaction that writes both takes them in that order. `user disable` and `user enable` write both statuses in that transaction.
 
-The `principal` commands (section 13) take, in built-in mode, the owner lock, then the user rows of every built-in pair the change touches (the principal's own and, for a relink to the built-in issuer, the target's), in id order, then the principal rows, in id order. They read whether an active owner exists before and after the change and refuse (`last-owner`) a change that takes the last one away. In external mode they take no owner lock and have no such guard, because roles live at the provider; `disable`, `relink` and `unlink` warn instead. `principal disable` and `enable` write the principal's status only, never the user's. `principal relink --map` writes one row per principal, all in one transaction, or one `refused` row per principal after it rolled back. `previousStatus` in the audit detail is the account's status as the CLI shows it. A user with no builtin principal, which only a change made in the database can produce, is shown as not active, and `disable` and `enable` fail without changing anything.
+The `principal` commands (section 13) take, in built-in mode, the owner lock, then the user rows of every built-in pair the change touches (the principal's own and, for a relink to the built-in issuer, the target's), in id order, then the principal rows, in id order. They read whether an active owner exists before and after the change and refuse (`last-owner`) a change that takes the last one away. In external mode they take no owner lock and have no such guard, because roles live at the provider; `disable`, `relink` and `unlink` warn instead. `principal disable` and `enable` write the principal's status only, never the user's, and refuse (`device-principal`) a device principal, as `relink` and `unlink` do. `principal relink --map` writes one row per principal, all in one transaction, or one `refused` row per principal after it rolled back. `previousStatus` in the audit detail is the account's status as the CLI shows it. A user with no builtin principal, which only a change made in the database can produce, is shown as not active, and `disable` and `enable` fail without changing anything.
 
 Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommitted → rolled back.
 
@@ -437,7 +437,7 @@ A principal has two independent parts: its **status** and its **link**, the `(is
 | Current | `issuer` = `OIDC_ISSUER` | that issuer's tokens with that `sub`, in external mode |
 | Orphaned | any other issuer URL, or `builtin` in external mode | nothing |
 | Unlinked | `issuer = 'unlinked'`, `subject` = the principal's id | nothing, and never linked by email |
-| Device | `issuer = 'device'` | reserved for device principals (#12); no token, never linked or relinked |
+| Device | `issuer = 'device'` | reserved for device principals (#12); no token; never linked, relinked, unlinked, disabled or enabled |
 
 The CLI shows the built-in issuer as its URL (`PUBLIC_BASE_URL` + `/idp`) and never prints `builtin`. `principal list --orphaned` lists every principal whose issuer is neither the configured one (stored form) nor `device`, so unlinked ones too.
 
@@ -454,8 +454,8 @@ The CLI shows the built-in issuer as its URL (`PUBLIC_BASE_URL` + `/idp`) and ne
 | any but Device | CLI `principal unlink` | Unlinked | `subject` becomes the principal's id. Owner-guarded in built-in mode |
 | any | CLI `user disable` | Disabled | with the user's status and the sign-out (section 1) |
 | any | CLI `user enable` | Active | with the user's status (section 1) |
-| any | CLI `principal disable` | Disabled | the principal's status only. Owner-guarded in built-in mode, not in external mode |
-| any | CLI `principal enable` | Active | the principal's status only. A built-in account also needs its user active |
+| any but Device | CLI `principal disable` | Disabled | the principal's status only. Owner-guarded in built-in mode, not in external mode |
+| any but Device | CLI `principal enable` | Active | the principal's status only. A built-in account also needs its user active |
 | Active | `setStatus(id, 'disabled')` | Disabled | Nothing is deleted. Its credentials stop resolving at once. Not owner-guarded (section 1) |
 | Disabled | `setStatus(id, 'active')` | Active | Credentials that were not deleted or revoked work again, if the user is active too |
 
@@ -466,7 +466,7 @@ There is no deleted state.
 1. Bootstrap, as above. When it does not apply (a user or service principal exists), go on.
 2. `off`: 403 `principal_not_provisioned`, nothing written.
 3. No catalog scope: 403 `principal_not_provisioned`, nothing written (bootstrap excepted).
-4. `link-verified-email`, a token whose `sub` is not its client id: the candidate address is the token's `email` when `email_verified === true`, else, with `OIDC_USERINFO=auto`, userinfo's on the same terms. userinfo unavailable (timeout, network, 5xx, here or at discovery): 503 `dependency_unavailable`, nothing written. More than one linkable row: 403 `principal_ambiguous`, nothing written, principal ids logged. Exactly one: link.
+4. `link-verified-email`, a token whose `sub` is not its client id: the candidate address is the token's `email` when `email_verified === true`, else, with `OIDC_USERINFO=auto`, userinfo's on the same terms. userinfo unavailable (timeout, network, 5xx, here or at discovery): 503 `dependency_unavailable`, nothing written. userinfo answers 401 or 403: 403 `principal_not_provisioned` (a fixed detail saying the provider refused to describe the user), nothing written, so a better token can still link. No verified address from it otherwise (any other 4xx, a `sub` mismatch, another unusable answer, no endpoint): create. More than one linkable row: 403 `principal_ambiguous`, nothing written, principal ids logged. Exactly one: link.
 5. Otherwise create.
 
 Whatever row comes back then gets the same checks as a mapped one: a device row or a pair that is not `(OIDC_ISSUER, sub)` is 403 `principal_not_provisioned`, a disabled row 403 `principal_disabled`.
@@ -482,8 +482,8 @@ Invariants:
 - **R7.** `display_name` (the username, else the name, else the id), `username`, `name` and `email` are copied when the account is created. For an issuer's principal, the label is `preferred_username`, else `name`, else `sub`, from the token's claims, else from userinfo, copied at creation and at link time only (a link with neither keeps the row's label). Nothing syncs them afterwards.
 - **R8.** Bootstrap creates a principal only while no principal of kind `user` or `service` exists, any issuer or status. It counts under the exclusive bootstrap lock; every other write that creates or links a principal while an issuer is trusted holds that lock shared, so the count cannot miss a row being written.
 - **R9.** A link needs a verified address on both sides: the token's (or userinfo's) `email_verified === true`, and the row's `email_verified = true`, `kind = 'user'`, its email equal after trimming and lowercasing ASCII letters on both sides (`translate`, never `lower()`, whose Unicode case mapping folds distinct addresses together; a candidate with any character outside printable ASCII never links; no other folding; `.invalid` never), and its issuer neither `OIDC_ISSUER`, `device` nor `unlinked`. A token whose `sub` equals its client id is never linked. Linking never changes `status`.
-- **R10.** Provisioning runs only after the token passed every check, only on a declared route that is not public, and never for a device. userinfo is called only by it, for a subject with no principal: never under `off`, never with `OIDC_USERINFO=off`, never for a client-credentials token, never for permissions (roles and scope in its answer are ignored), and with the token's own `sub` checked against its answer. One call per subject runs at a time.
-- **R11.** Unlinked and device principals are never linked by provisioning, and device principals are never relinked or unlinked by the CLI.
+- **R10.** Provisioning runs only after the token passed every check, only on a declared route that is not public, and never for a device. userinfo is called only by it, for a subject with no principal: never under `off`, never with `OIDC_USERINFO=off`, never for a client-credentials token, never for permissions (roles and scope in its answer are ignored), and with the token's own `sub` checked against its answer. One call runs at a time per subject and token (keyed by a hash of the token): one token's answer is never used for another. Its endpoint, from discovery, is kept for five minutes; a failed discovery, or an endpoint that may not be used, for 10 seconds. A refusal (401 or 403) matters only where linking needs the address; a lookup for display ignores it.
+- **R11.** Unlinked and device principals are never linked by provisioning, and device principals are never relinked, unlinked, disabled or enabled by the CLI.
 
 `last_seen_at` is not written yet.
 
@@ -515,6 +515,7 @@ Only an access token from that one issuer authenticates. better-auth may be cons
 | a token judged while no usable key set exists | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After` |
 | a good token, no principal `(OIDC_ISSUER, sub)`, and provisioning (section 13) refuses or does not apply (a public or undeclared route), or that row is a device | `anonymous` with a refusal | 403 `principal_not_provisioned`, no challenge |
 | a good token, no principal, and its verified email matches more than one principal under `link-verified-email` | `anonymous` with a refusal | 403 `principal_ambiguous` |
+| a good token, no principal, linking needs userinfo and it answers 401 or 403 | `anonymous` with a refusal | 403 `principal_not_provisioned`, its `detail` saying the provider refused to describe the user, no challenge |
 | a good token, no principal, linking needs userinfo and it does not answer | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After: 10` |
 | a good token, principal `disabled` | `anonymous` with a refusal | 403 `principal_disabled` |
 | a good token, principal `active` | `token` principal | |

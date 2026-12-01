@@ -277,7 +277,7 @@ async function changePrincipals<T>(
 
 const refuseDevice = (row: PrincipalRecord) => {
   if (row.kind === "device" || row.issuer === DEVICE_ISSUER) {
-    throw refused("device-principal", "device principals are not relinked or unlinked");
+    throw refused("device-principal", "device principals are not relinked, unlinked, disabled or enabled");
   }
 };
 
@@ -493,6 +493,7 @@ function statusCommand(status: PrincipalStatus): Command {
             const before = rows.get(id);
             if (!before) throw noSuchPrincipal();
             draft.detail.previousStatus = before.status;
+            refuseDevice(before);
             const [updated] = await tx
               .update(principalTable)
               .set({ status, updatedAt: new Date() })

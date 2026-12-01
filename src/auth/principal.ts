@@ -24,6 +24,7 @@ import {
   principalDisabled,
   principalNotProvisioned,
   unauthorized,
+  userinfoRefused,
   userinfoUnavailable,
 } from "../http/problems.js";
 import { routeAuthFor } from "../policy/credentials.js";
@@ -341,6 +342,7 @@ async function resolveIssuerToken(
     const outcome = await provisioner.resolve(token, bearer);
     if (outcome.kind === "ambiguous") return { principal: anonymous, authError: principalAmbiguous() };
     if (outcome.kind === "unavailable") return { principal: anonymous, authError: userinfoUnavailable() };
+    if (outcome.kind === "userinfo_refused") return { principal: anonymous, authError: userinfoRefused() };
     if (outcome.kind === "principal") row = outcome.row;
   }
   // Whatever found or made the row, the same checks apply.

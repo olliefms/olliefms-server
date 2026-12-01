@@ -157,7 +157,7 @@ id.
 (`PUBLIC_BASE_URL` followed by `/idp`), or any other https issuer (http on a
 loopback host), with a warning that its principals match no token until it is
 configured. The stored markers `builtin`, `device` and `unlinked` are refused.
-Device principals cannot be added, relinked or unlinked.
+Device principals cannot be added, relinked, unlinked, disabled or enabled.
 
 In built-in mode `principal disable`, `relink` and `unlink` refuse (4) a change
 that leaves no active owner. In external mode roles live at the provider, so
@@ -230,7 +230,7 @@ never both modes at once.
 | `OIDC_SCOPE_CLAIM` | unset | One more claim to read scopes from, besides `scope` and `scp` (for example `permissions`) |
 | `OIDC_SCOPE_PREFIX` | `olliefms:` | The prefix on every scope name a provider or client sees, in both modes |
 | `OIDC_PROVISIONING` | `off` | What a valid token with no principal gets: `off`, `create` or `link-verified-email` (see [Provisioning](#provisioning)) |
-| `OIDC_BOOTSTRAP_SUBJECT` | unset | The `sub` that may create the first principal (see [Bootstrap](#bootstrap)) |
+| `OIDC_BOOTSTRAP_SUBJECT` | unset | The `sub` that may create the first principal (see [Bootstrap](#bootstrap)). Blank, or with leading or trailing whitespace, is a boot error |
 | `OIDC_USERINFO` | `auto` | `auto` calls the userinfo endpoint only when provisioning needs an email or a display name; `off` never calls it |
 
 Boot fails on any other `OIDC_*` name, on an `OIDC_*` value without
@@ -255,11 +255,22 @@ What to configure at the provider:
   the provider.
 - Machine access is a client-credentials client. Its token's `sub` equals its
   client id, and the server labels it `service` in audit records.
+- Under `OIDC_PROVISIONING=link-verified-email`, clients that sign people in
+  must request the `openid` and `email` scopes besides the API's. The server
+  needs a verified email from the token, or else from userinfo, and providers
+  generally answer userinfo only for a token with `openid`, with the address
+  only under `email`.
 
 Each person or service needs a principal here, found by (`OIDC_ISSUER`,
 `sub`). Disabling a principal here answers 403
-`principal_disabled` from the next request, whatever the token's expiry. In
-external mode `olliefms create-owner` and the `olliefms user` commands exit 4
+`principal_disabled` from the next request, whatever the token's expiry.
+
+A disabled or unlinked principal blocks only that identity, its issuer and
+`sub` (an unlinked one no longer holds any). Also disable the person at the
+provider: under `create` or `link-verified-email`, a new subject for the same
+person gets a new, active principal.
+
+In external mode `olliefms create-owner` and the `olliefms user` commands exit 4
 (`managed_by_idp`): accounts are managed at the provider. The sign-in,
 session, passkey, device-session and API-key routes do not exist in this mode.
 
@@ -303,10 +314,20 @@ own email is verified and equal, whose issuer is not the configured one, and
 which is not unlinked. A client-credentials token is never linked. Linking
 keeps the principal's id and status (a disabled principal stays disabled),
 replaces its issuer and subject, and writes an `admin_audit` row
-(`provisioning link`, OS user `(server)`) and no event. If userinfo is needed
-and does not answer, or answers 5xx, the request is 503
-`dependency_unavailable` and nothing is written; any other userinfo failure
-counts as no email, and the token gets a new principal.
+(`provisioning link`, OS user `(server)`) and no event.
+
+When userinfo is needed for the email:
+
+- 401 or 403 (a token without the `openid` scope, for example) is 403
+  `principal_not_provisioned`, saying the provider refused to describe the
+  user. Nothing is written, so a later request with a better token can still
+  link.
+- No answer in time, a network error or a 5xx, at the endpoint or its
+  discovery document, is 503 `dependency_unavailable`. Nothing is written.
+- A successful answer without a verified email, a `sub` that is not the
+  token's, any other 4xx or any other unusable answer counts as no email, and
+  the token gets a new principal. So does a provider with no userinfo
+  endpoint, and `OIDC_USERINFO=off`.
 
 **What a wrong link costs.** Linking trusts the provider's `email_verified`.
 A provider that marks an address verified without proving it, or lets a user
@@ -320,7 +341,7 @@ userinfo is never read for permissions: its roles, scope and every other
 member are ignored. It is called only for a subject with no principal: under
 `link-verified-email` for the email, and under `create` or
 `link-verified-email` (bootstrap included) to fill a missing label, when a
-failure is ignored. It is never called under `off`.
+failure, 401 and 403 included, is ignored. It is never called under `off`.
 
 ### Switching providers
 
@@ -334,10 +355,6 @@ There is only ever one trusted issuer, so a switch is deliberate:
    `olliefms principal relink <principal> --issuer <new> --subject <sub>`, or
    all at once with `principal relink --map FILE`. Each keeps its id, so its
    history and links are untouched.
-
-A disabled or unlinked principal blocks only itself. Under `create` or
-`link-verified-email`, a person whose new subject is not linked to it gets a
-new principal, so disable people at the provider as well.
 
 Instead of step 3, `OIDC_PROVISIONING=link-verified-email` links each person
 on first sight by verified email, with the risk above. `principal unlink`

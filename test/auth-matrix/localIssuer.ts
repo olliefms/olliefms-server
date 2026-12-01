@@ -24,6 +24,9 @@ export type Behaviour =
 export type UserinfoBehaviour =
   | Behaviour
   | "unauthorized"
+  | "forbidden"
+  | "bad-request"
+  | "not-found"
   | "server-error"
   | "sub-mismatch"
   | "jwt-content-type"
@@ -69,6 +72,8 @@ export class LocalIssuer implements IssuerFixture {
   userinfoEndpoint: string | null | undefined = undefined;
   // What userinfo answers for each sub, besides sub itself.
   userinfoClaims = new Map<string, Record<string, unknown>>();
+  // Access tokens userinfo answers with 401, whatever the behaviour.
+  userinfoRefusedTokens = new Set<string>();
   // Milliseconds userinfo waits before it answers.
   userinfoDelayMs = 0;
   // The Authorization header of each userinfo request, in order.
@@ -171,10 +176,20 @@ export class LocalIssuer implements IssuerFixture {
       return;
     }
     const body = { sub, ...this.userinfoClaims.get(sub) };
-    const behaviour = redirected ? "ok" : this.userinfo;
+    const refused = this.userinfoRefusedTokens.has(header.replace(/^Bearer /, ""));
+    const behaviour = redirected ? "ok" : refused ? "unauthorized" : this.userinfo;
     switch (behaviour) {
       case "unauthorized":
         res.writeHead(401, { "www-authenticate": 'Bearer error="invalid_token"' }).end();
+        return;
+      case "forbidden":
+        res.writeHead(403, { "www-authenticate": 'Bearer error="insufficient_scope"' }).end();
+        return;
+      case "bad-request":
+        res.writeHead(400).end();
+        return;
+      case "not-found":
+        res.writeHead(404).end();
         return;
       case "server-error":
         res.writeHead(500).end("error");

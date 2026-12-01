@@ -401,6 +401,28 @@ describe("principal disable and enable", () => {
     expect(ext.stderr).toContain("principal enable");
   });
 
+  it.each([
+    ["disable", "active", "built-in"],
+    ["disable", "active", "external"],
+    ["enable", "disabled", "built-in"],
+    ["enable", "disabled", "external"],
+  ] as const)("refuses to %s a device principal (%s, %s mode)", async (verb, status, mode) => {
+    const d = await insertPrincipal({ subject: "truck", issuer: "device", kind: "device", status });
+    const { result, rows } = await auditDuring(t, () =>
+      cli(t, ["principal", verb, d.id], mode === "external" ? { env: external } : {}),
+    );
+    expect(result.code).toBe(4);
+    expect(rows).toMatchObject([
+      {
+        command: `principal ${verb}`,
+        target: d.id,
+        result: "refused",
+        detail: { refusal: "device-principal" },
+      },
+    ]);
+    expect(await row(d.id)).toMatchObject({ status });
+  });
+
   it("disables an external principal at once", async () => {
     const p = await insertPrincipal({ subject: "ext" });
     expect((await cli(t, ["principal", "disable", p.id], { env: external })).code).toBe(0);

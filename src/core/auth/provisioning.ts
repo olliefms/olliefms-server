@@ -5,7 +5,7 @@ import { BUILTIN_ISSUER, findPrincipalBySubject, type PrincipalRecord } from "./
 import { isReservedEmail } from "./email.js";
 import type { TokenProfile, VerifiedToken } from "./issuer.js";
 import type { ProvisioningConfig } from "./provisioningConfig.js";
-import type { UserinfoProfile, UserinfoSource } from "./userinfo.js";
+import type { UserinfoProfile, UserinfoResult, UserinfoSource } from "./userinfo.js";
 
 // What happens to a verified token whose (issuer, sub) has no principal. The
 // caller has verified the token in full and restricted its scopes to the
@@ -189,7 +189,10 @@ export type ProvisionOutcome =
   // Nothing was written.
   | { kind: "ambiguous" }
   // 503 dependency_unavailable: userinfo did not answer and linking needed it.
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  // 403 principal_not_provisioned: linking needed userinfo and it answered 401
+  // or 403. Nothing was written, so a better token can still link.
+  | { kind: "userinfo_refused" };
 
 export type ProvisionerOptions = {
   db: Db;
@@ -234,17 +237,20 @@ export class Provisioner {
   async resolve(token: VerifiedToken, accessToken: string): Promise<ProvisionOutcome> {
     const { db, issuer, settings } = this.options;
     const machine = token.subject === token.clientId;
+    // Asked at most once. Undefined until then.
+    let answer: UserinfoResult | undefined;
     let userinfo: UserinfoProfile | undefined;
-    let userinfoTried = false;
-    let userinfoUnavailable = false;
+    const ask = async (source: UserinfoSource) => {
+      if (answer) return answer;
+      answer = await source.lookup(accessToken, token.subject);
+      if (answer.kind === "profile") userinfo = answer.profile;
+      return answer;
+    };
     // Best effort, for display only. Never under off, never for a machine token
     // (client credentials have no person to describe), and a failure is ignored.
     const displayLookup = async () => {
-      if (userinfoTried || machine || hasDisplay(token.profile) || settings.mode === "off") return;
-      userinfoTried = true;
-      const result = await this.options.userinfo?.lookup(accessToken, token.subject);
-      if (result?.kind === "profile") userinfo = result.profile;
-      if (result?.kind === "unavailable") userinfoUnavailable = true;
+      if (machine || hasDisplay(token.profile) || settings.mode === "off") return;
+      if (this.options.userinfo) await ask(this.options.userinfo);
     };
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -273,14 +279,12 @@ export class Provisioner {
       if (settings.mode === "link-verified-email" && !machine) {
         let candidate = verifiedEmail(token.profile);
         if (candidate === null && this.options.userinfo) {
-          if (!userinfoTried) {
-            userinfoTried = true;
-            const result = await this.options.userinfo.lookup(accessToken, token.subject);
-            if (result.kind === "profile") userinfo = result.profile;
-            if (result.kind === "unavailable") userinfoUnavailable = true;
-          }
-          // Linking needs the answer, so an earlier display lookup that got none counts too.
-          if (userinfoUnavailable) return { kind: "unavailable" };
+          // Linking needs the answer, so an earlier display lookup that got
+          // none, or was refused, counts too. Creating instead would give a
+          // person who may have a principal here a second one.
+          const { kind } = await ask(this.options.userinfo);
+          if (kind === "unavailable") return { kind: "unavailable" };
+          if (kind === "refused") return { kind: "userinfo_refused" };
         }
         candidate ??= verifiedEmail(userinfo);
         if (candidate !== null) {

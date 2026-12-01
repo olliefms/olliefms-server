@@ -72,6 +72,17 @@ export const dependencyUnavailable = (retryAfterSeconds: number) =>
 // A good token for an identity with no principal here.
 export const principalNotProvisioned = () =>
   new Problem(403, "principal_not_provisioned", "Forbidden", "No principal is registered for this identity");
+// A good token for an identity with no principal here, which linking by
+// verified email could not judge: the provider's userinfo endpoint answered 401
+// or 403. Nothing was written.
+export const userinfoRefused = () =>
+  new Problem(
+    403,
+    "principal_not_provisioned",
+    "Forbidden",
+    "No principal is registered for this identity, and the identity provider refused to describe the user " +
+      "with this token",
+  );
 // The identity provider's userinfo endpoint did not answer, and linking a new
 // subject by verified email needed it. Nothing was written.
 export const USERINFO_RETRY_AFTER_SECONDS = 10;

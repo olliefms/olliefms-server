@@ -219,7 +219,11 @@ function provisioningConfig(env: NodeJS.ProcessEnv): ProvisioningConfig {
   let bootstrapSubject: string | null = null;
   if (isSet(env.OIDC_BOOTSTRAP_SUBJECT)) {
     const raw = env.OIDC_BOOTSTRAP_SUBJECT as string;
-    // Compared with sub exactly, so it is kept as given.
+    // Compared with sub exactly, so it is kept as given, and refused where it
+    // could not be what the operator meant.
+    if (raw.trim() !== raw) {
+      fail("OIDC_BOOTSTRAP_SUBJECT", "must not be blank or have leading or trailing whitespace");
+    }
     if (raw.length > MAX_SUBJECT_LENGTH || CONTROL.test(raw)) {
       fail(
         "OIDC_BOOTSTRAP_SUBJECT",

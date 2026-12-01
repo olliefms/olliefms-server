@@ -1,4 +1,12 @@
-import { FETCH_TIMEOUT_MS, FetchFailed, fetchDiscovery, fetchJson, JWKS_FRESH_MS } from "./issuer.js";
+import { createHash } from "node:crypto";
+import {
+  FETCH_FAILURE_BACKOFF_MS,
+  FETCH_TIMEOUT_MS,
+  FetchFailed,
+  fetchDiscovery,
+  fetchJson,
+  JWKS_FRESH_MS,
+} from "./issuer.js";
 import { jwksUrlProblem } from "./issuerConfig.js";
 
 // The provider's userinfo endpoint, read for profile data only: an email to
@@ -18,7 +26,10 @@ export type UserinfoProfile = {
 
 export type UserinfoResult =
   | { kind: "profile"; profile: UserinfoProfile }
-  // Nothing to use: a 4xx, a redirect, a sub that is not the token's, a
+  // The endpoint answered 401 or 403: the provider will not describe the user
+  // to this token (one without the openid scope, say). Another token may do.
+  | { kind: "refused" }
+  // Nothing to use: any other 4xx, a redirect, a sub that is not the token's, a
   // document that is not a JSON object, or a provider with no endpoint.
   | { kind: "none" }
   // No answer in time, a network error, or a 5xx, at the endpoint or its
@@ -40,16 +51,20 @@ export type RemoteUserinfoOptions = {
   log?: (message: string) => void;
 };
 
-type Endpoint = { url: string | null; at: number };
+// What discovery said: the endpoint, null for none that may be used, or that it
+// did not answer.
+type Endpoint = { url: string | null } | "unavailable";
 
 // The endpoint comes from the discovery document, under the rule jwks_uri
 // follows (https, or http on loopback for a loopback http issuer), and is kept
-// for five minutes. A call never follows a redirect, takes at most 10 seconds,
-// reads at most 16 KiB, and accepts only application/json. One call runs per
-// subject at a time; a second lookup for the same subject joins it.
+// for five minutes. A discovery that failed, or named an endpoint that may not
+// be used, is kept for 10 seconds. A call never follows a redirect, takes at
+// most 10 seconds, reads at most 16 KiB, and accepts only application/json. One
+// call runs per subject and token at a time; a second lookup with both the same
+// joins it. One token's answer is never given for another.
 export class RemoteUserinfo implements UserinfoSource {
-  private endpoint: Endpoint | null = null;
-  private discovering: Promise<Endpoint | "unavailable"> | null = null;
+  private kept: { endpoint: Endpoint; until: number } | null = null;
+  private discovering: Promise<Endpoint> | null = null;
   private readonly inflight = new Map<string, Promise<UserinfoResult>>();
   private readonly fetchFn: typeof fetch;
   private readonly now: () => number;
@@ -64,7 +79,9 @@ export class RemoteUserinfo implements UserinfoSource {
   }
 
   lookup(accessToken: string, subject: string): Promise<UserinfoResult> {
-    const running = this.inflight.get(subject);
+    // The token's hash, so the map holds no credential.
+    const key = JSON.stringify([subject, createHash("sha256").update(accessToken).digest("base64url")]);
+    const running = this.inflight.get(key);
     if (running) return running;
     const call = this.call(accessToken, subject)
       .catch((): UserinfoResult => {
@@ -72,9 +89,9 @@ export class RemoteUserinfo implements UserinfoSource {
         return { kind: "none" };
       })
       .finally(() => {
-        this.inflight.delete(subject);
+        this.inflight.delete(key);
       });
-    this.inflight.set(subject, call);
+    this.inflight.set(key, call);
     return call;
   }
 
@@ -100,6 +117,7 @@ export class RemoteUserinfo implements UserinfoSource {
     } catch (err) {
       const failed = err instanceof FetchFailed ? err : new FetchFailed("failed");
       this.safeLog(`userinfo: ${failed.message}`);
+      if (failed.status === 401 || failed.status === 403) return { kind: "refused" };
       return failed.transient ? { kind: "unavailable" } : { kind: "none" };
     }
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
@@ -122,9 +140,8 @@ export class RemoteUserinfo implements UserinfoSource {
     };
   }
 
-  private async findEndpoint(): Promise<Endpoint | "unavailable"> {
-    const known = this.endpoint;
-    if (known && this.now() - known.at < JWKS_FRESH_MS) return known;
+  private async findEndpoint(): Promise<Endpoint> {
+    if (this.kept && this.now() < this.kept.until) return this.kept.endpoint;
     if (!this.discovering) {
       this.discovering = this.discover().finally(() => {
         this.discovering = null;
@@ -133,7 +150,7 @@ export class RemoteUserinfo implements UserinfoSource {
     return this.discovering;
   }
 
-  private async discover(): Promise<Endpoint | "unavailable"> {
+  private async discover(): Promise<Endpoint> {
     const { issuer } = this.options;
     let meta: Record<string, unknown>;
     try {
@@ -141,16 +158,20 @@ export class RemoteUserinfo implements UserinfoSource {
     } catch (err) {
       const failed = err instanceof FetchFailed ? err : new FetchFailed("discovery: failed");
       this.safeLog(`userinfo ${failed.message}`);
-      return failed.transient ? "unavailable" : { url: null, at: Number.NEGATIVE_INFINITY };
+      return this.keep(failed.transient ? "unavailable" : { url: null }, FETCH_FAILURE_BACKOFF_MS);
     }
     const uri = meta.userinfo_endpoint;
-    let url: string | null = null;
-    if (uri !== undefined) {
-      if (typeof uri === "string" && jwksUrlProblem(uri, issuer) === null) url = uri;
-      else this.safeLog("userinfo discovery: userinfo_endpoint is not https");
+    // A provider with no endpoint is a good answer.
+    if (uri === undefined) return this.keep({ url: null }, JWKS_FRESH_MS);
+    if (typeof uri === "string" && jwksUrlProblem(uri, issuer) === null) {
+      return this.keep({ url: uri }, JWKS_FRESH_MS);
     }
-    const endpoint = { url, at: this.now() };
-    this.endpoint = endpoint;
+    this.safeLog("userinfo discovery: userinfo_endpoint is not https");
+    return this.keep({ url: null }, FETCH_FAILURE_BACKOFF_MS);
+  }
+
+  private keep(endpoint: Endpoint, forMs: number): Endpoint {
+    this.kept = { endpoint, until: this.now() + forMs };
     return endpoint;
   }
 }

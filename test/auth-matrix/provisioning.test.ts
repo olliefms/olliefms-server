@@ -16,6 +16,9 @@ const RESOURCE = "http://localhost:3000";
 const PASSWORD = "correct horse battery";
 const OLD_ISSUER = "https://old-idp.example.com";
 const PROBLEM = "https://olliefms.org/problems/";
+const REFUSED_DETAIL =
+  "No principal is registered for this identity, and the identity provider refused to describe the user " +
+  "with this token";
 
 let t: TestApp;
 let local: LocalIssuer;
@@ -100,6 +103,14 @@ async function expectProblem(res: Response, status: number, slug: string) {
   expect(await res.json()).toMatchObject({ type: `${PROBLEM}${slug}` });
 }
 
+async function expectUserinfoRefusal(res: Response) {
+  expect(res.status).toBe(403);
+  expect(await res.json()).toMatchObject({
+    type: `${PROBLEM}principal_not_provisioned`,
+    detail: REFUSED_DETAIL,
+  });
+}
+
 beforeAll(async () => {
   t = await testApp();
   local = await LocalIssuer.start(RESOURCE);
@@ -117,7 +128,9 @@ beforeEach(async () => {
   local.userinfoEndpoint = undefined;
   local.userinfoClaims.clear();
   local.userinfoDelayMs = 0;
+  local.userinfoRefusedTokens.clear();
   local.userinfoAuthorizations = [];
+  local.discovery = "ok";
   local.fetches = { discovery: 0, jwks: 0, userinfo: 0, redirectedUserinfo: 0 };
   auditsBefore = new Set((await t.db.select({ id: adminAudit.id }).from(adminAudit)).map((r) => r.id));
 });
@@ -215,6 +228,34 @@ describe("bootstrap subject", () => {
       client.release();
     }
     expect(await bySubject("owner-sub")).toEqual([]);
+  });
+
+  it("ignores a userinfo refusal for its label under link mode", async () => {
+    local.userinfo = "unauthorized";
+    const res = await me(boot("link-verified-email"), await sign("owner-sub", { scope: "openid" }));
+    expect(res.status).toBe(200);
+    expect((await bySubject("owner-sub"))[0]?.displayName).toBe("owner-sub");
+  });
+
+  it("keeps a userinfo refusal when bootstrap ends under the lock and linking needs the email", async () => {
+    local.userinfo = "forbidden";
+    const client = await t.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("select pg_advisory_xact_lock_shared($1::bigint)", [BOOTSTRAP_LOCK]);
+      await client.query(
+        "insert into principal (id, kind, issuer, subject, display_name) values ($1, 'user', $2, 'first', 'first')",
+        [uuidv7(), OLD_ISSUER],
+      );
+      const pending = me(boot("link-verified-email"), await sign("owner-sub"));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await client.query("commit");
+      await expectUserinfoRefusal(await pending);
+    } finally {
+      client.release();
+    }
+    expect(await bySubject("owner-sub")).toEqual([]);
+    expect(local.fetches.userinfo).toBe(1);
   });
 
   it("creates only the bootstrap subject while another subject is created at the same time", async () => {
@@ -334,6 +375,16 @@ describe("OIDC_PROVISIONING=create", () => {
     expect((await me(create(), await sign("ui-2"))).status).toBe(200);
     expect((await bySubject("ui-2"))[0]?.displayName).toBe("ui-2");
   });
+
+  it.each([["unauthorized"], ["forbidden"]] as const)(
+    "ignores userinfo %s, which is only for display",
+    async (behaviour) => {
+      local.userinfo = behaviour;
+      expect((await me(create(), await sign("ui-refused"))).status).toBe(200);
+      expect((await bySubject("ui-refused"))[0]?.displayName).toBe("ui-refused");
+      expect(local.fetches.userinfo).toBe(1);
+    },
+  );
 
   it("never calls userinfo when the token has display claims, or with OIDC_USERINFO=off", async () => {
     await me(create(), await sign("d-1", { name: "Named" }));
@@ -480,7 +531,8 @@ describe("OIDC_PROVISIONING=link-verified-email", () => {
 
   it.each([
     ["sub-mismatch"],
-    ["unauthorized"],
+    ["bad-request"],
+    ["not-found"],
     ["redirect"],
     ["non-json"],
     ["jwt-content-type"],
@@ -494,6 +546,58 @@ describe("OIDC_PROVISIONING=link-verified-email", () => {
     expect(await linkAudits()).toEqual([]);
     expect((await bySubject("hal-new"))[0]).toMatchObject({ email: null, displayName: "hal-new" });
     expect(local.fetches.redirectedUserinfo).toBe(0);
+  });
+
+  it.each([["unauthorized"], ["forbidden"]] as const)(
+    "refuses and writes nothing when userinfo answers %s, so a better token still links",
+    async (behaviour) => {
+      const old = await insertPrincipal({ subject: "o", email: "uma@example.com", emailVerified: true });
+      local.userinfoClaims.set("uma-new", { email: "uma@example.com", email_verified: true });
+      local.userinfo = behaviour;
+      const app = link();
+      await expectUserinfoRefusal(await me(app, await sign("uma-new")));
+      expect(await allPrincipals()).toEqual([old]);
+      expect(await linkAudits()).toEqual([]);
+
+      local.userinfo = "ok";
+      const res = await me(app, await sign("uma-new", { scope: "openid email olliefms:events:read" }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ id: old.id });
+      expect(await allPrincipals()).toHaveLength(1);
+      expect(await linkAudits()).toHaveLength(1);
+    },
+  );
+
+  it("refuses a userinfo refusal even when no principal could be linked", async () => {
+    local.userinfo = "unauthorized";
+    await expectUserinfoRefusal(await me(link(), await sign("nobody-new")));
+    expect(await allPrincipals()).toEqual([]);
+  });
+
+  it("does not need userinfo, so ignores its refusal, when the token has a verified address", async () => {
+    local.userinfo = "unauthorized";
+    expect((await me(link(), await sign("vic-new", verified("vic@example.com")))).status).toBe(200);
+    expect(await bySubject("vic-new")).toHaveLength(1);
+  });
+
+  it("does not share one token's userinfo answer with another token", async () => {
+    const old = await insertPrincipal({ subject: "o", email: "wes@example.com", emailVerified: true });
+    local.userinfoClaims.set("wes-new", { email: "wes@example.com", email_verified: true });
+    local.userinfoDelayMs = 400;
+    const poor = await sign("wes-new");
+    const good = await sign("wes-new", { scope: "openid email olliefms:events:read" });
+    local.userinfoRefusedTokens.add(poor);
+    const app = link();
+    const first = me(app, poor);
+    // The second arrives while the first token's call is still running.
+    await expect.poll(() => local.fetches.userinfo).toBe(1);
+    const second = me(app, good);
+    await expectUserinfoRefusal(await first);
+    const res = await second;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: old.id });
+    expect(local.userinfoAuthorizations).toEqual([`Bearer ${poor}`, `Bearer ${good}`]);
+    expect(await allPrincipals()).toHaveLength(1);
   });
 
   it.each([["server-error"], ["down"]] as const)(
@@ -654,5 +758,71 @@ describe("OIDC_PROVISIONING=link-verified-email", () => {
     expect(answers.map((r) => r.status)).toEqual([200, 200]);
     expect(await allPrincipals()).toHaveLength(2);
     expect(await linkAudits()).toHaveLength(1);
+  });
+});
+
+describe("userinfo discovery", () => {
+  const setup = () => {
+    const clock = { now: 1_000_000 };
+    const logs: string[] = [];
+    const userinfo = new RemoteUserinfo({
+      issuer: local.issuer,
+      now: () => clock.now,
+      log: (message) => logs.push(message),
+    });
+    return { clock, logs, userinfo };
+  };
+
+  it.each([
+    ["down", "unavailable"],
+    ["wrong-issuer", "none"],
+    ["non-json", "none"],
+  ] as const)("keeps a %s discovery for 10 seconds, then picks up a success", async (behaviour, kind) => {
+    const { clock, logs, userinfo } = setup();
+    const token = await sign("disco");
+    local.discovery = behaviour;
+    expect(await userinfo.lookup(token, "disco")).toEqual({ kind });
+    local.discovery = "ok";
+    clock.now += 9_999;
+    expect(await userinfo.lookup(token, "disco")).toEqual({ kind });
+    expect(local.fetches.discovery).toBe(1);
+    clock.now += 1;
+    expect(await userinfo.lookup(token, "disco")).toMatchObject({ kind: "profile" });
+    expect(local.fetches.discovery).toBe(2);
+    expect(logs.join("\n")).not.toContain(token);
+  });
+
+  it("keeps an endpoint it may not use for 10 seconds, then picks up a good one", async () => {
+    const { clock, userinfo } = setup();
+    const token = await sign("disco");
+    local.userinfoEndpoint = "http://userinfo.example.com/userinfo";
+    expect(await userinfo.lookup(token, "disco")).toEqual({ kind: "none" });
+    local.userinfoEndpoint = undefined;
+    clock.now += 9_999;
+    expect(await userinfo.lookup(token, "disco")).toEqual({ kind: "none" });
+    expect(local.fetches.discovery).toBe(1);
+    clock.now += 1;
+    expect(await userinfo.lookup(token, "disco")).toMatchObject({ kind: "profile" });
+    expect(local.fetches.discovery).toBe(2);
+  });
+
+  it("keeps a good answer for five minutes", async () => {
+    const { clock, userinfo } = setup();
+    const token = await sign("disco");
+    await userinfo.lookup(token, "disco");
+    clock.now += 5 * 60_000 - 1;
+    await userinfo.lookup(token, "disco");
+    expect(local.fetches.discovery).toBe(1);
+    clock.now += 1;
+    await userinfo.lookup(token, "disco");
+    expect(local.fetches.discovery).toBe(2);
+  });
+
+  it("logs a refusal without the token or the subject", async () => {
+    const { logs, userinfo } = setup();
+    const token = await sign("secret-subject");
+    local.userinfo = "unauthorized";
+    expect(await userinfo.lookup(token, "secret-subject")).toEqual({ kind: "refused" });
+    expect(logs).toEqual(["userinfo: status 401"]);
   });
 });

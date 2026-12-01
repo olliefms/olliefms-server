@@ -253,9 +253,18 @@ describe("provisioning settings", () => {
   });
   it("reads the bootstrap subject exactly", () => {
     expect(
-      loadConfig({ ...external, OIDC_BOOTSTRAP_SUBJECT: "Owner|1 " }).provisioning?.bootstrapSubject,
-    ).toBe("Owner|1 ");
+      loadConfig({ ...external, OIDC_BOOTSTRAP_SUBJECT: "Owner| 1" }).provisioning?.bootstrapSubject,
+    ).toBe("Owner| 1");
   });
+  it.each([" ", "   ", " owner", "owner ", "\u00a0owner", "owner\u2003"])(
+    "refuse a blank bootstrap subject, or one with surrounding whitespace: %j",
+    (value) => {
+      fails(
+        { ...external, OIDC_BOOTSTRAP_SUBJECT: value },
+        /^Invalid configuration: OIDC_BOOTSTRAP_SUBJECT: .*whitespace/,
+      );
+    },
+  );
   it.each(["on", "link", "Create", "link-email"])("refuse OIDC_PROVISIONING=%j", (value) => {
     fails({ ...external, OIDC_PROVISIONING: value }, /^Invalid configuration: OIDC_PROVISIONING: /);
   });

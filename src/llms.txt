@@ -30,6 +30,19 @@ In /openapi.json every operation that needs a caller requires the `bearer` secur
 identity provider, the served document also declares an `openIdConnect` scheme with each accepted scope as an
 alternative.
 
+## Principals
+
+A principal is who someone is. GET /v1/principals (cursor pages; filters `status`, `kind`, `orphaned`, `issuer`)
+and GET /v1/principals/{id} need `users:read`. POST /v1/principals/{id}/disable and /enable need `users:write`,
+answer 200 with the principal even when nothing changed, and accept `Idempotency-Key`. A disabled principal is
+refused from its next request. Enabling does not re-enable a disabled built-in user or an account disabled at the
+identity provider. Refusals: 409 `cannot_disable_self`, 409 `device-principal`, and with built-in accounts 403
+`insufficient_scope` naming `system:admin` for an owner, and 409 `last_owner` (the operator adds another owner with
+the server's CLI). With an external identity provider nothing protects the last administrator: confirm before
+disabling one. Principals are not created or relinked over HTTP.
+
+## Callers
+
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
 profile and expiry. Use it to decide what to show. It is a convenience for clients and never a check: the server
 enforces every request.

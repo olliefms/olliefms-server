@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { isSignedIn, type Principal } from "../auth/principal.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { idempotencyKeys, type PrincipalFingerprint } from "../db/schema/index.js";
 import { idempotencyInProgress, idempotencyMismatch } from "./problems.js";
 
@@ -61,9 +61,12 @@ export async function replayOrRun(
   principal: Principal,
   method: string,
   path: string,
-  run: (tx: Db) => Promise<IdempotentResult>,
+  run: (tx: Tx) => Promise<IdempotentResult>,
+  // For an action whose locks need a given isolation level. Left out, the
+  // database's default applies.
+  config?: Parameters<Db["transaction"]>[1],
 ): Promise<IdempotentResult> {
-  if (!key) return db.transaction((tx) => run(tx));
+  if (!key) return db.transaction((tx) => run(tx), config);
   const pid = principalKey(principal);
   const caller = fingerprintOf(principal);
   const where = and(eq(idempotencyKeys.key, key), eq(idempotencyKeys.principalId, pid));
@@ -123,5 +126,5 @@ export async function replayOrRun(
       })
       .where(where);
     return result;
-  });
+  }, config);
 }

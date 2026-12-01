@@ -1,4 +1,4 @@
-import { isReservedEmail } from "../core/auth/email.js";
+import { hidePlaceholderAddresses, isReservedEmail } from "../core/auth/email.js";
 import type { CliError } from "./errors.js";
 
 type Writer = { write(chunk: string): unknown };
@@ -17,15 +17,13 @@ export type CommandResult = {
 // Dropped wherever they appear, whatever a command passes in.
 const SECRET_FIELDS =
   /^(password|passwordHash|hash|token|secret|secretHash|pin|pinHash|key|publicKey|credentialID|accessToken|refreshToken|idToken)$/i;
-// Addresses in the reserved .invalid domain, which stand in for "no email". A
-// match starts only at the start of a word, which keeps long text linear.
-const PLACEHOLDER_ADDRESS = /(?<![^\s@])[^\s@]*@(?:[^\s@.]+\.)*invalid(?![a-z0-9-]|\.[a-z0-9])\.?/gi;
 // Control characters and bidirectional overrides can rewrite what a terminal shows.
 const TERMINAL_CONTROL = /[\p{Cc}‪-‮⁦-⁩]/gu;
 
 export const stripControls = (text: string) => text.replace(TERMINAL_CONTROL, "");
 
-const clean = (text: string) => stripControls(text).replace(PLACEHOLDER_ADDRESS, "(hidden)");
+// Addresses in the reserved .invalid domain stand in for "no email".
+const clean = (text: string) => hidePlaceholderAddresses(stripControls(text));
 
 function scrub(value: unknown): unknown {
   if (typeof value === "string") return clean(value);

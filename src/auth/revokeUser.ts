@@ -15,6 +15,21 @@ export async function lockUserDevices(tx: Tx, userId: string): Promise<string[]>
   return rows.map((row) => row.id);
 }
 
+// The counts as the CLI and admin_audit record them.
+export const describeRevoked = (counts: RevokedCounts) => ({
+  sessions: counts.sessions,
+  deviceSessions: counts.devices,
+  passkeys: counts.passkeys,
+  apiKeys: counts.apiKeys,
+});
+
+export const NOTHING_REVOKED: Readonly<RevokedCounts> = Object.freeze({
+  devices: 0,
+  sessions: 0,
+  apiKeys: 0,
+  passkeys: 0,
+});
+
 // Signs the user out everywhere: revokes every device with its cascade, then
 // deletes every session. API keys and passkeys that no device created stay.
 export async function revokeUserCredentials(tx: Tx, userId: string): Promise<RevokedCounts> {

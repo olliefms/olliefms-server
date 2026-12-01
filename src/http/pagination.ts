@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UUID_RE } from "../ids.js";
 import { Problem } from "./problems.js";
 
 export const listParamsSchema = z.object({
@@ -24,6 +25,17 @@ const eventCursorSchema = z.object({
 
 export function decodeEventCursor(s: string): { id: number } {
   const parsed = eventCursorSchema.safeParse(decodeCursor(s));
+  if (!parsed.success) {
+    throw new Problem(400, "invalid-cursor", "Invalid Cursor", "The cursor could not be decoded");
+  }
+  return parsed.data;
+}
+
+const idCursorSchema = z.object({ id: z.string().regex(UUID_RE) });
+
+// For a list ordered by a uuid id.
+export function decodeIdCursor(s: string): { id: string } {
+  const parsed = idCursorSchema.safeParse(decodeCursor(s));
   if (!parsed.success) {
     throw new Problem(400, "invalid-cursor", "Invalid Cursor", "The cursor could not be decoded");
   }

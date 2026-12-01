@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
 import type { Config } from "../../config.js";
-import { BUILTIN_ISSUER } from "../../core/auth/directory.js";
+import { BUILTIN_ISSUER, builtinIssuerUrl as issuerUrlOf } from "../../core/auth/directory.js";
 import { issuerUrlProblem } from "../../core/auth/issuerConfig.js";
 import { DEVICE_ISSUER, SENTINEL_ISSUERS, UNLINKED_ISSUER } from "../../core/auth/provisioning.js";
 import { CliError, errorChain, failed, usage } from "../errors.js";
@@ -12,8 +12,7 @@ import { UUID_RE } from "./args.js";
 // unlinked. A marker is never accepted as an argument, and builtin is never
 // printed: the built-in issuer's URL is shown in its place.
 
-// The built-in issuer's URL. A later item makes it IDP_ISSUER.
-export const builtinIssuerUrl = (config: Config) => `${config.publicBaseUrl}/idp`;
+export const builtinIssuerUrl = (config: Config) => issuerUrlOf(config.publicBaseUrl);
 
 // The issuer a token must carry to match a principal now, as stored.
 export const configuredIssuer = (config: Config) => config.oidc?.issuer ?? BUILTIN_ISSUER;

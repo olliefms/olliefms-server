@@ -21,6 +21,14 @@ export const UNLINKED_ISSUER = "unlinked";
 // matched by a token, never a link target.
 export const SENTINEL_ISSUERS = [BUILTIN_ISSUER, DEVICE_ISSUER, UNLINKED_ISSUER] as const;
 
+// A principal is orphaned when its issuer is none of these (stored forms): the
+// issuer a token or account must have to match it now, builtin when no issuer is
+// configured, and device. Unlinked ones are therefore orphaned.
+export const matchableIssuers = (configured: string | null): string[] => [
+  configured ?? BUILTIN_ISSUER,
+  DEVICE_ISSUER,
+];
+
 // Bootstrap holds it exclusively while it counts and inserts. Every other path
 // that creates or links a principal while an issuer is trusted holds it
 // shared, so bootstrap never sees zero principals while one is being written.

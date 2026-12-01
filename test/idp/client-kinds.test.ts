@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createServicePrincipal } from "../../src/core/auth/directory.js";
 import { oauthClient } from "../../src/db/schema/idp.js";
 import { type ClientSpec, registerClient, type ServiceSpec } from "../../src/idp/clients.js";
 import { applyClientsFile, ClientsFileProblem, readClientsFile } from "../../src/idp/clientsFile.js";
@@ -160,7 +161,11 @@ describe("IDP_CLIENTS_FILE and other kinds", () => {
 
 describe("last_used_at", () => {
   it("is set when a token is issued, and written at most once a minute", async () => {
-    const made = await register(service("Used"));
+    const made = await t.db.transaction(async (tx) => {
+      const client = await registerClient(tx, RESOURCE, service("Used"));
+      await createServicePrincipal(tx, { clientId: client.clientId, name: "Used" });
+      return client;
+    });
     expect((await row(made.clientId))?.lastUsedAt).toBeNull();
     const res = await t.app.request("/idp/oauth2/token", {
       method: "POST",

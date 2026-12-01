@@ -96,7 +96,7 @@ export function mountUserCredentials(app: OpenAPIHono<PrincipalEnv>, deps: IdpDe
         // (src/idp/authority.ts): the owner lock, then the caller's own rows.
         let current = p;
         if (!(p.kind === "user" && p.userId === userId)) {
-          const entitled = await entitlementOf(tx, p.principalId);
+          const entitled = await entitlementOf(tx, p.principalId, deps.config.scopePrefix);
           if (entitled === null) throw principalDisabled();
           current = withEntitlement(p, entitled);
           assertCanWriteUser(current, userId, c.get("scopePrefix"));

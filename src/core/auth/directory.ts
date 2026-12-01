@@ -3,7 +3,6 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Db, Tx } from "../../db/client.js";
 import { type PrincipalStatus, principal } from "../../db/schema/index.js";
 import { isRealEmail } from "./email.js";
-import { UNLINKED_ISSUER } from "./provisioning.js";
 
 // The principal directory. A principal is identified by (issuer, subject). Rows
 // are never deleted.
@@ -14,6 +13,10 @@ import { UNLINKED_ISSUER } from "./provisioning.js";
 // issuer is a URL, so none collides with it. It never leaves the server: no
 // client, token, CLI output or API response carries it (shownIssuer).
 export const BUILTIN_ISSUER = "builtin";
+
+// The issuer of a principal that is linked to nothing: unlinked by the CLI, or
+// retired with its service account. Its subject is then its own id.
+export const UNLINKED_ISSUER = "unlinked";
 
 // What anything showing an issuer shows. A built-in one has none to show yet.
 export const shownIssuer = (issuer: string): string | null => (issuer === BUILTIN_ISSUER ? null : issuer);
@@ -120,7 +123,7 @@ export async function retireServicePrincipal(
   clientId: string,
 ): Promise<{ before: PrincipalRecord; after: PrincipalRecord } | undefined> {
   const before = await findPrincipalBySubject(tx, BUILTIN_ISSUER, clientId, { lock: true });
-  if (!before || before.kind !== "service") return undefined;
+  if (before?.kind !== "service") return undefined;
   const [after] = await tx
     .update(principal)
     .set({ status: "disabled", issuer: UNLINKED_ISSUER, subject: before.id, updatedAt: new Date() })

@@ -264,6 +264,9 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
           status,
           // Built-in mode only. buildApp makes sure the module is there.
           owners: instance.externalIssuer === null ? deps.builtin?.owners : undefined,
+          ...(instance.externalIssuer === null && deps.builtin
+            ? { serviceScopes: deps.builtin.serviceScopes }
+            : {}),
           locked: (before) => {
             detail.previousStatus = before.status;
           },

@@ -35,10 +35,14 @@ export type StatusRequest = {
   owners: OwnerGuard | undefined;
   // Called with the locked row before anything is judged, for the audit record.
   locked?: (before: PrincipalRecord) => void;
+  // Built-in mode: a built-in service principal's registered scopes
+  // (BuiltinAccounts.serviceScopes), which authorize receives as entitled.
+  serviceScopes?: (tx: Tx, clientId: string) => Promise<readonly Scope[] | null>;
   // The caller's own rules, judged under the locks before anything is written.
   // It throws to refuse. The host CLI has none.
-  // entitled: a built-in account's scopes, from its locked user row, in
-  // built-in mode; null for any other principal, or with an external issuer.
+  // entitled: a built-in account's scopes, from its locked user row, or a
+  // built-in service principal's client's scopes, in built-in mode; null for
+  // any other principal, or with an external issuer.
   authorize?: (target: {
     principal: PrincipalRecord;
     owner: boolean;
@@ -85,7 +89,17 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
     owners && user !== undefined
       ? await owners.standing(tx, user, row.status, status)
       : { owner: false, lastActiveOwner: false, entitled: null };
-  const { owner, entitled } = standing;
+  const { owner } = standing;
+  let { entitled } = standing;
+  if (
+    user === undefined &&
+    row.issuer === BUILTIN_ISSUER &&
+    row.kind === "service" &&
+    request.serviceScopes
+  ) {
+    // Disabled or not: re-enabling a privileged service account needs a caller that covers it.
+    entitled = (await request.serviceScopes(tx, row.subject)) ?? [];
+  }
   request.authorize?.({ principal: row, owner, entitled });
   const signOut = status === "disabled" || row.status === "disabled";
   if (isDevicePrincipal(row)) {

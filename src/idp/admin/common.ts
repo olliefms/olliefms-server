@@ -125,7 +125,7 @@ export async function adminChange(
 // (src/core/auth/authority.ts). First in the transaction: it takes the owner
 // lock, then share locks the caller's own rows.
 export async function callerNow(tx: Tx, p: AdminCaller, scope: Scope, prefix: string): Promise<AdminCaller> {
-  const entitled = await entitlementOf(tx, p.principalId);
+  const entitled = await entitlementOf(tx, p.principalId, prefix);
   if (entitled === null) throw principalDisabled();
   const current = withEntitlement(p, entitled);
   assertStillHolds(current, scope, prefix);

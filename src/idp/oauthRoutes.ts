@@ -6,7 +6,9 @@ import { bodyLimit } from "hono/body-limit";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import type { Config, IdpConfig } from "../config.js";
 import {
+  BUILTIN_ISSUER,
   declareRoute,
+  findPrincipalBySubject,
   isReservedEmail,
   type PrincipalEnv,
   supportedScopeNames,
@@ -316,6 +318,20 @@ function issuedTo(token: string): string | null {
   }
 }
 
+// Whether the principal of the service account a client-credentials token was
+// just issued to (its sub, the client id) is a service principal and active.
+async function serviceActive(db: Db, token: string): Promise<boolean> {
+  let sub: unknown;
+  try {
+    sub = decodeJwt(token).sub;
+  } catch {
+    return false;
+  }
+  if (typeof sub !== "string") return false;
+  const principal = await findPrincipalBySubject(db, BUILTIN_ISSUER, sub);
+  return principal?.kind === "service" && principal.status === "active";
+}
+
 // When a client last got a token (oauth_client.last_used_at), written at most
 // once a minute per client. Bookkeeping: a failure is logged and never fails
 // the issuance.
@@ -510,6 +526,12 @@ export function mountAuthorizationServer(
     if (typeof body.access_token !== "string" || !JWS.test(body.access_token)) {
       console.error("idp: the token endpoint produced an access token that is not a JWT; withheld");
       return oauthError(500, "server_error", "no token could be issued");
+    }
+    // A service account's token only while its principal is active: principal
+    // disable stops new tokens as well as old ones. Nothing is stored for a
+    // client-credentials token, so withholding it leaves nothing behind.
+    if (grantType === "client_credentials" && !(await serviceActive(db, body.access_token))) {
+      return oauthError(400, "unauthorized_client", "the service account is disabled");
     }
     if (grantType === "authorization_code" || grantType === "refresh_token") {
       const issued = typeof body.refresh_token === "string" ? body.refresh_token : null;

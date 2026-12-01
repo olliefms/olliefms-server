@@ -54,9 +54,13 @@ export type BuiltinAccounts = {
   // caller's read-committed transaction: it takes the owner lock, then share
   // locks the principal's user row and its own, so no change of roles, extra
   // scopes or status commits under the caller's write. A person's entitlement
-  // is its roles' and extra scopes'; a service principal's will be its
-  // client's scopes, here, without any caller changing.
+  // is its roles' and extra scopes'; a service principal's is its enabled
+  // client's registered scopes.
   entitlement(tx: Tx, principalId: string): Promise<readonly Scope[] | null>;
+  // The scopes a service principal's client (subject: the client id) was
+  // registered with, enabled or not: what a caller changing that principal's
+  // status must cover. Null when that client is not a service account.
+  serviceScopes(tx: Tx, clientId: string): Promise<readonly Scope[] | null>;
   // Before the app serves: the module's own checks (its signing key). Boot fails
   // when it rejects.
   prepare(): Promise<void>;

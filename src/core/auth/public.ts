@@ -44,7 +44,7 @@ export {
 } from "./directory.js";
 export { isReservedEmail } from "./email.js";
 export type { IssuerAlgorithm } from "./issuerConfig.js";
-export { toWire } from "./prefix.js";
+export { fromWire, toWire } from "./prefix.js";
 export {
   type Caller,
   type PrincipalEnv,

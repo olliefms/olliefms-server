@@ -118,14 +118,17 @@ async function refuseInactivePasskeyAuthentication(deps: IdpDeps, res: Response)
 
 // A registration that raced past the plugin's check into the unique index is
 // a 500 from the library: answered as the check answers it.
-async function refuseDuplicatePasskey(deps: IdpDeps, request: Request, res: Response): Promise<Response> {
-  if (res.status !== 500) return res;
+async function registeredCredentialId(request: Request): Promise<string | null> {
   const body = (await request
     .clone()
     .json()
     .catch(() => null)) as { response?: { id?: unknown } } | null;
   const id = body?.response?.id;
-  if (typeof id !== "string" || id === "" || !(await passkeyRegistered(deps.db, id))) return res;
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
+async function refuseDuplicatePasskey(deps: IdpDeps, id: string | null, res: Response): Promise<Response> {
+  if (res.status !== 500 || id === null || !(await passkeyRegistered(deps.db, id))) return res;
   return new Response(
     JSON.stringify({ code: PASSKEY_ALREADY_REGISTERED, message: "This passkey is already registered" }),
     { status: 400, headers: { "content-type": "application/json" } },
@@ -171,9 +174,12 @@ export function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: IdpDep
       }
     }
     const request = sub === "passkey/verify-registration" ? await stripCreateSession(c.req.raw) : c.req.raw;
+    // Read before the library consumes the body: the credential id a racing
+    // duplicate registration is answered by.
+    const registering = sub === "passkey/verify-registration" ? await registeredCredentialId(request) : null;
     const res = await throttleForwardedSignIn(c, bound, sub, request, (req) => bound.auth.handler(req));
     if (sub === "passkey/verify-authentication") return refuseInactivePasskeyAuthentication(bound, res);
-    if (sub === "passkey/verify-registration") return refuseDuplicatePasskey(bound, request, res);
+    if (sub === "passkey/verify-registration") return refuseDuplicatePasskey(bound, registering, res);
     return res;
   });
 }

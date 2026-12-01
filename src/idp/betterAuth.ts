@@ -63,7 +63,7 @@ export function createAuth(db: Db, config: Config, options: { quiet?: boolean } 
         registration: {
           afterVerification: async ({ verification }) => {
             const id = verification.registrationInfo?.credential.id;
-            if (id && (await passkeyRegistered(db, id))) throw passkeyAlreadyRegistered();
+            if (duplicateCheck && id && (await passkeyRegistered(db, id))) throw passkeyAlreadyRegistered();
           },
         },
       }),
@@ -73,6 +73,13 @@ export function createAuth(db: Db, config: Config, options: { quiet?: boolean } 
   });
 }
 export type Auth = ReturnType<typeof createAuth>;
+
+let duplicateCheck = true;
+// Tests turn the duplicate check off to force the race it cannot close (the
+// unique index then refuses). Production leaves it on. Config cannot set it.
+export function setPasskeyDuplicateCheck(on: boolean): void {
+  duplicateCheck = on;
+}
 
 export const PASSKEY_ALREADY_REGISTERED = "PASSKEY_ALREADY_REGISTERED";
 export const passkeyAlreadyRegistered = () =>

@@ -25,6 +25,14 @@ Passwords are never taken from arguments. One trailing newline is removed, and
 the length must be 8 to 128 characters. The server applies database migrations
 when it starts. A command run before that finishes exits 5, so run it again.
 
+Upgrading past migration `0025` deletes duplicate passkeys: where two or more
+passkey rows share one credential id, every row but the oldest is removed
+(oldest by creation time, a row with none counting as newest), so that a
+credential id can be unique. The users who held the removed rows sign in with
+that passkey as the user who kept it, or register another. Check for them
+first with `select credential_id, count(*) from passkey group by credential_id
+having count(*) > 1;`.
+
 `AUTH_LOCAL_SIGNIN=false` refuses password sign-in on `/v1/auth/sign-in`,
 `/v1/auth/sign-in/username`, and `/v1/auth/sign-in/email`. The response is 403
 with problem type `local-sign-in-disabled`, and those routes charge no limiter

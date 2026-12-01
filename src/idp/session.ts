@@ -109,33 +109,31 @@ export async function sessionUserInactive(db: Db, sessionId: string): Promise<bo
 }
 
 // The session tokens a request offers the legacy instance: a bearer (raw, or
-// token.signature as the bearer plugin accepts it) and any legacy session
-// cookie (token.signature). Unverified: they are only looked up, to refuse.
+// token.signature as the bearer plugin accepts it) and every legacy session
+// cookie, each read as better-call reads a cookie (trimmed, one pair of
+// surrounding quotes removed, percent-decoded). better-call keeps the first
+// of a repeated name; every occurrence is taken here, so whichever the library
+// would use is among them. Unverified: they are only looked up, to refuse.
 function offeredTokens(headers: Headers): string[] {
-  const tokens: string[] = [];
+  const raw: string[] = [];
   const authorization = headers.get("authorization") ?? "";
-  if (authorization.slice(0, 7).toLowerCase() === "bearer ") {
-    tokens.push(authorization.slice(7).trim());
-  }
+  if (authorization.slice(0, 7).toLowerCase() === "bearer ") raw.push(authorization.slice(7).trim());
   for (const part of (headers.get("cookie") ?? "").split(";")) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
     if (!part.slice(0, eq).trim().endsWith("better-auth.session_token")) continue;
-    tokens.push(part.slice(eq + 1).trim());
+    let value = part.slice(eq + 1).trim();
+    if (value.codePointAt(0) === 34) value = value.slice(1, -1);
+    raw.push(value);
   }
-  return [
-    ...new Set(
-      tokens
-        .map((raw) => {
-          let value = raw;
-          try {
-            value = decodeURIComponent(raw);
-          } catch {}
-          return value.split(".")[0] ?? "";
-        })
-        .filter((token) => token !== "" && token.length <= 256),
-    ),
-  ];
+  const tokens = raw.map((value) => {
+    let decoded = value;
+    try {
+      decoded = decodeURIComponent(value);
+    } catch {}
+    return decoded.split(".")[0] ?? "";
+  });
+  return [...new Set(tokens.filter((token) => token !== "" && token.length <= 256))];
 }
 
 // Whether the request offers the token of a session the legacy instance did

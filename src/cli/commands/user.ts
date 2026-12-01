@@ -228,12 +228,13 @@ const disable: Command = {
 };
 
 // A request in flight during `user disable` can commit a credential after it.
-// Nothing legitimate is created while a user is disabled, so enable signs them
-// out again before they become usable.
+// Nothing legitimate is created while a user is not active, so enable signs such
+// a user out again before they become usable. Enabling an active user removes
+// nothing.
 const enable: Command = {
   name: "user enable",
   synopsis: "<user>",
-  summary: "Sign a user out everywhere and set them active. API keys stay and work again.",
+  summary: "Set a user active, signing a disabled one out everywhere first. API keys stay and work again.",
   args: [1, 1],
   prepare(input) {
     const ref = userRef(input);
@@ -242,7 +243,11 @@ const enable: Command = {
       const done = await audited(db, "user enable", draft, async (tx) => {
         const user = await lockUser(tx, ref, draft);
         const updated = await updateUser(tx, user.id, { status: "active" });
-        const removed = await revocation(tx, user.id, await revokeUserCredentials(tx, user.id));
+        const counts =
+          user.status === "active"
+            ? { devices: 0, sessions: 0, apiKeys: 0, passkeys: 0 }
+            : await revokeUserCredentials(tx, user.id);
+        const removed = await revocation(tx, user.id, counts);
         Object.assign(draft.detail, { previousStatus: user.status, ...removed });
         return { user: updated, removed };
       });

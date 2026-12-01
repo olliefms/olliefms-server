@@ -242,6 +242,18 @@ describe("user enable", () => {
     });
   });
 
+  it("removes nothing from a user who is already active", async () => {
+    const held = await credentials(bobId, "bob");
+    const before = await sessionsOf(bobId);
+    const res = await cli(t, ["user", "enable", "bob", "--json"]);
+    expect(res.code).toBe(0);
+    expect(res.json()).toMatchObject({
+      revoked: { sessions: 0, deviceSessions: 0, passkeys: 0, apiKeys: 0 },
+    });
+    expect(await sessionsOf(bobId)).toHaveLength(before.length);
+    expect((await me(held.apiKey)).status).toBe(200);
+  });
+
   it("says in plain output what it removed and that the API keys work again", async () => {
     await credentials(bobId, "bob");
     await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, bobId));

@@ -56,7 +56,7 @@ management. They keep only their extra scopes, and a credential they create can
 gain access if roles return. To cut access off, set the user's `status` to
 anything other than `active`. `olliefms user disable <user>` does that, and
 also deletes their sessions and revokes their devices; API keys stay and are
-refused until `olliefms user enable <user>`, which signs the user out
+refused until `olliefms user enable <user>`, which signs a disabled user out
 everywhere again before making them active. Changing `status` in the database
 instead deletes nothing, so setting it back to `active` there restores every
 credential. No HTTP API sets it yet.

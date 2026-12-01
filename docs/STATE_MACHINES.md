@@ -39,7 +39,8 @@ Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.
 | --- | --- | --- | --- |
 | (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active | |
 | Active, Inactive | CLI `user disable` [not the last active owner] | Inactive (`disabled`) | In one transaction: every session deleted and every device session revoked with its cascade (section 4). API keys stay and stop resolving. |
-| Active, Inactive | CLI `user enable` | Active | In one transaction: every session deleted and every device session revoked with its cascade (section 4), as for `user disable`, so a session or device session committed after the disable is removed. Restores nothing. API keys, and passkeys no device created, stay and work again. |
+| Inactive | CLI `user enable` | Active | In one transaction: every session deleted and every device session revoked with its cascade (section 4), as for `user disable`, so a session or device session committed after the disable is removed. Restores nothing. API keys, and passkeys no device created, stay and work again. |
+| Active | CLI `user enable` | Active | Nothing is removed. |
 | Active | status changed in the database | Inactive | Nothing is deleted. Every credential below stops resolving. |
 | Inactive | status changed back in the database | Active | Every credential that was not deleted or revoked works again. |
 
@@ -100,7 +101,7 @@ Invariants:
 - **S4.** Credential management (enrol, API-key create and delete, passkey routes, credential delete) needs a Full session: not scoped, not device-bound, not an API key (`canManageCredentials`, `src/policy/credentials.ts`).
 - **S5.** `scopedDown` is read from the column (`scopes IS NOT NULL`), never inferred from the effective set. A session narrowed to the whole entitlement stays Scoped.
 
-Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable` leaves a Dormant session, which `user enable` deletes. A full session's request that overlapped a revocation can likewise enrol a device, register a passkey or create an API key afterwards. `user sessions revoke` or `user enable` run later removes the sessions and devices, with what those devices created. A passkey no device created stays until `user passkey reset`, and such an API key until it is deleted over HTTP. A request still running when `user enable` commits is not covered.
+Known gap: a revocation does not stop a request already past its checks. A password sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. One that overlapped `user disable` leaves a Dormant session, which `user enable` deletes. A full session's request that overlapped a revocation can likewise enrol a device, register a passkey or create an API key afterwards. `user sessions revoke` run later, or `user enable` of a disabled user, removes the sessions and devices, with what those devices created. A passkey no device created stays until `user passkey reset`, and such an API key until it is deleted over HTTP. A request still running when `user enable` commits is not covered.
 
 ## 3. Device session
 

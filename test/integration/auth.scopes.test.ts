@@ -7,7 +7,6 @@ import { roleScopes } from "../../src/auth/roles.js";
 import { DEFAULT_SCOPE_PREFIX, fromWire } from "../../src/core/auth/prefix.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import {
-  apikey as apikeyTable,
   deviceSessions,
   passkey as passkeyTable,
   session as sessionTable,
@@ -106,16 +105,6 @@ const sessionsOf = (userId: string) =>
 const failureRows = async (username: string) =>
   (await t.pool.query("select failures from auth_failure where key = $1", [`name:${username}`])).rows;
 
-const mintKey = (userId: string, headers: Record<string, string>, body: Record<string, unknown> = {}) =>
-  post(`/v1/users/${userId}/api-keys`, { name: "k", ...body }, headers);
-
-async function keyHeaders(userId: string, headers: Record<string, string>, scopes?: string[]) {
-  const res = await mintKey(userId, headers, scopes ? { scopes } : {});
-  expect(res.status, await res.clone().text()).toBe(201);
-  const created = (await res.json()) as { id: string; key: string };
-  return { id: created.id, headers: bearer(created.key) };
-}
-
 describe("sign-in narrowing", () => {
   let dispatcherId: string;
   let driverId: string;
@@ -161,7 +150,7 @@ describe("sign-in narrowing", () => {
     expect(await failureRows("n.driver")).toEqual([]);
   });
 
-  it.each(["*", "trips:*", "driver", "olliefms:me:read", "me:read:self"])(
+  it.each(["*", "trips:*", "driver", "olliefms:me:read", "me:read:self", "loads:settle"])(
     "rejects the scope name %s with 400",
     async (scope) => {
       expect((await signIn("n.driver", { scopes: [scope] })).status).toBe(400);
@@ -170,7 +159,7 @@ describe("sign-in narrowing", () => {
   );
 
   // Ignoring either would hand a client that asked to be narrowed a full session.
-  it.each([{ roles: ["driver"] }, { scope: "me:read" }])(
+  it.each([{ roles: ["driver"] }, { scope: "me:read" }, { scope: ["me:read"] }, { Scopes: ["me:read"] }])(
     "rejects the unknown field in %o with 400 instead of signing in unnarrowed",
     async (extra) => {
       const res = await signIn("n.driver", extra);
@@ -218,6 +207,28 @@ describe("a narrowed session", () => {
     expect(sorted((await me(headers)).scopes)).toEqual(sorted(asked));
   });
 
+  it("keeps a :self scope through a demotion that still covers it, and never the plain one", async () => {
+    const user = await newUser("shrink.me", ["dispatcher"]);
+    const asked = [SCOPE.tripsRead, SCOPE.stopsWriteSelf];
+    const { headers } = await signInAs(t, "shrink.me", PASSWORD, asked);
+    await setRoles(user.id, ["driver"]);
+    expect(await me(headers)).toMatchObject({ scopes: [SCOPE.stopsWriteSelf] });
+    expect((await post("/v1/probes/1/plain", {}, headers)).status).toBe(403);
+    await setRoles(user.id, []);
+    expect(await me(headers)).toMatchObject({ scopes: [] });
+  });
+
+  it("never turns a stored :self name into the plain scope", async () => {
+    const user = await newUser("stored.self", ["dispatcher"]);
+    const { headers } = await signInAs(t, "stored.self", PASSWORD, [SCOPE.tripsReadSelf]);
+    await t.db
+      .update(sessionTable)
+      .set({ scopes: [SCOPE.tripsReadSelf, "me:read:self"] })
+      .where(eq(sessionTable.userId, user.id));
+    expect(await me(headers)).toMatchObject({ scopes: [SCOPE.tripsReadSelf] });
+    expect((await post("/v1/probes/1/plain", {}, headers)).status).toBe(403);
+  });
+
   it("stays scopedDown when it names the whole entitlement, and credential routes refuse it", async () => {
     const user = await newUser("all.of.it", ["driver"]);
     const res = await signIn("all.of.it", { scopes: roleScopes("driver") });
@@ -227,7 +238,11 @@ describe("a narrowed session", () => {
     const who = await me(headers);
     expect(who.scopedDown).toBe(true);
     expect(sorted(who.scopes)).toEqual(sorted(roleScopes("driver")));
-    expect((await mintKey(user.id, headers)).status).toBe(403);
+    const drop = await t.app.request(`/v1/users/${user.id}/credentials/${user.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(drop.status).toBe(403);
     const enrol = await post(
       "/v1/auth/device-sessions",
       { deviceName: "phone", platform: "ios", pin: "4821" },
@@ -369,7 +384,7 @@ describe("a user with no roles", () => {
     }
     expect((await post("/v1/probes/1/own", {}, headers)).status).toBe(403);
     const other = await newUser("somebody.else", ["driver"]);
-    expect((await get(`/v1/users/${other.id}/api-keys`, headers)).status).toBe(403);
+    expect((await get(`/v1/users/${other.id}/credentials`, headers)).status).toBe(403);
   });
 
   it("cannot narrow to any scope", async () => {
@@ -377,85 +392,11 @@ describe("a user with no roles", () => {
     expect((await signIn("nobody.yet", { scopes: [] })).status).toBe(403);
   });
 
-  it("mints a key that holds nothing and cannot ask for more", async () => {
-    expect((await mintKey(id, headers, { scopes: [SCOPE.meRead] })).status).toBe(403);
-    const key = await keyHeaders(id, headers);
-    expect(await me(key.headers)).toMatchObject({ id, scopes: [] });
-    expect((await get("/v1/events", key.headers)).status).toBe(403);
-  });
-
   it("is what an unknown role name gives", async () => {
     const user = await newUser("odd.role", ["driver"]);
     await setRoles(user.id, ["superuser"]);
     const odd = (await signInAs(t, "odd.role", PASSWORD)).headers;
     expect(await me(odd)).toMatchObject({ scopes: [] });
-  });
-});
-
-describe("api key scopes", () => {
-  let dispatcherId: string;
-  let driverId: string;
-  let dispatcher: Record<string, string>;
-  let driver: Record<string, string>;
-  beforeAll(async () => {
-    dispatcherId = (await newUser("key.dispatch", ["dispatcher"])).id;
-    driverId = (await newUser("key.driver", ["driver"])).id;
-    await newUser("key.dm", ["dispatcher"], [SCOPE.usersWrite]);
-    await newUser("key.lead", ["driver"], [SCOPE.usersWrite]);
-    dispatcher = (await signInAs(t, "key.dispatch", PASSWORD)).headers;
-    driver = (await signInAs(t, "key.driver", PASSWORD)).headers;
-  });
-
-  it("can ask for a :self form the owner and caller cover by the plain scope", async () => {
-    const key = await keyHeaders(dispatcherId, dispatcher, [SCOPE.stopsWriteSelf]);
-    expect(await me(key.headers)).toMatchObject({ scopes: [SCOPE.stopsWriteSelf], scopedDown: true });
-  });
-
-  it("cannot ask for a plain scope the owner holds only as :self", async () => {
-    expect((await mintKey(driverId, driver, { scopes: [SCOPE.tripsRead] })).status).toBe(403);
-  });
-
-  it("cannot ask for a plain scope the caller holds only as :self", async () => {
-    const lead = (await signInAs(t, "key.lead", PASSWORD)).headers;
-    const res = await mintKey(dispatcherId, lead, { scopes: [SCOPE.tripsRead] });
-    expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ detail: "A key cannot exceed the caller's scopes" });
-  });
-
-  it("defaults to the owner scopes the caller covers", async () => {
-    const dm = (await signInAs(t, "key.dm", PASSWORD)).headers;
-    const key = await keyHeaders(driverId, dm);
-    // A dispatcher covers a driver's :self scopes except positions and settlements,
-    // where it holds no plain scope that writes or reads them.
-    const withheld: string[] = [SCOPE.positionsWriteSelf, SCOPE.driverSettlementsReadSelf];
-    const expected = roleScopes("driver").filter((s) => !withheld.includes(s));
-    expect(sorted((await me(key.headers)).scopes)).toEqual(sorted(expected));
-    const lead = (await signInAs(t, "key.lead", PASSWORD)).headers;
-    const narrow = await keyHeaders(dispatcherId, lead);
-    expect(sorted((await me(narrow.headers)).scopes)).toEqual(
-      sorted([SCOPE.meRead, SCOPE.meWrite, SCOPE.notificationsRead, SCOPE.notificationsWrite]),
-    );
-  });
-
-  it("is bounded on every request by what the owner holds now", async () => {
-    const user = await newUser("key.shrink", ["dispatcher"]);
-    const headers = (await signInAs(t, "key.shrink", PASSWORD)).headers;
-    const key = await keyHeaders(user.id, headers, [SCOPE.tripsRead, SCOPE.stopsWriteSelf]);
-    await setRoles(user.id, ["driver"]);
-    expect(await me(key.headers)).toMatchObject({ scopes: [SCOPE.stopsWriteSelf] });
-    expect((await post("/v1/probes/1/plain", {}, key.headers)).status).toBe(403);
-    await setRoles(user.id, []);
-    expect(await me(key.headers)).toMatchObject({ scopes: [] });
-  });
-
-  it("never turns a stored :self name into the plain scope", async () => {
-    const key = await keyHeaders(dispatcherId, dispatcher, [SCOPE.tripsReadSelf]);
-    await t.db
-      .update(apikeyTable)
-      .set({ metadata: JSON.stringify({ scopes: [SCOPE.tripsReadSelf, "me:read:self"] }) })
-      .where(eq(apikeyTable.id, key.id));
-    expect(await me(key.headers)).toMatchObject({ scopes: [SCOPE.tripsReadSelf] });
-    expect((await post("/v1/probes/1/plain", {}, key.headers)).status).toBe(403);
   });
 });
 
@@ -467,15 +408,13 @@ describe("events routes need events:read", () => {
     expect((await t.app.request("/v1/events/stream", { method: "HEAD" })).status).toBe(401);
   });
 
-  it("answers 403 to a user, a narrowed session and a key without the scope", async () => {
-    const driverId = (await newUser("ev.driver", ["driver"])).id;
-    const ownerId = (await newUser("ev.owner", ["owner"])).id;
+  it("answers 403 to a user and a narrowed session without the scope", async () => {
+    await newUser("ev.driver", ["driver"]);
+    await newUser("ev.owner", ["owner"]);
     const driver = (await signInAs(t, "ev.driver", PASSWORD)).headers;
     const narrowed = (await signInAs(t, "ev.owner", PASSWORD, [SCOPE.meRead])).headers;
     const full = (await signInAs(t, "ev.owner", PASSWORD)).headers;
-    const key = await keyHeaders(ownerId, full, [SCOPE.meRead]);
-    const driverKey = await keyHeaders(driverId, driver);
-    for (const headers of [driver, narrowed, key.headers, driverKey.headers]) {
+    for (const headers of [driver, narrowed]) {
       for (const path of ["/v1/events", "/v1/events/stream"]) {
         const res = await get(path, headers);
         expect(res.status, path).toBe(403);
@@ -486,8 +425,8 @@ describe("events routes need events:read", () => {
       const head = await t.app.request("/v1/events/stream", { method: "HEAD", headers });
       expect(head.status).toBe(403);
     }
-    const reader = await keyHeaders(ownerId, full, [SCOPE.eventsRead]);
-    expect((await get("/v1/events", reader.headers)).status).toBe(200);
+    const reader = (await signInAs(t, "ev.owner", PASSWORD, [SCOPE.eventsRead])).headers;
+    expect((await get("/v1/events", reader)).status).toBe(200);
     expect((await get("/v1/events", full)).status).toBe(200);
   });
 });

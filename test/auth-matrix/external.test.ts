@@ -309,22 +309,19 @@ describe("refusals", () => {
   });
 
   it("refuses every legacy credential", async () => {
-    // A real session and API key, minted by the built-in app on the same database.
+    // A real session, minted by the built-in app on the same database.
     await createUser(t, { username: "erin.owner", password: PASSWORD, roles: ["owner"] });
     const { token: sessionToken, headers } = await signInAs(t, "erin.owner", PASSWORD);
     expect((await t.app.request("/v1/me", { headers })).status).toBe(200);
-    const userId = ((await (await t.app.request("/v1/me", { headers })).json()) as { id: string }).id;
-    const created = await t.app.request(`/v1/users/${userId}/api-keys`, {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ name: "k" }),
-    });
-    const { key } = (await created.json()) as { key: string };
-    expect(key).toMatch(/^olld_/);
 
-    for (const value of [key, sessionToken, "olld_anything"]) {
+    // A bearer with the removed API keys' prefix is a token like any other bad
+    // one. ext throws on any use of better-auth.
+    for (const value of [sessionToken, "olld_anything"]) {
       const res = await ext.request("/v1/me", { headers: bearer(value) });
       expect(res.status).toBe(401);
+      expect(res.headers.get("www-authenticate")).toBe(
+        `Bearer error="invalid_token", error_description="malformed token", resource_metadata="${METADATA}"`,
+      );
       expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/invalid_token" });
     }
     const cookie = await ext.request("/v1/me", {
@@ -353,9 +350,6 @@ describe("refusals", () => {
       ["GET", "/v1/auth/passkey/generate-register-options"],
       ["POST", "/v1/auth/device-sessions"],
       ["POST", "/v1/auth/unlock"],
-      ["GET", `/v1/users/${id}/api-keys`],
-      ["POST", `/v1/users/${id}/api-keys`],
-      ["DELETE", `/v1/users/${id}/api-keys/k`],
       ["GET", `/v1/users/${id}/credentials`],
       ["DELETE", `/v1/users/${id}/credentials/c`],
     ];
@@ -369,6 +363,17 @@ describe("refusals", () => {
         expect(res.status, `${method} ${path}`).toBe(404);
       }
     }
+    // The removed API-key routes are paths no route declares: 404 once signed
+    // in, and the sign-in challenge before that.
+    for (const [method, path] of [
+      ["GET", `/v1/users/${id}/api-keys`],
+      ["POST", `/v1/users/${id}/api-keys`],
+      ["DELETE", `/v1/users/${id}/api-keys/k`],
+      ["POST", "/v1/auth/api-key/create"],
+    ] as const) {
+      expect((await extLocal.request(path, { method, headers: h })).status, `${method} ${path}`).toBe(404);
+      expect((await extLocal.request(path, { method })).status, `anonymous ${method} ${path}`).toBe(401);
+    }
     const doc = (await (await extLocal.request("/openapi.json")).json()) as {
       paths: Record<string, unknown>;
     };
@@ -378,7 +383,6 @@ describe("refusals", () => {
     const version = (await (await extLocal.request("/v1/system/version")).json()) as {
       capabilities: string[];
     };
-    expect(version.capabilities).not.toContain("auth.api-keys");
     expect(version.capabilities).not.toContain("auth.device-sessions");
     expect(version.capabilities).toContain("events.stream");
   });

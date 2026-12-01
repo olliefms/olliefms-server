@@ -337,7 +337,7 @@ describe("unlock lock order", () => {
 
 describe("malformed JSON", () => {
   it("returns a 400 problem on JSON routes and writes no limiter row", async () => {
-    const user = await createUser(t, { username: "r7.json", password: PASSWORD, roles: ["owner"] });
+    await createUser(t, { username: "r7.json", password: PASSWORD, roles: ["owner"] });
     const { headers } = await signInAs(t, "r7.json", PASSWORD);
     const before = Number((await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n);
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -356,8 +356,8 @@ describe("malformed JSON", () => {
     try {
       const signIn = await send("/v1/auth/sign-in");
       const unlock = await send("/v1/auth/unlock");
-      const apiKey = await send(`/v1/users/${user.id}/api-keys`, headers);
-      for (const res of [signIn, unlock, apiKey]) {
+      const enrol = await send("/v1/auth/device-sessions", headers);
+      for (const res of [signIn, unlock, enrol]) {
         expect(res.status).toBe(400);
         expect(res.headers.get("content-type")).toContain("application/problem+json");
         expect(await res.json()).toEqual(problem);

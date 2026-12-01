@@ -26,9 +26,7 @@ describe("credential route decision", () => {
   it("guards the registered mint and remove routes, including hono templates", () => {
     const guarded = [
       ["POST", "/v1/auth/device-sessions"],
-      ["POST", "/v1/users/11111111-1111-4111-8111-111111111111/api-keys"],
-      ["POST", "/v1/users/:id/api-keys"],
-      ["DELETE", "/v1/users/:id/api-keys/:keyId"],
+      ["DELETE", "/v1/users/11111111-1111-4111-8111-111111111111/credentials/c"],
       ["DELETE", "/v1/users/:id/credentials/:credId"],
       ["GET", "/v1/auth/passkey/generate-register-options"],
       ["POST", "/v1/auth/passkey/verify-registration"],
@@ -43,7 +41,6 @@ describe("credential route decision", () => {
 
   it("leaves reads, sign-in, and passkey authentication open", () => {
     const open = [
-      ["GET", "/v1/users/:id/api-keys"],
       ["GET", "/v1/users/:id/credentials"],
       ["HEAD", "/v1/users/:id/credentials"],
       ["POST", "/v1/auth/sign-in"],
@@ -60,7 +57,7 @@ describe("credential route decision", () => {
     const unknown = [
       ["POST", "/v1/auth/passkey/brand-new-mint"],
       ["GET", "/v1/auth/passkey/brand-new-mint"],
-      ["POST", "/v1/users/:id/api-keys/rotate"],
+      ["POST", "/v1/users/:id/credentials/c/rotate"],
       ["POST", "/v1/auth/device-sessions/extra"],
       ["GET", "/v1/no-such-route"],
       ["POST", "/v1/me"],
@@ -76,8 +73,7 @@ describe("credential route decision", () => {
     // A real method is declared on this path, so an undeclared verb is refused.
     // It must not be open just because middleware is mounted here as ALL.
     expect(credentialDecision("ALL", "/v1/auth/device-sessions")).toBe("refuse");
-    expect(credentialDecision("ALL", "/v1/users/:id/api-keys")).toBe("unknown");
-    expect(credentialDecision("ALL", "/v1/users/:id/api-keys/*")).toBe("unknown");
+    expect(credentialDecision("ALL", "/v1/users/:id/credentials")).toBe("unknown");
   });
 
   it("refuses a method that a known auth path does not list", () => {
@@ -112,23 +108,18 @@ describe("canManageCredentials", () => {
     expect(isDeny(canManageCredentials(user({ scopedDown: true }), false))).toBe(true);
     expect(isDeny(canManageCredentials(user(), true))).toBe(true);
     expect(isDeny(canManageCredentials({ kind: "anonymous" }, false))).toBe(true);
-    expect(
-      isDeny(
-        canManageCredentials(
-          {
-            kind: "apikey",
-            principalId: "principal-1",
-            label: "user",
-            displayName: "user-1",
-            userId: "user-1",
-            apiKeyId: "key-1",
-            scopes: ["users:write"],
-            scopedDown: false,
-          },
-          false,
-        ),
-      ),
-    ).toBe(true);
+    const token: Principal = {
+      kind: "token",
+      principalId: "principal-1",
+      label: "user",
+      issuer: "https://idp.example.test",
+      subject: "user-1",
+      clientId: "fleet-web",
+      displayName: "user-1",
+      scopes: ["users:write"],
+      expiresAt: new Date(),
+    };
+    expect(isDeny(canManageCredentials(token, false))).toBe(true);
   });
 });
 

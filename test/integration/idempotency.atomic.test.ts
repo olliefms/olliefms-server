@@ -15,7 +15,7 @@ import { createUser, signInAs } from "../helpers/fixtures.js";
 type Entry = { id: string };
 const policy: Policy<Entry, null> = {
   listFilter: () => null,
-  canRead: (p) => p.kind === "user" || p.kind === "apikey",
+  canRead: (p) => p.kind === "user",
   fieldMask: () => fields<Entry>()("id"),
   canAct: () => ALLOW,
 };

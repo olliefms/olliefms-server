@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  apikey as apikeyTable,
   deviceSessions,
   passkey as passkeyTable,
   session as sessionTable,
@@ -50,36 +49,28 @@ async function unlock(deviceSessionId: string, deviceSecret: string) {
   return ((await res.json()) as { token: string }).token;
 }
 
-async function createKey(name: string) {
-  const res = await t.app.request(`/v1/users/${userId}/api-keys`, json({ name }));
-  expect(res.status).toBe(201);
-  return (await res.json()) as { id: string; key: string };
-}
-
 const me = (token: string) => t.app.request("/v1/me", { headers: { authorization: `Bearer ${token}` } });
 
 async function counts() {
   const devices = (
     await t.db.select({ id: deviceSessions.id }).from(deviceSessions).where(eq(deviceSessions.userId, userId))
   ).length;
-  const keys = (
-    await t.db.select({ id: apikeyTable.id }).from(apikeyTable).where(eq(apikeyTable.referenceId, userId))
-  ).length;
   const passkeys = (
     await t.db.select({ id: passkeyTable.id }).from(passkeyTable).where(eq(passkeyTable.userId, userId))
   ).length;
-  return { devices, keys, passkeys };
+  return { devices, passkeys };
 }
 
 describe("device revoke cascades to credentials that device minted", () => {
   it("refuses device minting, and revoke kills a session that request minted", async () => {
     const parent = await enrol("lost phone");
-    const kept = await createKey("kept");
+    // A session no device made, which the revoke has to leave alone.
+    const kept = (await signInAs(t, "r12.cascade", PASSWORD)).token;
     const [keptRow] = await t.db
-      .select({ mintedByDeviceSessionId: apikeyTable.mintedByDeviceSessionId })
-      .from(apikeyTable)
-      .where(eq(apikeyTable.id, kept.id));
-    expect(keptRow?.mintedByDeviceSessionId).toBeNull();
+      .select({ deviceSessionId: sessionTable.deviceSessionId })
+      .from(sessionTable)
+      .where(eq(sessionTable.token, kept));
+    expect(keptRow?.deviceSessionId).toBeNull();
     const parentToken = await unlock(parent.deviceSessionId, parent.deviceSecret);
     const deviceHeaders = { authorization: `Bearer ${parentToken}` };
     const before = await counts();
@@ -90,7 +81,6 @@ describe("device revoke cascades to credentials that device minted", () => {
         path: "/v1/auth/device-sessions",
         body: { deviceName: "cloned", platform: "ios", pin: "4821" },
       },
-      { method: "POST", path: `/v1/users/${userId}/api-keys`, body: { name: "stolen" } },
       { method: "GET", path: "/v1/auth/passkey/generate-register-options" },
       {
         method: "POST",
@@ -100,7 +90,6 @@ describe("device revoke cascades to credentials that device minted", () => {
       { method: "POST", path: "/v1/auth/passkey/update-passkey", body: { name: "renamed" } },
       { method: "POST", path: "/v1/auth/passkey/delete-passkey", body: { id: parent.deviceSessionId } },
       { method: "DELETE", path: `/v1/users/${userId}/credentials/${parent.deviceSessionId}` },
-      { method: "DELETE", path: `/v1/users/${userId}/api-keys/${kept.id}` },
     ];
     for (const attempt of attempts) {
       const res = await t.app.request(attempt.path, {
@@ -130,7 +119,7 @@ describe("device revoke cascades to credentials that device minted", () => {
     expect(stamped?.deviceSessionId).toBe(parent.deviceSessionId);
     expect((await me(mintedToken)).status).toBe(200);
     expect((await me(parentToken)).status).toBe(200);
-    expect((await me(kept.key)).status).toBe(200);
+    expect((await me(kept)).status).toBe(200);
 
     const del = await t.app.request(`/v1/users/${userId}/credentials/${parent.deviceSessionId}`, {
       method: "DELETE",
@@ -139,7 +128,7 @@ describe("device revoke cascades to credentials that device minted", () => {
     expect(del.status).toBe(204);
     expect((await me(parentToken)).status).toBe(401);
     expect((await me(mintedToken)).status).toBe(401);
-    expect((await me(kept.key)).status).toBe(200);
+    expect((await me(kept)).status).toBe(200);
     expect((await t.app.request("/v1/me", { headers })).status).toBe(200);
     const [parentRow] = await t.db
       .select({ revokedAt: deviceSessions.revokedAt })
@@ -158,9 +147,9 @@ describe("device revoke cascades to credentials that device minted", () => {
     expect(again.status).toBe(401);
   });
 
-  it("a PIN revoke at the threshold removes the device's unlock session and leaves a full-session key", async () => {
+  it("a PIN revoke at the threshold removes the device's unlock session and leaves a session no device made", async () => {
     const parent = await enrol("pin phone");
-    const kept = await createKey("pin-kept");
+    const kept = (await signInAs(t, "r12.cascade", PASSWORD)).token;
     const token = await unlock(parent.deviceSessionId, parent.deviceSecret);
     const deviceHeaders = { authorization: `Bearer ${token}` };
     const before = await counts();
@@ -181,7 +170,7 @@ describe("device revoke cascades to credentials that device minted", () => {
     );
     expect(attempt.status).toBe(401);
     expect((await me(token)).status).toBe(401);
-    expect((await me(kept.key)).status).toBe(200);
+    expect((await me(kept)).status).toBe(200);
     const [parentRow] = await t.db
       .select({ revokedAt: deviceSessions.revokedAt })
       .from(deviceSessions)

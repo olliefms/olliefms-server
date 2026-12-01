@@ -111,8 +111,6 @@ describe("the committed openapi.json", () => {
       "https://olliefms.org/problems/forbidden",
       "https://olliefms.org/problems/insufficient_scope",
     ];
-    expect(types("/v1/users/{id}/api-keys", "post")).toEqual(both);
-    expect(types("/v1/users/{id}/api-keys/{keyId}", "delete")).toEqual(both);
     expect(types("/v1/users/{id}/credentials/{credId}", "delete")).toEqual(both);
     expect(types("/v1/auth/device-sessions", "post")).toEqual([both[0]]);
   });

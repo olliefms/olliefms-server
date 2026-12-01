@@ -13,6 +13,7 @@ import { isRealEmail } from "../../src/core/auth/email.js";
 import { createDb, type Db } from "../../src/db/client.js";
 import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
 import { createEventBus } from "../../src/events/bus.js";
+import { registerEventVisibility } from "../../src/events/policy.js";
 import { from } from "../helpers/app.js";
 import { cliEnv, json } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
@@ -88,7 +89,9 @@ const SEEDS: Seed[] = [
 
 // Created through better-auth on the old schema, with every kind of credential.
 const held = { userId: "", session: "", apiKey: "", deviceId: id(900), deviceSecret: "" };
-const gone = { userId: "", session: "", apiKey: "" };
+const gone = { userId: "", session: "" };
+// An event a key wrote, and the key's id.
+const JOURNALLED_KEY = id(901);
 
 const CONFIG = () => loadConfig(cliEnv(container.getConnectionUri()));
 
@@ -120,11 +123,19 @@ async function withCredentials(username: string, status: string) {
      values (gen_random_uuid(), $1, $2, now() + interval '30 days', now())`,
     [user.id, session],
   );
-  const key = await auth.api.createApiKey({
-    body: { name: "old", userId: user.id, metadata: { scopes: ["me:read"] } },
-  });
+  // As the removed api-key plugin stored one: the key's SHA-256, never the key.
+  const apiKey = `olld_${randomBytes(32).toString("hex")}`;
+  await pool.query(
+    `insert into apikey (id, name, reference_id, key, created_at, updated_at, metadata)
+     values (gen_random_uuid(), 'old', $1, $2, now(), now(), $3)`,
+    [
+      user.id,
+      createHash("sha256").update(apiKey).digest("base64url"),
+      JSON.stringify({ scopes: ["me:read"] }),
+    ],
+  );
   await pool.query(`update "user" set status = $2 where id = $1`, [user.id, status]);
-  return { userId: user.id, session, apiKey: key.key };
+  return { userId: user.id, session, apiKey };
 }
 
 beforeAll(async () => {
@@ -153,6 +164,11 @@ beforeAll(async () => {
   }
   Object.assign(held, await withCredentials("keeper", "active"));
   Object.assign(gone, await withCredentials("leaver", "disabled"));
+  await pool.query(
+    `insert into events (type, entity_kind, entity_id, actor_kind, actor_id, on_behalf_of_user_id)
+     values ('legacy.made', 'legacy', 'l1', 'apikey', $1, $2)`,
+    [JOURNALLED_KEY, held.userId],
+  );
   held.deviceSecret = randomBytes(32).toString("hex");
   await pool.query(
     `insert into device_sessions (id, user_id, device_name, platform, secret_hash, pin_hash)
@@ -268,8 +284,26 @@ describe("no existing user loses access on upgrade", () => {
     expect(await res.json()).toMatchObject({ id: held.userId, displayName: "keeper", issuer: null });
   });
 
-  it("keeps an API key issued before the migration", async () => {
-    expect((await me(held.apiKey)).status).toBe(200);
+  it("refuses an API key issued before the upgrade, and has dropped its table", async () => {
+    const res = await me(held.apiKey);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe("Bearer");
+    expect((await pool.query("select to_regclass('apikey') as found")).rows).toEqual([{ found: null }]);
+  });
+
+  it("leaves an event an API key wrote as it was, and serves it", async () => {
+    const { rows } = await pool.query(
+      "select actor_kind, actor_id, on_behalf_of_user_id from events where entity_kind = 'legacy'",
+    );
+    expect(rows).toEqual([
+      { actor_kind: "apikey", actor_id: JOURNALLED_KEY, on_behalf_of_user_id: held.userId },
+    ]);
+    registerEventVisibility("legacy", () => true);
+    const res = await app.request("/v1/events?entityKind=legacy", {
+      headers: { authorization: `Bearer ${held.session}` },
+    });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { items: unknown[] }).items).toMatchObject([{ actorKind: "apikey" }]);
   });
 
   it("keeps the password", async () => {
@@ -293,7 +327,6 @@ describe("no existing user loses access on upgrade", () => {
 
   it("gives nothing back to a user who was disabled", async () => {
     expect((await me(gone.session)).status).toBe(401);
-    expect((await me(gone.apiKey)).status).toBe(401);
     const res = await app.request(
       "/v1/auth/sign-in",
       json({ username: "leaver", password: PASSWORD }),

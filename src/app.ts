@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
 import { findActiveAccount } from "./auth/account.js";
-import { mountApiKeys } from "./auth/apiKeys.js";
 import type { Auth, SessionWriter } from "./auth/betterAuth.js";
 import { mountDeviceSessions } from "./auth/deviceSessions.js";
 import {
@@ -54,9 +53,9 @@ import {
 import { isDeny } from "./policy/types.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
-// better-auth exposes many sub-routes under its own handler (including
-// api-key create/list/delete and sign-up), some of which would let a
-// signed-in caller mint credentials the API layer never intended to grant.
+// better-auth exposes many sub-routes under its own handler (sign-up among
+// them), some of which would let a caller mint credentials or accounts the API
+// layer never intended to grant.
 // Only the sub-paths we actually rely on are forwarded to it; everything
 // else falls through to a standard 404.
 // Methods are the ones better-auth actually mounts. The wildcard handler
@@ -229,8 +228,8 @@ const Me = z.object({
     .nullable()
     .openapi({
       description:
-        "When the presented credential expires: an access token's exp, or a session's or API key's " +
-        "expiry, or null for a key with no expiry. A session's expiry may be extended as it is used.",
+        "When the presented credential expires: an access token's exp, or a session's expiry. A session's " +
+        "expiry may be extended as it is used.",
     }),
   issuer: z.string().nullable().openapi({
     description: "The identity provider that issued the principal. Null for a built-in account.",
@@ -284,7 +283,7 @@ export function buildApp(deps: AppDeps) {
   const bound = deps;
   const issuerMode = issuerModeFor(deps);
   // External mode: only the issuer's tokens authenticate, and the built-in
-  // account routes (sign-in, sessions, passkeys, API keys, device sessions)
+  // account routes (sign-in, sessions, passkeys, device sessions)
   // are not mounted. better-auth may exist but is never consulted.
   const external = issuerMode !== null;
   const app = new OpenAPIHono<PrincipalEnv>({
@@ -305,11 +304,11 @@ export function buildApp(deps: AppDeps) {
   app.use("/v1/*", resolvePrincipal(bound, issuerMode));
   // A device-unlocked session stamps provenance on inserts this request
   // reaches. The credential guard below refuses those routes; the stamp is
-  // there for a handler that runs anyway. Passkeys and API keys still take
-  // it. A listed sign-in records the device as a candidate only, and the
-  // session hook stamps it when the new session's user owns it. Any other
-  // sign-in still runs under the blanket context, and that hook writes no
-  // device on the session. Unlock writes deviceSessionId itself.
+  // there for a handler that runs anyway. Passkeys still take it. A listed
+  // sign-in records the device as a candidate only, and the session hook stamps
+  // it when the new session's user owns it. Any other sign-in still runs under
+  // the blanket context, and that hook writes no device on the session. Unlock
+  // writes deviceSessionId itself.
   app.use("/v1/*", async (c, next) => {
     const p = c.get("principal");
     if (p.kind !== "user") return next();
@@ -360,7 +359,6 @@ export function buildApp(deps: AppDeps) {
   mountSystemRoutes(app, bound, external);
   if (!external) {
     mountDeviceSessions(app, bound);
-    mountApiKeys(app, bound);
     mountForwardedAuth(app, bound);
   }
   app.openapi(meRoute, (c) => {
@@ -372,13 +370,12 @@ export function buildApp(deps: AppDeps) {
       id: p.principalId,
       ...(caller.username ? { username: caller.username } : {}),
       displayName: p.displayName,
-      // Sessions and API keys both act as the user.
       kind: p.label,
       scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
       scopePrefix,
       scopedDown: p.kind === "token" ? false : p.scopedDown,
       driverProfileId: p.driverProfileId ?? null,
-      expiresAt: caller.expiresAt?.toISOString() ?? null,
+      expiresAt: caller.expiresAt.toISOString(),
       issuer: p.kind === "token" ? shownIssuer(p.issuer) : null,
     });
   });

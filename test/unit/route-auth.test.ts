@@ -39,11 +39,8 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/principals/{id}": any(SCOPE.usersRead),
   "POST /v1/principals/{id}/disable": any(SCOPE.usersWrite),
   "POST /v1/principals/{id}/enable": any(SCOPE.usersWrite),
-  "DELETE /v1/users/{id}/api-keys/{keyId}": orOwn(SCOPE.usersWrite),
   "DELETE /v1/users/{id}/credentials/{credId}": orOwn(SCOPE.usersWrite),
-  "GET /v1/users/{id}/api-keys": orOwn(SCOPE.usersRead),
   "GET /v1/users/{id}/credentials": orOwn(SCOPE.usersRead),
-  "POST /v1/users/{id}/api-keys": orOwn(SCOPE.usersWrite),
   [PROBE]: any(SCOPE.maintenanceDelete),
 };
 

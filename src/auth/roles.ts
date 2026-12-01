@@ -1,6 +1,6 @@
 import { covers, isScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 
-// Role names are only inputs to the session and API-key resolver in this
+// Role names are only inputs to the session resolver in this
 // directory. Everything past principal resolution reads scopes.
 
 export const ROLES = ["owner", "fleet_manager", "dispatcher", "driver"] as const;
@@ -184,12 +184,6 @@ export function entitledScopes(roles: readonly string[], extra: readonly string[
 // outside the catalog is dropped before it is compared.
 export function coveredScopes(held: readonly Scope[], names: readonly string[]): Scope[] {
   return [...new Set(names.filter((name): name is Scope => isScope(name) && covers(held, name)))];
-}
-
-export function scopesEqual(a: readonly Scope[], b: readonly Scope[]): boolean {
-  if (a.length !== b.length) return false;
-  const setB = new Set(b);
-  return a.every((s) => setB.has(s));
 }
 
 // The scopes a new session carries. A request is granted whole or not at all.

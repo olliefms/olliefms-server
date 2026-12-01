@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  apikey as apikeyTable,
   deviceSessions,
   passkey as passkeyTable,
   session as sessionTable,
@@ -100,16 +99,11 @@ async function registrationAttempts(headers: Record<string, string>) {
 }
 
 describe("passkey registration cannot mint a full session", () => {
-  it("refuses an api key and leaves no passkey", async () => {
-    const created = await t.app.request(
-      `/v1/users/${userId}/api-keys`,
-      json({ name: "passkey-gate" }, fullHeaders),
-    );
-    expect(created.status).toBe(201);
-    const { key } = (await created.json()) as { key: string };
+  it("refuses a session narrowed to users:write and leaves no passkey", async () => {
+    const writer = (await signInAs(t, "r10.owner", PASSWORD, ["users:write"])).headers;
     const before = await sessionTokens();
     const passkeys = await passkeyCount();
-    const { options, verify } = await registrationAttempts({ authorization: `Bearer ${key}` });
+    const { options, verify } = await registrationAttempts(writer);
     expect(options.status).toBe(403);
     expect(verify.status).toBe(403);
     expect(await verify.json()).toMatchObject({
@@ -189,12 +183,7 @@ describe("passkey registration cannot mint a full session", () => {
       )
         .map((row) => row.id)
         .sort();
-    const keyIds = async () =>
-      (await t.db.select({ id: apikeyTable.id }).from(apikeyTable).where(eq(apikeyTable.referenceId, userId)))
-        .map((row) => row.id)
-        .sort();
     const devicesBefore = await deviceIds();
-    const keysBefore = await keyIds();
     const passkeys = await passkeyCount();
     const sessions = await sessionTokens();
 
@@ -203,13 +192,10 @@ describe("passkey registration cannot mint a full session", () => {
       json({ deviceName: "cloned", platform: "ios", pin: "4821" }, deviceHeaders),
     );
     expect(child.status).toBe(403);
-    const key = await t.app.request(`/v1/users/${userId}/api-keys`, json({ name: "cloned" }, deviceHeaders));
-    expect(key.status).toBe(403);
     const { options, verify } = await registrationAttempts(deviceHeaders);
     expect(options.status).toBe(403);
     expect(verify.status).toBe(403);
     expect(await deviceIds()).toEqual(devicesBefore);
-    expect(await keyIds()).toEqual(keysBefore);
     expect(await passkeyCount()).toBe(passkeys);
     expect(await sessionTokens()).toEqual(sessions);
 

@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { apiKey } from "@better-auth/api-key";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -49,7 +48,6 @@ export function createAuth(db: Db, config: Config, options: { quiet?: boolean } 
     secret: config.authSecret,
     // Off in every environment. The router limiter keys on one shared address
     // when it cannot see the socket, and its 429s would spend our failure budget.
-    // The api-key plugin's own rateLimit flag does not change this one.
     rateLimit: { enabled: false },
     database: drizzleAdapter(db, { provider: "pg", schema }),
     emailAndPassword: {
@@ -113,15 +111,6 @@ export function createAuth(db: Db, config: Config, options: { quiet?: boolean } 
           origin: config.rpOrigin,
         }),
         "passkey",
-      ),
-      stampMintedBy(
-        apiKey({
-          apiKeyHeaders: "authorization",
-          defaultPrefix: "olld_",
-          enableMetadata: true,
-          rateLimit: { enabled: false },
-        }),
-        "apikey",
       ),
       bearer(),
     ],

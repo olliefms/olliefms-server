@@ -27,14 +27,13 @@ describe("openapi.json", () => {
         "/v1/events/stream",
         "/v1/users/{id}/credentials",
         "/v1/users/{id}/credentials/{credId}",
-        "/v1/users/{id}/api-keys",
-        "/v1/users/{id}/api-keys/{keyId}",
         "/v1/principals",
         "/v1/principals/{id}",
         "/v1/principals/{id}/disable",
         "/v1/principals/{id}/enable",
       ]),
     );
+    expect(paths.filter((path) => path.includes("api-key"))).toEqual([]);
     expect(doc.paths["/v1/events/stream"].get.responses["200"].content).toHaveProperty("text/event-stream");
     expect(doc.paths["/v1/auth/sign-in"].post.responses).toHaveProperty("403");
     expect(doc.paths["/v1/auth/sign-in"].post.responses).toHaveProperty("413");
@@ -50,17 +49,9 @@ describe("openapi.json", () => {
         operation.responses["413"].content["application/problem+json"].schema.properties.type.enum,
       ).toEqual(["https://olliefms.org/problems/payload-too-large"]);
     }
-    const createKey = doc.paths["/v1/users/{id}/api-keys"].post;
-    expect(createKey.requestBody.content["application/json"].schema.properties.name.maxLength).toBe(32);
-    expect(createKey.requestBody.content["application/json"].schema.properties.expiresInDays.maximum).toBe(
-      365,
-    );
-    expect(createKey.parameters.find((p: { name: string }) => p.name === "id").schema.format).toBe("uuid");
     const forbidden = "https://olliefms.org/problems/forbidden";
     const guarded = [
       doc.paths["/v1/auth/device-sessions"].post,
-      doc.paths["/v1/users/{id}/api-keys"].post,
-      doc.paths["/v1/users/{id}/api-keys/{keyId}"].delete,
       doc.paths["/v1/users/{id}/credentials/{credId}"].delete,
     ];
     // On another user's account the user routes can also refuse for a scope.

@@ -2,7 +2,7 @@ import { capabilityName, listActions } from "../actions/registry.js";
 
 const COMMON_CAPABILITIES = ["events.stream"];
 // The built-in account features. External mode mounts none of them.
-const BUILTIN_CAPABILITIES = ["auth.device-sessions", "auth.api-keys"];
+const BUILTIN_CAPABILITIES = ["auth.device-sessions"];
 // Access tokens from an external OpenID Connect provider.
 const EXTERNAL_CAPABILITIES = ["auth.oidc"];
 

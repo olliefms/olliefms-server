@@ -10,7 +10,6 @@ import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { createDb } from "../../src/db/client.js";
 import {
   adminAudit,
-  apikey as apikeyTable,
   deviceSessions,
   events,
   idempotencyKeys,
@@ -105,7 +104,6 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await removeAllUsers(t);
-  await t.db.delete(apikeyTable);
   await t.db.delete(principalTable);
   await t.db.delete(idempotencyKeys);
 });
@@ -140,14 +138,10 @@ const owner = (username = "ops") => person(username, ["owner"], { email: `${user
 const manager = (username = "fleet") => person(username, ["fleet_manager"]);
 const driver = (username = "bob") => person(username, ["driver"]);
 
-async function apiKey(userId: string, headers: Headers_, scopes?: Scope[]) {
-  const res = await t.app.request(
-    `/v1/users/${userId}/api-keys`,
-    json({ name: "k", ...(scopes ? { scopes } : {}) }, headers),
-  );
-  expect(res.status).toBe(201);
-  return bearer(((await res.json()) as { key: string }).key);
-}
+// A session of the same user narrowed to the scopes: a second credential that
+// holds less than the full session.
+const narrowedTo = async (username: string, scopes: Scope[]) =>
+  bearer((await signInAs(t, username, PASSWORD, scopes)).token);
 
 async function device(headers: Headers_) {
   const enrolled = await t.app.request(
@@ -179,9 +173,6 @@ const liveDevicesOf = async (userId: string) =>
   (await t.db.select().from(deviceSessions).where(eq(deviceSessions.userId, userId))).filter(
     (d) => d.revokedAt === null,
   );
-const keysOf = async (userId: string) =>
-  t.db.select().from(apikeyTable).where(eq(apikeyTable.referenceId, userId));
-
 async function list(query: string, headers: Headers_, app?: App): Promise<Listed> {
   const res = await get(`/v1/principals${query}`, headers, app);
   expect(res.status, query).toBe(200);
@@ -439,7 +430,7 @@ describe("reading principals", () => {
       const body = await problemOf(res, 403, "insufficient_scope");
       expect(body.requiredScope).toBe("olliefms:users:read");
     }
-    const readOnly = await apiKey(ops.id, ops.headers, [SCOPE.usersRead]);
+    const readOnly = await narrowedTo("ops", [SCOPE.usersRead]);
     expect((await get("/v1/principals", readOnly)).status).toBe(200);
     for (const verb of ["disable", "enable"] as const) {
       const res = await setStatusOf(verb, bob.id, readOnly);
@@ -457,8 +448,8 @@ describe("disabling and enabling in built-in mode", () => {
     const ops = await owner();
     const fleet = await manager();
     const phone = await device(fleet.headers);
-    const key = await apiKey(fleet.id, fleet.headers);
-    for (const headers of [fleet.headers, phone.headers, key]) {
+    const narrowed = await narrowedTo("fleet", [SCOPE.meRead]);
+    for (const headers of [fleet.headers, phone.headers, narrowed]) {
       expect((await get("/v1/me", headers)).status).toBe(200);
     }
     const sessions = (await sessionsOf(fleet.id)).length;
@@ -468,12 +459,11 @@ describe("disabling and enabling in built-in mode", () => {
     const body = (await res.json()) as Shown;
     expect(Object.keys(body).sort()).toEqual(FIELDS);
     expect(body).toMatchObject({ id: fleet.id, status: "disabled", issuer: BUILTIN_URL });
-    for (const headers of [fleet.headers, phone.headers, key]) {
+    for (const headers of [fleet.headers, phone.headers, narrowed]) {
       await problemOf(await get("/v1/me", headers), 401, "unauthenticated");
     }
     expect(await sessionsOf(fleet.id)).toEqual([]);
     expect(await liveDevicesOf(fleet.id)).toEqual([]);
-    expect(await keysOf(fleet.id)).toHaveLength(1);
     const [user] = await t.db.select().from(userTable).where(eq(userTable.id, fleet.id));
     expect(user?.status).toBe("active");
     expect(rows).toHaveLength(1);
@@ -488,14 +478,13 @@ describe("disabling and enabling in built-in mode", () => {
       principalId: fleet.id,
       credentialKind: "user",
       previousStatus: "active",
-      revoked: { sessions, deviceSessions: 1, passkeys: 0, apiKeys: 0 },
+      revoked: { sessions, deviceSessions: 1, passkeys: 0 },
     });
 
     const back = await enable(fleet.id, ops.headers);
     expect(back.status).toBe(200);
     expect(await back.json()).toMatchObject({ id: fleet.id, status: "active" });
-    expect((await get("/v1/me", key)).status).toBe(200);
-    for (const headers of [fleet.headers, phone.headers]) {
+    for (const headers of [fleet.headers, phone.headers, narrowed]) {
       expect((await get("/v1/me", headers)).status).toBe(401);
     }
   });
@@ -503,8 +492,8 @@ describe("disabling and enabling in built-in mode", () => {
   it("ends the principal's open stream within a heartbeat", async () => {
     const ops = await owner();
     const fleet = await manager();
-    const key = await apiKey(fleet.id, fleet.headers);
-    const streams = [await get("/v1/events/stream", fleet.headers), await get("/v1/events/stream", key)];
+    const narrowed = await narrowedTo("fleet", [SCOPE.eventsRead]);
+    const streams = [await get("/v1/events/stream", fleet.headers), await get("/v1/events/stream", narrowed)];
     for (const stream of streams) expect(stream.status).toBe(200);
     const mine = await get("/v1/events/stream", ops.headers);
     expect((await disable(fleet.id, ops.headers)).status).toBe(200);
@@ -574,17 +563,17 @@ describe("disabling and enabling in built-in mode", () => {
     }
   });
 
-  it("lets an API key holding users:write do it, recorded as its owner's principal", async () => {
+  it("lets a session narrowed to users:write do it, recorded as its principal", async () => {
     await owner();
     const fleet = await manager();
     const bob = await driver();
-    const key = await apiKey(fleet.id, fleet.headers, [SCOPE.usersWrite]);
-    const { result, rows } = await auditDuring(t, () => disable(bob.id, key));
+    const writer = await narrowedTo("fleet", [SCOPE.usersWrite]);
+    const { result, rows } = await auditDuring(t, () => disable(bob.id, writer));
     expect(result.status).toBe(200);
     expect(rows).toMatchObject([{ actorPrincipalId: fleet.id, result: "ok" }]);
     // Its own principal, whatever the credential or the spelling of the id.
     for (const id of [fleet.id, fleet.id.toUpperCase()]) {
-      await problemOf(await disable(id, key), 409, "cannot_disable_self");
+      await problemOf(await disable(id, writer), 409, "cannot_disable_self");
     }
     expect(await statusOf(fleet.id)).toBe("active");
   });
@@ -640,8 +629,7 @@ describe("owners in built-in mode", () => {
     const second = await owner("second");
     const fleet = await manager();
     const narrowed = bearer((await signInAs(t, "ops", PASSWORD, [SCOPE.usersRead, SCOPE.usersWrite])).token);
-    const key = await apiKey(ops.id, ops.headers, [SCOPE.usersWrite]);
-    for (const headers of [fleet.headers, narrowed, key]) {
+    for (const headers of [fleet.headers, narrowed]) {
       const { result, rows } = await auditDuring(t, () => disable(second.id, headers));
       await refusedForScope(result);
       expect(rows).toMatchObject([
@@ -845,32 +833,24 @@ describe("audit", () => {
     expect(await t.db.select().from(events)).toEqual([]);
   });
 
-  it("records the kind of credential that acted, and which API key", async () => {
+  it("records the kind of credential that acted", async () => {
     const ops = await owner();
     const bob = await driver();
-    const key = await apiKey(ops.id, ops.headers, [SCOPE.usersWrite]);
-    const [stored] = await keysOf(ops.id);
+    const writer = await narrowedTo("ops", [SCOPE.usersWrite]);
     const admin = await externalCaller("admin");
     const { rows } = await auditDuring(t, async () => {
       expect((await disable(bob.id, ops.headers)).status).toBe(200);
-      expect((await enable(bob.id, key)).status).toBe(200);
-      expect((await disable(ops.id, key)).status).toBe(409);
+      expect((await enable(bob.id, writer)).status).toBe(200);
+      expect((await disable(ops.id, writer)).status).toBe(409);
       expect((await disable(bob.id, admin.headers, ext)).status).toBe(200);
     });
     const revoked = expect.any(Object);
     expect(rows.map((r) => r.detail)).toEqual([
       { principalId: bob.id, credentialKind: "user", previousStatus: "active", revoked },
-      {
-        principalId: bob.id,
-        credentialKind: "apikey",
-        apiKeyId: stored?.id,
-        previousStatus: "disabled",
-        revoked,
-      },
+      { principalId: bob.id, credentialKind: "user", previousStatus: "disabled", revoked },
       {
         principalId: ops.id,
-        credentialKind: "apikey",
-        apiKeyId: stored?.id,
+        credentialKind: "user",
         previousStatus: "active",
         refusal: "cannot_disable_self",
       },
@@ -878,7 +858,7 @@ describe("audit", () => {
     ]);
     // Neither the credential presented nor an address.
     const written = JSON.stringify(rows);
-    for (const secret of [key.authorization, ops.headers.authorization, admin.headers.authorization]) {
+    for (const secret of [writer.authorization, ops.headers.authorization, admin.headers.authorization]) {
       expect(written).not.toContain(secret?.slice("Bearer ".length));
     }
     expect(written).not.toContain("@");
@@ -1038,7 +1018,7 @@ describe("CLI principal disable and enable", () => {
     const sessions = (await sessionsOf(fleet.id)).length;
     const { result, rows } = await auditDuring(t, () => cli(t, ["principal", "disable", fleet.id, "--json"]));
     expect(result.code).toBe(0);
-    const revoked = { sessions, deviceSessions: 1, passkeys: 0, apiKeys: 0 };
+    const revoked = { sessions, deviceSessions: 1, passkeys: 0 };
     expect(result.json()).toMatchObject({ revoked });
     expect(rows).toMatchObject([{ detail: { previousStatus: "active", revoked } }]);
     expect(await sessionsOf(fleet.id)).toEqual([]);

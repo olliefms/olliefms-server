@@ -1,7 +1,7 @@
 import { and, arrayContains, asc, eq, isNull, sql } from "drizzle-orm";
 import { accountActive } from "../../auth/account.js";
 import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "../../auth/ownerProtection.js";
-import { lockUserDevices, revokeUserCredentials } from "../../auth/revokeUser.js";
+import { lockUserDevices, NOTHING_REVOKED, revokeUserCredentials } from "../../auth/revokeUser.js";
 import { entitledScopes, type Role, roleScopes } from "../../auth/roles.js";
 import { builtinPrincipalOf } from "../../core/auth/directory.js";
 import { covers, isScope } from "../../core/auth/scopes.js";
@@ -20,7 +20,6 @@ import { effectiveStatus, list, presentUser, table, type UserRecord } from "../o
 import { passwordSource, readPassword } from "../password.js";
 import type { Command, Input } from "../runner.js";
 import {
-  apiKeyCount,
   authOn,
   createAccount,
   findUser,
@@ -183,7 +182,6 @@ const show: Command = {
           deviceSessions,
           and(eq(deviceSessions.userId, record.id), isNull(deviceSessions.revokedAt)),
         ),
-        apiKeys: await apiKeyCount(db, record.id),
       };
       return {
         data: { user },
@@ -204,7 +202,6 @@ const show: Command = {
           ["passkeys", String(user.passkeys)],
           ["sessions", String(user.sessions)],
           ["device sessions", String(user.deviceSessions)],
-          ["API keys", String(user.apiKeys)],
           ["created", user.createdAt.toISOString()],
           ["updated", user.updatedAt.toISOString()],
         ]),
@@ -216,8 +213,7 @@ const show: Command = {
 const disable: Command = {
   name: "user disable",
   synopsis: "<user> [--reason T]",
-  summary:
-    "Disable a user and sign them out everywhere. API keys stay and are refused. The reason is audited.",
+  summary: "Disable a user and sign them out everywhere. The reason is audited.",
   options: { reason: { type: "string" } },
   args: [1, 1],
   prepare(input) {
@@ -230,13 +226,13 @@ const disable: Command = {
         const user = await lockUser(tx, ref, draft);
         await keepAnOwner(tx, user.id, standing(user), { roles: user.roles, status: "disabled" });
         const updated = await setAccountStatus(tx, user, "disabled");
-        const removed = await revocation(tx, user.id, await revokeUserCredentials(tx, user.id));
+        const removed = revocation(await revokeUserCredentials(tx, user.id));
         Object.assign(draft.detail, { previousStatus: effectiveStatus(user), ...removed });
         return { user: updated, removed };
       });
       return {
         data: { user: presentUser(done.user), ...done.removed },
-        text: [`disabled ${done.user.username}`, ...revocationLines(done.removed, "disabled")],
+        text: [`disabled ${done.user.username}`, ...revocationLines(done.removed)],
       };
     };
   },
@@ -249,7 +245,7 @@ const disable: Command = {
 const enable: Command = {
   name: "user enable",
   synopsis: "<user>",
-  summary: "Set a user active, signing a disabled one out everywhere first. API keys stay and work again.",
+  summary: "Set a user active, signing a disabled one out everywhere first.",
   args: [1, 1],
   prepare(input) {
     const ref = userRef(input);
@@ -259,16 +255,14 @@ const enable: Command = {
         const user = await lockUser(tx, ref, draft);
         const updated = await setAccountStatus(tx, user, "active");
         const counts =
-          effectiveStatus(user) === "active"
-            ? { devices: 0, sessions: 0, apiKeys: 0, passkeys: 0 }
-            : await revokeUserCredentials(tx, user.id);
-        const removed = await revocation(tx, user.id, counts);
+          effectiveStatus(user) === "active" ? NOTHING_REVOKED : await revokeUserCredentials(tx, user.id);
+        const removed = revocation(counts);
         Object.assign(draft.detail, { previousStatus: effectiveStatus(user), ...removed });
         return { user: updated, removed };
       });
       return {
         data: { user: presentUser(done.user), ...done.removed },
-        text: [`enabled ${done.user.username}`, ...revocationLines(done.removed, "active")],
+        text: [`enabled ${done.user.username}`, ...revocationLines(done.removed)],
       };
     };
   },
@@ -479,16 +473,13 @@ const passwordSet: Command = {
             password: hash,
           });
         }
-        const removed = await revocation(tx, user.id, await revokeUserCredentials(tx, user.id));
+        const removed = revocation(await revokeUserCredentials(tx, user.id));
         Object.assign(draft.detail, { credentialCreated: !rows.length, ...removed });
         return { user, removed };
       });
       return {
         data: { user: presentUser(done.user), ...done.removed },
-        text: [
-          `password set for ${done.user.username}`,
-          ...revocationLines(done.removed, effectiveStatus(done.user)),
-        ],
+        text: [`password set for ${done.user.username}`, ...revocationLines(done.removed)],
         warnings: signInWarnings(config),
       };
     };
@@ -549,7 +540,7 @@ const passkeyReset: Command = {
           )
           .returning({ id: passkeyTable.id });
         if (credential !== undefined && !deleted.length) throw missing();
-        const removed = await revocation(tx, user.id, await revokeUserCredentials(tx, user.id));
+        const removed = revocation(await revokeUserCredentials(tx, user.id));
         Object.assign(draft.detail, { passkeysDeleted: deleted.length, ...removed });
         return {
           user,
@@ -562,7 +553,7 @@ const passkeyReset: Command = {
         data: { user: presentUser(done.user), passkeysDeleted: done.passkeysDeleted, ...done.removed },
         text: [
           `passkeys deleted for ${done.user.username}: ${done.passkeysDeleted}`,
-          ...revocationLines(done.removed, effectiveStatus(done.user)),
+          ...revocationLines(done.removed),
         ],
         warnings: [
           ...(config.authLocalSignIn
@@ -588,16 +579,13 @@ const sessionsRevoke: Command = {
       const draft = userDraft(ref);
       const done = await audited(db, "user sessions revoke", draft, async (tx) => {
         const user = await lockUser(tx, ref, draft);
-        const removed = await revocation(tx, user.id, await revokeUserCredentials(tx, user.id));
+        const removed = revocation(await revokeUserCredentials(tx, user.id));
         Object.assign(draft.detail, removed);
         return { user, removed };
       });
       return {
         data: { user: presentUser(done.user), ...done.removed },
-        text: [
-          `signed ${done.user.username} out`,
-          ...revocationLines(done.removed, effectiveStatus(done.user)),
-        ],
+        text: [`signed ${done.user.username} out`, ...revocationLines(done.removed)],
       };
     };
   },

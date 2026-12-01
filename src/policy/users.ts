@@ -2,14 +2,13 @@ import type { Principal, SignedIn } from "../auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { insufficientScope, unauthenticated } from "../http/problems.js";
 
-// A user session on its own account. An API key never is, even for its own user.
+// A user session on its own account. No other kind of credential counts as one,
+// whoever it belongs to.
 const isOwnSession = (p: Principal, userId: string) => p.kind === "user" && p.userId === userId;
 
 function canManageUserWith(p: Principal, userId: string, scope: Scope): boolean {
   if (p.kind === "device" || p.kind === "anonymous") return false;
-  // A user session may manage its own account. An API key must hold the scope
-  // even for that same user, so a narrowed key cannot revoke sessions or keys
-  // or mint a sibling key.
+  // A user session may manage its own account. Anything else needs the scope.
   if (isOwnSession(p, userId)) return true;
   return hasScope(p.scopes, scope);
 }

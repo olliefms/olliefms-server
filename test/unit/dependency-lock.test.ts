@@ -12,7 +12,7 @@ const copies = (name: string) =>
     (path) => path === `node_modules/${name}` || path.endsWith(`/node_modules/${name}`),
   );
 
-const BETTER_AUTH = ["better-auth", "@better-auth/core", "@better-auth/passkey", "@better-auth/api-key"];
+const BETTER_AUTH = ["better-auth", "@better-auth/core", "@better-auth/passkey"];
 
 describe("the better-auth dependency set", () => {
   // The guards in this server wrap better-auth internals: createSession's

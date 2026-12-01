@@ -4,7 +4,7 @@ import type { Db, Tx } from "../db/client.js";
 import { principal as principalTable, user as userTable } from "../db/schema/index.js";
 
 // A built-in account is a user and its principal, and each has a status. A
-// session, device unlock, sign-in or API key needs both to be active. Every such
+// session, device unlock or sign-in needs both to be active. Every such
 // check goes through one of the two names here.
 
 // For a query that joins the user to its principal.

@@ -155,13 +155,14 @@ describe("migrating narrowed sessions from roles to scopes", () => {
     ]);
   });
 
-  it.each(["apikey", "passkey"])(
-    "deletes each %s a revoked device minted and keeps the others",
-    async (table) => {
-      const { rows } = await pool.query(`select name from ${table} order by name`);
-      expect(rows).toEqual(SURVIVORS);
-    },
-  );
+  it("deletes each passkey a revoked device minted and keeps the others", async () => {
+    const { rows } = await pool.query("select name from passkey order by name");
+    expect(rows).toEqual(SURVIVORS);
+  });
+
+  it("goes on to drop the apikey table, rows and all", async () => {
+    expect((await pool.query("select to_regclass('apikey') as found")).rows).toEqual([{ found: null }]);
+  });
 
   it("drops the session and device roles columns and keeps the user's", async () => {
     expect(await columns("session")).not.toContain("roles");

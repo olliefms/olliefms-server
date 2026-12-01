@@ -205,7 +205,8 @@ const clientList: Command = {
 const clientRemove: Command = {
   name: "idp client remove",
   synopsis: "<client>",
-  summary: "Remove a client with its refresh tokens and consents. Access tokens it holds run out.",
+  summary:
+    "Remove a client with its refresh tokens, unspent codes and consents. Access tokens it holds run out.",
   args: [1, 1],
   prepare(input) {
     const clientId = clientArg(input.positionals[0]);
@@ -214,12 +215,20 @@ const clientRemove: Command = {
       const done = await audited(db, "idp client remove", draft, async (tx) => {
         const client = await lockedClient(tx, clientId, draft);
         const removed = await removeClient(tx, clientId);
-        Object.assign(draft.detail, { name: client.name, refreshTokens: removed.refreshTokens });
+        Object.assign(draft.detail, {
+          name: client.name,
+          refreshTokens: removed.refreshTokens,
+          codes: removed.codes,
+        });
         return removed;
       });
       return {
-        data: { clientId, removed: true, refreshTokens: done.refreshTokens },
-        text: [`removed client ${clientId}`, `refresh tokens removed: ${done.refreshTokens}`],
+        data: { clientId, removed: true, refreshTokens: done.refreshTokens, codes: done.codes },
+        text: [
+          `removed client ${clientId}`,
+          `refresh tokens removed: ${done.refreshTokens}`,
+          `unspent codes removed: ${done.codes}`,
+        ],
       };
     };
   },
@@ -229,8 +238,9 @@ const clientStatus = (disabled: boolean): Command => ({
   name: disabled ? "idp client disable" : "idp client enable",
   synopsis: "<client>",
   summary: disabled
-    ? "Disable a client: it can no longer authorize or get tokens, and its refresh tokens are removed."
-    : "Enable a disabled client. Nothing it held before is restored.",
+    ? "Disable a client: it can no longer authorize or get tokens, and its refresh tokens and unspent " +
+      "codes are removed. Consents stay."
+    : "Enable a disabled client. Its unspent codes are removed; refresh tokens are not restored. Consents stay.",
   args: [1, 1],
   prepare(input) {
     const clientId = clientArg(input.positionals[0]);
@@ -243,6 +253,7 @@ const clientStatus = (disabled: boolean): Command => ({
         Object.assign(draft.detail, {
           changed: change.changed,
           ...(disabled ? { refreshTokens: change.refreshTokens } : {}),
+          codes: change.codes,
         });
         return change;
       });
@@ -251,6 +262,7 @@ const clientStatus = (disabled: boolean): Command => ({
         text: [
           `${disabled ? "disabled" : "enabled"} client ${clientId}${done.changed ? "" : " (no change)"}`,
           ...(disabled ? [`refresh tokens removed: ${done.refreshTokens}`] : []),
+          `unspent codes removed: ${done.codes}`,
         ],
       };
     };

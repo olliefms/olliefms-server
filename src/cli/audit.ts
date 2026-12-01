@@ -37,9 +37,9 @@ const DETAIL_FIELDS = {
     "scopes",
     "firstParty",
   ],
-  "idp client remove": ["clientId", "name", "refreshTokens"],
-  "idp client disable": ["clientId", "changed", "refreshTokens"],
-  "idp client enable": ["clientId", "changed"],
+  "idp client remove": ["clientId", "name", "refreshTokens", "codes"],
+  "idp client disable": ["clientId", "changed", "refreshTokens", "codes"],
+  "idp client enable": ["clientId", "changed", "codes"],
   "idp client rotate-secret": ["clientId"],
 } as const satisfies Record<string, readonly string[]>;
 

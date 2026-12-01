@@ -119,18 +119,21 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
   {
     name: "idp client remove",
     synopsis: "<client>",
-    summary: "Remove a client with its refresh tokens and consents. Access tokens it holds run out.",
+    summary:
+      "Remove a client with its refresh tokens, unspent codes and consents. Access tokens it holds run out.",
   },
   {
     name: "idp client disable",
     synopsis: "<client>",
     summary:
-      "Disable a client: it can no longer authorize or get tokens, and its refresh tokens are removed.",
+      "Disable a client: it can no longer authorize or get tokens, and its refresh tokens and unspent " +
+      "codes are removed. Consents stay.",
   },
   {
     name: "idp client enable",
     synopsis: "<client>",
-    summary: "Enable a disabled client. Nothing it held before is restored.",
+    summary:
+      "Enable a disabled client. Its unspent codes are removed; refresh tokens are not restored. Consents stay.",
   },
   {
     name: "idp client rotate-secret",

@@ -185,20 +185,29 @@ async function dropGrants(tx: Tx, clientId: string): Promise<number> {
   return rows.length;
 }
 
-// Removes the client with its tokens, consents and resource link.
-export async function removeClient(tx: Tx, clientId: string): Promise<{ refreshTokens: number }> {
+// Removes the client with its tokens, unspent codes, consents and resource link.
+export async function removeClient(
+  tx: Tx,
+  clientId: string,
+): Promise<{ refreshTokens: number; codes: number }> {
   const refreshTokens = await dropGrants(tx, clientId);
+  const codes = await dropCodes(tx, clientId);
   await tx.delete(oauthClient).where(eq(oauthClient.clientId, clientId));
-  return { refreshTokens };
+  return { refreshTokens, codes };
 }
 
-// Disabling refuses the client at authorize and token, and ends its grants so
-// enabling it again restores none of them. Enabling restores nothing.
+// Disabling refuses the client at authorize and token, and ends its refresh
+// tokens and unspent codes so enabling it again restores none of them.
+// Enabling drops unspent codes too: one minted while the disable committed is
+// refused at the token endpoint while the client is disabled, and must not be
+// spent after a quick enable. Consents survive both: only removing the client,
+// a seed-file change of its method or redirect URIs, and a user's disable end
+// them.
 export async function setClientDisabled(
   tx: Tx,
   clientId: string,
   disabled: boolean,
-): Promise<{ changed: boolean; refreshTokens: number }> {
+): Promise<{ changed: boolean; refreshTokens: number; codes: number }> {
   const [before] = await tx
     .select({ disabled: oauthClient.disabled })
     .from(oauthClient)
@@ -209,7 +218,7 @@ export async function setClientDisabled(
     .set({ disabled, updatedAt: new Date() })
     .where(eq(oauthClient.clientId, clientId));
   const refreshTokens = disabled ? await dropGrants(tx, clientId) : 0;
-  return { changed, refreshTokens };
+  return { changed, refreshTokens, codes: await dropCodes(tx, clientId) };
 }
 
 // A new secret, in force at once; the old one stops working. Grants stay.

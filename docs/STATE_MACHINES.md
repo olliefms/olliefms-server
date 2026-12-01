@@ -395,7 +395,7 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | Refused, or the target not found | `refused` with `detail.refusal`, in its own transaction after the change rolled back |
 | Usage error, or any other failure | none, and nothing changed |
 | `idp key rotate` | `ok`, `target` the new key's id, `detail` the new `kid`, its `alg` and the retired kids, in the transaction that makes the key (section 14). Never key material |
-| `idp client add`, `remove`, `disable`, `enable`, `rotate-secret` | `ok`, `target` the client id, in the transaction of the change; `detail` the client id and, per command, its name, method, redirect URIs, scopes and first-party flag, or the refresh tokens removed, or `changed`. Never a secret or its hash. A client that was not found: `refused`, `target` null. `rotate-secret` of a public client: `refused` (`public-client`) |
+| `idp client add`, `remove`, `disable`, `enable`, `rotate-secret` | `ok`, `target` the client id, in the transaction of the change; `detail` the client id and, per command, its name, method, redirect URIs, scopes and first-party flag, or the refresh tokens and unspent codes (`codes`) removed, or `changed`. Never a secret or its hash. A client that was not found: `refused`, `target` null. `rotate-secret` of a public client: `refused` (`public-client`) |
 | `IDP_CLIENTS_FILE` applied at boot | one `ok` row per client created or changed, command `idp client seed`, OS user `(server)`, `target` the client id, `detail` the client id, its name, and `created` or the list of fields `changed` (`secret` among them when it changed). Nothing for a client already as the file says |
 | `create-owner`, any `user …` or `idp …` command while `OIDC_ISSUER` is set | none: exit 4 `managed_by_idp` before the arguments are checked or the database is opened |
 | Read command, `oidc verify` and `oidc check` included | none |
@@ -643,10 +643,10 @@ Explicit: `oauth_client.disabled`. States Enabled and Disabled. Code: `src/idp/c
 | (none) | `olliefms idp client add` | Enabled | the client and its link to `API_RESOURCE`; a confidential client's secret printed once, its SHA-256 stored; audited |
 | (none) | `IDP_CLIENTS_FILE` names a missing client (boot) | Enabled | as above, the secret read from its own file; `idp client seed` audit row |
 | Enabled, Disabled | `IDP_CLIENTS_FILE` states other values (boot) | same | name, redirect URIs, auth method, scopes, first-party flag and secret brought to the file's; the disabled flag kept; audit row naming the fields. A change of auth method or redirect URIs also deletes its refresh tokens, consents and unspent codes (`dropped` in the audit row); a new secret alone keeps them |
-| Enabled | `idp client disable` | Disabled | refused at authorize and token; its refresh tokens deleted |
-| Disabled | `idp client enable` | Enabled | nothing restored |
+| Enabled | `idp client disable` | Disabled | refused at authorize and token; its refresh tokens and unspent codes deleted (`codes` in the audit row); consents kept |
+| Disabled | `idp client enable` | Enabled | its unspent codes deleted again, so a code minted while the disable committed is never spent after the enable; nothing restored; consents kept |
 | any | `idp client rotate-secret` [confidential] | same | the new secret's hash replaces the old; the old secret is refused at once; grants stay |
-| any | `idp client remove` | (none) | the client with its refresh tokens, access-token rows, consents and resource link |
+| any | `idp client remove` | (none) | the client with its refresh tokens, access-token rows, unspent codes, consents and resource link |
 
 Every client uses the code grant with PKCE (`requirePKCE` stored true), may refresh with `offline_access`, has no client-credentials scopes (service accounts arrive later), may end sessions it started, and authenticates at the token endpoint by exactly its registered method (another is `invalid_client` and consumes nothing). Redirect URIs match exactly, except that a native client's http loopback redirect may change its port. An access token already issued to a disabled or removed client runs out.
 
@@ -672,7 +672,7 @@ Implicit: `oauth_refresh_token` rows of one (client, user) grant. A refresh toke
 | Live | time | Expired |
 | any | the user's sign-out everywhere (`user disable`, `enable`, `password set`, `passkey reset`, `sessions revoke`, principal disable), client disable or remove | Deleted, in the transaction of the change |
 
-A refused client authentication (`invalid_client`) consumes nothing. Two concurrent uses of one Live token: the plugin rotates it with a compare-and-set on `revoked`, so one wins and the other gets `invalid_grant`. After a replay the family is deleted in two statements, not atomically (the plugin's own note); a token rotated in between still meets the scope rule at its next use. Consents (`oauth_consent`) are deleted on a disable of the user or principal, and with their client.
+A refused client authentication (`invalid_client`) consumes nothing. Two concurrent uses of one Live token: the plugin rotates it with a compare-and-set on `revoked`, so one wins and the other gets `invalid_grant`. After a replay the family is deleted in two statements, not atomically (the plugin's own note); a token rotated in between still meets the scope rule at its next use. Consents (`oauth_consent`) are deleted on a disable of the user or principal, with their client, and by a seed change of its method or redirect URIs; a client's disable and enable keep them.
 
 ### Revocation and issuance
 

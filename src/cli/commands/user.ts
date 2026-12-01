@@ -1,19 +1,22 @@
-import { and, arrayContains, asc, eq, isNull, ne } from "drizzle-orm";
+import { and, arrayContains, asc, eq, isNull, sql } from "drizzle-orm";
+import { accountActive } from "../../auth/account.js";
 import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "../../auth/ownerProtection.js";
 import { lockUserDevices, revokeUserCredentials } from "../../auth/revokeUser.js";
 import { entitledScopes, type Role, roleScopes } from "../../auth/roles.js";
+import { builtinPrincipalOf } from "../../core/auth/directory.js";
 import { covers, isScope } from "../../core/auth/scopes.js";
 import type { Db, Tx } from "../../db/client.js";
 import {
   account as accountTable,
   deviceSessions,
   passkey as passkeyTable,
+  principal as principalTable,
   session as sessionTable,
   user as userTable,
 } from "../../db/schema/index.js";
 import { type AuditedCommand, audited } from "../audit.js";
 import { failed, notFound, refused, usage } from "../errors.js";
-import { list, presentUser, table } from "../output.js";
+import { effectiveStatus, list, presentUser, table, type UserRecord } from "../output.js";
 import { passwordSource, readPassword } from "../password.js";
 import type { Command, Input } from "../runner.js";
 import {
@@ -26,6 +29,7 @@ import {
   requireUser,
   revocation,
   revocationLines,
+  setAccountStatus,
   signInWarnings,
   USER_COLUMNS,
   updateUser,
@@ -45,6 +49,9 @@ import {
 
 // The first positional. The runner has checked it is there.
 const userRef = (input: Input) => input.positionals[0] ?? "";
+
+// What owner protection weighs: a user counts as active only when both statuses are.
+const standing = (user: UserRecord): Standing => ({ roles: user.roles, status: effectiveStatus(user) });
 
 async function keepAnOwner(tx: Tx, userId: string, before: Standing, after: Standing) {
   if (await removesLastActiveOwner(tx, userId, before, after)) {
@@ -124,7 +131,8 @@ const STATUSES = ["active", "disabled"];
 const listUsers: Command = {
   name: "user list",
   synopsis: "[--status active|disabled] [--role R]",
-  summary: "List users. disabled matches every status other than active.",
+  summary:
+    "List users. active means the user and its principal are both active; disabled matches every other user.",
   options: { status: { type: "string" }, role: { type: "string" } },
   prepare(input) {
     const status = input.string("status");
@@ -134,12 +142,14 @@ const listUsers: Command = {
     const role: Role | undefined = wanted === undefined ? undefined : roleArg(wanted);
     return async ({ db }) => {
       const rows = await db
-        .select(USER_COLUMNS)
+        .select({ ...USER_COLUMNS, principalId: principalTable.id, principalStatus: principalTable.status })
         .from(userTable)
+        .leftJoin(principalTable, builtinPrincipalOf(userTable.id))
         .where(
           and(
-            status === "active" ? eq(userTable.status, "active") : undefined,
-            status === "disabled" ? ne(userTable.status, "active") : undefined,
+            status === "active" ? accountActive : undefined,
+            // "is not true", so a missing principal counts as not active.
+            status === "disabled" ? sql`(${accountActive}) is not true` : undefined,
             role ? arrayContains(userTable.roles, [role]) : undefined,
           ),
         )
@@ -182,7 +192,12 @@ const show: Command = {
           ["username", user.username ?? "-"],
           ["name", user.name],
           ["email", user.email ? `${user.email}${user.emailVerified ? " (verified)" : ""}` : "(none)"],
-          ["status", user.status],
+          [
+            "status",
+            "userStatus" in user
+              ? `${user.status} (user: ${user.userStatus}, principal: ${user.principalStatus ?? "none"})`
+              : user.status,
+          ],
           ["roles", list(user.roles)],
           ["extra scopes", list(user.extraScopes)],
           ["password", user.hasPassword ? "set" : "not set"],
@@ -213,10 +228,10 @@ const disable: Command = {
       const done = await audited(db, "user disable", draft, async (tx) => {
         await lockOwners(tx);
         const user = await lockUser(tx, ref, draft);
-        await keepAnOwner(tx, user.id, user, { roles: user.roles, status: "disabled" });
-        const updated = await updateUser(tx, user.id, { status: "disabled" });
+        await keepAnOwner(tx, user.id, standing(user), { roles: user.roles, status: "disabled" });
+        const updated = await setAccountStatus(tx, user, "disabled");
         const removed = await revocation(tx, user.id, await revokeUserCredentials(tx, user.id));
-        Object.assign(draft.detail, { previousStatus: user.status, ...removed });
+        Object.assign(draft.detail, { previousStatus: effectiveStatus(user), ...removed });
         return { user: updated, removed };
       });
       return {
@@ -230,7 +245,7 @@ const disable: Command = {
 // A request in flight during `user disable` can commit a credential after it.
 // Nothing legitimate is created while a user is not active, so enable signs such
 // a user out again before they become usable. Enabling an active user removes
-// nothing.
+// nothing. A user is not active while either status is not.
 const enable: Command = {
   name: "user enable",
   synopsis: "<user>",
@@ -242,13 +257,13 @@ const enable: Command = {
       const draft = userDraft(ref);
       const done = await audited(db, "user enable", draft, async (tx) => {
         const user = await lockUser(tx, ref, draft);
-        const updated = await updateUser(tx, user.id, { status: "active" });
+        const updated = await setAccountStatus(tx, user, "active");
         const counts =
-          user.status === "active"
+          effectiveStatus(user) === "active"
             ? { devices: 0, sessions: 0, apiKeys: 0, passkeys: 0 }
             : await revokeUserCredentials(tx, user.id);
         const removed = await revocation(tx, user.id, counts);
-        Object.assign(draft.detail, { previousStatus: user.status, ...removed });
+        Object.assign(draft.detail, { previousStatus: effectiveStatus(user), ...removed });
         return { user: updated, removed };
       });
       return {
@@ -284,7 +299,7 @@ function roleCommand(
           if (needsOwnerLock(roles)) await lockOwners(tx);
           const held = await lockUser(tx, ref, draft);
           const after = change(held.roles, roles);
-          await keepAnOwner(tx, held.id, held, { roles: after, status: held.status });
+          await keepAnOwner(tx, held.id, standing(held), { roles: after, status: effectiveStatus(held) });
           Object.assign(draft.detail, { before: held.roles, after });
           return updateUser(tx, held.id, { roles: after });
         });
@@ -470,7 +485,10 @@ const passwordSet: Command = {
       });
       return {
         data: { user: presentUser(done.user), ...done.removed },
-        text: [`password set for ${done.user.username}`, ...revocationLines(done.removed, done.user.status)],
+        text: [
+          `password set for ${done.user.username}`,
+          ...revocationLines(done.removed, effectiveStatus(done.user)),
+        ],
         warnings: signInWarnings(config),
       };
     };
@@ -544,7 +562,7 @@ const passkeyReset: Command = {
         data: { user: presentUser(done.user), passkeysDeleted: done.passkeysDeleted, ...done.removed },
         text: [
           `passkeys deleted for ${done.user.username}: ${done.passkeysDeleted}`,
-          ...revocationLines(done.removed, done.user.status),
+          ...revocationLines(done.removed, effectiveStatus(done.user)),
         ],
         warnings: [
           ...(config.authLocalSignIn
@@ -576,7 +594,10 @@ const sessionsRevoke: Command = {
       });
       return {
         data: { user: presentUser(done.user), ...done.removed },
-        text: [`signed ${done.user.username} out`, ...revocationLines(done.removed, done.user.status)],
+        text: [
+          `signed ${done.user.username} out`,
+          ...revocationLines(done.removed, effectiveStatus(done.user)),
+        ],
       };
     };
   },

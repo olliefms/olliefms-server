@@ -1,11 +1,16 @@
 import { relations, sql } from "drizzle-orm";
 import { boolean, check, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
+import { principal } from "./principal.js";
 
 export const user = pgTable("user", {
+  // A user cannot be committed without a principal of the same id. Migration
+  // 0018 makes this key DEFERRABLE INITIALLY DEFERRED, which drizzle cannot
+  // express: a change to it has to keep that in the SQL.
   id: uuid("id")
     .primaryKey()
-    .$defaultFn(() => uuidv7()),
+    .$defaultFn(() => uuidv7())
+    .references(() => principal.id),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").default(false).notNull(),

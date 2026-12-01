@@ -10,7 +10,7 @@ export type IdempotentResult = { status: number; body: unknown };
 
 export const principalKey = (p: Principal) =>
   p.kind === "user" || p.kind === "apikey"
-    ? `${p.kind}:${p.userId}`
+    ? `${p.kind}:${p.principalId}`
     : p.kind === "device"
       ? `device:${p.deviceId}`
       : "anonymous";

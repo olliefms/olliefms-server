@@ -352,13 +352,27 @@ describe("roles, extraScopes and status are not client input", () => {
     expect(await stored("guard.signup.off")).toBeUndefined();
   });
 
-  it("sign-up writes the defaults even if it were enabled", async () => {
+  // Two locks hold here: better-auth puts the defaults on the row it would write,
+  // and the database refuses that row, since sign-up writes no principal.
+  it("sign-up would write the defaults, and cannot create a user, even if it were enabled", async () => {
+    const drafted: Array<Record<string, unknown>> = [];
     const open = betterAuth({
       ...t.auth.options,
+      logger: { disabled: true },
       emailAndPassword: { ...t.auth.options.emailAndPassword, enabled: true, disableSignUp: false },
+      databaseHooks: {
+        user: {
+          create: {
+            before: async (user) => {
+              drafted.push(user);
+            },
+          },
+        },
+      },
     });
-    await open.api.signUpEmail(signUp("guard.signup.on"));
-    expect(await stored("guard.signup.on")).toMatchObject({ roles: [], extraScopes: [], status: "active" });
+    await expect(open.api.signUpEmail(signUp("guard.signup.on"))).rejects.toThrow();
+    expect(drafted).toMatchObject([{ roles: [], extraScopes: [], status: "active" }]);
+    expect(await stored("guard.signup.on")).toBeUndefined();
   });
 
   it.each(Object.entries(privileged))("update-user refuses %s", async (field, value) => {

@@ -1,6 +1,8 @@
-import { and, arrayContains, eq, ne, sql } from "drizzle-orm";
+import { and, arrayContains, ne, sql } from "drizzle-orm";
+import { builtinPrincipalOf } from "../core/auth/directory.js";
 import type { Tx } from "../db/client.js";
-import { user as userTable } from "../db/schema/index.js";
+import { principal as principalTable, user as userTable } from "../db/schema/index.js";
+import { accountActive } from "./account.js";
 import type { Role } from "./roles.js";
 
 // Every change that can create the first owner or remove an active one takes
@@ -10,6 +12,7 @@ export const OWNER_LOCK = 0x6f6c6c69656f;
 
 export const OWNER_ROLE: Role = "owner";
 
+// status is "active" only when the user and its principal both are.
 export type Standing = { roles: readonly string[]; status: string };
 
 export const isActiveOwner = (s: Standing) => s.status === "active" && s.roles.includes(OWNER_ROLE);
@@ -31,7 +34,7 @@ export async function anyOwnerExists(store: Pick<Tx, "select">): Promise<boolean
 }
 
 // True when the change takes away the last active owner. The caller holds the
-// owner lock and the user's row.
+// owner lock, and the user's row and its principal's.
 export async function removesLastActiveOwner(
   tx: Tx,
   userId: string,
@@ -42,13 +45,8 @@ export async function removesLastActiveOwner(
   const others = await tx
     .select({ id: userTable.id })
     .from(userTable)
-    .where(
-      and(
-        ne(userTable.id, userId),
-        eq(userTable.status, "active"),
-        arrayContains(userTable.roles, [OWNER_ROLE]),
-      ),
-    )
+    .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
+    .where(and(ne(userTable.id, userId), accountActive, arrayContains(userTable.roles, [OWNER_ROLE])))
     .limit(1);
   return others.length === 0;
 }

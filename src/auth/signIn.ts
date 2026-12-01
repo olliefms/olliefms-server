@@ -7,6 +7,7 @@ import type { Db } from "../db/client.js";
 import { account, deviceSessions, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { forbidden, Problem, tooManyRequests, unauthorized, validation } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { findActiveAccount } from "./account.js";
 import {
   chargeFailure,
   EMAIL_KEY_MAX,
@@ -253,8 +254,8 @@ async function identifierInactive(
     field === "username"
       ? eq(userTable.username, normalized)
       : sql`lower(${userTable.email}) = ${normalized}`;
-  const [user] = await deps.db.select({ status: userTable.status }).from(userTable).where(where).limit(1);
-  return user !== undefined && user.status !== "active";
+  const [user] = await deps.db.select({ id: userTable.id }).from(userTable).where(where).limit(1);
+  return user !== undefined && !(await findActiveAccount(deps.db, user.id));
 }
 
 async function deleteForwardedSession(deps: AppDeps, res: Response): Promise<void> {
@@ -306,7 +307,7 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
     }
     // Same verify, same 401, and the charge stays. A disabled account must not
     // look faster than a wrong password or clear the limiter row.
-    if (user.status !== "active") throw unauthorized("Invalid username or password");
+    if (!(await findActiveAccount(deps.db, user.id))) throw unauthorized("Invalid username or password");
     const granted = narrowScopes(entitledScopes(user.roles, user.extraScopes ?? []), scopes);
     if ("deny" in granted) {
       await undoCharge(deps.db, key, charge);

@@ -1,0 +1,304 @@
+import { createHash, randomBytes } from "node:crypto";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import bcrypt from "bcryptjs";
+import type pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../../src/app.js";
+import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
+import { loadConfig } from "../../src/config.js";
+import { isRealEmail } from "../../src/core/auth/email.js";
+import { createDb, type Db } from "../../src/db/client.js";
+import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
+import { createEventBus } from "../../src/events/bus.js";
+import { from } from "../helpers/app.js";
+import { cliEnv, json } from "../helpers/cli.js";
+import { endPool } from "../helpers/db.js";
+
+// The migration that adds the principal table and backfills it.
+const TARGET = 18;
+const PASSWORD = "correct horse battery";
+const PIN = "4821";
+
+let container: StartedPostgreSqlContainer;
+let pool: pg.Pool;
+let db: Db;
+let app: ReturnType<typeof buildApp>;
+let bus: Awaited<ReturnType<typeof createEventBus>>;
+
+// A migrations folder that stops before the target.
+function previousMigrations(): string {
+  const dir = mkdtempSync(join(tmpdir(), "olliefms-migrations-"));
+  cpSync(migrationsFolderPath(), dir, { recursive: true });
+  const path = join(dir, "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(path, "utf8")) as { entries: Array<{ idx: number }> };
+  journal.entries = journal.entries.filter((entry) => entry.idx < TARGET);
+  writeFileSync(path, JSON.stringify(journal));
+  return dir;
+}
+
+const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+
+type Seed = {
+  id: string;
+  username: string | null;
+  name: string;
+  email: string;
+  verified: boolean;
+  status: string;
+};
+
+const seed = (n: number, over: Partial<Seed> = {}): Seed => ({
+  id: id(n),
+  username: `user${n}`,
+  name: `User ${n}`,
+  email: `user${n}@example.com`,
+  verified: true,
+  status: "active",
+  ...over,
+});
+
+// Every spelling of "no address", and look-alikes that are real addresses.
+const PLACEHOLDERS = [
+  "a@local.invalid",
+  "B@LOCAL.INVALID",
+  "c@invalid",
+  "d@Invalid",
+  "e@mail.local.invalid",
+  "f@local.invalid.",
+  "g@local.invalid..",
+  "h@x@invalid",
+];
+const REAL = ["i@invalid.example.com", "j@notinvalid", "k@example.invalidx", "l.invalid@example.com"];
+
+const SEEDS: Seed[] = [
+  seed(1),
+  seed(2, { status: "disabled" }),
+  seed(3, { status: "inactive" }),
+  seed(4, { status: "ACTIVE" }),
+  seed(5, { status: "" }),
+  seed(6, { username: null, name: "Name Only", verified: false }),
+  seed(7, { username: null, name: "" }),
+  seed(8, { username: "", name: "Blank Username" }),
+  ...PLACEHOLDERS.map((email, i) => seed(100 + i, { email })),
+  ...REAL.map((email, i) => seed(200 + i, { email })),
+];
+
+// Created through better-auth on the old schema, with every kind of credential.
+const held = { userId: "", session: "", apiKey: "", deviceId: id(900), deviceSecret: "" };
+const gone = { userId: "", session: "", apiKey: "" };
+
+const CONFIG = () => loadConfig(cliEnv(container.getConnectionUri()));
+
+async function withCredentials(username: string, status: string) {
+  const auth = createAuth(db, CONFIG());
+  const ctx = await auth.$context;
+  const user = await ctx.internalAdapter.createUser(
+    {
+      name: username,
+      email: `${username}@local.invalid`,
+      emailVerified: false,
+      username,
+      displayUsername: username,
+      roles: ["owner"],
+      extraScopes: [],
+      status: "active",
+    },
+    { method: "admin" },
+  );
+  await ctx.internalAdapter.linkAccount({
+    userId: user.id,
+    providerId: "credential",
+    accountId: user.id,
+    password: await ctx.password.hash(PASSWORD),
+  });
+  const session = randomBytes(24).toString("base64url");
+  await pool.query(
+    `insert into session (id, user_id, token, expires_at, updated_at)
+     values (gen_random_uuid(), $1, $2, now() + interval '30 days', now())`,
+    [user.id, session],
+  );
+  const key = await auth.api.createApiKey({
+    body: { name: "old", userId: user.id, metadata: { scopes: ["me:read"] } },
+  });
+  await pool.query(`update "user" set status = $2 where id = $1`, [user.id, status]);
+  return { userId: user.id, session, apiKey: key.key };
+}
+
+beforeAll(async () => {
+  container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
+  const created = createDb(container.getConnectionUri());
+  pool = created.pool;
+  db = created.db;
+  const before = previousMigrations();
+  const saved = process.env.MIGRATIONS_DIR;
+  process.env.MIGRATIONS_DIR = before;
+  try {
+    await runMigrations(pool);
+  } finally {
+    if (saved === undefined) delete process.env.MIGRATIONS_DIR;
+    else process.env.MIGRATIONS_DIR = saved;
+    rmSync(before, { recursive: true, force: true });
+  }
+  expect((await pool.query("select to_regclass('principal') as found")).rows).toEqual([{ found: null }]);
+
+  for (const s of SEEDS) {
+    await pool.query(
+      `insert into "user" (id, username, name, email, email_verified, status)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [s.id, s.username, s.name, s.email, s.verified, s.status],
+    );
+  }
+  Object.assign(held, await withCredentials("keeper", "active"));
+  Object.assign(gone, await withCredentials("leaver", "disabled"));
+  held.deviceSecret = randomBytes(32).toString("hex");
+  await pool.query(
+    `insert into device_sessions (id, user_id, device_name, platform, secret_hash, pin_hash)
+     values ($1, $2, 'phone', 'ios', $3, $4)`,
+    [
+      held.deviceId,
+      held.userId,
+      createHash("sha256").update(held.deviceSecret).digest("hex"),
+      await bcrypt.hash(PIN, 10),
+    ],
+  );
+
+  await runMigrations(pool);
+
+  const config = CONFIG();
+  const auth = createAuth(db, config);
+  bus = await createEventBus(db, pool);
+  app = buildApp({
+    db,
+    auth,
+    config,
+    version: "test",
+    driverProfileIdFor: async () => null,
+    issueSession: createSessionIssuer(auth, db),
+    eventBus: bus,
+  });
+});
+
+afterAll(async () => {
+  await bus?.stop();
+  await endPool(pool);
+  await container.stop();
+});
+
+const principalOf = async (principalId: string) =>
+  (await pool.query("select * from principal where id = $1", [principalId])).rows[0];
+
+describe("backfilling principals", () => {
+  it("makes exactly one builtin principal per user, with the user's id and a text subject", async () => {
+    const { rows } = await pool.query(`
+      select count(*)::int as users,
+        count(p.id)::int as matched,
+        (select count(*)::int from principal) as principals
+      from "user" u
+      left join principal p
+        on p.id = u.id and p.issuer = 'builtin' and p.subject = u.id::text and p.kind = 'user'`);
+    expect(rows).toEqual([
+      { users: SEEDS.length + 2, matched: SEEDS.length + 2, principals: SEEDS.length + 2 },
+    ]);
+  });
+
+  it.each([
+    [1, "active"],
+    [2, "disabled"],
+    [3, "disabled"],
+    [4, "disabled"],
+    [5, "disabled"],
+  ])("maps the status of user %i to %s and leaves the user row alone", async (n, status) => {
+    expect((await principalOf(id(n))).status).toBe(status);
+    const { rows } = await pool.query(`select status from "user" where id = $1`, [id(n)]);
+    expect(rows).toEqual([{ status: SEEDS.find((s) => s.id === id(n))?.status }]);
+  });
+
+  it("copies the profile, with a display name of the username, else the name, else the id", async () => {
+    expect(await principalOf(id(1))).toMatchObject({
+      display_name: "user1",
+      username: "user1",
+      name: "User 1",
+      email: "user1@example.com",
+      email_verified: true,
+      last_seen_at: null,
+    });
+    expect(await principalOf(id(6))).toMatchObject({
+      display_name: "Name Only",
+      username: null,
+      email: "user6@example.com",
+      email_verified: false,
+    });
+    expect(await principalOf(id(7))).toMatchObject({ display_name: id(7), username: null, name: "" });
+    expect(await principalOf(id(8))).toMatchObject({ display_name: "Blank Username" });
+  });
+
+  it.each(PLACEHOLDERS.map((email, i) => [email, 100 + i] as const))(
+    "never copies the placeholder %s, nor its verified flag",
+    async (email, n) => {
+      expect(isRealEmail(email)).toBe(false);
+      expect(await principalOf(id(n))).toMatchObject({ email: null, email_verified: false });
+    },
+  );
+
+  it.each(REAL.map((email, i) => [email, 200 + i] as const))(
+    "copies the real address %s",
+    async (email, n) => {
+      expect(isRealEmail(email)).toBe(true);
+      expect(await principalOf(id(n))).toMatchObject({ email, email_verified: true });
+    },
+  );
+
+  it("adds a deferred foreign key from user.id to principal.id", async () => {
+    const { rows } = await pool.query(`
+      select condeferrable, condeferred, confrelid::regclass::text as target
+      from pg_constraint where conrelid = '"user"'::regclass and contype = 'f'`);
+    expect(rows).toEqual([{ condeferrable: true, condeferred: true, target: "principal" }]);
+  });
+});
+
+const me = (token: string) => app.request("/v1/me", { headers: { authorization: `Bearer ${token}` } });
+
+describe("no existing user loses access on upgrade", () => {
+  it("keeps a session issued before the migration", async () => {
+    const res = await me(held.session);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: held.userId, displayName: "keeper", issuer: null });
+  });
+
+  it("keeps an API key issued before the migration", async () => {
+    expect((await me(held.apiKey)).status).toBe(200);
+  });
+
+  it("keeps the password", async () => {
+    const res = await app.request(
+      "/v1/auth/sign-in",
+      json({ username: "keeper", password: PASSWORD }),
+      from("198.51.100.1"),
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("keeps a device enrolled before the migration", async () => {
+    const res = await app.request(
+      "/v1/auth/unlock",
+      json({ deviceSessionId: held.deviceId, deviceSecret: held.deviceSecret, pin: PIN }),
+      from("198.51.100.2"),
+    );
+    expect(res.status).toBe(200);
+    expect((await me(((await res.json()) as { token: string }).token)).status).toBe(200);
+  });
+
+  it("gives nothing back to a user who was disabled", async () => {
+    expect((await me(gone.session)).status).toBe(401);
+    expect((await me(gone.apiKey)).status).toBe(401);
+    const res = await app.request(
+      "/v1/auth/sign-in",
+      json({ username: "leaver", password: PASSWORD }),
+      from("198.51.100.3"),
+    );
+    expect(res.status).toBe(401);
+  });
+});

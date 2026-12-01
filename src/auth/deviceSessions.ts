@@ -10,13 +10,13 @@ import {
   deviceSessions,
   passkey as passkeyTable,
   session as sessionTable,
-  user as userTable,
 } from "../db/schema/index.js";
 import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
+import { findActiveAccount } from "./account.js";
 import { chargeFailure, deviceFailureKey, pruneExpiredFailures, resetFailures } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
@@ -344,8 +344,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     if (row.lockedUntil && row.lockedUntil > new Date()) {
       throw new Problem(423, "locked", "Locked", `Locked until ${row.lockedUntil.toISOString()}`);
     }
-    const owner = await deps.db.query.user.findFirst({ where: eq(userTable.id, row.userId) });
-    if (owner?.status !== "active") throw unauthorized("Unknown device session");
+    if (!(await findActiveAccount(deps.db, row.userId))) throw unauthorized("Unknown device session");
     // Prune locks auth_failure rows. Holding the device row across that lock
     // can deadlock with another unlock, so the delete finishes first.
     await pruneExpiredFailures(deps.db);
@@ -364,8 +363,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       if (ds.lockedUntil && ds.lockedUntil > new Date()) {
         return { kind: "locked", until: ds.lockedUntil } as const;
       }
-      const current = await tx.query.user.findFirst({ where: eq(userTable.id, ds.userId) });
-      if (current?.status !== "active") return { kind: "inactive" } as const;
+      if (!(await findActiveAccount(tx, ds.userId))) return { kind: "inactive" } as const;
       if (ds.pinFailures >= MAX_FAILURES_BEFORE_REVOKE) {
         // The 20th failure already counted. Finish the revoke before any charge,
         // or a row still inside its wait answers 429 and leaves the device signed in.
@@ -424,8 +422,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       if (!ds || ds.revokedAt || !secretMatches(ds.secretHash, body.deviceSecret)) {
         throw unauthorized("Unknown device session");
       }
-      const current = await tx.query.user.findFirst({ where: eq(userTable.id, ds.userId) });
-      if (current?.status !== "active") throw unauthorized("Unknown device session");
+      if (!(await findActiveAccount(tx, ds.userId))) throw unauthorized("Unknown device session");
       await tx
         .update(deviceSessions)
         .set({ pinFailures: 0, lockedUntil: null, lastUnlockAt: new Date() })

@@ -12,6 +12,9 @@ import { ALLOW, deny, isDeny, type Policy } from "../../src/policy/types.js";
 
 const user = (scopes: Scope[], driverProfileId?: string): Principal => ({
   kind: "user",
+  principalId: "p1",
+  label: "user",
+  displayName: "u1",
   userId: "u1",
   sessionId: "s1",
   scopes,
@@ -20,6 +23,9 @@ const user = (scopes: Scope[], driverProfileId?: string): Principal => ({
 });
 const apikey = (scopes: Scope[], driverProfileId?: string): Principal => ({
   kind: "apikey",
+  principalId: "p1",
+  label: "user",
+  displayName: "u1",
   userId: "u1",
   apiKeyId: "k1",
   scopes,

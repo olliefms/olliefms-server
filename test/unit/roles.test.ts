@@ -182,7 +182,13 @@ describe("entitledScopes", () => {
 });
 
 describe("stored wildcards", () => {
-  const owner = { id: "u1", roles: ["owner"], extraScopes: ["*", "users:*"], status: "active" };
+  const owner = {
+    id: "u1",
+    principalId: "p1",
+    displayName: "u1",
+    roles: ["owner"],
+    extraScopes: ["*", "users:*"],
+  };
 
   it("grant a stored * key nothing, even for an owner", () => {
     const p = principalFromApiKey(owner, "key1", ["*"], null);

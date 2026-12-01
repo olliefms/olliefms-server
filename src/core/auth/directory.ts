@@ -1,0 +1,96 @@
+import { and, eq, type SQL, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import type { Db, Tx } from "../../db/client.js";
+import { type PrincipalStatus, principal } from "../../db/schema/index.js";
+import { isRealEmail } from "./email.js";
+
+// The principal directory. A principal is identified by (issuer, subject). Rows
+// are never deleted.
+
+// The issuer stored for a built-in account, whose subject is the user id as text.
+// A stored sentinel, not the issuer's URL: the migration that created the rows
+// needed no configuration, and changing the public URL orphans nobody. An OIDC
+// issuer is a URL, so none collides with it. It never leaves the server: no
+// client, token, CLI output or API response carries it (shownIssuer).
+export const BUILTIN_ISSUER = "builtin";
+
+// What anything showing an issuer shows. A built-in one has none to show yet.
+export const shownIssuer = (issuer: string): string | null => (issuer === BUILTIN_ISSUER ? null : issuer);
+
+export type PrincipalRecord = typeof principal.$inferSelect;
+
+// The join from a column holding a user id to that account's principal. It reads
+// the identity key. Nothing else may assume a user id equals a principal id.
+export const builtinPrincipalOf = (userId: AnyPgColumn): SQL =>
+  sql`(${principal.issuer} = ${BUILTIN_ISSUER} and ${principal.subject} = ${userId}::text)`;
+
+export async function findPrincipal(store: Db | Tx, id: string): Promise<PrincipalRecord | undefined> {
+  const [row] = await store.select().from(principal).where(eq(principal.id, id)).limit(1);
+  return row;
+}
+
+// With lock, the row is held until commit. A caller that also locks the account's
+// user row takes that one first.
+export async function findPrincipalBySubject(
+  store: Db | Tx,
+  issuer: string,
+  subject: string,
+  options: { lock?: boolean } = {},
+): Promise<PrincipalRecord | undefined> {
+  const query = store
+    .select()
+    .from(principal)
+    .where(and(eq(principal.issuer, issuer), eq(principal.subject, subject)))
+    .limit(1);
+  // "no key update" still lets another transaction insert rows that reference it.
+  const [row] = options.lock ? await query.for("no key update") : await query;
+  return row;
+}
+
+export type BuiltinAccount = {
+  id: string;
+  username: string | null;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+};
+
+// For a new built-in account, in the transaction that creates its user. Here and
+// in migration 0018, and nowhere else, the principal takes the user's id.
+export async function createBuiltinPrincipal(tx: Tx, account: BuiltinAccount): Promise<PrincipalRecord> {
+  const real = isRealEmail(account.email);
+  const [row] = await tx
+    .insert(principal)
+    .values({
+      id: account.id,
+      kind: "user",
+      issuer: BUILTIN_ISSUER,
+      subject: account.id,
+      status: "active",
+      displayName: account.username || account.name || account.id,
+      username: account.username,
+      name: account.name,
+      email: real ? account.email : null,
+      emailVerified: real && account.emailVerified,
+    })
+    .returning();
+  if (!row) throw new Error("the new principal is missing");
+  return row;
+}
+
+// The local kill switch. It deletes no credential: each stops resolving while the
+// principal is disabled. It knows nothing about roles, so a caller that can
+// disable an owner applies owner protection first. Undefined when there is no
+// such principal.
+export async function setStatus(
+  store: Db | Tx,
+  principalId: string,
+  status: PrincipalStatus,
+): Promise<PrincipalRecord | undefined> {
+  const [row] = await store
+    .update(principal)
+    .set({ status, updatedAt: new Date() })
+    .where(eq(principal.id, principalId))
+    .returning();
+  return row;
+}

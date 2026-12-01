@@ -148,6 +148,9 @@ describe("events", () => {
         actor: {
           kind: "user",
           userId: ownerId,
+          principalId: ownerId,
+          label: "user" as const,
+          displayName: "owner",
           sessionId: "s",
           scopes: [SCOPE.systemAdmin],
           scopedDown: false,
@@ -178,6 +181,9 @@ describe("events", () => {
         actor: {
           kind: "user",
           userId: ownerId,
+          principalId: ownerId,
+          label: "user" as const,
+          displayName: "owner",
           sessionId: "s",
           scopes: [SCOPE.systemAdmin],
           scopedDown: false,
@@ -202,6 +208,9 @@ describe("events", () => {
         actor: {
           kind: "user",
           userId: ownerId,
+          principalId: ownerId,
+          label: "user" as const,
+          displayName: "owner",
           sessionId: "s",
           scopes: [SCOPE.systemAdmin],
           scopedDown: false,
@@ -220,6 +229,9 @@ describe("events", () => {
         actor: {
           kind: "user",
           userId: ownerId,
+          principalId: ownerId,
+          label: "user" as const,
+          displayName: "owner",
           sessionId: "s",
           scopes: [SCOPE.systemAdmin],
           scopedDown: false,
@@ -238,6 +250,9 @@ describe("events", () => {
     const actor = {
       kind: "user" as const,
       userId: ownerId,
+      principalId: ownerId,
+      label: "user" as const,
+      displayName: "owner",
       sessionId: "s",
       scopes: [SCOPE.systemAdmin],
       scopedDown: false,
@@ -261,6 +276,9 @@ describe("events", () => {
     const actor = {
       kind: "user" as const,
       userId: ownerId,
+      principalId: ownerId,
+      label: "user" as const,
+      displayName: "owner",
       sessionId: "s",
       scopes: [SCOPE.systemAdmin],
       scopedDown: false,
@@ -281,6 +299,9 @@ describe("events", () => {
     const actor = {
       kind: "user" as const,
       userId: ownerId,
+      principalId: ownerId,
+      label: "user" as const,
+      displayName: "owner",
       sessionId: "s",
       scopes: [SCOPE.systemAdmin],
       scopedDown: false,
@@ -346,6 +367,9 @@ describe("events", () => {
     const actor = {
       kind: "user" as const,
       userId: ownerId,
+      principalId: ownerId,
+      label: "user" as const,
+      displayName: "owner",
       sessionId: "s",
       scopes: [SCOPE.systemAdmin],
       scopedDown: false,

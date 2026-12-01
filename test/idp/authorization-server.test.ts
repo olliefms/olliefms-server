@@ -5,8 +5,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { setStatus } from "../../src/core/auth/directory.js";
+import { oauthClient, oauthClientResource } from "../../src/db/schema/idp.js";
 import { adminAudit, jwks } from "../../src/db/schema/index.js";
 import { createAuthServer, jwtPluginOptions } from "../../src/idp/authServer.js";
+import { registerClient } from "../../src/idp/clients.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
 import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
@@ -124,6 +126,8 @@ describe("discovery", () => {
       jwks_uri: `${ISSUER}/jwks`,
       response_types_supported: ["code"],
       code_challenge_methods_supported: ["S256"],
+      // No client may use client_credentials, so it is not offered.
+      grant_types_supported: ["authorization_code", "refresh_token"],
       token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
       id_token_signing_alg_values_supported: ["RS256"],
       claims_parameter_supported: false,
@@ -139,6 +143,40 @@ describe("discovery", () => {
     expect(JSON.stringify(doc)).not.toMatch(
       /introspect|register|private_key_jwt|dpop|backchannel|\.invalid/i,
     );
+  });
+
+  it("offers client_credentials only while an enabled client may use it", async () => {
+    const grants = async () =>
+      (
+        (await (await t.app.request("/idp/.well-known/openid-configuration")).json()) as Record<
+          string,
+          unknown
+        >
+      ).grant_types_supported;
+    const made = await t.db.transaction((tx) =>
+      registerClient(tx, RESOURCE, {
+        name: "service",
+        redirectUris: ["https://svc.example.com/cb"],
+        postLogoutRedirectUris: [],
+        authMethod: "client_secret_basic",
+        scopes: null,
+        firstParty: true,
+      }),
+    );
+    expect(await grants()).toEqual(["authorization_code", "refresh_token"]);
+    // As a later item will register a service account: the grant and its scopes.
+    await t.db
+      .update(oauthClient)
+      .set({
+        grantTypes: ["client_credentials"],
+        clientCredentialsScopes: ["olliefms:trips:read"],
+      })
+      .where(eq(oauthClient.clientId, made.clientId));
+    expect(await grants()).toEqual(["authorization_code", "refresh_token", "client_credentials"]);
+    await t.db.update(oauthClient).set({ disabled: true }).where(eq(oauthClient.clientId, made.clientId));
+    expect(await grants()).toEqual(["authorization_code", "refresh_token"]);
+    await t.db.delete(oauthClientResource).where(eq(oauthClientResource.clientId, made.clientId));
+    await t.db.delete(oauthClient).where(eq(oauthClient.clientId, made.clientId));
   });
 
   it("names the authorization server in the protected-resource metadata and the challenges", async () => {
@@ -415,7 +453,11 @@ describe("signing keys", () => {
     expect(after.split(".")[0]).not.toBe(before.split(".")[0]);
     expect((await me(after)).status).toBe(200);
     expect((await me(before)).status).toBe(200);
-    const { keys } = (await (await t.app.request("/idp/jwks")).json()) as { keys: Array<{ kid: string }> };
+    // From an app whose key set endpoint has read nothing yet: this one may
+    // serve the set it read a few seconds ago (oauth-flows.test.ts).
+    const { keys } = (await (await freshApp().request("/idp/jwks")).json()) as {
+      keys: Array<{ kid: string }>;
+    };
     expect(keys.map((k) => k.kid)).toEqual([out.kid, ...out.retired]);
     const [audit] = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "idp key rotate"));
     expect(audit).toMatchObject({ result: "ok", target: out.kid });

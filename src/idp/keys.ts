@@ -41,6 +41,62 @@ export async function publishedKeys(db: Db, idp: IdpConfig, now = Date.now()) {
   return publicJwks(await db.select().from(jwks), now, keyGraceSeconds(idp));
 }
 
+// How long the key set endpoint serves from memory. A key made by a rotation
+// in another process (`olliefms idp key rotate`) is published here within this
+// long; one this process signs with is published at once (keySetCache).
+export const KEY_SET_FRESH_MS = 5_000;
+
+// The published key set, read at most once per KEY_SET_FRESH_MS however many
+// requests ask, and never past the moment a retired key stops being published.
+// noteSigned drops it when this process has signed with a key it does not hold,
+// so a client given a token can always fetch the key that verifies it.
+export function keySetCache(db: Db, idp: IdpConfig, clock: () => number = () => Date.now()) {
+  type Entry = { keys: ReturnType<typeof publicJwks>; kids: Set<string>; until: number };
+  let entry: Entry | null = null;
+  let loading: Promise<Entry> | null = null;
+  // Bumped by noteSigned, so a read already under way is not kept.
+  let generation = 0;
+  const graceSeconds = keyGraceSeconds(idp);
+  const load = async (): Promise<Entry> => {
+    const now = clock();
+    const rows = await db.select().from(jwks);
+    const keys = publicJwks(rows, now, graceSeconds);
+    // The next moment a published key is no longer published.
+    const ends = rows
+      .filter((row) => isPublished(row, now, graceSeconds) && row.expiresAt !== null)
+      .map((row) => (row.expiresAt as Date).getTime() + graceSeconds * 1000);
+    return {
+      keys,
+      kids: new Set(keys.map((key) => key.kid)),
+      until: Math.min(now + KEY_SET_FRESH_MS, ...ends),
+    };
+  };
+  return {
+    async get() {
+      if (entry && clock() < entry.until) return entry.keys;
+      if (!loading) {
+        const started = generation;
+        const pending: Promise<Entry> = load()
+          .then((loaded) => {
+            if (generation === started) entry = loaded;
+            return loaded;
+          })
+          .finally(() => {
+            if (loading === pending) loading = null;
+          });
+        loading = pending;
+      }
+      return (await loading).keys;
+    },
+    noteSigned(kid: string | undefined) {
+      if (kid === undefined || (entry?.kids.has(kid) && !loading)) return;
+      generation += 1;
+      entry = null;
+      loading = null;
+    },
+  };
+}
+
 async function context(auth: AuthServer) {
   return { context: await auth.$context };
 }

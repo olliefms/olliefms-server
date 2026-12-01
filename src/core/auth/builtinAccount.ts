@@ -45,11 +45,24 @@ export type BuiltinRevoked = { sessions: number; refreshTokens: number; consents
 // that point at them), and with consents, every consent they gave a client.
 // An access token already issued is a JWT: the principal's status stops it,
 // or it expires. Passkeys stay.
+//
+// The user row stays update-locked from before the first delete until the
+// caller commits. The authorization server share-locks it to confirm each
+// grant it has just written (src/idp/issuance.ts), so a grant written while
+// this runs is either deleted here or refused there. Sessions go first: a
+// refresh token or code exchange still inserting for one of them then waits
+// for this transaction and fails its foreign key, instead of landing between
+// two of these deletes and outliving them.
 export async function revokeUserCredentials(
   tx: Tx,
   userId: string,
   options: { consents?: boolean } = {},
 ): Promise<BuiltinRevoked> {
+  await lockBuiltinUser(tx, userId);
+  const sessions = await tx
+    .delete(sessionTable)
+    .where(eq(sessionTable.userId, userId))
+    .returning({ id: sessionTable.id });
   await tx.delete(oauthAccessToken).where(eq(oauthAccessToken.userId, userId));
   const refreshTokens = await tx
     .delete(oauthRefreshToken)
@@ -58,10 +71,6 @@ export async function revokeUserCredentials(
   const consents = options.consents
     ? await tx.delete(oauthConsent).where(eq(oauthConsent.userId, userId)).returning({ id: oauthConsent.id })
     : null;
-  const sessions = await tx
-    .delete(sessionTable)
-    .where(eq(sessionTable.userId, userId))
-    .returning({ id: sessionTable.id });
   return {
     sessions: sessions.length,
     refreshTokens: refreshTokens.length,

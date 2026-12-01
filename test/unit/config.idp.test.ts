@@ -44,6 +44,15 @@ describe("the built-in identity provider's settings", () => {
     "http://fleet.example.net/idp",
     "ftp://fleet.example.com/idp",
     "not a url",
+    // Not as a URL parser writes it: iss would not match the endpoints.
+    "https://Fleet.example.com/idp",
+    "https://FLEET.EXAMPLE.COM/idp",
+    "https://fleet.example.com:443/idp",
+    "http://localhost:80/idp",
+    "https://fleet.example.com/./idp",
+    "https://fleet.example.com/x/../idp",
+    "https://fleet.example.com/%69dp",
+    "https://fleet.example.com/IDP",
   ])("refuses the issuer %j", (value) => {
     fails({ ...base, IDP_ISSUER: value }, /^Invalid configuration: IDP_ISSUER: /);
   });

@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { decodeJwt, decodeProtectedHeader } from "jose";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { session as sessionTable, user as userTable, verification } from "../../src/db/schema/auth.js";
 import { oauthConsent, oauthRefreshToken } from "../../src/db/schema/idp.js";
 import { adminAudit } from "../../src/db/schema/index.js";
@@ -737,6 +737,59 @@ describe("end-session", () => {
     expect(res.headers.get("location")).toBe(`${LOGOUT}?state=bye`);
     expect(await t.db.select().from(sessionTable).where(eq(sessionTable.token, sessionToken))).toEqual([]);
   });
+
+  it("takes the same as a form post", async () => {
+    const sessionToken = await issueSession(dispatcherId);
+    const tokens = await codeFlow({ cookie: idpCookie(sessionToken), scope: "openid olliefms:trips:read" });
+    const res = await t.app.request("/idp/oauth2/end-session", {
+      method: "POST",
+      headers: { cookie: idpCookie(sessionToken), "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ id_token_hint: tokens.id_token ?? "" }).toString(),
+    });
+    expect(res.status).toBeLessThan(400);
+    expect(await t.db.select().from(sessionTable).where(eq(sessionTable.token, sessionToken))).toEqual([]);
+  });
+
+  it("ends nothing without an unexpired ID token for the session the browser's own cookie carries", async () => {
+    const sessionToken = await issueSession(dispatcherId);
+    const cookie = idpCookie(sessionToken);
+    const other = idpCookie(await issueSession(dispatcherId));
+    const tokens = await codeFlow({ cookie, scope: "openid olliefms:trips:read" });
+    const endSession = async (params: Record<string, string>, headers: Record<string, string> = {}) =>
+      t.app.request(`/idp/oauth2/end-session?${new URLSearchParams(params)}`, { headers });
+    const hint = tokens.id_token ?? "";
+    const refusals: Array<[string, () => Promise<Response>]> = [
+      ["no cookie", () => endSession({ id_token_hint: hint })],
+      ["another session's cookie", () => endSession({ id_token_hint: hint }, { cookie: other })],
+      ["no hint", () => endSession({}, { cookie })],
+      ["an access token as the hint", () => endSession({ id_token_hint: tokens.access_token }, { cookie })],
+      ["a tampered hint", () => endSession({ id_token_hint: `${hint.slice(0, -4)}AAAA` }, { cookie })],
+      [
+        "an expired hint",
+        async () => {
+          vi.useFakeTimers({ toFake: ["Date"] });
+          try {
+            vi.setSystemTime(Date.now() + 16 * 60 * 1000);
+            return await endSession({ id_token_hint: hint }, { cookie });
+          } finally {
+            vi.useRealTimers();
+          }
+        },
+      ],
+    ];
+    for (const [what, attempt] of refusals) {
+      const res = await attempt();
+      expect(res.status, what).toBe(400);
+      expect(res.headers.get("location"), what).toBeNull();
+      expect(res.headers.get("set-cookie") ?? "", what).not.toMatch(/session_token=;/);
+      const left = await t.db.select().from(sessionTable).where(eq(sessionTable.token, sessionToken));
+      expect(left, what).toHaveLength(1);
+    }
+    // The same hint with the cookie still works.
+    const ok = await endSession({ id_token_hint: hint }, { cookie });
+    expect(ok.status).toBeLessThan(400);
+    expect(await t.db.select().from(sessionTable).where(eq(sessionTable.token, sessionToken))).toEqual([]);
+  });
 });
 
 describe("clients", () => {
@@ -766,5 +819,42 @@ describe("clients", () => {
     );
     expect(res.res.status).toBe(400);
     expect(res.body.error).toBe("unauthorized_client");
+  });
+});
+
+describe("the key set endpoint", () => {
+  const kids = async () => {
+    const res = await t.app.request("/idp/jwks");
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { keys: Array<{ kid: string }> }).keys.map((key) => key.kid);
+  };
+  const rotate = async () => {
+    const res = await cli(t, ["idp", "key", "rotate", "--json"]);
+    expect(res.code).toBe(0);
+    return (JSON.parse(res.stdout) as { kid: string }).kid;
+  };
+
+  it("serves from a cache of a few seconds, which signing with a key it lacks refreshes at once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now());
+      const before = await kids();
+      vi.setSystemTime(Date.now() + 1000);
+      const first = await rotate();
+      // Within the window, the set is the one read before the rotation.
+      expect(await kids()).toEqual(before);
+      // A token this server signs with the new key brings it into the set.
+      const tokens = await codeFlow({ scope: "openid olliefms:trips:read" });
+      expect(decodeProtectedHeader(tokens.access_token).kid).toBe(first);
+      expect(await kids()).toContain(first);
+      // A rotation nobody has signed with yet shows once the window has passed.
+      vi.setSystemTime(Date.now() + 1000);
+      const second = await rotate();
+      expect(await kids()).not.toContain(second);
+      vi.setSystemTime(Date.now() + 5000);
+      expect(await kids()).toEqual([second, first, ...before]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

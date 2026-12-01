@@ -268,6 +268,15 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string): IdpConfig {
   if (problem && !(ownOrigin && issuerUrlProblem(issuer.replace(/^http:/, "https:")) === null)) {
     fail("IDP_ISSUER", problem);
   }
+  // Written as a URL parser writes it, because iss is compared exactly and every
+  // endpoint URL is built from the parsed form: a lowercase host, no default
+  // port, no dot segment and nothing escaped that need not be.
+  if (issuer !== `${url.origin}${url.pathname}`) {
+    fail(
+      "IDP_ISSUER",
+      "must be in canonical form: a lowercase host, no default port, no dot segments, no needless escapes",
+    );
+  }
   const path = url.pathname;
   // The server answers the issuer's endpoints at /idp, so a proxy may change
   // the origin but not the path. Without a trailing slash: iss is compared exactly.

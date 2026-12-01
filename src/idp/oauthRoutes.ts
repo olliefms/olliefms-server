@@ -1,8 +1,9 @@
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose";
 import type { Config, IdpConfig } from "../config.js";
 import {
   declareRoute,
@@ -15,7 +16,8 @@ import { session as sessionTable, verification } from "../db/schema/auth.js";
 import { oauthClient, oauthRefreshToken } from "../db/schema/idp.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
 import { AuthorizationCodeValue, assessUserGrant, isOidcScope, splitScope } from "./grant.js";
-import { publishedKeys } from "./keys.js";
+import { clientVersion, confirmConsent, confirmIssued, discardIssued } from "./issuance.js";
+import { keySetCache, publishedKeys } from "./keys.js";
 import { hashSecret } from "./secrets.js";
 
 // The authorization server's routes, the only way into it. Each is mounted by
@@ -116,6 +118,25 @@ export function filterDiscovery(doc: Record<string, unknown>, idp: IdpConfig): R
     request_parameter_supported: false,
     request_uri_parameter_supported: false,
   };
+}
+
+// The grant types discovery names: client_credentials only while some enabled
+// client may use it (none can until service accounts are registered).
+export async function advertisedGrantTypes(db: Db): Promise<string[]> {
+  const [row] = await db
+    .select({ id: oauthClient.id })
+    .from(oauthClient)
+    .where(
+      and(
+        sql`'client_credentials' = any(${oauthClient.grantTypes})`,
+        sql`coalesce(cardinality(${oauthClient.clientCredentialsScopes}), 0) > 0`,
+        or(isNull(oauthClient.disabled), eq(oauthClient.disabled, false)),
+      ),
+    )
+    .limit(1);
+  return row
+    ? ["authorization_code", "refresh_token", "client_credentials"]
+    : ["authorization_code", "refresh_token"];
 }
 
 const DISCOVERY_CACHE = "public, max-age=300";
@@ -251,6 +272,26 @@ const searchOf = (c: Context) => new URL(c.req.url).search;
 
 const JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
+function signingKid(token: string): string | undefined {
+  try {
+    return decodeProtectedHeader(token).kid;
+  } catch {
+    return undefined;
+  }
+}
+
+// The IdP session the request's cookie names, if it is live.
+async function currentSession(
+  authServer: AuthServer,
+  headers: Headers,
+): Promise<{ sessionId: string; userId: string } | null> {
+  const found = await authServer.api.getSession({
+    headers,
+    query: { disableCookieCache: true, disableRefresh: true },
+  });
+  return found ? { sessionId: found.session.id, userId: found.user.id } : null;
+}
+
 export function mountAuthorizationServer(
   app: OpenAPIHono<PrincipalEnv>,
   deps: { db: Db; config: Config; authServer: AuthServer },
@@ -259,7 +300,8 @@ export function mountAuthorizationServer(
   const idp = config.idp;
   if (!idp) throw new Error("the authorization server needs built-in mode");
   const prefix = config.scopePrefix;
-  // Built once, on first use: the plugin's document depends on nothing that changes.
+  // Built once, on first use: the plugin's document depends on nothing that
+  // changes. Only the grant types follow the clients registered.
   let discovery: Promise<Record<string, unknown>> | null = null;
   const document = () => {
     discovery ??= authServer.api
@@ -271,8 +313,11 @@ export function mountAuthorizationServer(
       });
     return discovery;
   };
-  const serveDiscovery = async (c: Context) =>
-    c.json(await document(), 200, { "cache-control": DISCOVERY_CACHE });
+  const serveDiscovery = async (c: Context) => {
+    const doc = await document();
+    const grantTypes = await advertisedGrantTypes(db);
+    return c.json({ ...doc, grant_types_supported: grantTypes }, 200, { "cache-control": DISCOVERY_CACHE });
+  };
 
   declareRoute("ALL", "/idp/*", "open");
   for (const route of AUTHORIZATION_SERVER_ROUTES)
@@ -288,9 +333,10 @@ export function mountAuthorizationServer(
 
   app.get(DISCOVERY_PATH, (c) => serveDiscovery(c));
   app.get(RFC8414_DISCOVERY_PATH, (c) => serveDiscovery(c));
-  app.get(JWKS_PATH, async (c) =>
-    c.json({ keys: await publishedKeys(db, idp) }, 200, { "cache-control": JWKS_CACHE }),
-  );
+  // From a cache of a few seconds (src/idp/keys.ts, keySetCache): a burst of
+  // requests reads the table once.
+  const keys = keySetCache(db, idp);
+  app.get(JWKS_PATH, async (c) => c.json({ keys: await keys.get() }, 200, { "cache-control": JWKS_CACHE }));
 
   // Authorize. With a client and a redirect URI the server can trust, the
   // request must name exactly the API resource (else no token it buys would be
@@ -340,7 +386,17 @@ export function mountAuthorizationServer(
     return forward(authServer, c.req.raw, AUTHORIZE_PATH, url.search);
   });
 
-  app.post(CONSENT_PATH, (c) => forward(authServer, c.req.raw, CONSENT_PATH, searchOf(c)));
+  // Consent. The plugin stores the consent before it makes the code, so a
+  // disable committing in between would leave it behind: once the plugin has
+  // answered, a user no longer active holds none (src/idp/issuance.ts).
+  app.post(CONSENT_PATH, async (c) => {
+    const signedIn = await currentSession(authServer, c.req.raw.headers);
+    const res = await forward(authServer, c.req.raw, CONSENT_PATH, searchOf(c));
+    if (signedIn && !(await confirmConsent(db, signedIn.userId))) {
+      return oauthError(400, "access_denied", "the account is not active");
+    }
+    return res;
+  });
 
   // The token endpoint. Checked before the plugin sees the request, without
   // consuming anything: a code's account and session are still usable, and a
@@ -371,23 +427,39 @@ export function mountAuthorizationServer(
     ) {
       return oauthError(400, "invalid_target", `resource must be ${config.apiResource}`);
     }
+    // What a user grant stands on, read before the plugin runs, to confirm the
+    // grant once it has been written (src/idp/issuance.ts).
+    let grant: UserGrant | null = null;
     if (grantType === "authorization_code") {
-      const refusal = await checkCode(db, prefix, params.get("code"));
-      if (refusal) return oauthError(400, "invalid_grant", refusal);
+      const checked = await checkCode(db, prefix, params.get("code"));
+      if (checked.refusal) return oauthError(400, "invalid_grant", checked.refusal);
+      grant = checked.grant ?? null;
     }
     if (grantType === "refresh_token") {
       const narrowed = await narrowRefresh(db, prefix, params.get("refresh_token"), params.get("scope"));
       if (narrowed.refusal) return oauthError(400, "invalid_grant", narrowed.refusal);
       if (narrowed.scope !== undefined) params.set("scope", narrowed.scope);
+      grant = narrowed.grant ?? null;
     }
     const res = await forward(authServer, c.req.raw, TOKEN_PATH, searchOf(c), params.toString());
     if (res.status !== 200) return res;
-    const body = (await res.clone().json()) as { access_token?: unknown };
+    const body = (await res.clone().json()) as { access_token?: unknown; refresh_token?: unknown };
     // Every access token is a JWT. Anything else is never handed out.
     if (typeof body.access_token !== "string" || !JWS.test(body.access_token)) {
       console.error("idp: the token endpoint produced an access token that is not a JWT; withheld");
       return oauthError(500, "server_error", "no token could be issued");
     }
+    if (grantType === "authorization_code" || grantType === "refresh_token") {
+      const issued = typeof body.refresh_token === "string" ? body.refresh_token : null;
+      // A user grant the request could not tie to what it stood on is never handed out.
+      const stands = grant ? await confirmIssued(db, grant, issued) : false;
+      if (!stands) {
+        if (!grant && issued) await discardIssued(db, issued);
+        return oauthError(400, "invalid_grant", "the authorization is no longer valid");
+      }
+    }
+    // The key set this process serves holds the key that signed it.
+    keys.noteSigned(signingKid(body.access_token));
     return res;
   });
 
@@ -408,8 +480,63 @@ export function mountAuthorizationServer(
   app.post(USERINFO_PATH, userinfo);
 
   app.post(REVOKE_PATH, (c) => forward(authServer, c.req.raw, REVOKE_PATH, searchOf(c)));
-  app.get(END_SESSION_PATH, (c) => forward(authServer, c.req.raw, END_SESSION_PATH, searchOf(c)));
-  app.post(END_SESSION_PATH, (c) => forward(authServer, c.req.raw, END_SESSION_PATH, searchOf(c)));
+  // RP-initiated logout. The plugin checks only the hint's signature, and ends
+  // the session it names even for a request with no cookie, so a hint is
+  // checked here first: one ID token, unexpired, signed by this issuer, naming
+  // the IdP session the request's own cookie carries. Anything else is refused
+  // and nothing is ended. A request with no hint would get the plugin's
+  // confirmation page; until the sign-in pages arrive it is refused too.
+  const endSession = async (c: Context) => {
+    const raw = c.req.raw;
+    const query = new URL(raw.url).searchParams;
+    let body: string | undefined;
+    let form = new URLSearchParams();
+    if (raw.method === "POST") {
+      const type = c.req.header("content-type") ?? "";
+      if (!type.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
+        return page("Sign-out refused", "The request must be a form post.", 400);
+      }
+      body = await c.req.text();
+      form = new URLSearchParams(body);
+    }
+    for (const params of [query, form]) {
+      for (const key of new Set(params.keys())) {
+        if (params.getAll(key).length > 1) {
+          return page("Sign-out refused", `The parameter ${key} appears more than once.`, 400);
+        }
+      }
+    }
+    const hints = [...query.getAll("id_token_hint"), ...form.getAll("id_token_hint")];
+    if (hints.length !== 1 || !hints[0]) {
+      return page("Sign-out refused", "The request must carry one id_token_hint.", 400);
+    }
+    const refusal = await logoutRefusal(hints[0], raw.headers);
+    if (refusal) return page("Sign-out refused", refusal, 400);
+    return forward(authServer, raw, END_SESSION_PATH, searchOf(c), body);
+  };
+  const logoutRefusal = async (hint: string, headers: Headers): Promise<string | null> => {
+    let claims: { sid?: unknown; sub?: unknown };
+    try {
+      const verified = await jwtVerify(hint, createLocalJWKSet({ keys: await publishedKeys(db, idp) }), {
+        issuer: idp.issuer,
+        algorithms: ["RS256", "ES256"],
+        requiredClaims: ["exp", "sub", "aud", "sid"],
+      });
+      // An access token is not an ID token, though it is signed by the same key.
+      if (verified.protectedHeader.typ?.toLowerCase().includes("at+jwt"))
+        return "The hint is not an ID token.";
+      claims = verified.payload;
+    } catch {
+      return "The ID token is not valid or has expired.";
+    }
+    const current = await currentSession(authServer, headers);
+    if (!current || current.sessionId !== claims.sid || current.userId !== claims.sub) {
+      return "This browser is not signed in to the session the ID token names.";
+    }
+    return null;
+  };
+  app.get(END_SESSION_PATH, endSession);
+  app.post(END_SESSION_PATH, endSession);
   app.post(END_SESSION_CONFIRM_PATH, (c) =>
     forward(authServer, c.req.raw, END_SESSION_CONFIRM_PATH, searchOf(c)),
   );
@@ -450,30 +577,42 @@ export function mountAuthorizationServer(
   });
 }
 
-// A code still backed by an active account and a live, unnarrowed session.
-// An unknown code is left to the plugin, which refuses it.
-async function checkCode(db: Db, prefix: string, code: string | null): Promise<string | null> {
-  if (!code) return null;
+type UserGrant = Parameters<typeof confirmIssued>[1];
+
+// A code still backed by an active account and a live, unnarrowed session, and
+// what its grant stands on. An unknown code is left to the plugin, which
+// refuses it.
+async function checkCode(
+  db: Db,
+  prefix: string,
+  code: string | null,
+): Promise<{ refusal?: string; grant?: UserGrant }> {
+  if (!code) return {};
   const [row] = await db
     .select({ value: verification.value, expiresAt: verification.expiresAt })
     .from(verification)
     .where(eq(verification.identifier, hashSecret(code)))
     .limit(1);
-  if (!row) return null;
+  if (!row) return {};
   let json: unknown;
   try {
     json = JSON.parse(row.value);
   } catch {
-    return "invalid code";
+    return { refusal: "invalid code" };
   }
   const parsed = AuthorizationCodeValue.safeParse(json);
-  if (!parsed.success) return "invalid code";
+  if (!parsed.success) return { refusal: "invalid code" };
+  const client = await clientVersion(db, parsed.data.query.client_id);
   const assessed = await assessUserGrant(db, prefix, {
     userId: parsed.data.userId,
     sessionId: parsed.data.sessionId,
     requested: splitScope(parsed.data.query.scope),
   });
-  return assessed.ok ? null : "the authorization is no longer valid";
+  if (!assessed.ok) return { refusal: "the authorization is no longer valid" };
+  // A client that is gone or disabled is left to the plugin, which refuses it;
+  // with no grant to confirm, nothing it issued would be handed out.
+  if (!client) return {};
+  return { grant: { userId: parsed.data.userId, client, anchor: { sessionId: parsed.data.sessionId } } };
 }
 
 // A refresh narrowed to the account's entitlement and the client's scopes now:
@@ -484,8 +623,9 @@ async function narrowRefresh(
   prefix: string,
   token: string | null,
   scope: string | null,
-): Promise<{ refusal?: string; scope?: string }> {
+): Promise<{ refusal?: string; scope?: string; grant?: UserGrant }> {
   if (!token) return {};
+  const tokenHash = hashSecret(token);
   const [row] = await db
     .select({
       userId: oauthRefreshToken.userId,
@@ -495,9 +635,10 @@ async function narrowRefresh(
       revoked: oauthRefreshToken.revoked,
     })
     .from(oauthRefreshToken)
-    .where(eq(oauthRefreshToken.token, hashSecret(token)))
+    .where(eq(oauthRefreshToken.token, tokenHash))
     .limit(1);
   if (!row || row.revoked) return {};
+  const client = await clientVersion(db, row.clientId);
   const requested = scope === null ? row.scopes : splitScope(scope);
   // A name the token does not hold is passed on for the plugin to refuse.
   const foreign = requested.filter((name) => !row.scopes.includes(name));
@@ -506,12 +647,15 @@ async function narrowRefresh(
     clientId: row.clientId,
     requested: requested.filter((name) => row.scopes.includes(name)),
   });
-  if (!assessed.ok) return { refusal: "the authorization is no longer valid" };
+  if (!assessed.ok || !client) return { refusal: "the authorization is no longer valid" };
   // The session the grant was made in, if it still exists, must not be narrowed.
   if (row.sessionId && (await narrowedSession(db, row.sessionId))) {
     return { refusal: "the authorization is no longer valid" };
   }
-  return { scope: [...assessed.grant.scopes, ...foreign].join(" ") };
+  return {
+    scope: [...assessed.grant.scopes, ...foreign].join(" "),
+    grant: { userId: row.userId, client, anchor: { refreshTokenHash: tokenHash } },
+  };
 }
 
 async function narrowedSession(db: Db, sessionId: string): Promise<boolean> {

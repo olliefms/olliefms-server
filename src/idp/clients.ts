@@ -1,7 +1,14 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray, like } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
-import { oauthAccessToken, oauthClient, oauthClientResource, oauthRefreshToken } from "../db/schema/idp.js";
-import { OIDC_SCOPES } from "./grant.js";
+import { verification } from "../db/schema/auth.js";
+import {
+  oauthAccessToken,
+  oauthClient,
+  oauthClientResource,
+  oauthConsent,
+  oauthRefreshToken,
+} from "../db/schema/idp.js";
+import { AuthorizationCodeValue, OIDC_SCOPES } from "./grant.js";
 import { hashSecret, newClientId, newClientSecret } from "./secrets.js";
 
 // The authorization server's clients, registered by an admin: `olliefms idp
@@ -161,7 +168,15 @@ export async function lockClient(tx: Tx, clientId: string): Promise<ClientRecord
 
 // Ends every grant the client holds: its refresh tokens (and the access-token
 // rows that point at them). Access tokens already issued are JWTs and run out.
+// The client row stays update-locked until the caller commits, and every change
+// to it moves updated_at, so a grant the authorization server writes meanwhile
+// is deleted here or refused when it is confirmed (src/idp/issuance.ts).
 async function dropGrants(tx: Tx, clientId: string): Promise<number> {
+  await tx
+    .select({ id: oauthClient.id })
+    .from(oauthClient)
+    .where(eq(oauthClient.clientId, clientId))
+    .for("update");
   await tx.delete(oauthAccessToken).where(eq(oauthAccessToken.clientId, clientId));
   const rows = await tx
     .delete(oauthRefreshToken)
@@ -208,8 +223,17 @@ export async function rotateClientSecret(tx: Tx, clientId: string, given?: strin
 }
 
 // The seed file's update of an existing client: its registration as the file
-// states it. Its disabled flag is the admin's and stays.
-export async function updateClient(tx: Tx, clientId: string, spec: ClientSpec, secret: string | null) {
+// states it. Its disabled flag is the admin's and stays. A change of how the
+// client authenticates, or of where its codes may go, is a different client to
+// the user: its grants (refresh tokens, consents and codes not yet spent) end.
+// A new secret alone keeps them, as `idp client rotate-secret` does.
+export async function updateClient(
+  tx: Tx,
+  clientId: string,
+  spec: ClientSpec,
+  secret: string | null,
+  options: { dropGrants: boolean },
+): Promise<{ refreshTokens: number; consents: number; codes: number }> {
   await tx
     .update(oauthClient)
     .set({
@@ -218,6 +242,36 @@ export async function updateClient(tx: Tx, clientId: string, spec: ClientSpec, s
       updatedAt: new Date(),
     })
     .where(eq(oauthClient.clientId, clientId));
+  if (!options.dropGrants) return { refreshTokens: 0, consents: 0, codes: 0 };
+  const refreshTokens = await dropGrants(tx, clientId);
+  const consents = await tx
+    .delete(oauthConsent)
+    .where(eq(oauthConsent.clientId, clientId))
+    .returning({ id: oauthConsent.id });
+  return { refreshTokens, consents: consents.length, codes: await dropCodes(tx, clientId) };
+}
+
+// The client's authorization codes not yet spent. The plugin stores them in the
+// verification table, which the legacy instance shares, as JSON naming the
+// client (src/idp/grant.ts, AuthorizationCodeValue); only a row that parses as
+// one of this client's codes is deleted.
+async function dropCodes(tx: Tx, clientId: string): Promise<number> {
+  const rows = await tx
+    .select({ id: verification.id, value: verification.value })
+    .from(verification)
+    .where(like(verification.value, '%"authorization_code"%'));
+  const ids = rows
+    .filter((row) => {
+      try {
+        const parsed = AuthorizationCodeValue.safeParse(JSON.parse(row.value));
+        return parsed.success && parsed.data.query.client_id === clientId;
+      } catch {
+        return false;
+      }
+    })
+    .map((row) => row.id);
+  if (ids.length) await tx.delete(verification).where(inArray(verification.id, ids));
+  return ids.length;
 }
 
 // What the seed file compares, to change only what differs.

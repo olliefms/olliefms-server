@@ -1,16 +1,24 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
-import { oauthClient, oauthClientResource } from "../../src/db/schema/idp.js";
+import { verification } from "../../src/db/schema/auth.js";
+import {
+  oauthClient,
+  oauthClientResource,
+  oauthConsent,
+  oauthRefreshToken,
+} from "../../src/db/schema/idp.js";
 import { adminAudit } from "../../src/db/schema/index.js";
 import { applyClientsFile, ClientsFileProblem, readClientsFile } from "../../src/idp/clientsFile.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { hashSecret } from "../../src/idp/secrets.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, cliEnv } from "../helpers/cli.js";
+import { createUser } from "../helpers/fixtures.js";
 
 // The authorization server's clients: `olliefms idp client …` and
 // IDP_CLIENTS_FILE. Secrets are shown once and stored only hashed.
@@ -241,6 +249,89 @@ describe("IDP_CLIENTS_FILE", () => {
     expect(await authenticate("reports", secretB)).toBe("unauthorized_client");
     const last = (await seedRows()).at(-1);
     expect(last?.detail).toMatchObject({ clientId: "reports", changed: ["secret"] });
+  });
+
+  it("ends a client's grants when its authentication or redirect URIs change, and only then", async () => {
+    const userId = (
+      await createUser(t, { username: "gus", password: "correct horse battery", roles: ["dispatcher"] })
+    ).id;
+    const app = {
+      clientId: "grants-app",
+      name: "Grants",
+      authMethod: "client_secret_post",
+      clientSecretFile: "reports.secret",
+      redirectUris: ["https://grants.example.com/cb"],
+    };
+    const grantsOf = async () => ({
+      refreshTokens: (
+        await t.db.select().from(oauthRefreshToken).where(eq(oauthRefreshToken.clientId, app.clientId))
+      ).length,
+      consents: (await t.db.select().from(oauthConsent).where(eq(oauthConsent.clientId, app.clientId)))
+        .length,
+      codes: (
+        await t.db
+          .select()
+          .from(verification)
+          .where(like(verification.value, `%${app.clientId}%`))
+      ).length,
+    });
+    // A refresh token, a consent and a code not yet spent, as the plugin stores them.
+    const grant = async () => {
+      const now = new Date();
+      await t.db.insert(oauthRefreshToken).values({
+        token: hashSecret(randomUUID()),
+        clientId: app.clientId,
+        userId,
+        scopes: ["offline_access", "olliefms:trips:read"],
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + 60_000),
+      });
+      await t.db.insert(oauthConsent).values({
+        clientId: app.clientId,
+        userId,
+        scopes: ["olliefms:trips:read"],
+        createdAt: now,
+      });
+      await t.db.insert(verification).values({
+        identifier: hashSecret(randomUUID()),
+        expiresAt: new Date(now.getTime() + 60_000),
+        value: JSON.stringify({
+          type: "authorization_code",
+          query: { client_id: app.clientId, scope: "olliefms:trips:read" },
+          userId,
+          sessionId: randomUUID(),
+        }),
+      });
+    };
+    write([app]);
+    expect(await seed()).toEqual({ created: ["grants-app"], changed: [] });
+    await grant();
+    const held = { refreshTokens: 1, consents: 1, codes: 1 };
+    // A new name or secret keeps them.
+    writeFileSync(join(dir, "reports.secret"), secretA);
+    write([{ ...app, name: "Grants 2" }]);
+    expect(await seed()).toEqual({ created: [], changed: ["grants-app"] });
+    expect(await grantsOf()).toEqual(held);
+    // A new authentication method ends them.
+    write([{ ...app, name: "Grants 2", authMethod: "client_secret_basic" }]);
+    expect(await seed()).toEqual({ created: [], changed: ["grants-app"] });
+    expect(await grantsOf()).toEqual({ refreshTokens: 0, consents: 0, codes: 0 });
+    expect((await seedRows()).at(-1)?.detail).toMatchObject({
+      changed: ["authMethod"],
+      dropped: held,
+    });
+    // So do new redirect URIs.
+    await grant();
+    write([
+      {
+        ...app,
+        name: "Grants 2",
+        authMethod: "client_secret_basic",
+        redirectUris: ["https://grants.example.com/cb2"],
+      },
+    ]);
+    expect(await seed()).toEqual({ created: [], changed: ["grants-app"] });
+    expect(await grantsOf()).toEqual({ refreshTokens: 0, consents: 0, codes: 0 });
   });
 
   it.each([

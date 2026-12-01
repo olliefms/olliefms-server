@@ -205,8 +205,11 @@ export async function applyClientsFile(
           .values({ clientId: entry.clientId, resourceId: config.apiResource, createdAt: new Date() })
           .onConflictDoNothing();
         if (!differs.length) continue;
-        await updateClient(tx, entry.clientId, entry.spec, entry.secret);
-        await audit({ changed: differs });
+        // A new way to authenticate, or new redirect URIs, ends the grants made
+        // under the old ones (src/idp/clients.ts, updateClient).
+        const dropGrants = differs.includes("authMethod") || differs.includes("redirectUris");
+        const dropped = await updateClient(tx, entry.clientId, entry.spec, entry.secret, { dropGrants });
+        await audit({ changed: differs, ...(dropGrants ? { dropped } : {}) });
         result.changed.push(entry.clientId);
       }
     },

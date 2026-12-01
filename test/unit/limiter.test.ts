@@ -31,6 +31,17 @@ describe("RateLimiter", () => {
     expect(limiter.take("register", "198.51.100.0/24").ok).toBe(false);
   });
 
+  it("never adds tokens when the clock steps back", () => {
+    const c = clock();
+    const limiter = new RateLimiter({ now: c.now });
+    limiter.take("register", "k");
+    limiter.take("register", "k");
+    c.advance(-10 * HOUR);
+    expect(limiter.take("register", "k")).toEqual({ ok: false, retryAfterSeconds: 720 });
+    c.advance(10 * HOUR);
+    expect(limiter.take("register", "k").ok).toBe(true);
+  });
+
   it("keeps one bucket per key, and all callers with no network share one", () => {
     const limiter = new RateLimiter({ now: clock().now });
     for (let i = 0; i < 2; i++) expect(limiter.take("register", "a").ok).toBe(true);

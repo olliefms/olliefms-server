@@ -110,7 +110,9 @@ export function createBuiltinAccounts(options: {
       mountLinkPages(app, { db, config, branding });
     },
     corsPaths: IDP_CORS_PATHS,
-    limitedRoutes: idp.dcr ? [{ method: "POST", path: REGISTER_PATH, limitClass: "register" }] : [],
+    limitedRoutes: idp.dcr
+      ? [{ method: "POST", path: REGISTER_PATH, limitClass: "register", accepts: "application/json" }]
+      : [],
     forwardedRoutes: FORWARDED_AUTH_ROUTES,
     // better-auth hands a new session token back in this header.
     exposeHeaders: ["set-auth-token"],

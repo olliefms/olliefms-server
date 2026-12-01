@@ -44,7 +44,9 @@ export class RateLimiter {
     const now = this.now();
     const perMs = perHour / HOUR_MS;
     const held = this.buckets.get(id);
-    const tokens = held ? Math.min(burst, held.tokens + (now - held.at) * perMs) : burst;
+    // A clock stepped back adds nothing.
+    const elapsed = held ? Math.max(0, now - held.at) : 0;
+    const tokens = held ? Math.min(burst, held.tokens + elapsed * perMs) : burst;
     // Most recently used last.
     this.buckets.delete(id);
     if (tokens < 1) {

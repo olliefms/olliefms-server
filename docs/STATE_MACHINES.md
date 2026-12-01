@@ -695,7 +695,7 @@ A service principal is entitled (`BuiltinAccounts.entitlement`) to its client's 
 | From | Event | To | Effect |
 | --- | --- | --- | --- |
 | (none) | a registration [the register bucket has a token for the client network; body ≤ 16 KiB of valid metadata; a name not this server's or an admin's client's; fewer than 30 dynamic clients made in the last hour (else 429, `Retry-After: 3600`); fewer than 1000 dynamic clients (else 503)] | Enabled | public, PKCE, never first-party, scopes within the OpenID Connect scopes and `IDP_DCR_SCOPES`, linked to `API_RESOURCE`. Counted and written under `DCR_LOCK` in one read-committed transaction |
-| Enabled, Disabled | a registration, while `last_used_at` is null and `created_at` is over 24 hours ago, or `last_used_at` is over 90 days ago | (none) | up to 50 a registration, in that transaction, before the counts; its refresh tokens, consents and resource link go with it |
+| Enabled, Disabled | a registration, while `last_used_at` is null and `created_at` is over 7 days ago, or `last_used_at` is over 90 days ago | (none) | up to 50 a registration, in that transaction, before the counts; its refresh tokens, consents and resource link go with it |
 | any | boot with `IDP_DCR=on` | same | `scopes` narrowed to what is allowed now; one `idp dcr narrow` audit row when any changed |
 | any | `idp client disable`, `enable`, `remove` (CLI or HTTP) | as for any client | the admin's cleanup |
 

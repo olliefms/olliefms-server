@@ -88,7 +88,9 @@ export type BuiltinAccounts = {
   corsPaths: readonly string[];
   // Routes of the module's that the app's per-network limiter guards, before
   // the module reads the body: dynamic client registration, when it is on.
-  limitedRoutes: readonly { method: "POST"; path: string; limitClass: LimitClass }[];
+  // A request of another media type than accepts spends no token: the route
+  // refuses it anyway.
+  limitedRoutes: readonly { method: "POST"; path: string; limitClass: LimitClass; accepts?: string }[];
   forwardedRoutes: readonly ForwardedRoute[];
   // Response headers CORS exposes in built-in mode only.
   exposeHeaders: readonly string[];

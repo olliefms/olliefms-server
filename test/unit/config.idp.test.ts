@@ -194,6 +194,8 @@ describe("IDP_DCR and IDP_DCR_SCOPES", () => {
   it("refuse a privileged, unknown, OpenID Connect, backlog or service-account-only name", () => {
     for (const name of [
       "system:admin",
+      "devices:write",
+      "webhooks:write",
       "olliefms:users:write",
       "nope:read",
       "openid",

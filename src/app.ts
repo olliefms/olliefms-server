@@ -296,13 +296,15 @@ export function buildApp(deps: AppDeps) {
 function limitRoutes(
   app: OpenAPIHono<PrincipalEnv>,
   deps: AppDeps,
-  routes: readonly { method: "POST"; path: string; limitClass: LimitClass }[],
+  routes: readonly { method: "POST"; path: string; limitClass: LimitClass; accepts?: string }[],
 ) {
   if (!routes.length) return;
   const limiter = deps.limiter ?? new RateLimiter();
   const proxies = trustedProxySet(deps.config.trustedProxies);
   for (const route of routes) {
     app.on(route.method, route.path, async (c, next) => {
+      const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+      if (route.accepts !== undefined && type !== route.accepts) return next();
       const taken = limiter.take(route.limitClass, requestClientNetwork(c, proxies));
       if (taken.ok) return next();
       return new Response(JSON.stringify({ error: "temporarily_unavailable" }), {

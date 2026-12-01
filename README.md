@@ -488,10 +488,13 @@ has consented to it, nothing is sent to its addresses: an error, `prompt=none`
 included, is our error page, and sign-out goes to its post-logout address only
 with its own ID token as `id_token_hint`. It may ask
 for the OpenID Connect scopes and `IDP_DCR_SCOPES` only, which never include
-`system:admin`, `users:write`, a deferred or a service-account-only scope (boot
-fails otherwise). Other metadata (logos, `jwks_uri`, `skip_consent`, …) is
-ignored and not stored. A `client_name` equal to `IDP_INSTANCE_NAME` or to an
-admin's client's name is refused. The consent page always asks its user,
+`system:admin`, `users:write`, `devices:write`, `webhooks:write` (credentials
+or outbound effects that would outlive the grant), a deferred or a
+service-account-only scope (boot fails otherwise). Other metadata (logos,
+`jwks_uri`, `skip_consent`, …) is ignored and not stored. A `client_name`
+holding invisible or format characters, or reading as `IDP_INSTANCE_NAME` or
+an admin's client's name (compared after NFKC, case folding, Cyrillic and Greek
+look-alikes and white space), is refused with one message for every reason. The consent page always asks its user,
 saying the application registered itself and that its name is not verified,
 with its client id and the host its answer goes to; a consent the user gave is
 remembered for the same scopes, as for any other third-party client.
@@ -499,11 +502,15 @@ remembered for the same scopes, as for any other third-party client.
 Limits: 5 registrations an hour per client network (burst 2; every caller with
 no usable network, such as one on loopback with `TRUSTED_PROXIES` unset, shares
 one bucket), 30 an hour in all (429, `Retry-After: 3600`), and 1000 dynamic
-clients at most (503, logged: remove some with `idp client remove`). Each
-registration first deletes up to 50 dynamic clients that never got a token
-within a day, or got none for 90 days. Someone can use up the hourly budget and
-keep others from registering for up to an hour; that is accepted, since admins
-can still register clients. Narrowing `IDP_DCR_SCOPES` narrows existing dynamic
+clients at most (503 with `Retry-After`, logged: remove some with `idp client
+remove`). A body of another media type spends no token. Each registration
+first deletes up to 50 dynamic clients that never got a token within 7 days (an
+app may register when installed and be used days later), or got none for 90
+days. Accepted, since admins can still register clients: a few networks can
+keep the hourly budget spent for as long as they keep at it, so nobody else
+can register; and a signed-in user can fill the live cap with clients that are
+never pruned because the user consents to them and uses them, which blocks
+registration until an admin removes clients. Narrowing `IDP_DCR_SCOPES` narrows existing dynamic
 clients at the next boot (one `idp dcr narrow` audit row). Turning `IDP_DCR`
 off stops new registrations only: existing dynamic clients keep working until
 an admin disables or removes them.

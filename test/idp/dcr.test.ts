@@ -288,11 +288,11 @@ describe("limits", () => {
     expect(await dynamicCount()).toBe(DCR_LIVE_MAX);
   });
 
-  it("prunes unused clients after a day and idle ones after 90 days, 50 at a time, and no others", async () => {
+  it("prunes unused clients after 7 days and idle ones after 90 days, 50 at a time, and no others", async () => {
     await clearDynamic();
-    await seedDynamic(40, { createdAt: "25 hours" }); // never used, a day old: pruned
+    await seedDynamic(40, { createdAt: "8 days" }); // never used, over 7 days old: pruned
     await seedDynamic(30, { createdAt: "200 days", lastUsedAt: "91 days" }); // idle: pruned
-    await seedDynamic(7, { createdAt: "23 hours" }); // never used, under a day: kept
+    await seedDynamic(7, { createdAt: "6 days" }); // never used, under 7 days: kept
     await seedDynamic(9, { createdAt: "200 days", lastUsedAt: "89 days" }); // used: kept
     await cli(
       t,
@@ -428,5 +428,68 @@ describe("narrowing at boot", () => {
     expect(await t.db.select().from(adminAudit).where(eq(adminAudit.command, "idp dcr narrow"))).toHaveLength(
       1,
     );
+  });
+});
+
+describe("review fixes (D3)", () => {
+  it("refuses look-alike names of this server or an admin's client, with one message for every reason", async () => {
+    await cli(
+      t,
+      ["idp", "client", "add", "--name", "Fleet Web", "--redirect-uri", "https://f2.example.com/cb"],
+      {
+        env: DCR_ENV,
+      },
+    );
+    const bypasses = [
+      "ollie\u200Dfms",
+      "ollie\u00ADfms",
+      "olliefms\u3164",
+      "ollie\u2800fms",
+      "olli\u034Fefms",
+      "olliefms\uFE0F",
+      "olliefms\u{E0041}",
+      "ollie\u2062fms",
+      "\uFF4F\uFF4C\uFF4C\uFF49\uFF45\uFF46\uFF4D\uFF53",
+      "\u043Elliefms",
+      "\u03BFlliefms",
+      "Fleet  W\u0435b",
+    ].map((escaped) => JSON.parse(`"${escaped}"`) as string);
+    const messages = new Set<unknown>();
+    for (const name of bypasses) {
+      const res = await register({ redirect_uris: [REDIRECT], client_name: name });
+      expect(res.status, JSON.stringify(name)).toBe(400);
+      expect(res.body.error).toBe("invalid_client_metadata");
+      messages.add(res.body.error_description);
+    }
+    const tooLong = await register({ redirect_uris: [REDIRECT], client_name: "x".repeat(101) });
+    messages.add(tooLong.body.error_description);
+    expect(messages.size).toBe(1);
+    expect((await register({ redirect_uris: [REDIRECT], client_name: "Field Notes" })).status).toBe(201);
+  });
+
+  it("does not spend a network's token on a body of the wrong media type", async () => {
+    const network = from("192.0.2.90");
+    for (let i = 0; i < 3; i++) {
+      const res = await t.app.request(
+        "/idp/oauth2/register",
+        { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" },
+        network,
+      );
+      expect(res.status).toBe(400);
+    }
+    expect((await register({ redirect_uris: [REDIRECT] }, { env: network })).status).toBe(201);
+    expect((await register({ redirect_uris: [REDIRECT] }, { env: network })).status).toBe(201);
+  });
+
+  it("answers the live cap with Retry-After, and keeps unused clients for 7 days", async () => {
+    await clearDynamic();
+    await seedDynamic(3, { createdAt: "6 days" });
+    await seedDynamic(2, { createdAt: "8 days" });
+    expect((await register({ redirect_uris: [REDIRECT] })).status).toBe(201);
+    expect(await dynamicCount()).toBe(4);
+    await seedDynamic(DCR_LIVE_MAX - 4, { createdAt: "3 hours", lastUsedAt: "1 hour" });
+    const full = await register({ redirect_uris: [REDIRECT] });
+    expect(full.status).toBe(503);
+    expect(Number(full.res.headers.get("retry-after"))).toBeGreaterThan(0);
   });
 });

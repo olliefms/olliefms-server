@@ -295,6 +295,13 @@ export function hostWithinRpId(host: string, rpId: string): boolean {
 // IDP_DCR and IDP_DCR_SCOPES. A self-registered client is a stranger's: it
 // may never ask a person for system:admin or users:write, nor for a scope no
 // person holds or none may be given.
+const DCR_NEVER = new Set<string>([
+  SCOPE.systemAdmin,
+  SCOPE.usersWrite,
+  SCOPE.devicesWrite,
+  SCOPE.webhooksWrite,
+]);
+
 function dcrConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["dcr"] {
   let on = false;
   if (isSet(env.IDP_DCR)) {
@@ -315,7 +322,9 @@ function dcrConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["dcr"] {
     if (!isScope(name))
       return fail("IDP_DCR_SCOPES", "names a scope that is not in the catalog (docs/scopes.md)");
     const def = SCOPE_CATALOG[name];
-    if (name === SCOPE.systemAdmin || name === SCOPE.usersWrite) {
+    // Account administration, and devices and webhooks: credentials or
+    // outbound effects that outlive the OAuth grant.
+    if (DCR_NEVER.has(name)) {
       return fail("IDP_DCR_SCOPES", `${name} is never offered to a client that registered itself`);
     }
     if (def.backlog || def.retired || def.serviceAccountsOnly) {

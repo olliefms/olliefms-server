@@ -28,9 +28,12 @@ import { isOidcScope, OIDC_SCOPES } from "./grant.js";
 //   at most 1000 live dynamic clients (503), counted in the database, so they
 //   hold across instances and restarts;
 // - a body of at most 16 KiB, of allow-listed fields only.
-// An attacker can spend the hourly budget and deny registration to others for
-// up to an hour: accepted, since registration is an opt-in convenience and an
-// admin can still register clients.
+// Accepted risks, since registration is an opt-in convenience and an admin
+// can still register clients: a few networks can keep the hourly budget spent
+// for as long as they keep at it, denying registration to everyone else; and
+// a signed-in user can fill the live cap with clients that stay because they
+// are used (by consenting to their own clients), which blocks registration
+// until an admin removes clients.
 //
 // No admin_audit row: the oauth_client row (kind, created_at) is the record.
 
@@ -53,6 +56,69 @@ export type Registration = {
   // by the writer.
   scopes: string[];
 };
+
+// One answer for every refused name, so it never tells whether a client of
+// that name exists.
+const NAME_REFUSED = "client_name is not acceptable";
+
+// Invisible or format characters that UNSAFE_NAME lets through: every format
+// character (soft hyphen, ZWJ, the invisible operators U+2061 to U+2064, tag
+// characters) and default-ignorable code point (Hangul fillers, the combining
+// grapheme joiner, variation selectors), and the blank braille pattern.
+const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+// Latin look-alikes from Cyrillic and Greek, lower case.
+const LOOK_ALIKES: Record<string, string> = {
+  а: "a",
+  в: "b",
+  е: "e",
+  ё: "e",
+  к: "k",
+  м: "m",
+  н: "h",
+  о: "o",
+  р: "p",
+  с: "c",
+  т: "t",
+  у: "y",
+  х: "x",
+  і: "i",
+  ї: "i",
+  ј: "j",
+  ѕ: "s",
+  ԁ: "d",
+  ԛ: "q",
+  ԝ: "w",
+  һ: "h",
+  ӏ: "l",
+  α: "a",
+  β: "b",
+  ε: "e",
+  η: "n",
+  ι: "i",
+  κ: "k",
+  μ: "u",
+  ν: "v",
+  ο: "o",
+  ρ: "p",
+  τ: "t",
+  υ: "u",
+  χ: "x",
+  ϲ: "c",
+  ϳ: "j",
+};
+
+// What a name reads as: NFKC (fullwidth and other compatibility forms
+// folded), lower case, look-alikes replaced, invisible characters dropped,
+// runs of white space as one space.
+export function nameSkeleton(name: string): string {
+  return [...name.normalize("NFKC").toLowerCase().normalize("NFKC")]
+    .filter((ch) => !INVISIBLE.test(ch))
+    .map((ch) => LOOK_ALIKES[ch] ?? ch)
+    .join("")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
 
 type Refusal = { ok: false; error: "invalid_client_metadata" | "invalid_redirect_uri"; description: string };
 
@@ -127,8 +193,8 @@ export function parseRegistration(
   if (m.client_name !== undefined) {
     if (typeof m.client_name !== "string") return bad("client_name must be a string");
     const trimmed = m.client_name.trim();
-    if (!trimmed || trimmed.length > NAME_MAX || UNSAFE_NAME.test(trimmed)) {
-      return bad(`client_name must be 1 to ${NAME_MAX} printable characters`);
+    if (!trimmed || trimmed.length > NAME_MAX || UNSAFE_NAME.test(trimmed) || INVISIBLE.test(trimmed)) {
+      return bad(NAME_REFUSED);
     }
     name = trimmed;
   }
@@ -211,20 +277,20 @@ const specOf = (r: Registration): ClientSpec & { kind: "dynamic" } => ({
 });
 
 // A name that reads as this server, or as one of the operator's own clients
-// (any kind but dynamic), compared case-insensitively.
+// (any kind but dynamic), compared by skeleton. The operator's clients are
+// few, so they are read and compared here.
 async function impersonates(
   db: Db | Parameters<Parameters<Db["transaction"]>[0]>[0],
   name: string,
   instance: string,
 ) {
-  const lower = name.toLowerCase();
-  if (lower === instance.toLowerCase()) return true;
-  const [taken] = await db
-    .select({ id: oauthClient.id })
+  const mine = nameSkeleton(name);
+  if (mine === nameSkeleton(instance)) return true;
+  const names = await db
+    .select({ name: oauthClient.name })
     .from(oauthClient)
-    .where(and(ne(oauthClient.kind, "dynamic"), sql`lower(${oauthClient.name}) = ${lower}`))
-    .limit(1);
-  return taken !== undefined;
+    .where(ne(oauthClient.kind, "dynamic"));
+  return names.some((row) => row.name !== null && nameSkeleton(row.name) === mine);
 }
 
 export function mountRegistration(
@@ -293,7 +359,7 @@ export function mountRegistration(
         { isolationLevel: "read committed" },
       );
       if (outcome.kind === "impersonation") {
-        return refusal(bad("client_name is the name of this server or of one of its own clients"));
+        return refusal(bad(NAME_REFUSED));
       }
       if (outcome.kind === "hourly") return unavailable(429, 3600);
       if (outcome.kind === "full") {
@@ -301,7 +367,7 @@ export function mountRegistration(
           `idp: dynamic client registration refused: ${DCR_LIVE_MAX} dynamic clients exist; remove some ` +
             "(olliefms idp client remove) or wait for unused ones to be pruned",
         );
-        return unavailable(503);
+        return unavailable(503, 3600);
       }
       const [row] = await db.select().from(oauthClient).where(eq(oauthClient.clientId, outcome.clientId));
       if (!row) throw new Error("the registered client is missing");
@@ -323,7 +389,8 @@ export function mountRegistration(
 }
 
 // Up to DCR_PRUNE_BATCH dynamic clients that are no use to anyone: never used
-// and a day old, or unused for 90 days (their refresh tokens, which live 30
+// and 7 days old (not sooner: an app may register when it is installed and be
+// first used days later), or unused for 90 days (their refresh tokens, which live 30
 // days, are gone). One statement; refresh tokens, consents and resource links
 // go with the client (foreign keys). A code a pruned client never spent stays
 // in the verification table until it expires, and is refused meanwhile: its
@@ -332,7 +399,7 @@ export async function pruneDynamicClients(
   tx: Parameters<Parameters<Db["transaction"]>[0]>[0],
 ): Promise<number> {
   const stale = or(
-    and(isNull(oauthClient.lastUsedAt), lt(oauthClient.createdAt, sql`now() - interval '24 hours'`)),
+    and(isNull(oauthClient.lastUsedAt), lt(oauthClient.createdAt, sql`now() - interval '7 days'`)),
     lt(oauthClient.lastUsedAt, sql`now() - interval '90 days'`),
   );
   const pruned = await tx.execute(sql`

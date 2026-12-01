@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { roleScopes } from "../../src/auth/roles.js";
 import { apikey as apikeyTable, user as userTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
 
 let t: TestApp;
 let userId: string;
@@ -34,7 +34,7 @@ describe("api keys", () => {
   });
   it("authenticates with the key and carries only the narrowed scopes", async () => {
     const me = await (await t.app.request("/v1/me", { headers: { authorization: `Bearer ${key}` } })).json();
-    expect(me).toMatchObject({ id: userId, scopes: ["trips:read"] });
+    expect(me).toMatchObject({ id: userId, scopes: ["olliefms:trips:read"] });
   });
   it("reports scopedDown for a narrowed key", async () => {
     const me = await (await t.app.request("/v1/me", { headers: { authorization: `Bearer ${key}` } })).json();
@@ -190,7 +190,7 @@ describe("api keys: owner minting a key for another user", () => {
       await t.app.request("/v1/me", { headers: { authorization: `Bearer ${driverKey}` } })
     ).json();
     expect(me).toMatchObject({ id: driverId, scopedDown: false });
-    expect([...(me as { scopes: string[] }).scopes].sort()).toEqual(roleScopes("driver").sort());
+    expect([...(me as { scopes: string[] }).scopes].sort()).toEqual(onWire(roleScopes("driver")).sort());
   });
 
   it("owner can list and delete a driver's key; the key then stops working", async () => {

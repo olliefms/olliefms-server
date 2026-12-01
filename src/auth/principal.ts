@@ -1,6 +1,7 @@
 import { and, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
+import { toWire } from "../core/auth/prefix.js";
 import { covers, hasScope, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import {
@@ -21,7 +22,12 @@ export type Principal =
   | { kind: "device"; deviceId: string; assetId?: string }
   | { kind: "anonymous" };
 
-export type PrincipalEnv = { Variables: { principal: Principal; username?: string } };
+// What /v1/me reports about a signed-in caller besides the principal. expiresAt is
+// that of the session or API key presented, and null for a key that does not expire.
+export type Caller = { username: string | null; name: string; expiresAt: Date | null };
+
+// resolvePrincipal sets all three. caller is absent for an anonymous request.
+export type PrincipalEnv = { Variables: { principal: Principal; caller?: Caller; scopePrefix: string } };
 
 type UserRow = {
   id: string;
@@ -208,7 +214,7 @@ export function resolvePrincipal(deps: AppDeps) {
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     const header = c.req.header("authorization") ?? "";
     let principal: Principal = { kind: "anonymous" };
-    let username: string | undefined;
+    let caller: Caller | undefined;
     try {
       if (header.startsWith("Bearer olld_")) {
         const verified = await deps.auth.api.verifyApiKey({ body: { key: header.slice(7) } });
@@ -219,7 +225,7 @@ export function resolvePrincipal(deps: AppDeps) {
           if (row?.status === "active") {
             const userRow = row as unknown as UserRow;
             const narrowed = keyScopes(verified.key.metadata);
-            username = (row as unknown as { username?: string }).username;
+            caller = { username: row.username, name: row.name, expiresAt: verified.key.expiresAt };
             principal = principalFromApiKey(
               userRow,
               verified.key.id,
@@ -234,6 +240,8 @@ export function resolvePrincipal(deps: AppDeps) {
           const [row] = await deps.db
             .select({
               scopes: sessionTable.scopes,
+              // The row, so an expiry getSession has just extended is the one reported.
+              expiresAt: sessionTable.expiresAt,
               deviceSessionId: sessionTable.deviceSessionId,
               deviceId: deviceSessions.id,
               revokedAt: deviceSessions.revokedAt,
@@ -244,7 +252,8 @@ export function resolvePrincipal(deps: AppDeps) {
           const deviceRevoked = !!row?.deviceSessionId && (!row.deviceId || row.revokedAt !== null);
           if (row && !deviceRevoked) {
             const userRow = s.user as unknown as UserRow;
-            username = (s.user as unknown as { username?: string }).username;
+            const { username } = s.user as unknown as { username?: string | null };
+            caller = { username: username ?? null, name: s.user.name, expiresAt: row.expiresAt };
             principal = principalFromUser(
               userRow,
               // Read from the row, not from the session better-auth returned.
@@ -257,10 +266,11 @@ export function resolvePrincipal(deps: AppDeps) {
     } catch (err) {
       console.error(err);
       principal = { kind: "anonymous" };
-      username = undefined;
+      caller = undefined;
     }
     c.set("principal", principal);
-    if (username) c.set("username", username);
+    c.set("scopePrefix", deps.config.scopePrefix);
+    if (caller) c.set("caller", caller);
     return next();
   });
 }
@@ -276,6 +286,8 @@ export const requireScope = (scope: Scope) =>
   createMiddleware<PrincipalEnv>(async (c, next) => {
     const p = c.get("principal");
     if (p.kind === "anonymous" || p.kind === "device") throw unauthorized("Sign in required");
-    if (!covers(p.scopes, scope)) throw forbidden(`Requires scope ${scope}`);
+    if (!covers(p.scopes, scope)) {
+      throw forbidden(`Requires scope ${toWire(scope, c.get("scopePrefix"))}`);
+    }
     return next();
   });

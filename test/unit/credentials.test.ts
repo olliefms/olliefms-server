@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildApp, FORWARDED_AUTH_ROUTES } from "../../src/app.js";
+import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
 import type { Principal } from "../../src/auth/principal.js";
 import { mintedByDevice, withMintedBy } from "../../src/auth/provenance.js";
 import {
@@ -8,6 +8,7 @@ import {
   credentialDecision,
 } from "../../src/policy/credentials.js";
 import { isDeny } from "../../src/policy/types.js";
+import { stubApp } from "../helpers/stubApp.js";
 
 const user = (over: Partial<Extract<Principal, { kind: "user" }>> = {}): Principal => ({
   kind: "user",
@@ -85,15 +86,7 @@ describe("credential route decision", () => {
 
 describe("route classification startup check", () => {
   it("buildApp accepts the real router and throws when a route has no class", () => {
-    const app = buildApp({
-      db: null as never,
-      auth: { handler: () => new Response() } as never,
-      config: {} as never,
-      version: "test",
-      eventBus: { subscribe: () => () => {} } as never,
-      issueSession: async () => "",
-      driverProfileIdFor: async () => null,
-    });
+    const app = stubApp();
     expect(() => assertRoutesClassified(app.routes, FORWARDED_AUTH_ROUTES)).not.toThrow();
     expect(() =>
       assertRoutesClassified(

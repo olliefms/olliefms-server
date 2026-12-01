@@ -17,10 +17,13 @@ import {
 import { withMintedBy, withSignInDevice } from "./auth/provenance.js";
 import { isOwnershipSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
+import { toWire } from "./core/auth/prefix.js";
+import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import type { Db } from "./db/client.js";
 import { session as sessionTable, user as userTable } from "./db/schema/index.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
+import { annotateScopes } from "./http/openapiScopes.js";
 import { forbidden, notFound, Problem, problemHandler, unauthorized, validation } from "./http/problems.js";
 import {
   assertRoutesClassified,
@@ -29,6 +32,7 @@ import {
   credentialDecision,
   declareRoute,
   PASSKEY_MANAGEMENT_SUBPATHS,
+  routeAuthOf,
   UNLISTED_AUTH_METHOD,
 } from "./policy/credentials.js";
 import { isDeny } from "./policy/types.js";
@@ -185,6 +189,33 @@ export type AppDeps = {
   sseHeartbeatMs?: number;
 };
 
+const Me = z.object({
+  id: z.string(),
+  username: z.string().optional(),
+  displayName: z.string().openapi({ description: "The username, else the name, else the id" }),
+  kind: z.enum(["user", "service", "device"]),
+  scopes: z.array(z.string()).openapi({
+    description:
+      "The scopes the caller holds now, with the prefix, in catalog order. A scope without :self also " +
+      "satisfies its :self form.",
+  }),
+  scopePrefix: z.string(),
+  scopedDown: z.boolean(),
+  driverProfileId: z.string().nullable(),
+  expiresAt: z
+    .string()
+    .datetime()
+    .nullable()
+    .openapi({
+      description:
+        "When the presented session or API key expires, or null for a key with no expiry. A session's " +
+        "expiry may be extended as it is used.",
+    }),
+  issuer: z.string().nullable().openapi({
+    description: "The identity provider that issued the principal. Null until principals have issuers.",
+  }),
+});
+
 const meRoute = classifyRoute(
   "open",
   createRoute({
@@ -192,21 +223,14 @@ const meRoute = classifyRoute(
     path: "/v1/me",
     tags: ["auth"],
     operationId: "me",
+    description:
+      "Who the caller is and what it may do, for any signed-in caller. A convenience for clients that " +
+      "decide what to show, never a check: the server enforces every request.",
     middleware: [requireUser()],
     responses: {
       200: {
         description: "The current principal",
-        content: {
-          "application/json": {
-            schema: z.object({
-              id: z.string(),
-              username: z.string().optional(),
-              scopes: z.array(z.string()),
-              scopedDown: z.boolean(),
-              driverProfileId: z.string().nullable(),
-            }),
-          },
-        },
+        content: { "application/json": { schema: Me } },
       },
     },
   }),
@@ -305,19 +329,33 @@ export function buildApp(deps: AppDeps) {
   });
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");
-    if (p.kind !== "user" && p.kind !== "apikey") throw unauthorized();
+    const caller = c.get("caller");
+    if ((p.kind !== "user" && p.kind !== "apikey") || !caller) throw unauthorized();
+    const { scopePrefix } = bound.config;
     return c.json({
       id: p.userId,
-      username: c.get("username"),
-      scopes: p.scopes,
+      ...(caller.username ? { username: caller.username } : {}),
+      displayName: caller.username || caller.name || p.userId,
+      // Sessions and API keys both act as the user.
+      kind: "user" as const,
+      scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
+      scopePrefix,
       scopedDown: p.scopedDown,
       driverProfileId: p.driverProfileId ?? null,
+      expiresAt: caller.expiresAt?.toISOString() ?? null,
+      issuer: null,
     });
   });
   mountActions(app, bound);
   mountEventRoutes(app, bound);
+  // After every app.openapi call: the document is built once, from what is mounted.
+  const openApiDocument = annotateScopes(
+    app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
+    routeAuthOf,
+    bound.config.scopePrefix,
+  );
   declareRoute("GET", "/openapi.json", "open", { kind: "public" });
-  app.doc31("/openapi.json", { openapi: "3.1.0", info: { title: "olliefms", version: deps.version } });
+  app.get("/openapi.json", (c) => c.json(openApiDocument));
   assertRoutesClassified(app.routes, FORWARDED_AUTH_ROUTES);
   return app;
 }

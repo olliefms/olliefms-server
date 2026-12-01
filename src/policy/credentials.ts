@@ -10,6 +10,7 @@ export type RouteAccess = "open" | "credential";
 export type RouteAuth =
   | { kind: "public" }
   | { kind: "authenticated" }
+  // scopes is any-of: one of them is enough. /openapi.json publishes it as such.
   // orOwnSession: only a user session acting on its own account is exempt from
   // the scopes. An API key needs them even for its own user (canManageUserWith
   // in users.ts). A "credential" route also refuses API keys, scoped-down

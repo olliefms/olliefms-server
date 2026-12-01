@@ -768,6 +768,15 @@ origin that is not listed gets no CORS header, so its browser blocks the
 answer. Credentials are never allowed: send the token in `Authorization`, not a
 cookie. CORS grants no access of its own; every request is still authorized.
 
+In built-in mode a session can also arrive as a cookie. A write (any method but
+`GET`, `HEAD` and `OPTIONS`) on a `/v1` route made with only that cookie is
+refused (403 `forbidden`) when its `Origin` is neither a listed origin nor the
+API's own (`PUBLIC_BASE_URL`, or the request's own host), or when
+`Sec-Fetch-Site` says `cross-site` or `same-site` without such an `Origin`, so a
+page on a sibling subdomain cannot act with a signed-in browser's cookie. The
+forwarded `/v1/auth/*` routes keep their own checks, and a client that sends
+neither header, or sends a bearer token, is not affected.
+
 ## Self-hosting
 
 `docker compose up` starts Postgres, the API, and a Caddy proxy. The proxy

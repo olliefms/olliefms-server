@@ -95,7 +95,7 @@ const PRIVATE_MEMBERS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] as const;
 
 // A published key the verifier may use: asymmetric, public only, for
 // signatures, with a kid. Anything else is dropped from the set.
-function usableKey(entry: unknown): entry is JWK & { kid: string; kty: string } {
+export function usableKey(entry: unknown): entry is JWK & { kid: string; kty: string } {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
   const jwk = entry as Record<string, unknown>;
   if (jwk.kty !== "RSA" && jwk.kty !== "EC" && jwk.kty !== "OKP") return false;

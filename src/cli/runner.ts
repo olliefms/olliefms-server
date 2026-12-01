@@ -214,8 +214,9 @@ export async function runCli(argv: string[], io: CliIo, modules: readonly Comman
     pool.on("connect", (client) => client.on("error", () => {}));
     close = () => pool.end();
     await ensureSchema(pool, input.flag("migrate"));
-    out.result(await execute({ db }));
-    return 0;
+    const result = await execute({ db });
+    out.result(result);
+    return result.refused ? EXIT.refused : 0;
   } catch (err) {
     const error = sanitise(err);
     out.failure(error, error.code === "usage" ? helpText(selected, externalMode(io.env)) : undefined);

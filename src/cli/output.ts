@@ -9,6 +9,9 @@ export type CommandResult = {
   // Plain output, one line each. Empty prints nothing.
   text: string[];
   warnings?: string[];
+  // A check that ran and said no (oidc verify): the output is printed in full,
+  // and the command exits 4 with this reason.
+  refused?: { reason: string; message: string };
 };
 
 // Dropped wherever they appear, whatever a command passes in.
@@ -101,10 +104,17 @@ export function presenter(io: { stdout: Writer; stderr: Writer }, json: boolean)
   const line = (to: Writer, text: string) => to.write(`${text}\n`);
   const machine = (value: Record<string, unknown>) => line(io.stdout, JSON.stringify(scrub(value)));
   return {
-    result({ data, text, warnings = [] }: CommandResult) {
+    result({ data, text, warnings = [], refused }: CommandResult) {
       for (const warning of warnings) line(io.stderr, `warning: ${clean(warning)}`);
-      if (json) machine({ ok: true, ...data, ...(warnings.length ? { warnings } : {}) });
-      else for (const entry of text) line(io.stdout, clean(entry));
+      if (refused) line(io.stderr, `olliefms: ${clean(refused.message)}`);
+      if (json) {
+        machine({
+          ok: !refused,
+          ...data,
+          ...(warnings.length ? { warnings } : {}),
+          ...(refused ? { error: { code: "refused", ...refused } } : {}),
+        });
+      } else for (const entry of text) line(io.stdout, clean(entry));
     },
     help(text: string) {
       if (json) line(io.stdout, JSON.stringify({ ok: true, help: text }));

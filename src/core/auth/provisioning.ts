@@ -103,6 +103,72 @@ function storedEmail(token: TokenProfile, userinfo?: UserinfoProfile) {
   return { email: null, emailVerified: false };
 }
 
+// Principals that may be linked to this address: a user with that verified
+// address, whose issuer is neither the configured one nor a device or an
+// unlinked marker. The built-in issuer is linkable, so moving from built-in
+// accounts to a provider links them. email is normalised (normaliseEmail).
+function linkableWhere(issuer: string, email: string) {
+  return and(
+    eq(principal.kind, "user"),
+    eq(principal.emailVerified, true),
+    sql`${principal.email} is not null and lower(${principal.email}) = ${email}`,
+    notInArray(principal.issuer, [issuer, DEVICE_ISSUER, UNLINKED_ISSUER]),
+  );
+}
+
+// At most a few: one is a link, more is a refusal.
+export async function linkablePrincipals(
+  db: Db | Tx,
+  issuer: string,
+  email: string,
+): Promise<Array<{ id: string; issuer: string; subject: string }>> {
+  return db
+    .select({ id: principal.id, issuer: principal.issuer, subject: principal.subject })
+    .from(principal)
+    .where(linkableWhere(issuer, email))
+    .orderBy(principal.id)
+    .limit(AMBIGUOUS_LOG_LIMIT);
+}
+
+// What resolve would do for a verified token with no principal, without
+// writing anything or calling userinfo (oidc verify's dry run).
+export type ProvisionPreview =
+  | "bootstrap"
+  | "create"
+  | "link"
+  | "userinfo would be asked for a verified address"
+  | "refused: principal_not_provisioned"
+  | "refused: principal_ambiguous";
+
+export async function previewProvisioning(
+  db: Db,
+  issuer: string,
+  settings: ProvisioningConfig,
+  token: VerifiedToken,
+): Promise<{ outcome: ProvisionPreview; linkTo?: string }> {
+  if (
+    settings.bootstrapSubject !== null &&
+    token.subject === settings.bootstrapSubject &&
+    !(await anyPersonOrService(db))
+  ) {
+    return { outcome: "bootstrap" };
+  }
+  if (settings.mode === "off" || token.scopes.length === 0) {
+    return { outcome: "refused: principal_not_provisioned" };
+  }
+  if (settings.mode === "create" || token.subject === token.clientId) return { outcome: "create" };
+  const candidate = verifiedEmail(token.profile);
+  if (candidate === null) {
+    return {
+      outcome: settings.userinfo === "off" ? "create" : "userinfo would be asked for a verified address",
+    };
+  }
+  const matches = await linkablePrincipals(db, issuer, candidate);
+  if (matches.length > 1) return { outcome: "refused: principal_ambiguous" };
+  const [match] = matches;
+  return match ? { outcome: "link", linkTo: match.id } : { outcome: "create" };
+}
+
 export type ProvisionOutcome =
   | { kind: "principal"; row: PrincipalRecord }
   // 403 principal_not_provisioned. Nothing was written.
@@ -224,26 +290,12 @@ export class Provisioner {
     throw new Error("provisioning did not settle");
   }
 
-  // Principals that may be linked to this address: a user with that verified
-  // address, whose issuer is neither the configured one nor a device or an
-  // unlinked marker. The built-in issuer is linkable, so moving from built-in
-  // accounts to a provider links them.
-  private async linkable(email: string): Promise<Array<{ id: string; issuer: string; subject: string }>> {
-    return this.options.db
-      .select({ id: principal.id, issuer: principal.issuer, subject: principal.subject })
-      .from(principal)
-      .where(this.linkableWhere(email))
-      .orderBy(principal.id)
-      .limit(AMBIGUOUS_LOG_LIMIT);
+  private linkable(email: string) {
+    return linkablePrincipals(this.options.db, this.options.issuer, email);
   }
 
   private linkableWhere(email: string) {
-    return and(
-      eq(principal.kind, "user"),
-      eq(principal.emailVerified, true),
-      sql`${principal.email} is not null and lower(${principal.email}) = ${email}`,
-      notInArray(principal.issuer, [this.options.issuer, DEVICE_ISSUER, UNLINKED_ISSUER]),
-    );
+    return linkableWhere(this.options.issuer, email);
   }
 
   // Compare-and-set: only while the row still has the pair it was found with,

@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
+import { decodeJwt, exportJWK, generateKeyPair, type JWK, SignJWT } from "jose";
 import type { AccessTokenRequest, ClientCredentialsRequest, IssuerFixture } from "./fixture.js";
 
 // How the key set or discovery endpoint answers.
@@ -18,6 +18,16 @@ export type Behaviour =
   | "no-usable-keys"
   | "wrong-issuer"
   | "http-jwks-uri";
+
+// How the userinfo endpoint answers. Behaviour values apply as for the other
+// documents; these are its own.
+export type UserinfoBehaviour =
+  | Behaviour
+  | "unauthorized"
+  | "server-error"
+  | "sub-mismatch"
+  | "jwt-content-type"
+  | "array";
 
 type SigningKey = { kid: string; alg: string; privateKey: CryptoKey; publicJwk: JWK };
 
@@ -53,7 +63,16 @@ export class LocalIssuer implements IssuerFixture {
   jwks: Behaviour = "ok";
   // Extra entries published as they are, after the signing keys.
   extraKeys: unknown[] = [];
-  fetches = { discovery: 0, jwks: 0 };
+  fetches = { discovery: 0, jwks: 0, userinfo: 0, redirectedUserinfo: 0 };
+  userinfo: UserinfoBehaviour = "ok";
+  // The userinfo_endpoint discovery names. Null: none. Default: this server's.
+  userinfoEndpoint: string | null | undefined = undefined;
+  // What userinfo answers for each sub, besides sub itself.
+  userinfoClaims = new Map<string, Record<string, unknown>>();
+  // Milliseconds userinfo waits before it answers.
+  userinfoDelayMs = 0;
+  // The Authorization header of each userinfo request, in order.
+  userinfoAuthorizations: string[] = [];
   // Milliseconds since the epoch used for iat and exp. Tests move it with the verifier's clock.
   now = Date.now();
   current!: SigningKey;
@@ -114,9 +133,12 @@ export class LocalIssuer implements IssuerFixture {
     const path = redirected ? url.slice(REDIRECTED.length) : url;
     if (path === "/.well-known/openid-configuration") {
       this.fetches.discovery++;
+      const userinfoEndpoint =
+        this.userinfoEndpoint === undefined ? `${this.issuer}/userinfo` : this.userinfoEndpoint;
       const doc = {
         issuer: this.discovery === "wrong-issuer" ? `${this.issuer}/` : this.issuer,
         jwks_uri: this.discovery === "http-jwks-uri" ? "http://keys.example.com/jwks" : this.jwksUri,
+        ...(userinfoEndpoint === null ? {} : { userinfo_endpoint: userinfoEndpoint }),
       };
       this.answer(res, redirected ? "ok" : this.discovery, doc, path);
       return;
@@ -129,7 +151,52 @@ export class LocalIssuer implements IssuerFixture {
       this.answer(res, redirected ? "ok" : this.jwks, { keys }, path);
       return;
     }
+    if (path === "/userinfo") {
+      if (redirected) this.fetches.redirectedUserinfo++;
+      else this.fetches.userinfo++;
+      this.userinfoAuthorizations.push(req.headers.authorization ?? "");
+      setTimeout(() => this.answerUserinfo(req, res, redirected), this.userinfoDelayMs);
+      return;
+    }
     res.writeHead(404).end();
+  }
+
+  private answerUserinfo(req: IncomingMessage, res: ServerResponse, redirected: boolean) {
+    const header = req.headers.authorization ?? "";
+    let sub = "";
+    try {
+      sub = String(decodeJwt(header.replace(/^Bearer /, "")).sub ?? "");
+    } catch {
+      res.writeHead(401).end();
+      return;
+    }
+    const body = { sub, ...this.userinfoClaims.get(sub) };
+    const behaviour = redirected ? "ok" : this.userinfo;
+    switch (behaviour) {
+      case "unauthorized":
+        res.writeHead(401, { "www-authenticate": 'Bearer error="invalid_token"' }).end();
+        return;
+      case "server-error":
+        res.writeHead(500).end("error");
+        return;
+      case "sub-mismatch":
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ ...body, sub: "other" }));
+        return;
+      case "jwt-content-type":
+        res.writeHead(200, { "content-type": "application/jwt" }).end(JSON.stringify(body));
+        return;
+      case "array":
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify([body]));
+        return;
+      case "oversize":
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ...body, padding: "x".repeat(17 * 1024) }));
+        return;
+      default:
+        this.answer(res, behaviour, body, "/userinfo");
+    }
   }
 
   // The claims an access token for the API carries, signed with the current key.

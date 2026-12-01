@@ -482,7 +482,7 @@ describe("an issuer outage", () => {
     local.jwksDown(true);
     try {
       local.now = Date.now();
-      local.fetches = { discovery: 0, jwks: 0 };
+      local.fetches = { discovery: 0, jwks: 0, userinfo: 0, redirectedUserinfo: 0 };
       const res = await cold.request("/v1/events", {
         headers: bearer(await local.sign({ claims: { sub: "carol" } })),
       });

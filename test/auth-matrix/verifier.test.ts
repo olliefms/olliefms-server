@@ -34,7 +34,7 @@ beforeEach(async () => {
   idp.discovery = "ok";
   idp.jwks = "ok";
   idp.extraKeys = [];
-  idp.fetches = { discovery: 0, jwks: 0 };
+  idp.fetches = { discovery: 0, jwks: 0, userinfo: 0, redirectedUserinfo: 0 };
   await idp.rotateKeys();
 });
 
@@ -85,7 +85,34 @@ describe("token validity", () => {
       clientId: "fleet-web",
       scopes: ["events:read"],
       expiresAt: new Date((Math.floor(START / 1000) + 900) * 1000),
+      profile: { email: undefined, emailVerified: undefined, preferredUsername: undefined, name: undefined },
     });
+  });
+
+  it("passes the profile claims through unchecked, and nothing else", async () => {
+    const claims = {
+      sub: "alice",
+      email: ["not", "a", "string"],
+      email_verified: "true",
+      preferred_username: "alice",
+      name: 7,
+      roles: ["owner"],
+    };
+    const token = accepted(await verifier().verify(await idp.sign({ claims })));
+    expect(token.profile).toEqual({
+      email: ["not", "a", "string"],
+      emailVerified: "true",
+      preferredUsername: "alice",
+      name: 7,
+    });
+    expect(Object.keys(token).sort()).toEqual([
+      "clientId",
+      "expiresAt",
+      "issuer",
+      "profile",
+      "scopes",
+      "subject",
+    ]);
   });
 
   it("refuses alg none before fetching anything", async () => {
@@ -94,7 +121,7 @@ describe("token validity", () => {
       { iss: idp.issuer, sub: "a", aud: RESOURCE, exp: START / 1000 + 900, client_id: "c", scope: "x" },
     );
     expect(refused(await verifier().verify(token))).toBe("algorithm not allowed");
-    expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
+    expect(idp.fetches).toMatchObject({ discovery: 0, jwks: 0 });
   });
 
   it("refuses HS256 forged with the RSA modulus or the public key as the secret", async () => {
@@ -158,7 +185,7 @@ describe("token validity", () => {
       "wrong issuer",
     );
     expect(refused(await v.verify(await idp.sign({ omit: ["iss"] })))).toBe("wrong issuer");
-    expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
+    expect(idp.fetches).toMatchObject({ discovery: 0, jwks: 0 });
   });
 
   it("refuses an audience for another resource, a missing one and an empty one", async () => {
@@ -465,15 +492,15 @@ describe("clients", () => {
 describe("discovery and keys", () => {
   it("fetches nothing until a token arrives, then discovery and keys once", async () => {
     const v = verifier();
-    expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
+    expect(idp.fetches).toMatchObject({ discovery: 0, jwks: 0 });
     accepted(await v.verify(await idp.sign()));
     accepted(await v.verify(await idp.sign()));
-    expect(idp.fetches).toEqual({ discovery: 1, jwks: 1 });
+    expect(idp.fetches).toMatchObject({ discovery: 1, jwks: 1 });
   });
 
   it("skips discovery with OIDC_JWKS_URI", async () => {
     accepted(await verifier({ jwksUri: idp.jwksUri }).verify(await idp.sign()));
-    expect(idp.fetches).toEqual({ discovery: 0, jwks: 1 });
+    expect(idp.fetches).toMatchObject({ discovery: 0, jwks: 1 });
   });
 
   it("is unavailable when discovery names another issuer", async () => {
@@ -576,7 +603,7 @@ describe("discovery and keys", () => {
     expect(
       refused(await verifier().verify(await idp.sign({ claims: { iss: "https://x.example.com" } }))),
     ).toBe("wrong issuer");
-    expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
+    expect(idp.fetches).toMatchObject({ discovery: 0, jwks: 0 });
   });
 
   it.each([
@@ -641,7 +668,7 @@ describe("discovery and keys", () => {
     const token = await idp.sign();
     const results = await Promise.all(Array.from({ length: 20 }, () => v.verify(token)));
     for (const result of results) accepted(result);
-    expect(idp.fetches).toEqual({ discovery: 1, jwks: 1 });
+    expect(idp.fetches).toMatchObject({ discovery: 1, jwks: 1 });
   });
 
   it("drops keys that are private, symmetric, for encryption or without a kid", async () => {

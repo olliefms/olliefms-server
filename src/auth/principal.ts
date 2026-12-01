@@ -4,6 +4,7 @@ import type { AppDeps } from "../app.js";
 import { builtinPrincipalOf, findPrincipalBySubject } from "../core/auth/directory.js";
 import { type IssuerVerifier, looksLikeJws } from "../core/auth/issuer.js";
 import { toWire } from "../core/auth/prefix.js";
+import type { Provisioner } from "../core/auth/provisioning.js";
 import { covers, hasScope, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import {
@@ -19,10 +20,13 @@ import {
   internalError,
   invalidToken,
   type Problem,
+  principalAmbiguous,
   principalDisabled,
   principalNotProvisioned,
   unauthorized,
+  userinfoUnavailable,
 } from "../http/problems.js";
+import { routeAuthFor } from "../policy/credentials.js";
 import { accountActive, findActiveAccount } from "./account.js";
 import { coveredScopes, entitledScopes, scopesEqual } from "./roles.js";
 
@@ -298,10 +302,21 @@ type Resolved = { principal: Principal; caller?: Caller; authError?: Problem };
 // cookies, session tokens and API keys are never consulted. No header is
 // anonymous. Any header that does not resolve to an active principal is a
 // refusal, kept in authError.
+// A subject with no principal is provisioned only on a route that needs a
+// caller. A public route, or a path no route declares, writes nothing and
+// calls no userinfo endpoint.
+const mayProvision = (method: string, path: string) => {
+  const auth = routeAuthFor(method, path);
+  return auth !== undefined && auth.kind !== "public";
+};
+
+export type IssuerMode = { verifier: IssuerVerifier; provisioner: Provisioner | null };
+
 async function resolveIssuerToken(
   deps: AppDeps,
-  verifier: IssuerVerifier,
+  { verifier, provisioner }: IssuerMode,
   header: string | undefined,
+  request: { method: string; path: string },
 ): Promise<Resolved> {
   const anonymous = { kind: "anonymous" } as const;
   if (header === undefined) return { principal: anonymous };
@@ -320,8 +335,16 @@ async function resolveIssuerToken(
   const { token } = result;
   // By the configured issuer, which is a URL, so never the builtin sentinel or
   // a device issuer. A device row is refused even so.
-  const row = await findPrincipalBySubject(deps.db, verifier.issuer, token.subject);
-  if (!row || row.kind === "device" || row.issuer !== verifier.issuer) {
+  let row = await findPrincipalBySubject(deps.db, verifier.issuer, token.subject);
+  // Only after the token passed every check above, scopes restricted to the catalog.
+  if (!row && provisioner && mayProvision(request.method, request.path)) {
+    const outcome = await provisioner.resolve(token, bearer);
+    if (outcome.kind === "ambiguous") return { principal: anonymous, authError: principalAmbiguous() };
+    if (outcome.kind === "unavailable") return { principal: anonymous, authError: userinfoUnavailable() };
+    if (outcome.kind === "principal") row = outcome.row;
+  }
+  // Whatever found or made the row, the same checks apply.
+  if (!row || row.kind === "device" || row.issuer !== verifier.issuer || row.subject !== token.subject) {
     return { principal: anonymous, authError: principalNotProvisioned() };
   }
   if (row.status !== "active") return { principal: anonymous, authError: principalDisabled() };
@@ -354,14 +377,17 @@ export function errorCodeOrName(err: unknown): string {
   return typeof code === "string" ? code : source.name;
 }
 
-// verifier is set in external mode, and null in built-in mode.
-export function resolvePrincipal(deps: AppDeps, verifier: IssuerVerifier | null) {
+// issuer is set in external mode, and null in built-in mode.
+export function resolvePrincipal(deps: AppDeps, issuer: IssuerMode | null) {
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     c.set("scopePrefix", deps.config.scopePrefix);
-    if (verifier) {
+    if (issuer) {
       let resolved: Resolved;
       try {
-        resolved = await resolveIssuerToken(deps, verifier, c.req.header("authorization"));
+        resolved = await resolveIssuerToken(deps, issuer, c.req.header("authorization"), {
+          method: c.req.method,
+          path: c.req.path,
+        });
       } catch (err) {
         // Fails closed: a route that needs a caller answers 500, never anonymous.
         console.error(`credential resolution failed: ${errorCodeOrName(err)}`);

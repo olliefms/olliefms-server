@@ -7,7 +7,7 @@ const BASE = "https://olliefms.org/problems/";
 
 // Slugs are kebab-case, except the identity-provider and RFC 6750 problem types
 // (invalid_token, dependency_unavailable, principal_not_provisioned,
-// principal_disabled). Those are snake_case: they are the error contract, and
+// principal_disabled, principal_ambiguous). Those are snake_case: they are the error contract, and
 // the RFC 6750 codes also appear in WWW-Authenticate.
 
 export class Problem extends Error {
@@ -72,6 +72,27 @@ export const dependencyUnavailable = (retryAfterSeconds: number) =>
 // A good token for an identity with no principal here.
 export const principalNotProvisioned = () =>
   new Problem(403, "principal_not_provisioned", "Forbidden", "No principal is registered for this identity");
+// The identity provider's userinfo endpoint did not answer, and linking a new
+// subject by verified email needed it. Nothing was written.
+export const USERINFO_RETRY_AFTER_SECONDS = 10;
+export const userinfoUnavailable = () =>
+  new Problem(
+    503,
+    "dependency_unavailable",
+    "Service Unavailable",
+    "The identity provider's userinfo endpoint is unavailable",
+    {},
+    { "retry-after": String(USERINFO_RETRY_AFTER_SECONDS) },
+  );
+// A good token for a new identity whose verified email matches more than one
+// principal here, so none was linked. An operator links it with the CLI.
+export const principalAmbiguous = () =>
+  new Problem(
+    403,
+    "principal_ambiguous",
+    "Forbidden",
+    "More than one principal matches this identity's verified email; an administrator must link it",
+  );
 // A good token for a principal that is disabled here.
 export const principalDisabled = () =>
   new Problem(403, "principal_disabled", "Forbidden", "This principal is disabled");

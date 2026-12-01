@@ -36,10 +36,18 @@ const LOOPBACK_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const isLoopback = (hostname: string) =>
   hostname === "localhost" || hostname === "[::1]" || LOOPBACK_V4.test(hostname);
 
+// URL parsing drops or encodes these, so the string used would not be the one given.
+const SPACE_OR_CONTROL = /[\s\p{Cc}]/u;
+
 // Why a URL may not name an issuer, its discovery document or its keys, or null
 // when it may: https, or http on a loopback host, with no credentials, query or
-// fragment. The string is not normalised, because an issuer is compared exactly.
+// fragment. The string is not normalised, because an issuer is compared exactly,
+// so it must already be written plainly.
 export function issuerUrlProblem(value: string): string | null {
+  if (SPACE_OR_CONTROL.test(value)) return "must not contain whitespace or control characters";
+  if (!value.startsWith("https://") && !value.startsWith("http://")) {
+    return "must start with https:// or http://";
+  }
   let url: URL;
   try {
     url = new URL(value);
@@ -51,5 +59,16 @@ export function issuerUrlProblem(value: string): string | null {
   }
   if (url.username || url.password) return "must not carry credentials";
   if (value.includes("?") || value.includes("#")) return "must have no query or fragment";
+  return null;
+}
+
+// The same for the URL of an issuer's keys, which may not be weaker than the
+// issuer's own: only a loopback http issuer may name loopback http keys.
+export function jwksUrlProblem(value: string, issuer: string): string | null {
+  const problem = issuerUrlProblem(value);
+  if (problem) return problem;
+  if (issuer.startsWith("https://") && !value.startsWith("https://")) {
+    return "must use https when the issuer does";
+  }
   return null;
 }

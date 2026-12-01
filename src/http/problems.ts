@@ -5,6 +5,11 @@ import type { InvalidTokenReason } from "../core/auth/issuer.js";
 
 const BASE = "https://olliefms.org/problems/";
 
+// Slugs are kebab-case, except the identity-provider and RFC 6750 problem types
+// (invalid_token, dependency_unavailable, principal_not_provisioned,
+// principal_disabled). Those are snake_case: they are the error contract, and
+// the RFC 6750 codes also appear in WWW-Authenticate.
+
 export class Problem extends Error {
   constructor(
     public readonly status: number,

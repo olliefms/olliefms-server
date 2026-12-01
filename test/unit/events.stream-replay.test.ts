@@ -1,8 +1,8 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { getTableName } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AppDeps } from "../../src/app.js";
-import type { PrincipalEnv } from "../../src/auth/principal.js";
+import type { Principal, PrincipalEnv } from "../../src/auth/principal.js";
 import type { EventRow } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { mountEventRoutes } from "../../src/events/stream.js";
@@ -88,7 +88,18 @@ type QueryState = {
   onEventQuery?: (n: number) => void;
 };
 
-function mount(state: QueryState, eventBus: Bus) {
+const SESSION: Principal = {
+  kind: "user",
+  principalId: "principal-1",
+  label: "user",
+  displayName: "user-1",
+  userId: "user-1",
+  sessionId: "session-1",
+  scopes: ["events:read"],
+  scopedDown: false,
+};
+
+function mount(state: QueryState, eventBus: Bus, principal: Principal = SESSION) {
   const db = {
     select() {
       let table = "";
@@ -147,16 +158,7 @@ function mount(state: QueryState, eventBus: Bus) {
   const app = new OpenAPIHono<PrincipalEnv>();
   app.onError(problemHandler);
   app.use("*", async (c, next) => {
-    c.set("principal", {
-      kind: "user",
-      principalId: "principal-1",
-      label: "user",
-      displayName: "user-1",
-      userId: "user-1",
-      sessionId: "session-1",
-      scopes: ["events:read"],
-      scopedDown: false,
-    });
+    c.set("principal", principal);
     await next();
   });
   mountEventRoutes(app, { db, eventBus, sseHeartbeatMs: HEARTBEAT_MS } as unknown as AppDeps);
@@ -380,6 +382,48 @@ describe("SSE replay hidden backlog under a visible load", () => {
     expect(new Set(got).size).toBe(got.length);
     expect(idsAboveGap(got, visible)).toEqual([]);
     expect(got[0]).toBe(VISIBLE_FROM);
+    expect(events.subscriberCount()).toBe(0);
+  });
+});
+
+describe("SSE live events at a token's exp", () => {
+  it("writes no live event once exp has passed, even before the exp timer fires", async () => {
+    const kind = "liveexp";
+    registerEventVisibility(kind, () => true);
+    const events = bus();
+    const state: QueryState = {
+      rows: [],
+      live: true,
+      eventQueries: 0,
+      sessionQueries: 0,
+      emptyOnce: false,
+    };
+    // Far enough off that neither timer fires during the test.
+    const expiresAt = new Date(Date.now() + HEARTBEAT_MS);
+    const app = mount(state, events, {
+      kind: "token",
+      principalId: "principal-1",
+      label: "user",
+      issuer: "https://id.example.com",
+      subject: "user-1",
+      clientId: "client-1",
+      displayName: "user-1",
+      scopes: ["events:read"],
+      expiresAt,
+    });
+    const res = await app.request("/v1/events/stream");
+    expect(res.status).toBe(200);
+    events.emit(row(1, kind));
+    // Only the clock moves, so the filter alone decides about this row.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(expiresAt.getTime());
+    try {
+      events.emit(row(2, kind));
+    } finally {
+      clock.mockRestore();
+    }
+    events.emit(row(3, kind));
+    const body = await readBody(res, 3_000, (ids) => ids.includes(3));
+    expect(body.ids).toEqual([1, 3]);
     expect(events.subscriberCount()).toBe(0);
   });
 });

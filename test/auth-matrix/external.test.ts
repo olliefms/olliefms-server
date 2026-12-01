@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
 import { type AppDeps, buildApp } from "../../src/app.js";
@@ -7,6 +7,7 @@ import { isSignedIn } from "../../src/auth/principal.js";
 import { loadConfig } from "../../src/config.js";
 import { BUILTIN_ISSUER, setStatus } from "../../src/core/auth/directory.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
+import { createDb } from "../../src/db/client.js";
 import { events, idempotencyKeys, principal as principalTable } from "../../src/db/schema/index.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
@@ -14,6 +15,7 @@ import { uuidv7 } from "../../src/ids.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { endPool } from "../helpers/db.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 import { LocalIssuer } from "./localIssuer.js";
 import { OidcProviderIssuer } from "./oidcProvider.js";
@@ -49,7 +51,10 @@ const untouchable = new Proxy(
   },
 ) as AppDeps["auth"];
 
-function externalApp(issuer: string, options: { sseHeartbeatMs?: number } = {}): App {
+function externalApp(
+  issuer: string,
+  options: Partial<Pick<AppDeps, "db" | "driverProfileIdFor" | "sseHeartbeatMs">> = {},
+): App {
   const config = loadConfig({
     DATABASE_URL: t.url,
     AUTH_SECRET: "t".repeat(40),
@@ -419,6 +424,58 @@ describe("actions and events", () => {
   });
 });
 
+describe("an exp no Date can hold", () => {
+  it("is a 401 on /v1/me, not a 500", async () => {
+    await provision(local.issuer, "judy");
+    local.now = Date.now();
+    const token = await local.sign({ claims: { sub: "judy", exp: 1e20 } });
+    const res = await extLocal.request("/v1/me", { headers: bearer(token) });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(
+      'Bearer error="invalid_token", error_description="invalid claims"',
+    );
+  });
+});
+
+describe("an error while resolving", () => {
+  const subject = "private-subject";
+  const resolveWith = async (options: Parameters<typeof externalApp>[1]) => {
+    local.now = Date.now();
+    const token = await local.sign({ claims: { sub: subject } });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await externalApp(local.issuer, options).request("/v1/me", { headers: bearer(token) });
+      return { status: res.status, logged: log.mock.calls };
+    } finally {
+      log.mockRestore();
+    }
+  };
+
+  it("answers 500 and logs a database error's code only, never the sub", async () => {
+    // Sees no tables, so the lookup fails with the subject among its parameters.
+    const broken = createDb(t.url, { options: "-c search_path=nowhere" });
+    try {
+      expect(await resolveWith({ db: broken.db })).toEqual({
+        status: 500,
+        logged: [["credential resolution failed: 42P01"]],
+      });
+    } finally {
+      await endPool(broken.pool);
+    }
+  });
+
+  it("logs the name of an error without a code, never its message", async () => {
+    await provision(local.issuer, subject);
+    const driverProfileIdFor = async () => {
+      throw new TypeError(`no profile for ${subject}`);
+    };
+    expect(await resolveWith({ driverProfileIdFor })).toEqual({
+      status: 500,
+      logged: [["credential resolution failed: TypeError"]],
+    });
+  });
+});
+
 describe("an issuer outage", () => {
   it("answers 503 on protected routes only, and refuses a token for another issuer without fetching", async () => {
     const cold = externalApp(local.issuer);
@@ -524,6 +581,26 @@ describe("streams on an access token", () => {
     local.now = Date.now();
     const old = await local.sign({ claims: { sub: "hana", exp: Math.floor(Date.now() / 1000) - 120 } });
     expect((await extLocal.request("/v1/events/stream", { headers: bearer(old) })).status).toBe(401);
+  });
+
+  it("refuses a token at or past exp inside the leeway, which other requests accept", async () => {
+    await provision(local.issuer, "kim");
+    local.now = Date.now();
+    const now = Math.floor(Date.now() / 1000);
+    for (const exp of [now, now - 30]) {
+      const headers = bearer(await local.sign({ claims: { sub: "kim", exp } }));
+      expect((await extLocal.request("/v1/me", { headers })).status).toBe(200);
+      for (const method of ["GET", "HEAD"]) {
+        const res = await extLocal.request("/v1/events/stream", { method, headers });
+        const status = res.status;
+        if (status !== 401) await res.body?.cancel();
+        expect(status, method).toBe(401);
+        expect(res.headers.get("content-type")).toBe("application/problem+json");
+        expect(res.headers.get("www-authenticate")).toBe(
+          'Bearer error="invalid_token", error_description="token expired"',
+        );
+      }
+    }
   });
 
   it("end within one heartbeat of the principal being disabled", async () => {

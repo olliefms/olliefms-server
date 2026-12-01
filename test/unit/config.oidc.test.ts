@@ -121,6 +121,52 @@ describe("external mode", () => {
       /^Invalid configuration: OIDC_JWKS_URI: /,
     );
   });
+  it.each([
+    " https://id.example.com",
+    "https://id.example.com ",
+    "https://id.example.com\n",
+    "https://id.exa\tmple.com",
+    "https://id.example.com/a b",
+    "https://id.example.com/\u00a0",
+    "https://id.example.com/\u0000",
+    "https://id.example.com/\u007f",
+    "https://id.example.com/\u0085",
+    " ",
+  ])("refuses whitespace or a control character in %j", (value) => {
+    fails({ ...base, OIDC_ISSUER: value }, /^Invalid configuration: OIDC_ISSUER: .*whitespace or control/);
+    fails(
+      { ...external, OIDC_JWKS_URI: value },
+      /^Invalid configuration: OIDC_JWKS_URI: .*whitespace or control/,
+    );
+  });
+  it.each([
+    "HTTPS://id.example.com",
+    "Https://id.example.com",
+    "HTTP://localhost:4000",
+    "https:id.example.com",
+    "https:/id.example.com",
+    "https:\\\\id.example.com",
+  ])("requires a literal lowercase scheme prefix, which %j lacks", (value) => {
+    const rule = (name: string) => new RegExp(`^Invalid configuration: ${name}: must start with https://`);
+    fails({ ...base, OIDC_ISSUER: value }, rule("OIDC_ISSUER"));
+    fails({ ...external, OIDC_JWKS_URI: value }, rule("OIDC_JWKS_URI"));
+  });
+  it.each(["http://127.0.0.1:4000/jwks", "http://localhost/jwks", "http://[::1]/jwks"])(
+    "refuses the loopback http jwks_uri %s for an https issuer",
+    (jwksUri) => {
+      fails(
+        { ...external, OIDC_JWKS_URI: jwksUri },
+        /^Invalid configuration: OIDC_JWKS_URI: must use https when the issuer does/,
+      );
+    },
+  );
+  it("takes a loopback http or an https jwks_uri for a loopback http issuer", () => {
+    const loopback = { ...base, OIDC_ISSUER: "http://localhost:4000" };
+    for (const jwksUri of ["http://127.0.0.1:4000/jwks", "https://keys.example.com/jwks"]) {
+      expect(loadConfig({ ...loopback, OIDC_JWKS_URI: jwksUri }).oidc?.jwksUri).toBe(jwksUri);
+    }
+    fails({ ...loopback, OIDC_JWKS_URI: "http://keys.example.com/jwks" }, /OIDC_JWKS_URI/);
+  });
   it("reads lists", () => {
     const { oidc } = loadConfig({
       ...external,

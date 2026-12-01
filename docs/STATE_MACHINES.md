@@ -341,11 +341,12 @@ Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, p
 
 Opening a stream needs `events:read` (401 anonymous, 403 without it), as does `GET /v1/events`. Events are filtered with the principal the stream opened with, so the re-check also re-resolves that credential's current scopes (the user's roles and extra scopes with `session.scopes`, or the key's metadata with its owner), requiring the owner's user and principal both active, and ends the stream if any opening scope is no longer held by that exact name. Gained scopes are not picked up until the client reconnects.
 
-On an access token (external mode, section 14) the stream also ends at the token's `exp`, with no leeway. One timer runs at a time: the next heartbeat, or `exp` when that comes first, never a delay over 2³¹−1 ms; the next timer is armed before a check runs, so a slow check delays neither. The heartbeat re-checks only that the principal row is still the one the token mapped to, `active`, and not a device; the token's scopes cannot change, so they are not re-read. The between-page check of a replay also stops at `exp`, and a live event that arrives after `exp` is not written, so `Last-Event-ID` stays before it and a reconnect with a new token replays it.
+On an access token (external mode, section 14) the stream also ends at the token's `exp`, with no leeway. A request whose token is already at or past `exp`, accepted elsewhere only by the clock leeway, is answered 401 `invalid_token` (`token expired`) before a stream is opened, HEAD included. One timer runs at a time: the next heartbeat, or `exp` when that comes first, never a delay over 2³¹−1 ms; the next timer is armed before a check runs, so a slow check delays neither. The heartbeat re-checks only that the principal row is still the one the token mapped to, `active`, and not a device; the token's scopes cannot change, so they are not re-read. The between-page check of a replay also stops at `exp`, and a live event that arrives after `exp` is not written, so `Last-Event-ID` stays before it and a reconnect with a new token replays it.
 
 | From | Event | To |
 | --- | --- | --- |
 | (none) | request (not HEAD) | Subscribed → Replaying (when a cursor is given) or Draining |
+| (none) | request with an access token at or past `exp` | (none): 401 `invalid_token` |
 | Replaying | empty or short page | Draining (or Ended if the buffer overflowed) |
 | Replaying | full page that sent a visible id | Ended (client resumes from that id) |
 | Replaying | full page of hidden rows | Replaying (next page) |
@@ -491,16 +492,17 @@ The `token` principal carries the principal id, the issuer and subject, the clie
 | --- | --- |
 | Empty | nothing fetched yet (boot fetches nothing) |
 | Fresh | the set was fetched under 5 minutes ago |
-| Stale | 5 to 10 minutes old: a lookup refetches, and keeps using it when the refetch fails |
+| Stale | 5 to 10 minutes old: a lookup starts a refetch, does not wait for it, and uses this set |
 | Expired | 10 minutes old or more: unusable |
 | Backing off | a fetch failed under 10 s ago: no new fetch is tried |
 
 | From | Event | To |
 | --- | --- | --- |
-| Empty, Stale, Expired | a token reaches the key lookup, not backing off | one fetch for everyone waiting (discovery first, unless `OIDC_JWKS_URI` is set or it was already found) |
+| Empty, Expired | a token reaches the key lookup, not backing off | one fetch for everyone waiting (discovery first, unless `OIDC_JWKS_URI` is set or it was already found) |
+| Stale | a token reaches the key lookup, not backing off | the same one fetch, with nobody waiting on it for a `kid` the set holds |
 | (fetch) | succeeds with at least one usable key | Fresh |
-| (fetch) | fails: not 200, a redirect (never followed), over 10 s, over 256 KiB, not JSON, over 100 keys, no usable key, or discovery's `issuer` or `jwks_uri` wrong | Backing off; the last set stays until Expired; a discovered `jwks_uri` is forgotten |
-| Fresh, Stale | a `kid` the set does not hold | one refetch, at most once every 30 s across all kids; otherwise 401 |
+| (fetch) | fails: not 200, a redirect (never followed), over 10 s, over 256 KiB, not JSON, over 100 keys, no usable key, or discovery's `issuer` or `jwks_uri` wrong (a `jwks_uri` must be https when the issuer is) | Backing off; the last set stays until Expired; a discovered `jwks_uri` is forgotten |
+| Fresh, Stale | a `kid` the set does not hold | wait for the fetch already running, else one refetch, started at most once every 30 s across all kids; otherwise 401 |
 | any | a lookup finds no usable set | 503 `dependency_unavailable` |
 
 A usable key is RSA, EC or OKP, has a `kid`, has `use` absent or `sig`, and carries no private member. A token's key must match its `kid` and fit its `alg` (and the key's own `alg`, when it names one). Header `jwk`, `jku`, `x5u` and `x5c` are never used.

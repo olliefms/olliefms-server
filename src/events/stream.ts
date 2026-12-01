@@ -6,7 +6,7 @@ import { type PrincipalEnv, requireScope, streamPrincipalLive } from "../auth/pr
 import { SCOPE } from "../core/auth/scopes.js";
 import { events } from "../db/schema/index.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
-import { Problem } from "../http/problems.js";
+import { invalidToken, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { DeliveredSet } from "./dedup.js";
 import type { EventRow } from "./journal.js";
@@ -149,6 +149,12 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
   app.openapi(streamEventsRoute, async (c) => {
     const f = c.req.valid("query");
+    // A stream gets no leeway on exp. A token accepted only by the leeway is
+    // refused here, so the client is told to get a new one.
+    const principal = c.get("principal");
+    if (principal.kind === "token" && Date.now() >= principal.expiresAt.getTime()) {
+      throw invalidToken("token expired");
+    }
     // HEAD runs this GET handler. Validate the cursor before the early return
     // so a bad Last-Event-ID is 400 on HEAD, the same as GET. The return is
     // what keeps streamSSE from leaving a subscriber and a heartbeat behind.
@@ -160,7 +166,6 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
         "cache-control": "no-cache",
       });
     }
-    const principal = c.get("principal");
     let lastId = f.since ?? 0;
     if (lastHeader !== undefined) lastId = Number(lastHeader);
 

@@ -8,7 +8,7 @@ import {
   type JWTVerifyGetKey,
   jwtVerify,
 } from "jose";
-import { type IssuerAlgorithm, type IssuerConfig, issuerUrlProblem } from "./issuerConfig.js";
+import { type IssuerAlgorithm, type IssuerConfig, jwksUrlProblem } from "./issuerConfig.js";
 import { fromWire } from "./prefix.js";
 import { ALL_SCOPES, type Scope } from "./scopes.js";
 
@@ -199,10 +199,11 @@ async function fetchJson(fetchFn: typeof fetch, url: string, timeoutMs: number):
 }
 
 // The issuer's published keys, fetched on demand and cached. Fresh for five
-// minutes; when a refetch fails the last good set is used until it is ten
-// minutes old. A kid the set does not hold refetches at most once every 30
-// seconds across all kids. One fetch runs at a time. Nothing is fetched at
-// construction, so boot never needs the issuer.
+// minutes; after that the set is still used, until it is ten minutes old, while
+// a refetch runs behind the lookup. A lookup waits for a fetch only when there
+// is no usable set, or for a kid the set does not hold, which starts a refetch
+// at most once every 30 seconds across all kids. One fetch runs at a time.
+// Nothing is fetched at construction, so boot never needs the issuer.
 export class RemoteJwks implements KeySource {
   private set: KeySet | null = null;
   private discoveredUri: string | null = null;
@@ -222,15 +223,21 @@ export class RemoteJwks implements KeySource {
   }
 
   async lookup(kid: string, alg: IssuerAlgorithm): Promise<KeyLookup> {
-    if (!this.set || this.now() - this.set.fetchedAt >= JWKS_FRESH_MS) await this.refresh();
+    const cached = this.usable();
+    if (!cached) await this.refresh();
+    // Not awaited: a slow issuer must not delay a token the cached set can judge.
+    else if (this.now() - cached.fetchedAt >= JWKS_FRESH_MS) void this.refresh();
     const usable = this.usable();
     if (!usable) return { kind: "unavailable", retryAfterSeconds: this.retryAfter() };
     const found = lookupIn(usable, kid, alg);
     if (found.kind === "keys" || usable.keys.some((jwk) => jwk.kid === kid)) return found;
-    // A kid the set does not hold: perhaps a rotation. Throttled for every kid
-    // together, so tokens with made-up kids cannot make the server fetch.
-    if (this.now() - this.lastUnknownRefetchAt < UNKNOWN_KID_REFETCH_MS) return found;
-    this.lastUnknownRefetchAt = this.now();
+    // A kid the set does not hold: perhaps a rotation. Waiting for a fetch that
+    // is already running costs the issuer nothing. Starting one is throttled for
+    // every kid together, so tokens with made-up kids cannot make the server fetch.
+    if (!this.inflight) {
+      if (this.now() - this.lastUnknownRefetchAt < UNKNOWN_KID_REFETCH_MS) return found;
+      this.lastUnknownRefetchAt = this.now();
+    }
     await this.refresh();
     const after = this.usable() ?? usable;
     return lookupIn(after, kid, alg);
@@ -245,22 +252,23 @@ export class RemoteJwks implements KeySource {
     return Math.max(1, Math.ceil(wait / 1000));
   }
 
+  // Never rejects: a refresh behind a lookup has nobody to hand an error to.
   private refresh(): Promise<void> {
     if (this.inflight) return this.inflight;
     if (this.now() - this.lastFailureAt < FETCH_FAILURE_BACKOFF_MS) return Promise.resolve();
     this.inflight = this.fetchKeys()
-      .then(
-        (keys) => {
-          this.set = keySet(keys, this.now());
-        },
-        (err: unknown) => {
-          this.lastFailureAt = this.now();
-          // A moved jwks_uri is found again on the next attempt.
-          this.discoveredUri = null;
-          const cause = err instanceof FetchFailed ? err.message : "unexpected error";
-          this.log(`issuer keys unavailable: ${cause}`);
-        },
-      )
+      .then((keys) => {
+        this.set = keySet(keys, this.now());
+      })
+      .catch((err: unknown) => {
+        this.lastFailureAt = this.now();
+        // A moved jwks_uri is found again on the next attempt.
+        this.discoveredUri = null;
+        const cause = err instanceof FetchFailed ? err.message : "unexpected error";
+        this.log(`issuer keys unavailable: ${cause}`);
+      })
+      // The log itself failing. The backoff is already set.
+      .catch(() => {})
       .finally(() => {
         this.inflight = null;
       });
@@ -281,7 +289,7 @@ export class RemoteJwks implements KeySource {
     const meta = (doc && typeof doc === "object" ? doc : {}) as Record<string, unknown>;
     if (meta.issuer !== issuer) throw new FetchFailed("discovery: issuer does not match OIDC_ISSUER");
     const uri = meta.jwks_uri;
-    if (typeof uri !== "string" || issuerUrlProblem(uri) !== null) {
+    if (typeof uri !== "string" || jwksUrlProblem(uri, issuer) !== null) {
       throw new FetchFailed("discovery: jwks_uri is missing or not https");
     }
     this.discoveredUri = uri;
@@ -324,6 +332,8 @@ function joseReason(err: unknown): InvalidTokenReason {
   if (err instanceof errors.JWTExpired) return "token expired";
   if (err instanceof errors.JWTClaimValidationFailed) {
     if (err.reason === "missing") return "missing required claim";
+    // The wrong type, so nothing can be said about the time it names.
+    if (err.reason === "invalid") return "invalid claims";
     if (err.claim === "nbf") return "token not yet valid";
     if (err.claim === "iat") return "token issued in the future";
     if (err.claim === "aud") return "wrong audience";
@@ -432,6 +442,9 @@ export class IssuerVerifier {
       return refuse("token issued in the future");
     }
     if (typeof payload.exp !== "number") return refuse("missing required claim");
+    // Too far off for a Date, which every use of expiresAt needs.
+    const expiresAt = new Date(payload.exp * 1000);
+    if (Number.isNaN(expiresAt.getTime())) return refuse("invalid claims");
 
     const typ = typeof header.typ === "string" ? header.typ.toLowerCase() : undefined;
     if (typ !== undefined && NEVER_TYP.has(typ)) return refuse("token type not accepted");
@@ -471,7 +484,7 @@ export class IssuerVerifier {
         subject: payload.sub,
         clientId,
         scopes: ALL_SCOPES.filter((scope) => held.has(scope)),
-        expiresAt: new Date(payload.exp * 1000),
+        expiresAt,
       },
     };
   }

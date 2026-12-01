@@ -4,6 +4,7 @@ import {
   type IssuerAlgorithm,
   type IssuerConfig,
   issuerUrlProblem,
+  jwksUrlProblem,
 } from "./core/auth/issuerConfig.js";
 import { DEFAULT_SCOPE_PREFIX, SCOPE_PREFIX_PATTERN } from "./core/auth/prefix.js";
 
@@ -72,8 +73,7 @@ const fail = (name: string, message: string): never => {
 };
 
 // Kept as given: an issuer is compared with iss exactly.
-function issuerUrl(name: string, value: string): string {
-  const problem = issuerUrlProblem(value);
+function checkedUrl(name: string, value: string, problem: string | null): string {
   return problem ? fail(name, problem) : value;
 }
 
@@ -171,12 +171,16 @@ function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig
     scopeClaim = raw;
   }
 
+  checkedUrl("OIDC_ISSUER", issuer, issuerUrlProblem(issuer));
+  const jwks = env.OIDC_JWKS_URI;
+  const jwksUri = isSet(jwks) ? checkedUrl("OIDC_JWKS_URI", jwks, jwksUrlProblem(jwks, issuer)) : null;
+
   return {
-    issuer: issuerUrl("OIDC_ISSUER", issuer),
+    issuer,
     audiences,
     clientIds,
     algorithms,
-    jwksUri: isSet(env.OIDC_JWKS_URI) ? issuerUrl("OIDC_JWKS_URI", env.OIDC_JWKS_URI as string) : null,
+    jwksUri,
     clockToleranceSeconds,
     requireAtJwt,
     scopeClaim,

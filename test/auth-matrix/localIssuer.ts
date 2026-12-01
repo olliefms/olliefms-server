@@ -7,7 +7,10 @@ import type { AccessTokenRequest, ClientCredentialsRequest, IssuerFixture } from
 export type Behaviour =
   | "ok"
   | "down"
+  // To a path that answers with the document that was asked for.
   | "redirect"
+  // 203 with a good document.
+  | "non-authoritative"
   | "oversize"
   | "slow"
   | "non-json"
@@ -26,6 +29,8 @@ export async function signingKey(
   const publicJwk = { ...(await exportJWK(publicKey)), kid, alg, use: "sig" };
   return { kid, alg, privateKey, publicJwk };
 }
+
+const REDIRECTED = "/redirected";
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
@@ -75,13 +80,16 @@ export class LocalIssuer implements IssuerFixture {
     this.published.push(...keys);
   }
 
-  private answer(res: ServerResponse, behaviour: Behaviour, body: unknown) {
+  private answer(res: ServerResponse, behaviour: Behaviour, body: unknown, path: string) {
     switch (behaviour) {
       case "down":
         res.writeHead(503).end("down");
         return;
       case "redirect":
-        res.writeHead(302, { location: `${this.issuer}/elsewhere` }).end();
+        res.writeHead(302, { location: `${this.issuer}${REDIRECTED}${path}` }).end();
+        return;
+      case "non-authoritative":
+        res.writeHead(203, { "content-type": "application/json" }).end(JSON.stringify(body));
         return;
       case "oversize":
         res.writeHead(200, { "content-type": "application/json" });
@@ -101,25 +109,24 @@ export class LocalIssuer implements IssuerFixture {
   }
 
   private handle(req: IncomingMessage, res: ServerResponse) {
-    if (req.url === "/.well-known/openid-configuration") {
+    const url = req.url ?? "";
+    const redirected = url.startsWith(`${REDIRECTED}/`);
+    const path = redirected ? url.slice(REDIRECTED.length) : url;
+    if (path === "/.well-known/openid-configuration") {
       this.fetches.discovery++;
       const doc = {
         issuer: this.discovery === "wrong-issuer" ? `${this.issuer}/` : this.issuer,
         jwks_uri: this.discovery === "http-jwks-uri" ? "http://keys.example.com/jwks" : this.jwksUri,
       };
-      this.answer(res, this.discovery, doc);
+      this.answer(res, redirected ? "ok" : this.discovery, doc, path);
       return;
     }
-    if (req.url === "/jwks") {
+    if (path === "/jwks") {
       this.fetches.jwks++;
       let keys: unknown[] = [...this.published.map((k) => k.publicJwk), ...this.extraKeys];
       if (this.jwks === "too-many-keys") keys = Array.from({ length: 101 }, () => this.current.publicJwk);
       if (this.jwks === "no-usable-keys") keys = [{ kty: "oct", kid: "s", k: "c2VjcmV0" }];
-      this.answer(res, this.jwks, { keys });
-      return;
-    }
-    if (req.url === "/elsewhere") {
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ keys: [] }));
+      this.answer(res, redirected ? "ok" : this.jwks, { keys }, path);
       return;
     }
     res.writeHead(404).end();

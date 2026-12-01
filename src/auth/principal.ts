@@ -343,6 +343,17 @@ async function resolveIssuerToken(
   };
 }
 
+// What may be logged about a failed resolution: the database's error code, else
+// the error's name. A query error's message, parameters and detail can hold the
+// token's sub.
+function errorCodeOrName(err: unknown): string {
+  if (!(err instanceof Error)) return "unknown error";
+  // A query error wraps the driver's, which carries the code.
+  const source = err.cause instanceof Error ? err.cause : err;
+  const { code } = source as { code?: unknown };
+  return typeof code === "string" ? code : source.name;
+}
+
 // verifier is set in external mode, and null in built-in mode.
 export function resolvePrincipal(deps: AppDeps, verifier: IssuerVerifier | null) {
   return createMiddleware<PrincipalEnv>(async (c, next) => {
@@ -353,7 +364,7 @@ export function resolvePrincipal(deps: AppDeps, verifier: IssuerVerifier | null)
         resolved = await resolveIssuerToken(deps, verifier, c.req.header("authorization"));
       } catch (err) {
         // Fails closed: a route that needs a caller answers 500, never anonymous.
-        console.error("credential resolution failed", err);
+        console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
         resolved = { principal: { kind: "anonymous" }, authError: internalError() };
       }
       c.set("principal", resolved.principal);

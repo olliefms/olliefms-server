@@ -1,12 +1,15 @@
 import { createPublicKey, type JsonWebKey } from "node:crypto";
-import { exportJWK, SignJWT } from "jose";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import { CompactSign, exportJWK, SignJWT } from "jose";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FETCH_FAILURE_BACKOFF_MS,
   type IssuerVerifier,
   JWKS_FRESH_MS,
   JWKS_LAST_GOOD_MS,
+  type RemoteJwksOptions,
   remoteIssuerVerifier,
+  StaticKeys,
   UNKNOWN_KID_REFETCH_MS,
   type VerifyResult,
 } from "../../src/core/auth/issuer.js";
@@ -39,7 +42,11 @@ const advance = (ms: number) => {
   clock += ms;
 };
 
-function verifier(over: Partial<IssuerConfig> = {}, scopePrefix = "olliefms:"): IssuerVerifier {
+function verifier(
+  over: Partial<IssuerConfig> = {},
+  scopePrefix = "olliefms:",
+  remote: Pick<RemoteJwksOptions, "fetch" | "log"> = {},
+): IssuerVerifier {
   const config: IssuerConfig = {
     issuer: idp.issuer,
     audiences: [RESOURCE],
@@ -51,7 +58,13 @@ function verifier(over: Partial<IssuerConfig> = {}, scopePrefix = "olliefms:"): 
     scopeClaim: null,
     ...over,
   };
-  return remoteIssuerVerifier(config, { scopePrefix, now: () => clock, fetchTimeoutMs: 300, log: () => {} });
+  return remoteIssuerVerifier(config, {
+    scopePrefix,
+    now: () => clock,
+    fetchTimeoutMs: 300,
+    log: () => {},
+    ...remote,
+  });
 }
 
 const refused = (result: VerifyResult) => {
@@ -197,6 +210,38 @@ describe("token validity", () => {
         await verifier({ clockToleranceSeconds: 0 }).verify(await idp.sign({ claims: { exp: now - 1 } })),
       ),
     ).toBe("token expired");
+  });
+
+  it.each(["iat", "nbf", "exp"])("calls a %s that is not a number invalid claims", async (claim) => {
+    const v = verifier();
+    for (const value of ["soon", null, true]) {
+      expect(refused(await v.verify(await idp.sign({ claims: { [claim]: value } })))).toBe("invalid claims");
+    }
+  });
+
+  it("refuses an exp that no Date can hold", async () => {
+    const v = verifier();
+    // The last second a Date holds, in seconds.
+    const last = 8.64e12;
+    expect(accepted(await v.verify(await idp.sign({ claims: { exp: last } }))).expiresAt.getTime()).toBe(
+      last * 1000,
+    );
+    for (const exp of [last + 1, 1e20]) {
+      expect(refused(await v.verify(await idp.sign({ claims: { exp } })))).toBe("invalid claims");
+    }
+    // A number too large for JSON.parse, which reads it as Infinity.
+    const claims = JSON.stringify({
+      iss: idp.issuer,
+      sub: "a",
+      aud: RESOURCE,
+      client_id: "c",
+      scope: "",
+      exp: 0,
+    }).replace('"exp":0', '"exp":1e400');
+    const infinite = await new CompactSign(Buffer.from(claims))
+      .setProtectedHeader({ alg: "RS256", kid: idp.current.kid })
+      .sign(idp.current.privateKey);
+    expect(refused(await v.verify(infinite))).toBe("invalid claims");
   });
 
   it("requires exp and sub", async () => {
@@ -431,12 +476,58 @@ describe("discovery and keys", () => {
     expect(idp.fetches).toEqual({ discovery: 0, jwks: 1 });
   });
 
-  it("is unavailable when discovery names another issuer or a non-https jwks_uri", async () => {
+  it("is unavailable when discovery names another issuer", async () => {
     idp.discovery = "wrong-issuer";
     expect(refused(await verifier().verify(await idp.sign()))).toMatch(/^unavailable:/);
-    idp.discovery = "http-jwks-uri";
-    expect(refused(await verifier().verify(await idp.sign()))).toMatch(/^unavailable:/);
     expect(idp.fetches.jwks).toBe(0);
+  });
+
+  it("refuses a discovered http jwks_uri off loopback without requesting it", async () => {
+    idp.discovery = "http-jwks-uri";
+    const requested: string[] = [];
+    // The outside host would answer with the real keys, so only the URL rule can refuse.
+    const reachable: typeof fetch = (input, init) => {
+      const url = String(input);
+      requested.push(url);
+      return fetch(url === "http://keys.example.com/jwks" ? idp.jwksUri : url, init);
+    };
+    const v = verifier({}, undefined, { fetch: reachable });
+    expect(refused(await v.verify(await idp.sign()))).toMatch(/^unavailable:/);
+    expect(requested).toEqual([`${idp.issuer}/.well-known/openid-configuration`]);
+  });
+
+  describe("an https issuer", () => {
+    const issuer = "https://id.example.com";
+    // Answers discovery with the given jwks_uri, and that URL with the real keys.
+    const serving = (jwksUri: string) => {
+      const requested: string[] = [];
+      const answer: typeof fetch = async (input) => {
+        const url = String(input);
+        requested.push(url);
+        return url === jwksUri
+          ? Response.json({ keys: [idp.current.publicJwk] })
+          : Response.json({ issuer, jwks_uri: jwksUri });
+      };
+      return { requested, fetch: answer };
+    };
+
+    it.each([
+      "http://127.0.0.1:4000/jwks",
+      "http://localhost/jwks",
+      "http://[::1]/jwks",
+      "http://keys.example.com/jwks",
+    ])("refuses the discovered jwks_uri %s without requesting it", async (jwksUri) => {
+      const provider = serving(jwksUri);
+      const v = verifier({ issuer }, undefined, { fetch: provider.fetch });
+      expect(refused(await v.verify(await idp.sign({ claims: { iss: issuer } })))).toMatch(/^unavailable:/);
+      expect(provider.requested).toEqual([`${issuer}/.well-known/openid-configuration`]);
+    });
+
+    it("takes an https jwks_uri", async () => {
+      const provider = serving("https://keys.example.com/jwks");
+      const v = verifier({ issuer }, undefined, { fetch: provider.fetch });
+      accepted(await v.verify(await idp.sign({ claims: { iss: issuer } })));
+    });
   });
 
   it("keeps a set fresh for five minutes", async () => {
@@ -447,7 +538,7 @@ describe("discovery and keys", () => {
     expect(idp.fetches.jwks).toBe(1);
     advance(1);
     accepted(await v.verify(await idp.sign()));
-    expect(idp.fetches.jwks).toBe(2);
+    await vi.waitFor(() => expect(idp.fetches.jwks).toBe(2));
   });
 
   it("uses the last good set through an outage until it is ten minutes old, then answers unavailable", async () => {
@@ -456,7 +547,7 @@ describe("discovery and keys", () => {
     idp.jwksDown(true);
     advance(JWKS_FRESH_MS);
     accepted(await v.verify(await idp.sign()));
-    expect(idp.fetches.jwks).toBe(2);
+    await vi.waitFor(() => expect(idp.fetches.jwks).toBe(2));
     advance(JWKS_LAST_GOOD_MS - JWKS_FRESH_MS - 1);
     accepted(await v.verify(await idp.sign()));
     advance(1);
@@ -488,17 +579,22 @@ describe("discovery and keys", () => {
     expect(idp.fetches).toEqual({ discovery: 0, jwks: 0 });
   });
 
-  it.each(["redirect", "oversize", "non-json", "slow", "too-many-keys", "no-usable-keys"] as const)(
-    "treats a key set answer that is %s as unavailable",
-    async (behaviour) => {
-      idp.jwks = behaviour;
-      expect(refused(await verifier({ jwksUri: idp.jwksUri }).verify(await idp.sign()))).toMatch(
-        /^unavailable:/,
-      );
-    },
-  );
+  it.each([
+    "redirect",
+    "non-authoritative",
+    "oversize",
+    "non-json",
+    "slow",
+    "too-many-keys",
+    "no-usable-keys",
+  ] as const)("treats a key set answer that is %s as unavailable", async (behaviour) => {
+    idp.jwks = behaviour;
+    expect(refused(await verifier({ jwksUri: idp.jwksUri }).verify(await idp.sign()))).toMatch(
+      /^unavailable:/,
+    );
+  });
 
-  it.each(["redirect", "oversize", "non-json", "slow"] as const)(
+  it.each(["redirect", "non-authoritative", "oversize", "non-json", "slow"] as const)(
     "treats a discovery answer that is %s as unavailable",
     async (behaviour) => {
       idp.discovery = behaviour;
@@ -567,5 +663,125 @@ describe("discovery and keys", () => {
       .setProtectedHeader({ alg: "HS256", kid: "shared" })
       .sign(Buffer.from("secret"));
     expect(refused(await v.verify(hs))).toBe("algorithm not allowed");
+  });
+});
+
+describe("which published keys are used", () => {
+  const lookup = async (jwk: object, alg: "RS256" | "PS256") =>
+    (await new StaticKeys([jwk]).lookup(idp.current.kid, alg)).kind;
+
+  // Asked of the key source: jose's own key selection would hide a missing check.
+  it("takes a key with use sig or no use, and no other", async () => {
+    const key = idp.current.publicJwk;
+    expect(await lookup(key, "RS256")).toBe("keys");
+    expect(await lookup({ ...key, use: undefined }, "RS256")).toBe("keys");
+    for (const use of ["enc", "other", ""])
+      expect(await lookup({ ...key, use }, "RS256"), use).toBe("unknown");
+  });
+
+  it("refuses a key whose own alg is not the token's", async () => {
+    const key = idp.current.publicJwk;
+    expect(await lookup(key, "PS256")).toBe("unknown");
+    expect(await lookup({ ...key, alg: undefined }, "PS256")).toBe("keys");
+  });
+});
+
+describe("a stale key set that is still usable", () => {
+  // The first request is answered at once, later ones only after release().
+  function heldIssuer() {
+    let keys = [idp.current.publicJwk];
+    let calls = 0;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const answer: typeof fetch = async () => {
+      if (++calls > 1) await gate;
+      return Response.json({ keys });
+    };
+    return {
+      fetch: answer,
+      calls: () => calls,
+      release: () => release(),
+      publishCurrent: () => {
+        keys = [idp.current.publicJwk];
+      },
+    };
+  }
+
+  const within = <T>(ms: number, work: Promise<T>) =>
+    Promise.race([work, sleep(ms, "still waiting" as const, { ref: false })]);
+
+  it("verifies against it at once while one refresh runs, then uses the new set", async () => {
+    const issuer = heldIssuer();
+    const v = verifier({ jwksUri: idp.jwksUri }, undefined, { fetch: issuer.fetch });
+    const before = await idp.sign();
+    accepted(await v.verify(before));
+    advance(JWKS_FRESH_MS);
+    const started = performance.now();
+    const results = await within(1_000, Promise.all([v.verify(before), v.verify(before)]));
+    expect(performance.now() - started).toBeLessThan(100);
+    if (results === "still waiting") throw new Error("verify waited for the refresh");
+    for (const result of results) accepted(result);
+    expect(issuer.calls()).toBe(2);
+
+    await idp.rotateKeys();
+    issuer.publishCurrent();
+    issuer.release();
+    await sleep(20);
+    accepted(await v.verify(await idp.sign()));
+    expect(issuer.calls()).toBe(2);
+    expect(refused(await v.verify(before))).toBe("unknown signing key");
+  });
+
+  it("lets every request with a new kid wait for the refresh already running", async () => {
+    const issuer = heldIssuer();
+    const v = verifier({ jwksUri: idp.jwksUri }, undefined, { fetch: issuer.fetch });
+    accepted(await v.verify(await idp.sign()));
+    advance(JWKS_FRESH_MS);
+    await idp.rotateKeys();
+    issuer.publishCurrent();
+    const token = await idp.sign();
+    const pending = Promise.all([v.verify(token), v.verify(token), v.verify(token)]);
+    await sleep(20);
+    issuer.release();
+    for (const result of await pending) accepted(result);
+    expect(issuer.calls()).toBe(2);
+  });
+
+  it("handles a refresh that fails, even in the log, and backs off", async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", record);
+    try {
+      let calls = 0;
+      const failing: typeof fetch = async () => {
+        if (++calls > 1) throw new Error("down");
+        return Response.json({ keys: [idp.current.publicJwk] });
+      };
+      const log = vi.fn(() => {
+        throw new Error("the log failed");
+      });
+      const v = verifier({ jwksUri: idp.jwksUri }, undefined, { fetch: failing, log });
+      const token = await idp.sign();
+      const verifyThenSettle = async () => {
+        accepted(await v.verify(token));
+        await sleep(20);
+      };
+      await verifyThenSettle();
+      advance(JWKS_FRESH_MS);
+      await verifyThenSettle();
+      expect(calls).toBe(2);
+      expect(log).toHaveBeenCalledTimes(1);
+      advance(FETCH_FAILURE_BACKOFF_MS - 1);
+      await verifyThenSettle();
+      expect(calls).toBe(2);
+      advance(1);
+      await verifyThenSettle();
+      expect(calls).toBe(3);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
   });
 });

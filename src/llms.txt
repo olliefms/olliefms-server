@@ -40,4 +40,5 @@ A bad, expired or foreign token is 401 with `WWW-Authenticate: Bearer error="inv
 A good token whose account is not registered here is 403 `principal_not_provisioned`, and a disabled one 403
 `principal_disabled`. 503 `dependency_unavailable` means the server could not reach the identity provider's
 keys: keep the token and retry after `Retry-After` seconds. An event stream opened with an access token ends
-when the token expires; reconnect with a new token and `Last-Event-ID`.
+when the token expires, and opening one with a token at or past its `exp` is 401 `invalid_token`, with no
+clock leeway; reconnect with a new token and `Last-Event-ID`.

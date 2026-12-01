@@ -1,4 +1,5 @@
 import { userInfo } from "node:os";
+import { errorCodeOrName } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { adminAudit } from "../db/schema/index.js";
 import { CliError } from "./errors.js";
@@ -9,18 +10,51 @@ import { stripControls } from "./output.js";
 // by being added to a draft.
 const DETAIL_FIELDS = {
   "create-owner": ["username", "userId", "roles", "created"],
-  "user add": ["username", "userId", "roles", "extraScopes", "emailVerified", "allowPrivileged"],
-  "user disable": ["username", "userId", "reason", "previousStatus", "revoked"],
-  "user enable": ["username", "userId", "previousStatus", "revoked"],
-  "user role set": ["username", "userId", "roles", "before", "after"],
+  "bootstrap owner": ["username", "userId", "roles", "created"],
+  // credentialKind: the kind of credential that acted, on the admin API's rows.
+  "user add": [
+    "username",
+    "userId",
+    "roles",
+    "extraScopes",
+    "emailVerified",
+    "allowPrivileged",
+    "credentialKind",
+  ],
+  "user disable": ["username", "userId", "reason", "previousStatus", "revoked", "credentialKind"],
+  "user enable": ["username", "userId", "previousStatus", "revoked", "credentialKind"],
+  "user role set": ["username", "userId", "roles", "before", "after", "credentialKind"],
   "user role add": ["username", "userId", "roles", "before", "after"],
   "user role remove": ["username", "userId", "roles", "before", "after"],
   "user scope grant": ["username", "userId", "scopes", "before", "after", "allowPrivileged"],
   "user scope revoke": ["username", "userId", "scopes", "before", "after"],
-  "user password set": ["username", "userId", "credentialCreated", "revoked"],
-  "user passkey reset": ["username", "userId", "credential", "passkeysDeleted", "revoked"],
+  "user scope set": ["username", "userId", "scopes", "before", "after", "allowPrivileged", "credentialKind"],
+  "user password set": ["username", "userId", "credentialCreated", "revoked", "credentialKind"],
+  "user passkey reset": [
+    "username",
+    "userId",
+    "credential",
+    "passkeysDeleted",
+    "revoked",
+    "purpose",
+    "linkId",
+    "expiresAt",
+  ],
   "user sessions revoke": ["username", "userId", "revoked"],
   "user unlock": ["username", "userId", "rowsCleared"],
+  "user password reset-link": ["username", "userId", "purpose", "linkId", "expiresAt", "credentialKind"],
+  "user passkey enrol-link": [
+    "username",
+    "userId",
+    "purpose",
+    "linkId",
+    "expiresAt",
+    "resetPasskeys",
+    "passkeysDeleted",
+    "revoked",
+    "credentialKind",
+  ],
+  "user link redeem": ["username", "userId", "purpose", "linkId", "revoked", "passkeyId"],
   "principal add": ["principalId", "issuer", "subject", "kind"],
   "principal relink": ["principalId", "fromIssuer", "fromSubject", "toIssuer", "toSubject", "map"],
   "principal unlink": ["principalId", "fromIssuer", "fromSubject"],
@@ -36,11 +70,12 @@ const DETAIL_FIELDS = {
     "postLogoutRedirectUris",
     "scopes",
     "firstParty",
+    "credentialKind",
   ],
-  "idp client remove": ["clientId", "name", "refreshTokens"],
-  "idp client disable": ["clientId", "changed", "refreshTokens"],
-  "idp client enable": ["clientId", "changed"],
-  "idp client rotate-secret": ["clientId"],
+  "idp client remove": ["clientId", "name", "refreshTokens", "codes", "credentialKind"],
+  "idp client disable": ["clientId", "changed", "refreshTokens", "codes", "credentialKind"],
+  "idp client enable": ["clientId", "changed", "codes", "credentialKind"],
+  "idp client rotate-secret": ["clientId", "credentialKind"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditedCommand = keyof typeof DETAIL_FIELDS;
@@ -78,11 +113,21 @@ function osUser(): string {
   }
 }
 
-async function write(
+// Who acted: the OS account for the CLI; "(api)" and the caller's principal
+// for the admin API; "(server)" for what the server does on its own.
+export type AuditActor = { osUser: string; actorPrincipalId: string | null };
+
+export type AuditOutcome = { result: "ok" } | { result: "refused"; refusal: string | undefined };
+
+// One admin_audit row, through the allow-list. The CLI writes its rows through
+// audited; the admin API and the server's own changes call this directly, in
+// the change's transaction or, for a refusal, on their own.
+export async function recordAudit(
   store: Pick<Db, "insert">,
   command: AuditedCommand,
   draft: AuditDraft,
-  outcome: { result: "ok" } | { result: "refused"; refusal: string | undefined },
+  outcome: AuditOutcome,
+  actor?: AuditActor,
 ) {
   const allowed: readonly string[] = DETAIL_FIELDS[command];
   const detail = Object.fromEntries(
@@ -93,11 +138,36 @@ async function write(
   await store.insert(adminAudit).values({
     command,
     target: draft.target === null ? null : safeText(draft.target),
-    osUser: osUser(),
+    osUser: actor?.osUser ?? osUser(),
+    actorPrincipalId: actor?.actorPrincipalId ?? null,
     result: outcome.result,
     detail: outcome.result === "refused" ? { ...detail, refusal: outcome.refusal } : detail,
   });
 }
+
+// A refusal's own row for the HTTP routes, written after the change rolled
+// back. When it cannot be written, the refusal still answers: the failure is
+// logged by its code only (a database error's message can hold what was
+// given), never in the refusal's place. The CLI's audited does not use it: a
+// host command whose refusal went unrecorded fails (exit 1), so the operator
+// sees it (test/integration/cli.safety.test.ts).
+export async function recordRefusal(
+  store: Pick<Db, "insert">,
+  command: AuditedCommand,
+  draft: AuditDraft,
+  refusal: string | undefined,
+  actor?: AuditActor,
+): Promise<void> {
+  try {
+    await recordAudit(store, command, draft, { result: "refused", refusal }, actor);
+  } catch (err) {
+    console.error(`admin_audit: the refusal of ${command} was not recorded (${errorCodeOrName(err)})`);
+  }
+}
+
+// A refusal or a missing target: what is audited on its own after a rollback.
+export const isRefusal = (err: unknown): err is CliError =>
+  err instanceof CliError && (err.code === "refused" || err.code === "not_found");
 
 // audited for a command that changes several targets at once (principal
 // relink --map): one row per draft, all in the change's transaction, or one
@@ -112,15 +182,15 @@ export async function auditedEach<T>(
     return await db.transaction(
       async (tx) => {
         const result = await change(tx);
-        for (const draft of drafts) await write(tx, command, draft, { result: "ok" });
+        for (const draft of drafts) await recordAudit(tx, command, draft, { result: "ok" });
         return result;
       },
       { isolationLevel: "read committed" },
     );
   } catch (err) {
-    if (err instanceof CliError && (err.code === "refused" || err.code === "not_found")) {
+    if (isRefusal(err)) {
       for (const draft of drafts) {
-        await write(db, command, draft, { result: "refused", refusal: err.reason });
+        await recordAudit(db, command, draft, { result: "refused", refusal: err.reason });
       }
     }
     throw err;
@@ -140,15 +210,15 @@ export async function audited<T>(
     return await db.transaction(
       async (tx) => {
         const result = await change(tx);
-        await write(tx, command, draft, { result: "ok" });
+        await recordAudit(tx, command, draft, { result: "ok" });
         return result;
       },
       // Set here: owner protection depends on it, and the database default can differ.
       { isolationLevel: "read committed" },
     );
   } catch (err) {
-    if (err instanceof CliError && (err.code === "refused" || err.code === "not_found")) {
-      await write(db, command, draft, { result: "refused", refusal: err.reason });
+    if (isRefusal(err)) {
+      await recordAudit(db, command, draft, { result: "refused", refusal: err.reason });
     }
     throw err;
   }

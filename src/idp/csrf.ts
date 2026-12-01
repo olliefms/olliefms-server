@@ -4,7 +4,9 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 // Origin equal to the issuer's origin (a missing Origin, or "null", is
 // refused), and a token:
 //
-//   - before a session exists (sign-in): a signed double-submit. A random
+//   - before a session exists (sign-in, and a one-time link's pages): a signed
+//     double-submit, under its own label for each, so a sign-in form's token
+//     is no good on a link's form. A random
 //     value in the CSRF cookie (__Host- on HTTPS), and in the form the HMAC of
 //     that value. A forged form has neither the cookie's value nor the key.
 //   - with a session (consent, sign-out): the HMAC of the session's id and
@@ -15,7 +17,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 // The key is derived from AUTH_SECRET under its own label, so a token is never
 // a value anything else in the server signs.
 
-export type CsrfPurpose = "sign-in" | "consent" | "logout";
+export type CsrfPurpose = "sign-in" | "link" | "consent" | "logout";
+export type PreSessionPurpose = Extract<CsrfPurpose, "sign-in" | "link">;
 
 export class Csrf {
   private key: Buffer | undefined;
@@ -36,22 +39,26 @@ export class Csrf {
   }
 
   // The token a form carries for a cookie value (before a session).
-  preSessionToken(cookieValue: string): string {
-    return this.mac("sign-in", cookieValue);
+  preSessionToken(cookieValue: string, purpose: PreSessionPurpose = "sign-in"): string {
+    return this.mac(purpose, cookieValue);
   }
 
   // The token a form carries for a session and what the form acts on.
-  sessionToken(purpose: Exclude<CsrfPurpose, "sign-in">, sessionId: string, subject: string): string {
+  sessionToken(purpose: Exclude<CsrfPurpose, PreSessionPurpose>, sessionId: string, subject: string): string {
     return this.mac(purpose, sessionId, subject);
   }
 
-  checkPreSession(cookieValue: string | undefined, token: string | null | undefined): boolean {
+  checkPreSession(
+    cookieValue: string | undefined,
+    token: string | null | undefined,
+    purpose: PreSessionPurpose = "sign-in",
+  ): boolean {
     if (!cookieValue || !/^[A-Za-z0-9_-]{43}$/.test(cookieValue)) return false;
-    return same(this.preSessionToken(cookieValue), token);
+    return same(this.preSessionToken(cookieValue, purpose), token);
   }
 
   checkSession(
-    purpose: Exclude<CsrfPurpose, "sign-in">,
+    purpose: Exclude<CsrfPurpose, PreSessionPurpose>,
     sessionId: string,
     subject: string,
     token: string | null | undefined,

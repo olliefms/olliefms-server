@@ -18,6 +18,9 @@ export const IDP_ERRORS = {
   session_invalid: "Your sign-in here cannot be used. Go back to the application and sign in again.",
   forbidden: "The request did not come from this server's own page, so it was refused.",
   signed_out: "You are signed out.",
+  link_invalid:
+    "This link cannot be used: it has expired, has already been used, or was replaced by a newer one. " +
+    "Ask your administrator for a new link.",
   server_error: "Something went wrong. Try again later.",
 } as const;
 
@@ -57,7 +60,8 @@ export function errorPage(
 ): Response {
   const id = randomBytes(8).toString("hex");
   console.warn(`idp: error page ${id}: ${code} ${loggable(options.detail)}`);
-  const title = code === "signed_out" ? "Signed out" : "Sign-in problem";
+  const title =
+    code === "signed_out" ? "Signed out" : code === "link_invalid" ? "Link not valid" : "Sign-in problem";
   const body = html`<p>${IDP_ERRORS[code]}</p>
 <p class="reference">Reference: ${id}</p>`;
   return pageResponse(layout(branding, title, body), {

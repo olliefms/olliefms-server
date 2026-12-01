@@ -175,6 +175,34 @@ export const authKnownNetwork = pgTable(
   ],
 );
 
+// A one-time link (src/idp/links.ts): a password reset or a passkey enrolment
+// for one user, at most one of each purpose. Only the token's SHA-256 is
+// stored. Deleted when it is redeemed, replaced by a newer link of its
+// purpose, or by the user's sign-out everywhere (revokeUserCredentials), and
+// with the user. created_by_principal_id is the admin API's caller (null for
+// the CLI); not a foreign key, the record stands on its own.
+export const accountLink = pgTable(
+  "account_link",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    purpose: text("purpose", { enum: ["password-reset", "passkey-enrol"] }).notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    createdByPrincipalId: uuid("created_by_principal_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("account_link_user_purpose_idx").on(table.userId, table.purpose),
+    index("account_link_expires_at_idx").on(table.expiresAt),
+    check("account_link_purpose", sql`${table.purpose} IN ('password-reset', 'passkey-enrol')`),
+  ],
+);
+
 export const userRelations = relations(user, ({ many }) => ({
   sessions: many(session),
   accounts: many(account),

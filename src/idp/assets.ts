@@ -94,3 +94,134 @@ ul.scopes { padding-left: 1.2rem; }
 ul.scopes code { font-size: 0.85rem; }
 .actions { display: flex; gap: 0.75rem; }
 `;
+
+// The one-time link pages' script (src/idp/linkPages.ts). The link's token is
+// in the URL's fragment, which the browser never sends: this moves it into
+// the page's hidden token fields and takes it out of the address bar and the
+// history entry. A page the server drew again after a mistake has no fragment
+// any more; the server put the token back in the hidden field, and that is
+// used instead. Only when neither is a token does the page say it must be
+// opened from the link, and the reset form then cannot be submitted. On the
+// reset page it asks the server which account the link is for; on the
+// enrolment page it asks for registration options (with the page's CSRF token
+// and the link's token), names the account they are for, lets the
+// authenticator create a passkey, and submits the answer in the page's own
+// form. Without script nothing can be submitted. Text goes in as text only.
+export const LINK_SCRIPT = `"use strict";
+(function () {
+  var shape = /^[A-Za-z0-9_-]{43}$/;
+  var token = window.location.hash.slice(1);
+  if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+  var fields = document.querySelectorAll('input[name="token"]');
+  if (!shape.test(token)) token = fields.length ? fields[0].value : "";
+  var missing = document.getElementById("link-missing");
+  var account = document.getElementById("link-account");
+  var reset = document.getElementById("reset-form");
+  var submit = document.getElementById("reset-submit");
+  if (!shape.test(token)) {
+    if (missing) missing.hidden = false;
+    if (submit) submit.disabled = true;
+    if (reset) {
+      reset.addEventListener("submit", function (event) {
+        event.preventDefault();
+      });
+    }
+    return;
+  }
+  for (var i = 0; i < fields.length; i++) fields[i].value = token;
+  function name(text) {
+    if (!account || typeof text !== "string" || !text) return;
+    account.textContent = "For the account " + text;
+    account.hidden = false;
+  }
+  function request(path, form) {
+    var body = new URLSearchParams();
+    body.set("csrf", form.elements.namedItem("csrf").value);
+    body.set("token", token);
+    return fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+    }).then(function (res) {
+      if (!res.ok) throw new Error("refused");
+      return res.json();
+    });
+  }
+  if (reset) {
+    if (submit) submit.disabled = false;
+    request("/idp/account/reset/account", reset)
+      .then(function (a) {
+        name(a.username);
+      })
+      .catch(function () {});
+    return;
+  }
+  var form = document.getElementById("enrol-form");
+  var button = document.getElementById("enrol-button");
+  var status = document.getElementById("enrol-status");
+  if (!form || !button || !status) return;
+  if (!window.PublicKeyCredential || !navigator.credentials) {
+    status.textContent = "This browser cannot create a passkey.";
+    return;
+  }
+  button.hidden = false;
+  function fromB64u(text) {
+    var b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    var raw = atob(b64);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function toB64u(buffer) {
+    var bytes = new Uint8Array(buffer);
+    var raw = "";
+    for (var i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+    return btoa(raw).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+  }
+  button.addEventListener("click", function () {
+    button.disabled = true;
+    status.textContent = "";
+    request("/idp/account/enrol/options", form)
+      .then(function (o) {
+        name(o.user && o.user.name);
+        return navigator.credentials.create({
+          publicKey: {
+            challenge: fromB64u(o.challenge),
+            rp: o.rp,
+            user: { id: fromB64u(o.user.id), name: o.user.name, displayName: o.user.displayName },
+            pubKeyCredParams: o.pubKeyCredParams,
+            timeout: o.timeout,
+            attestation: o.attestation,
+            authenticatorSelection: o.authenticatorSelection,
+            excludeCredentials: (o.excludeCredentials || []).map(function (c) {
+              return { id: fromB64u(c.id), type: c.type, transports: c.transports };
+            }),
+          },
+        });
+      })
+      .then(function (credential) {
+        var r = credential.response;
+        var answer = {
+          id: credential.id,
+          rawId: toB64u(credential.rawId),
+          type: credential.type,
+          clientExtensionResults: credential.getClientExtensionResults ? credential.getClientExtensionResults() : {},
+          response: {
+            clientDataJSON: toB64u(r.clientDataJSON),
+            attestationObject: toB64u(r.attestationObject),
+            transports: r.getTransports ? r.getTransports() : [],
+          },
+        };
+        if (credential.authenticatorAttachment) answer.authenticatorAttachment = credential.authenticatorAttachment;
+        form.elements.namedItem("passkey_response").value = JSON.stringify(answer);
+        form.submit();
+      })
+      .catch(function () {
+        button.disabled = false;
+        status.textContent = "The passkey was not created. Try again.";
+      });
+  });
+})();
+`;

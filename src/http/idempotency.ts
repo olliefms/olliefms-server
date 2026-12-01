@@ -58,22 +58,32 @@ const isLockTimeout = (err: unknown): boolean => {
 // longer than keyWaitMs answers 409 idempotency-in-progress. A caller that may
 // not see the committed response gets 422 idempotency-mismatch, and the action
 // does not run again.
-export async function replayOrRun(
+//
+// current: the caller's authority now (src/core/auth/authority.ts), judged
+// first in the transaction, before the key is looked at. A refusal there
+// answers before any replay, and a replay goes only to a caller whose current
+// authority holds every scope the response was recorded for, so a key used
+// before the caller lost a scope is no way back to what that scope showed.
+// run is given that principal.
+export async function replayOrRun<P extends Principal>(
   db: Db,
   key: string | undefined,
-  principal: Principal,
+  principal: P,
   method: string,
   path: string,
-  run: (tx: Tx) => Promise<IdempotentResult>,
+  run: (tx: Tx, current: P) => Promise<IdempotentResult>,
   // For an action whose locks need a given isolation level. Left out, the
   // database's default applies.
   config?: Parameters<Db["transaction"]>[1],
+  current?: (tx: Tx) => Promise<P>,
 ): Promise<IdempotentResult> {
-  if (!key) return db.transaction((tx) => run(tx), config);
+  const now = async (tx: Tx) => (current ? current(tx) : principal);
+  if (!key) return db.transaction(async (tx) => run(tx, await now(tx)), config);
   const pid = principalKey(principal);
-  const caller = fingerprintOf(principal);
   const where = and(eq(idempotencyKeys.key, key), eq(idempotencyKeys.principalId, pid));
   return db.transaction(async (tx) => {
+    const acting = await now(tx);
+    const caller = fingerprintOf(acting);
     // Bounds only the key wait. The previous value is restored before the action runs.
     const saved = await tx.execute<{ prev: string }>(
       sql`select current_setting('lock_timeout') as prev, set_config('lock_timeout', ${`${keyWaitMs}ms`}, true)`,
@@ -116,7 +126,7 @@ export async function replayOrRun(
     }
     if (!claimed) throw idempotencyInProgress("The key was released; retry the request");
     await tx.execute(sql`select set_config('lock_timeout', ${previousLockTimeout}, true)`);
-    const result = await run(tx);
+    const result = await run(tx, acting);
     await tx
       .update(idempotencyKeys)
       .set({

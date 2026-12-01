@@ -60,7 +60,7 @@ describe("scope catalog", () => {
 
   it("reserves each unrouted scope for the change that first enforces it", () => {
     const expected: Array<[RegExp, string | undefined]> = [
-      [/^system:admin$/, "P16"],
+      [/^system:admin$/, undefined],
       [/^users:/, undefined],
       [/^me:read$/, "R25"],
       [/^me:write$/, "R25"],

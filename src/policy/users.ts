@@ -1,5 +1,5 @@
 import type { Principal, SignedIn } from "../core/auth/principal.js";
-import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { forbidden, insufficientScope, unauthenticated } from "../http/problems.js";
 
 // A user session on its own account. No other kind of credential counts as one,
@@ -46,16 +46,22 @@ export function assertCanWriteUser(
   if (!canWriteUser(p, userId)) throw insufficientScope(SCOPE.usersWrite, prefix);
 }
 
-// What changing a user's credentials asks beyond assertCanWriteUser: users:write
-// manages users other than the owner, so an owner's also needs system:admin,
-// except from the owner's own session. owner says the target holds the owner
-// role, as read from the database.
+// What changing a user's credentials asks beyond assertCanWriteUser, except
+// from the user's own session: an owner's also needs system:admin, and the
+// caller must cover every scope the user holds (the dominance rule,
+// src/policy/accounts.ts), so users:write alone does not reach an account that
+// holds more. owner and entitled are read from the locked user row.
 export function assertCanChangeUserCredentials(
   p: SignedIn,
-  target: { userId: string; owner: boolean },
+  target: { userId: string; owner: boolean; entitled: readonly Scope[] },
   prefix: string,
 ): void {
   if (p.kind === "device") throw forbidden(NOT_FOR_DEVICES);
-  if (!target.owner || isOwnSession(p, target.userId)) return;
-  if (!hasScope(p.scopes, SCOPE.systemAdmin)) throw insufficientScope(SCOPE.systemAdmin, prefix);
+  if (isOwnSession(p, target.userId)) return;
+  if (target.owner && !hasScope(p.scopes, SCOPE.systemAdmin)) {
+    throw insufficientScope(SCOPE.systemAdmin, prefix);
+  }
+  for (const scope of target.entitled) {
+    if (!covers(p.scopes, scope)) throw insufficientScope(scope, prefix);
+  }
 }

@@ -18,7 +18,7 @@ import {
 import { createSessionIssuer } from "../../src/idp/betterAuth.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { OWNER_LOCK } from "../../src/idp/ownerProtection.js";
-import type { Role } from "../../src/idp/roles.js";
+import { entitledScopes, type Role } from "../../src/idp/roles.js";
 import { uuidv7 } from "../../src/ids.js";
 import { LocalIssuer } from "../auth-matrix/localIssuer.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
@@ -140,6 +140,9 @@ const driver = (username = "bob") => person(username, ["driver"]);
 
 // A session of the same user narrowed to the scopes: a second credential that
 // holds less than the full session.
+// Every scope a driver's account holds.
+const DRIVER = entitledScopes(["driver"], []);
+
 const narrowedTo = async (username: string, scopes: Scope[]) =>
   bearer((await signInAs(t, username, PASSWORD, scopes)).token);
 
@@ -549,7 +552,8 @@ describe("disabling and enabling in built-in mode", () => {
     await owner();
     const fleet = await manager();
     const bob = await driver();
-    const writer = await narrowedTo("fleet", [SCOPE.usersWrite]);
+    // users:write, and every scope of the account it changes (the dominance rule).
+    const writer = await narrowedTo("fleet", [SCOPE.usersWrite, ...DRIVER]);
     const { result, rows } = await auditDuring(t, () => disable(bob.id, writer));
     expect(result.status).toBe(200);
     expect(rows).toMatchObject([{ actorPrincipalId: fleet.id, result: "ok" }]);
@@ -709,10 +713,12 @@ describe("owners in built-in mode", () => {
         const { result, rows } = await auditDuring(t, () =>
           behindOwnerLock([() => disable(two.id, one.headers, app), () => disable(one.id, two.headers, app)]),
         );
-        expect(result.map((r) => r.status).sort()).toEqual([200, 409]);
-        const refusal = result.find((r) => r.status === 409);
+        // The second to run acts for an account the first has just disabled:
+        // its caller's authority is judged first, in its own transaction.
+        expect(result.map((r) => r.status).sort()).toEqual([200, 403]);
+        const refusal = result.find((r) => r.status === 403);
         if (!refusal) throw new Error("no refusal");
-        await problemOf(refusal, 409, "last_owner");
+        await problemOf(refusal, 403, "principal_disabled");
         expect(await activeOwners()).toHaveLength(1);
         expect(rows.map((r) => r.result).sort()).toEqual(["ok", "refused"]);
       } finally {
@@ -731,8 +737,9 @@ describe("owners in built-in mode", () => {
       const api = async () => (await disable(two.id, one.headers)).status;
       const command = async () => (await cli(t, argv(one.id))).code;
       const results = await behindOwnerLock(cliFirst ? [command, api] : [api, command]);
-      // One is done, the other refused for the last owner.
-      expect(results).toEqual(cliFirst ? [0, 409] : [200, 4]);
+      // One is done. The other is refused: the API's caller, once the CLI has
+      // disabled it, for being disabled; the CLI, for the last owner.
+      expect(results).toEqual(cliFirst ? [0, 403] : [200, 4]);
       expect(await activeOwners()).toHaveLength(1);
       for (const id of [one.id, two.id]) expect((await cli(t, ["user", "enable", id])).code).toBe(0);
       one.headers = (await signInAs(t, "one", PASSWORD)).headers;
@@ -837,7 +844,7 @@ describe("audit", () => {
   it("records the kind of credential that acted", async () => {
     const ops = await owner();
     const bob = await driver();
-    const writer = await narrowedTo("ops", [SCOPE.usersWrite]);
+    const writer = await narrowedTo("ops", [SCOPE.usersWrite, ...DRIVER]);
     const admin = await externalCaller("admin");
     const { rows } = await auditDuring(t, async () => {
       expect((await disable(bob.id, ops.headers)).status).toBe(200);

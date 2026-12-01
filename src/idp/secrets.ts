@@ -21,5 +21,11 @@ export function secretMatches(value: string, stored: string): boolean {
 // A new client secret: 256 bits, base64url. Shown once, never stored.
 export const newClientSecret = (): string => randomBytes(32).toString("base64url");
 
-// A new client id: 128 bits, base64url. Not a secret.
-export const newClientId = (): string => randomBytes(16).toString("base64url");
+// A new client id: 128 bits, base64url. Not a secret. Never one that starts
+// with "-", which the CLI would read as an option.
+export function newClientId(): string {
+  for (;;) {
+    const id = randomBytes(16).toString("base64url");
+    if (!id.startsWith("-")) return id;
+  }
+}

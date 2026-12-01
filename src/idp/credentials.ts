@@ -8,13 +8,15 @@ import {
   type PrincipalEnv,
   requireCaller,
   SCOPE,
+  withEntitlement,
 } from "../core/auth/public.js";
 import { passkey as passkeyTable } from "../db/schema/auth.js";
 import { payloadTooLargeResponse, userCredentialForbiddenResponse } from "../http/problemResponses.js";
-import { notFound } from "../http/problems.js";
+import { notFound, principalDisabled } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
+import { entitlementOf } from "./authority.js";
 import type { IdpDeps } from "./deps.js";
-import { lockHoldsOwnerRole } from "./ownerProtection.js";
+import { lockEntitlement } from "./ownerProtection.js";
 
 // A built-in account's credentials, built-in mode only. Passkeys are the only
 // kind: device credentials belong to trucks (/v1/devices), not to a user.
@@ -88,9 +90,20 @@ export function mountUserCredentials(app: OpenAPIHono<PrincipalEnv>, deps: IdpDe
     assertCanWriteUser(p, userId, c.get("scopePrefix"));
     const removed = await deps.db.transaction(
       async (tx) => {
-        // The user row first, as every writer that locks it does.
-        const owner = await lockHoldsOwnerRole(tx, userId);
-        assertCanChangeUserCredentials(p, { userId, owner }, c.get("scopePrefix"));
+        // A user's own session removing its own passkey needs no scope, and its
+        // session was resolved from the account's live state: no owner lock.
+        // Anyone else is judged on its authority now, first
+        // (src/idp/authority.ts): the owner lock, then the caller's own rows.
+        let current = p;
+        if (!(p.kind === "user" && p.userId === userId)) {
+          const entitled = await entitlementOf(tx, p.principalId);
+          if (entitled === null) throw principalDisabled();
+          current = withEntitlement(p, entitled);
+          assertCanWriteUser(current, userId, c.get("scopePrefix"));
+        }
+        // Then the target's user row, as every writer that locks it does.
+        const { owner, entitled: held } = await lockEntitlement(tx, userId);
+        assertCanChangeUserCredentials(current, { userId, owner, entitled: held }, c.get("scopePrefix"));
         return tx
           .delete(passkeyTable)
           .where(and(eq(passkeyTable.id, credId), eq(passkeyTable.userId, userId)))

@@ -68,6 +68,26 @@ describe("the core's list of the built-in routes", () => {
   });
 });
 
+describe("the admin API in external mode", () => {
+  it("answers 404 on every /v1/idp/* route, without asking for a caller", async () => {
+    const app = externalStub();
+    const routes = BUILTIN_ROUTES.filter((r) => r.path.startsWith("/v1/idp/"));
+    expect(routes.length).toBe(16);
+    for (const route of routes) {
+      const path = route.path
+        .replace("{id}", "0190a6b4-0000-7000-8000-000000000000")
+        .replace("{clientId}", "abc");
+      const res = await app.request(path, {
+        method: route.method,
+        ...(route.method === "GET" || route.method === "DELETE"
+          ? {}
+          : { headers: { "content-type": "application/json" }, body: "{}" }),
+      });
+      expect(res.status, `${route.method} ${route.path}`).toBe(404);
+    }
+  });
+});
+
 describe("the CLI's list of the built-in commands", () => {
   it("is the module's commands, with their help text", () => {
     const shape = (c: { name: string; synopsis: string; summary: string; builtinOnly?: boolean }) => ({

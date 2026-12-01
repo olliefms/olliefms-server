@@ -205,6 +205,6 @@ describe("CORS in built-in mode", () => {
 
   it("allows every method a mounted route uses", () => {
     const used = new Set(t.app.routes.map((route) => route.method).filter((method) => method !== "ALL"));
-    expect([...used].sort()).toEqual(["DELETE", "GET", "POST"]);
+    expect([...used].sort()).toEqual(["DELETE", "GET", "POST", "PUT"]);
   });
 });

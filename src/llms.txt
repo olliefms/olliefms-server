@@ -29,6 +29,23 @@ In /openapi.json every operation that needs a caller requires the `bearer` secur
 also declares an `openIdConnect` scheme (the external identity provider, or the built-in one) with each accepted
 scope as an alternative.
 
+## Built-in accounts (built-in mode only)
+
+/v1/idp/users lists (cursor pages; filters `status`, `role`, `username`) and reads built-in users with `users:read`.
+POST /v1/idp/users, POST /v1/idp/users/{id}/disable and /enable, PUT /v1/idp/users/{id}/roles and /scopes, POST
+/v1/idp/users/{id}/password and POST /v1/idp/users/{id}/links need `users:write`, and the caller's scopes must cover
+every scope the user holds before and after the change (403 `insufficient_scope` naming the first missing): an
+owner's account and an owner-role change need `system:admin`. A caller may change its own account that way but not
+disable it (409 `cannot_disable_self`); the last active owner is never disabled or demoted (409 `last_owner`).
+Disable writes the user's and the principal's status and signs out with consents. A link (`purpose`
+`password-reset` or `passkey-enrol`) is answered once with `no-store`; its route refuses `Idempotency-Key`; the
+token is in the URL's fragment. /v1/idp/clients needs `system:admin` on every route; a client secret is answered
+once. Nothing here writes an event; each change writes an `admin_audit` row. An access token acts here with its
+account's authority now: its scopes cut down to what the account holds at the time of the change, the account
+active (else 403 `principal_disabled`), so a token minted before a demotion cannot use what was taken away; the
+same holds for principal disable and enable, the credential delete, and device enrol, rotate and revoke. A write
+made with only a session cookie is refused (403) unless its `Origin` is the API's own or a CORS origin.
+
 ## Principals
 
 A principal is who someone is. GET /v1/principals (cursor pages; filters `status`, `kind`, `orphaned`, `issuer`)

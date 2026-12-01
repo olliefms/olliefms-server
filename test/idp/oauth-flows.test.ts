@@ -836,6 +836,81 @@ describe("clients", () => {
     expect(res.res.status).toBeGreaterThanOrEqual(400);
   });
 
+  // A code minted for a client and not yet spent.
+  async function unspentCode(clientId: string) {
+    const cookie = idpCookie(await issueSession(dispatcherId));
+    const { verifier, challenge } = pkce();
+    const { location } = await authorize({ clientId, scope: "olliefms:trips:read", cookie, challenge });
+    const code = queryOf(location).get("code");
+    if (!code) throw new Error(`no code: ${location}`);
+    return {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+      redirect_uri: REDIRECT,
+      client_id: clientId,
+      resource: RESOURCE,
+    };
+  }
+
+  it("disable drops the client's unspent codes, so none is spent after a quick enable", async () => {
+    const made = await client({ authMethod: "none", firstParty: true });
+    const form = await unspentCode(made.clientId);
+    const off = await cli(t, ["idp", "client", "disable", made.clientId, "--json"]);
+    expect(off.json()).toMatchObject({ status: "disabled", codes: 1 });
+    expect((await tokenRequest(form)).res.status).toBeGreaterThanOrEqual(400);
+    const on = await cli(t, ["idp", "client", "enable", made.clientId, "--json"]);
+    expect(on.json()).toMatchObject({ status: "enabled", codes: 0 });
+    const spent = await tokenRequest(form);
+    expect(spent.res.status).toBe(400);
+    expect(spent.body.error).toBe("invalid_grant");
+    const rows = await t.db
+      .select()
+      .from(adminAudit)
+      .where(and(eq(adminAudit.command, "idp client disable"), eq(adminAudit.target, made.clientId)));
+    expect(rows.at(-1)?.detail).toMatchObject({ codes: 1 });
+  });
+
+  it("enable drops a code minted while the client was disabled; consents survive both", async () => {
+    const made = await client({ authMethod: "none" });
+    const now = new Date();
+    await t.db.insert(oauthConsent).values({
+      clientId: made.clientId,
+      userId: dispatcherId,
+      scopes: ["olliefms:trips:read"],
+      createdAt: now,
+    });
+    await cli(t, ["idp", "client", "disable", made.clientId]);
+    // As the plugin stores a code (src/idp/grant.ts), written in the window of the disable.
+    await t.db.insert(verification).values({
+      identifier: hashSecret(randomBytes(16).toString("hex")),
+      expiresAt: new Date(now.getTime() + 60_000),
+      value: JSON.stringify({
+        type: "authorization_code",
+        query: { client_id: made.clientId, scope: "olliefms:trips:read" },
+        userId: dispatcherId,
+        sessionId: randomBytes(16).toString("hex"),
+      }),
+    });
+    const on = await cli(t, ["idp", "client", "enable", made.clientId, "--json"]);
+    expect(on.json()).toMatchObject({ codes: 1 });
+    const rows = await t.db
+      .select()
+      .from(adminAudit)
+      .where(and(eq(adminAudit.command, "idp client enable"), eq(adminAudit.target, made.clientId)));
+    expect(rows.at(-1)?.detail).toMatchObject({ codes: 1 });
+    expect(
+      await t.db.select().from(oauthConsent).where(eq(oauthConsent.clientId, made.clientId)),
+    ).toHaveLength(1);
+  });
+
+  it("remove drops the client's unspent codes", async () => {
+    const made = await client({ authMethod: "none", firstParty: true });
+    await unspentCode(made.clientId);
+    const gone = await cli(t, ["idp", "client", "remove", made.clientId, "--json"]);
+    expect(gone.json()).toMatchObject({ removed: true, codes: 1 });
+  });
+
   it("client credentials are refused for a client with none registered", async () => {
     const res = await tokenRequest(
       { grant_type: "client_credentials", scope: "olliefms:trips:read", resource: RESOURCE },

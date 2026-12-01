@@ -118,8 +118,10 @@ describe("changing an owner's credentials", () => {
     scopes,
     expiresAt: new Date(),
   });
-  const check = (p: ReturnType<typeof session>, userId: string, owner: boolean) => () =>
-    assertCanChangeUserCredentials(p, { userId, owner }, "olliefms:");
+  const check =
+    (p: ReturnType<typeof session>, userId: string, owner: boolean, entitled: Scope[] = []) =>
+    () =>
+      assertCanChangeUserCredentials(p, { userId, owner, entitled }, "olliefms:");
 
   it("asks nothing more for a user who is not an owner", () => {
     expect(check(session([SCOPE.usersWrite]), "u2", false)).not.toThrow();
@@ -138,6 +140,19 @@ describe("changing an owner's credentials", () => {
   it("exempts a user session on its own account, and no other kind of credential", () => {
     expect(check(session([]), "u1", true)).not.toThrow();
     expect(check(token([SCOPE.usersWrite]), "u1", true)).toThrow("olliefms:system:admin");
+  });
+
+  it("asks the caller to cover every scope the user holds, except on its own session", () => {
+    const held = [SCOPE.usersRead, SCOPE.usersWrite, SCOPE.tripsRead];
+    expect(check(session([SCOPE.usersWrite]), "u2", false, held)).toThrow("olliefms:users:read");
+    expect(check(token([SCOPE.usersWrite, SCOPE.usersRead]), "u2", false, held)).toThrow(
+      "olliefms:trips:read",
+    );
+    expect(check(session(held), "u2", false, held)).not.toThrow();
+    // A plain scope covers its :self form.
+    expect(check(session([SCOPE.tripsRead]), "u2", false, [SCOPE.tripsReadSelf])).not.toThrow();
+    expect(check(session([]), "u1", false, held)).not.toThrow();
+    expect(check(token([]), "u1", false, held)).toThrow("olliefms:users:read");
   });
 
   it("lets only a user session reach its own account without the user scopes", () => {

@@ -324,6 +324,17 @@ const specOf = (r: Registration): ClientSpec & { kind: "dynamic" } => ({
   firstParty: false,
 });
 
+// Whether a name reads as this server: the same skeleton, or, for an instance
+// name of at least CONTAINS_MIN characters, one containing it ("olliefms
+// login"). A shorter instance name ("App", "Fleet") would match ordinary names
+// as a substring, so only the whole name counts then.
+const CONTAINS_MIN = 5;
+export function readsAsInstance(name: string, instance: string): boolean {
+  const mine = nameSkeleton(name);
+  const theirs = nameSkeleton(instance);
+  return theirs.length >= CONTAINS_MIN ? mine.includes(theirs) : mine === theirs;
+}
+
 // A name that reads as this server, or as one of the operator's own clients
 // (any kind but dynamic), compared by skeleton. The operator's clients are
 // few, so they are read and compared here.
@@ -332,9 +343,8 @@ async function impersonates(
   name: string,
   instance: string,
 ) {
+  if (readsAsInstance(name, instance)) return true;
   const mine = nameSkeleton(name);
-  // Containing this server's name ("olliefms login") reads as this server.
-  if (mine.includes(nameSkeleton(instance))) return true;
   const names = await db
     .select({ name: oauthClient.name })
     .from(oauthClient)

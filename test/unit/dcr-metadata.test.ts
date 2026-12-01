@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRegistration } from "../../src/idp/dcr.js";
+import { parseRegistration, readsAsInstance } from "../../src/idp/dcr.js";
 
 // The RFC 7591 metadata a self-registering client may send, and what is made
 // of it (src/idp/dcr.ts): a public code-flow client, never anything more.
@@ -115,5 +115,19 @@ describe("parseRegistration", () => {
       ).toBe("invalid_client_metadata");
     }
     for (const body of [null, [], "x", 1]) expect(refused(body)).toBe("invalid_client_metadata");
+  });
+});
+
+describe("readsAsInstance", () => {
+  it("refuses a name containing a long instance name, but only the whole name for a short one", () => {
+    expect(readsAsInstance("olliefms login", "olliefms")).toBe(true);
+    expect(readsAsInstance("Sign in to 0LLIEFMS", "olliefms")).toBe(true);
+    expect(readsAsInstance("Notes for App crews", "App")).toBe(false);
+    expect(readsAsInstance("Old notes", "Ol")).toBe(false);
+    expect(readsAsInstance("App", "app")).toBe(true);
+    // Five characters is long enough for "contains".
+    expect(readsAsInstance("Notes for Fleet crews", "Fleet")).toBe(true);
+    expect(readsAsInstance("Notes", "O")).toBe(false);
+    expect(readsAsInstance("Ol", "Ol")).toBe(true);
   });
 });

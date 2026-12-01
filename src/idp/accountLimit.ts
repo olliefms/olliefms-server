@@ -244,19 +244,33 @@ export async function chargeSignIn(db: SqlDb, keys: SignInKeys): Promise<SignInC
   return { ok: true, keys, charge, pace };
 }
 
-// Neither a success nor a wrong password (a body the library refused after
-// the charge, a 403 for scopes, a session that could not be written, an
-// error): every row this attempt moved goes back to where it was, the pace
-// included, so such an attempt never delays another network.
-export async function undoSignIn(db: SqlDb, charged: SignInCharge): Promise<void> {
+// Neither a success nor a wrong password, answered with this status (or an
+// error, status undefined). With a client network:
+//   - a 4xx (a refusal: the library's origin check, a 403 for scopes, any
+//     refusal nobody mirrored ahead of the charge) keeps the charge on the
+//     attempt's own network row, so a network that keeps sending refused
+//     attempts backs off and, once waiting, never touches the pace again;
+//   - a 5xx or an error is the server's fault and keeps nothing.
+// The pace is put back in every case, so no such attempt delays another
+// network after it ends. Without a network (identifier-only keying) the rule
+// from before network keys holds: the identifier's row is put back.
+export async function undoSignIn(db: SqlDb, charged: SignInCharge, status?: number): Promise<void> {
   if (!charged.ok) return;
+  if (charged.pace && charged.keys.pace !== null) await undoCharge(db, charged.keys.pace, charged.pace);
+  const refusal = status !== undefined && status >= 400 && status < 500;
+  if (charged.keys.pace !== null && refusal) return;
   await undoCharge(db, charged.keys.failure, charged.charge);
-  if (charged.keys.pace !== null && charged.pace) await undoCharge(db, charged.keys.pace, charged.pace);
+}
+
+// The status an error thrown after a charge answers with, when it says.
+function statusOf(error: unknown): number | undefined {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" ? status : undefined;
 }
 
 // Runs what follows a charge. A wrong password is the caller's to keep (it
 // returns normally, or throws one of keep's errors); anything else that throws
-// puts the charge back first.
+// is settled by undoSignIn with the status it carries, if any.
 export async function afterCharge<T>(
   db: SqlDb,
   charged: SignInCharge,
@@ -266,7 +280,7 @@ export async function afterCharge<T>(
   try {
     return await work();
   } catch (error) {
-    if (!keep(error)) await undoSignIn(db, charged);
+    if (!keep(error)) await undoSignIn(db, charged, statusOf(error));
     throw error;
   }
 }

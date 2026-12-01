@@ -188,13 +188,13 @@ Explicit row per key in `auth_failure` (`src/idp/accountLimit.ts`, `src/idp/LIMI
 | Absent | `chargeFailure` | Waiting(1) | single statement |
 | Ready(n) | `chargeFailure` | Waiting(n+1) | |
 | Waiting(n) | `chargeFailure` | Waiting(n) | returns `ok: false`, caller answers 429 without hashing |
-| Waiting(n+1) | `undoSignIn` (an outcome after the charge that is neither a success nor a wrong-password 401, or an error) | the prior row, or Absent | the failure row and the pace row alike; compare-and-set on `failures` and the exact `next_allowed_at`, so it never undoes someone else's charge |
+| Waiting(n+1) | `undoSignIn` (an outcome after the charge that is neither a success nor a wrong-password 401, or an error) | pace: the prior row, or Absent. Failure row with a network: kept on a 4xx, the prior row on a 5xx or an error. Failure row without a network: the prior row | compare-and-set on `failures` and the exact `next_allowed_at`, so it never undoes someone else's charge. What the library refuses ahead of the password check (media type, Origin with a Cookie, `callbackURL`, email Fetch Metadata) is refused before any charge |
 | any | `resetFailures` (success) | Absent | the failure row the attempt was counted in, and the identifier's pace row |
 | Prunable | `pruneExpiredFailures` | Absent | at most 32 rows per call, `skip locked` |
 | pace Absent or Ready | an admitted attempt (`chargeSignIn`) from a network that is not known | pace Waiting (2 s) | after the failure row admitted it; a pace that refuses puts the failure row back (`undoCharge`) and answers 429 |
 | pace any | an attempt from a known network | unchanged | the pace is neither checked nor taken |
 | known Absent or any | a password success with a network | known (now) | `auth_known_network` row for `<identifier> net:<network>` and the user; pruned (32 per write, `skip locked`) and ignored after 90 days |
-| known any | `revokeUserCredentials` (password set, disable, session revoke) | Absent | every row of the user; `user unlock` keeps them |
+| known any | `revokeUserCredentials` (password set, disable, session revoke), or a change of the user's username or email by any path (trigger, migration `0026`) | Absent | every row of the user; `user unlock` keeps them |
 | any (every row of a user's username and email, every network, and their pace rows) | `olliefms user unlock <user>` | Absent | audited (`rowsCleared`) |
 
 Invariants:
@@ -202,7 +202,7 @@ Invariants:
 - **L1.** At most one charge per wait window per key. The charge is one statement that locks the row (`for update`) and re-checks `next_allowed_at`.
 - **L2.** Real and unknown identifiers share key shapes, so a key does not reveal whether an account exists.
 - **L3.** A disabled account keeps its charge and looks like a wrong password.
-- **L4.** Failures from one client network never delay an attempt from another network beyond the 2-second pace, and the pace never locks: an attempt refused by it changes no row. An attempt refused by its own network's wait never touches the pace row. An attempt that is neither a success nor a wrong password leaves no row changed, the pace included. A known network never waits for the pace.
+- **L4.** Failures from one client network never delay an attempt from another network beyond the 2-second pace, and the pace never locks: an attempt refused by it changes no row. An attempt refused by its own network's wait never touches the pace row. An attempt that is neither a success nor a wrong password never keeps the pace; a refused (4xx) one keeps only its own network's charge, so a network sending them backs off and, once waiting, never touches the pace. A known network never waits for the pace.
 - **L5.** `X-Forwarded-For` is read only from a socket peer in `TRUSTED_PROXIES`; from any other peer it changes no key. A hop may carry a port; IPv4 written as IPv6 (mapped or compatible, dotted or hex) is that IPv4 address. Wrong proxy trust is reported, once per process: a private-range peer that is not trusted sending the header, and a trusted peer sending a hop that is not an address.
 
 ADV-10 (#7, failed sign-ins locking a real user out): addressed by L4, the passkey path that never consults the limiter, and `user unlock`. A distributed attacker with many networks can still keep the pace row busy for networks that are not known (it slows, never locks; LIMITER.md states the budget); per-IP limiting (`docs/design/rate-limiter.md`) is not built.
@@ -367,7 +367,7 @@ Migration `0020` drops the `apikey` table, its rows and indexes. Every API key s
 
 Migration `0024` adds `session.kind` (section 2): every existing row becomes `legacy`, then the default is dropped, so a session written without a kind fails; two checks allow only `legacy` and `idp`, and never a narrowed `idp` session. A server from before it cannot write a session against the migrated database (its insert names no kind), so stop it first. An IdP browser session made by #14's test path (a legacy session under the IdP cookie) is no longer accepted at `/idp`: the browser signs in again.
 
-Migration `0025` adds `auth_known_network` (section 5) and makes `passkey.credential_id` unique: it first deletes every later row of a duplicated credential id, keeping the oldest (by `created_at`, a missing one counting as newest, then `id`). A legacy passkey registration of a credential id already registered, to anyone, is refused 400 `PASSKEY_ALREADY_REGISTERED` (the plugin's `afterVerification` check, or the index for a registration racing past it).
+Migration `0025` adds `auth_known_network` (section 5) and makes `passkey.credential_id` unique: it first deletes every later row of a duplicated credential id, keeping the oldest (by `created_at`, a missing one counting as newest, then `id`). A legacy passkey registration of a credential id already registered, to anyone, is refused 400 `PASSKEY_ALREADY_REGISTERED` (the plugin's `afterVerification` check, or the index for a registration racing past it). Migration `0026` adds a trigger on `user` that deletes a user's `auth_known_network` rows when the username or email changes.
 
 Migration `0023` adds the authorization server's empty tables (section 14): `oauth_client`, `oauth_resource`, `oauth_client_resource`, `oauth_refresh_token`, `oauth_access_token`, `oauth_consent`, `oauth_client_assertion` and `jwks`. It changes no existing row.
 

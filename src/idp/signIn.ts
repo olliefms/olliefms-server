@@ -22,6 +22,7 @@ import {
   undoSignIn,
 } from "./accountLimit.js";
 import type { IdpDeps } from "./deps.js";
+import { acceptedMediaType, libraryRefusal, mediaTypeOf } from "./forwardedChecks.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import { entitledScopes, narrowScopes } from "./roles.js";
 
@@ -97,19 +98,19 @@ const FORWARDED_SIGN_IN = new Map<string, "username" | "email">([
   ["sign-in/username", "username"],
   ["sign-in/email", "email"],
 ]);
-// better-call's test for a JSON body. Any other body it accepts on those
-// routes is a urlencoded form, where a repeated field keeps its last value.
-const JSON_TYPE = /^application\/([a-z0-9.+-]*\+)?json/i;
-
+// The body of a request whose media type the route takes (forwardedChecks.ts),
+// parsed as better-call parses it: JSON, or a urlencoded form where a repeated
+// field keeps its last value.
 async function forwardedBody(req: Request): Promise<Record<string, unknown> | undefined> {
+  if (!req.body) return undefined;
   const clone = req.clone();
-  const json = JSON_TYPE.test(req.headers.get("content-type") ?? "");
+  const json = mediaTypeOf(req) === "application/json";
   try {
-    const body = json ? await clone.json() : Object.fromEntries(await clone.formData());
-    if (!body || typeof body !== "object") return undefined;
+    const body = json ? await clone.json() : Object.fromEntries(new URLSearchParams(await clone.text()));
+    if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
     return body as Record<string, unknown>;
   } catch {
-    // JSON matches the OpenAPI bad-request problem. Form parse failures stay forwarded.
+    // JSON matches the OpenAPI bad-request problem.
     if (json) throw new Problem(400, "bad-request", "Bad Request", "Malformed JSON in request body");
     return undefined;
   }
@@ -140,24 +141,17 @@ type Accepted = { normalized: string; body: Record<string, unknown> };
 // library would refuse the body before it checks a password: a shape it does
 // not accept, a username its validator refuses, an address it does not take,
 // or a password longer than its maximum. Those requests are forwarded as they
-// are, uncharged, and must not resolve to an account key. A callbackURL that
-// is not a trusted origin is answered as the library answers it, uncharged.
+// are, uncharged, and must not resolve to an account key.
 async function acceptedBody(
   deps: IdpDeps,
   field: "username" | "email",
   raw: Record<string, unknown> | undefined,
-): Promise<Accepted | "untrusted-callback" | undefined> {
+): Promise<Accepted | undefined> {
   const parsed = (field === "username" ? ForwardedUsername : ForwardedEmail).safeParse(raw ?? {});
   if (!parsed.success) return undefined;
   const body = parsed.data as z.infer<typeof ForwardedUsername> | z.infer<typeof ForwardedEmail>;
   const ctx = await deps.auth.$context;
   if (body.password.length > ctx.password.config.maxPasswordLength) return undefined;
-  // Refused here, not forwarded: the library's own check of it is off in a test
-  // environment (and wherever disableOriginCheck is set), and then it would
-  // check the password of a body this function did not charge.
-  if (body.callbackURL && !ctx.isTrustedOrigin(body.callbackURL, { allowRelativePaths: true })) {
-    return "untrusted-callback";
-  }
   let normalized: string;
   if ("username" in body) {
     if (!LOOKED_UP_USERNAME.test(body.username)) return undefined;
@@ -170,13 +164,19 @@ async function acceptedBody(
   return { normalized, body: { ...body } };
 }
 
-// The request the library gets for an accepted body: the same URL and headers,
-// the checked fields only, as JSON.
+// The request the library gets for an accepted body: the same URL, headers and
+// media type as received, the checked fields only. A form stays a form: no
+// content type is ever converted, so the library's media-type rule holds.
 function rebuilt(req: Request, body: Record<string, unknown>): Request {
   const headers = new Headers(req.headers);
   headers.delete("content-length");
-  headers.set("content-type", "application/json");
-  return new Request(req.url, { method: req.method, headers, body: JSON.stringify(body) });
+  const form = mediaTypeOf(req) === "application/x-www-form-urlencoded";
+  const payload = form
+    ? new URLSearchParams(
+        Object.entries(body).flatMap(([key, value]) => (typeof value === "string" ? [[key, value]] : [])),
+      ).toString()
+    : JSON.stringify(body);
+  return new Request(req.url, { method: req.method, headers, body: payload });
 }
 
 // The issue a schema reports for one field, so these problems match what a
@@ -233,7 +233,13 @@ export async function throttleForwardedSignIn(
   const field = FORWARDED_SIGN_IN.get(sub);
   if (!field) return forward(request);
   if (!deps.config.authLocalSignIn) throw localSignInDisabled();
+  // A media type the library does not take: its 415, unparsed and uncharged.
+  if (!request.body || !acceptedMediaType(field, request)) return forward(request);
   const body = await forwardedBody(request);
+  // What the library refuses ahead of the password check, answered as it
+  // answers, before any limiter write.
+  const refused = await libraryRefusal(deps.auth, field, request, body);
+  if (refused) return refused;
   if (body?.password === "") throw emptyPasswordProblem();
   if (field === "email" && typeof body?.email === "string" && typeof body.password === "string") {
     const overlong = overlongEmailProblem(body.email);
@@ -241,7 +247,6 @@ export async function throttleForwardedSignIn(
   }
   const accepted = await acceptedBody(deps, field, body);
   if (accepted === undefined) return forward(request);
-  if (accepted === "untrusted-callback") return untrustedCallback();
   const { normalized } = accepted;
   const password = accepted.body.password as string;
   const keys = signInKeys(signInFailureKey(field, normalized), requestClientNetwork(c, deps.proxies));
@@ -254,9 +259,9 @@ export async function throttleForwardedSignIn(
     return forward(rebuilt(request, accepted.body));
   });
   if (!res.ok) {
-    // Only a wrong password (the library's 401) keeps the charge. Anything else
-    // it refused after the charge (an origin check, an error) puts it back.
-    if (res.status !== 401) await undoSignIn(deps.db, charge);
+    // A wrong password (the library's 401) keeps the charge. Any other answer is
+    // settled by undoSignIn: a refusal keeps only the network's own row.
+    if (res.status !== 401) await undoSignIn(deps.db, charge, res.status);
     return res;
   }
   return afterCharge(deps.db, charge, async () => {
@@ -296,14 +301,6 @@ async function deleteForwardedSession(deps: IdpDeps, res: Response): Promise<voi
     .catch(() => null)) as { token?: unknown } | null;
   if (typeof body?.token !== "string" || body.token.length === 0) return;
   await deps.db.delete(sessionTable).where(eq(sessionTable.token, body.token));
-}
-
-// better-auth's answer to a callbackURL outside its trusted origins.
-function untrustedCallback(): Response {
-  return new Response(JSON.stringify({ message: "Invalid callbackURL", code: "INVALID_CALLBACK_URL" }), {
-    status: 403,
-    headers: { "content-type": "application/json" },
-  });
 }
 
 // Same JSON better-auth returns for a wrong password, so the status is not

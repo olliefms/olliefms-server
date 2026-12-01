@@ -320,7 +320,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
           return seeOther(location, res.headers.getSetCookie());
         }
         if (res.status === 401) return wrong();
-        await undoSignIn(db, charge);
+        await undoSignIn(db, charge, res.status);
         return fail("server_error", `sign-in: instance answered ${res.status}`);
       }).catch((error: unknown) => {
         console.error("idp: password sign-in failed", error);

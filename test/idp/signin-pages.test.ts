@@ -21,11 +21,12 @@ import {
   undoSignIn,
 } from "../../src/idp/accountLimit.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
-import { createAuth, createSessionIssuer } from "../../src/idp/betterAuth.js";
+import { createAuth, createSessionIssuer, setPasskeyDuplicateCheck } from "../../src/idp/betterAuth.js";
 import { type ClientSpec, registerClient } from "../../src/idp/clients.js";
 import { setIdpSessionClock } from "../../src/idp/idpSession.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
+import { setPasswordWorkDelay } from "../../src/idp/passwordWork.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { cli, SECRETS } from "../helpers/cli.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
@@ -890,16 +891,31 @@ const forwarded = (
   body: Record<string, unknown>,
   peer: string,
   headers: Record<string, string> = {},
-) =>
-  t.app.request(
-    `/v1/auth/sign-in/${sub}`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-    },
-    from(peer),
+): Promise<Response> =>
+  Promise.resolve(
+    t.app.request(
+      `/v1/auth/sign-in/${sub}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      },
+      from(peer),
+    ),
   );
+
+// Runs with the library's origin and CSRF checks on, as in production (they
+// are off when it detects a test environment).
+async function withOriginChecks<T>(work: () => Promise<T>): Promise<T> {
+  const ctx = (await t.auth.$context) as { skipOriginCheck: unknown };
+  const saved = ctx.skipOriginCheck;
+  ctx.skipOriginCheck = false;
+  try {
+    return await work();
+  } finally {
+    ctx.skipOriginCheck = saved;
+  }
+}
 
 describe("the pace, when an attempt is neither a success nor a wrong password", () => {
   const paceRows = async () =>
@@ -947,14 +963,14 @@ describe("the pace, when an attempt is neither a success nor a wrong password", 
       { email: "dana@example.test", password: "x", callbackURL: "https://evil.example/" },
     ],
   ] as const)("a body the library refuses is never charged: %s", async (_what, sub, body) => {
-    const res = await forwarded(sub, body, NET_A);
+    const res = await withOriginChecks(() => forwarded(sub, body, NET_A));
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(res.status).not.toBe(401);
     expect(await t.db.select().from(authFailure)).toEqual([]);
     expect(await fromB(sub)).toBe(freeFor(sub));
   });
 
-  it("a forwarded attempt the library refuses after the charge, or that throws, puts the pace back", async () => {
+  it("a forwarded attempt the library refuses after the charge keeps its own network's charge; any outcome puts the pace back", async () => {
     // The library's origin checks are off in a test environment; these stand
     // for any refusal (or error) after a body passed and was charged.
     for (const fault of [
@@ -967,14 +983,18 @@ describe("the pace, when an attempt is neither a success nor a wrong password", 
       () => Promise.reject(new Error("boom")),
     ]) {
       const spy = vi.spyOn(t.auth, "handler").mockImplementationOnce(fault);
+      let res: Response;
       try {
-        const res = await forwarded("username", { username: "dana", password: "x" }, NET_A);
+        res = await forwarded("username", { username: "dana", password: "x" }, NET_A);
         expect([403, 500]).toContain(res.status);
       } finally {
         spy.mockRestore();
       }
+      const res403 = () => res.status === 403;
       expect(await paceRows()).toEqual([]);
-      expect(await t.db.select().from(authFailure)).toEqual([]);
+      // A 4xx keeps the charge on A's own network row; an error keeps nothing.
+      const kept = (await t.db.select().from(authFailure)).map((row) => row.key);
+      expect(kept).toEqual(res403() ? ["name:dana net:203.0.113.0/24"] : []);
       expect(await fromB()).toBe(200);
       await t.db.delete(authFailure);
     }
@@ -1237,6 +1257,310 @@ describe("smaller review fixes", () => {
     expect(await t.db.select().from(passkeyTable).where(eq(passkeyTable.credentialID, key.id))).toHaveLength(
       1,
     );
+  });
+});
+
+describe("round 2: refusals ahead of the password check", () => {
+  const raw = (sub: string, init: RequestInit, peer = NET_A) =>
+    t.app.request(`${ORIGIN}/v1/auth/sign-in/${sub}`, { method: "POST", ...init }, from(peer));
+  const multipart = () => {
+    const form = new FormData();
+    form.set("username", "dana");
+    form.set("password", SECRETS.first);
+    return form;
+  };
+
+  it("accepts on each forwarded route exactly the media types the library does, and never converts one", async () => {
+    await withOriginChecks(async () => {
+      const crossSite = {
+        origin: "https://evil.example",
+        "sec-fetch-site": "cross-site",
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-dest": "document",
+      };
+      const refused: Array<[string, string, RequestInit]> = [
+        [
+          "username, urlencoded cross-site",
+          "username",
+          {
+            headers: { "content-type": "application/x-www-form-urlencoded", ...crossSite },
+            body: new URLSearchParams({ username: "dana", password: SECRETS.first }).toString(),
+          },
+        ],
+        ["username, multipart", "username", { body: multipart() }],
+        [
+          "email, multipart",
+          "email",
+          (() => {
+            const form = new FormData();
+            form.set("email", "dana@example.test");
+            form.set("password", SECRETS.first);
+            return { body: form };
+          })(),
+        ],
+      ];
+      for (const [what, sub, init] of refused) {
+        const res = await raw(sub, init);
+        expect(res.status, what).toBe(415);
+        expect(res.headers.getSetCookie(), what).toEqual([]);
+      }
+      expect(await t.db.select().from(authFailure)).toEqual([]);
+      // Email takes a form, and gets it as a form.
+      const original = t.auth.handler.bind(t.auth);
+      const seen: string[] = [];
+      const spy = vi.spyOn(t.auth, "handler").mockImplementation(async (req: Request) => {
+        seen.push(req.headers.get("content-type") ?? "");
+        return original(req);
+      });
+      try {
+        const form = await raw("email", {
+          headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
+          body: new URLSearchParams({ email: "dana@example.test", password: SECRETS.second }).toString(),
+        });
+        expect(form.status).toBe(401);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(seen).toEqual(["application/x-www-form-urlencoded"]);
+    });
+  });
+
+  it("refuses, uncharged and as the library does, an Origin it would refuse with a Cookie, cross-site email posts and an untrusted callbackURL in the query", async () => {
+    await withOriginChecks(async () => {
+      const json = { "content-type": "application/json" };
+      const cases: Array<[string, string, Record<string, string>, unknown, string]> = [
+        [
+          "foreign Origin with a cookie",
+          "username",
+          { ...json, cookie: "x=1", origin: "https://evil.example" },
+          { username: "dana", password: "x" },
+          "INVALID_ORIGIN",
+        ],
+        [
+          "no Origin with a cookie",
+          "username",
+          { ...json, cookie: "x=1" },
+          { username: "dana", password: "x" },
+          "MISSING_OR_NULL_ORIGIN",
+        ],
+        [
+          "email, cross-site navigation",
+          "email",
+          { ...json, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" },
+          { email: "dana@example.test", password: "x" },
+          "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED",
+        ],
+        [
+          "email, fetch metadata and a foreign Origin",
+          "email",
+          {
+            ...json,
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "cors",
+            origin: "https://evil.example",
+          },
+          { email: "dana@example.test", password: "x" },
+          "INVALID_ORIGIN",
+        ],
+        [
+          "email, a foreign Referer",
+          "email",
+          { ...json, referer: "https://evil.example/page" },
+          { email: "dana@example.test", password: "x" },
+          "INVALID_ORIGIN",
+        ],
+      ];
+      for (const [what, sub, headers, body, code] of cases) {
+        const res = await raw(sub, { headers, body: JSON.stringify(body) });
+        expect(res.status, what).toBe(403);
+        expect(((await res.json()) as { code?: string }).code, what).toBe(code);
+      }
+      const query = await t.app.request(
+        `${ORIGIN}/v1/auth/sign-in/username?callbackURL=${encodeURIComponent("https://evil.example/")}`,
+        { method: "POST", headers: json, body: JSON.stringify({ username: "dana", password: "x" }) },
+        from(NET_A),
+      );
+      expect(query.status).toBe(403);
+      expect(await t.db.select().from(authFailure)).toEqual([]);
+      // The library's own answers, for the same requests, match.
+      const direct = await t.auth.handler(
+        new Request(`${ORIGIN}/v1/auth/sign-in/username`, {
+          method: "POST",
+          headers: { ...json, cookie: "x=1", origin: "https://evil.example" },
+          body: JSON.stringify({ username: "dana", password: "x" }),
+        }),
+      );
+      expect(direct.status).toBe(403);
+      expect(((await direct.json()) as { code?: string }).code).toBe("INVALID_ORIGIN");
+    });
+  });
+
+  // A burst from A, held in flight at the password-work point, while B signs in.
+  async function rounds(count: number, burst: () => Promise<Response>) {
+    const statuses: number[] = [];
+    for (let round = 0; round < count; round++) {
+      let armed = true;
+      let entered: () => void = () => {};
+      let release: () => void = () => {};
+      const inside = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      setPasswordWorkDelay(async () => {
+        if (!armed) return;
+        armed = false;
+        entered();
+        await gate;
+      });
+      try {
+        const as = Promise.all(Array.from({ length: 8 }, burst));
+        await Promise.race([inside, as]);
+        armed = false;
+        statuses.push(
+          (await forwarded("username", { username: "dana", password: SECRETS.first }, NET_B)).status,
+        );
+        release();
+        await as;
+      } finally {
+        setPasswordWorkDelay(undefined);
+      }
+    }
+    return statuses;
+  }
+
+  it("never lets parallel origin-refused attempts from one network delay another", async () => {
+    const statuses = await withOriginChecks(() =>
+      rounds(5, () =>
+        forwarded("username", { username: "dana", password: "anything" }, NET_A, {
+          cookie: "x=y",
+          origin: "https://evil.example",
+        }),
+      ),
+    );
+    expect(statuses).toEqual([200, 200, 200, 200, 200]);
+  });
+
+  it("makes a network whose attempts end in a refusal nobody mirrored back off, so it stops touching the pace", async () => {
+    const original = t.auth.handler.bind(t.auth);
+    const spy = vi.spyOn(t.auth, "handler").mockImplementation(async (req: Request) => {
+      const body = (await req
+        .clone()
+        .json()
+        .catch(() => null)) as { password?: string } | null;
+      if (body?.password === "anything") {
+        return new Response(JSON.stringify({ code: "UNMIRRORED", message: "refused" }), { status: 403 });
+      }
+      return original(req);
+    });
+    try {
+      const statuses = await rounds(5, () =>
+        forwarded("username", { username: "dana", password: "anything" }, NET_A),
+      );
+      // The first burst may hold the pace while in flight; after it, A waits on its own row.
+      expect(statuses.slice(1)).toEqual([200, 200, 200, 200]);
+    } finally {
+      spy.mockRestore();
+    }
+    const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((row) => row.key);
+    expect(keys).toEqual(["name:dana net:203.0.113.0/24"]);
+  });
+
+  it("keeps the pre-item rule with identifier-only keying: a refusal after the charge puts the row back", async () => {
+    const spy = vi
+      .spyOn(t.auth, "handler")
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ code: "X" }), { status: 403 }));
+    try {
+      expect((await forwarded("username", { username: "dana", password: "x" }, "127.0.0.1")).status).toBe(
+        403,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await t.db.select().from(authFailure)).toEqual([]);
+  });
+
+  it("refuses an IdP session however the legacy cookie is written (quoted, repeated)", async () => {
+    const b = new Browser();
+    await signedIn(b);
+    const token = idpSessionToken(b);
+    const signed = decodeURIComponent((await signedCookie(token)) as string);
+    const before = await sessionByToken(token);
+    for (const cookie of [
+      `better-auth.session_token="${signed}"`,
+      ` better-auth.session_token = "${encodeURIComponent(signed)}" `,
+      `better-auth.session_token="${signed}"; better-auth.session_token=other.sig`,
+    ]) {
+      const got = await t.app.request("/v1/auth/get-session", { headers: { cookie } });
+      expect(await got.json(), cookie).toBeNull();
+      const out = await t.app.request("/v1/auth/sign-out", {
+        method: "POST",
+        headers: { cookie, origin: ORIGIN, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(out.status, cookie).toBe(403);
+      expect(await sessionByToken(token), cookie).toEqual(before);
+    }
+  });
+
+  it("answers a passkey registration that races past the duplicate check as the check does", async () => {
+    await createUser(t, { username: "otto", password: SECRETS.first, roles: ["dispatcher"] });
+    await createUser(t, { username: "pia", password: SECRETS.first, roles: ["dispatcher"] });
+    const key = createSoftwarePasskey();
+    const register = async (username: string) => {
+      const { headers } = await signInAs(t, username, SECRETS.first);
+      const options = await t.app.request("/v1/auth/passkey/generate-register-options", { headers });
+      const challenge = ((await options.json()) as { challenge: string }).challenge;
+      return t.app.request("/v1/auth/passkey/verify-registration", {
+        method: "POST",
+        headers: {
+          ...headers,
+          cookie: passkeyChallengeCookie(options),
+          origin: ORIGIN,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ name: "key", response: registrationResponse(key, challenge) }),
+      });
+    };
+    expect((await register("otto")).status).toBe(200);
+    setPasskeyDuplicateCheck(false);
+    try {
+      const raced = await register("pia");
+      expect(raced.status).toBe(400);
+      expect(((await raced.json()) as { code?: string }).code).toBe("PASSKEY_ALREADY_REGISTERED");
+    } finally {
+      setPasskeyDuplicateCheck(true);
+    }
+  });
+
+  it("forgets a user's known networks when their username or email changes, and only then", async () => {
+    const quinn = await createUser(t, {
+      username: "quinn",
+      email: "quinn@example.test",
+      password: SECRETS.first,
+      roles: ["dispatcher"],
+    });
+    const knownOf = async () =>
+      (await t.db.select().from(authKnownNetwork).where(eq(authKnownNetwork.userId, quinn.id))).length;
+    const learn = async () => {
+      advanceLimiter(3);
+      expect(
+        (await forwarded("username", { username: "quinn", password: SECRETS.first }, NET_A)).status,
+      ).toBe(200);
+    };
+    await learn();
+    await t.db
+      .update(userTable)
+      .set({ roles: ["owner"] })
+      .where(eq(userTable.id, quinn.id));
+    expect(await knownOf()).toBe(1);
+    await t.db.update(userTable).set({ username: "quinn2" }).where(eq(userTable.id, quinn.id));
+    expect(await knownOf()).toBe(0);
+    await t.db.update(userTable).set({ username: "quinn" }).where(eq(userTable.id, quinn.id));
+    await learn();
+    await t.db.update(userTable).set({ email: "q@example.test" }).where(eq(userTable.id, quinn.id));
+    expect(await knownOf()).toBe(0);
   });
 });
 

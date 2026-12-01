@@ -6,7 +6,8 @@ import { writeEvent } from "../../src/events/journal.js";
 import { startListener } from "../../src/events/listener.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs: number, intervalMs = 100) {
   const deadline = Date.now() + timeoutMs;
@@ -27,8 +28,8 @@ beforeAll(async () => {
     await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] })
   ).id;
   await createUser(t, { username: "dee.dispatch", password: "correct horse battery", roles: ["dispatcher"] });
-  ownerH = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
-  dispatcherH = (await signInAs(t, "dee.dispatch", "correct horse battery")).headers;
+  ownerH = (await accessTokenFor(t, "olivia.owner")).headers;
+  dispatcherH = (await accessTokenFor(t, "dee.dispatch")).headers;
   registerEventVisibility("widget", (p) => p.kind !== "anonymous" && p.scopes.includes(SCOPE.systemAdmin));
   registerEventVisibility("mixed", (_p, e) => e.entityId !== "hidden");
   registerEventVisibility("sincelist", (p) => p.kind !== "anonymous" && p.scopes.includes(SCOPE.systemAdmin));

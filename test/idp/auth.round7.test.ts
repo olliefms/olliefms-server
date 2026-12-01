@@ -3,7 +3,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { setBeforeChargeLock, setChargePrune, setLimiterClock } from "../../src/idp/accountLimit.js";
 import { setPasswordWorkDelay } from "../../src/idp/passwordWork.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
 
@@ -207,7 +208,7 @@ describe("over-long email", () => {
 describe("malformed JSON", () => {
   it("returns a 400 problem on JSON routes and writes no limiter row", async () => {
     await createUser(t, { username: "r7.json", password: PASSWORD, roles: ["owner"] });
-    const { headers } = await signInAs(t, "r7.json", PASSWORD);
+    const { headers } = await accessTokenFor(t, "r7.json");
     const before = Number((await rows(sql`select count(*)::int as n from auth_failure`))[0]?.n);
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     const send = (path: string, extra: Record<string, string> = {}) =>

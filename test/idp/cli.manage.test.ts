@@ -11,6 +11,7 @@ import { builtinUserCommands } from "../../src/idp/cli/builtin.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, json, removeAllUsers, SECRETS } from "../helpers/cli.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 let t: TestApp;
 let ownerId: string;
@@ -422,7 +423,7 @@ describe("user password set", () => {
   });
 
   it("refuses a short password without revoking anything", async () => {
-    const { token } = await signInAs(t, "bob", SECRETS.first);
+    const { token } = await accessTokenFor(t, "bob");
     const { result, rows } = await auditDuring(t, () =>
       cli(t, ["user", "password", "set", "bob", "--password-file", "-"], { stdin: "short" }),
     );
@@ -483,7 +484,7 @@ describe("user passkey", () => {
   });
 
   it("exits 3 for a passkey the user does not have, and revokes nothing", async () => {
-    const { token } = await signInAs(t, "bob", SECRETS.first);
+    const { token } = await accessTokenFor(t, "bob");
     const others = await addPasskey(ownerId, "not-bobs");
     for (const credential of [others, "0190a000-0000-7000-8000-000000000000", "credential-not-bobs"]) {
       const { result, rows } = await auditDuring(t, () =>

@@ -6,7 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { account, adminAudit, events, user as userTable } from "../../src/db/schema/index.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, json, removeAllUsers, SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 let t: TestApp;
 let dir: string;
@@ -67,7 +68,7 @@ describe("create-owner", () => {
       result: "ok",
       detail: { username: "ops", userId: owner?.id, roles: ["owner"], created: true },
     });
-    const signedIn = await signInAs(t, "ops", SECRETS.first);
+    const signedIn = await accessTokenFor(t, "ops");
     const me = await t.app.request("/v1/me", { headers: signedIn.headers });
     expect(((await me.json()) as { scopes: string[] }).scopes).toContain("olliefms:system:admin");
   });
@@ -418,7 +419,7 @@ describe("user list and show", () => {
 
   it("shows a user by username or id", async () => {
     const bob = await find("bob");
-    await signInAs(t, "bob", SECRETS.first);
+    await accessTokenFor(t, "bob");
     const { rows } = await auditDuring(t, async () => {
       for (const ref of ["bob", bob?.id ?? "", bob?.id.toUpperCase() ?? ""]) {
         const res = await cli(t, ["user", "show", ref, "--json"]);

@@ -10,7 +10,8 @@ import { BOOTSTRAP_IGNORED, BootstrapProblem, bootstrapOwner } from "../../src/i
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cliEnv, removeAllUsers, SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // IDP_BOOTSTRAP_OWNER_*: the unattended first owner, only while the IdP has
 // no users at all.
@@ -53,7 +54,7 @@ describe("IDP_BOOTSTRAP_OWNER_*", () => {
     const [row] = await t.db.select().from(userTable).where(eq(userTable.username, "ops"));
     expect(row?.roles).toEqual(["owner"]);
     // The trailing newline is not part of the password.
-    await signInAs(t, "ops", SECRETS.first);
+    await accessTokenFor(t, "ops");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(`created owner ops (${row?.id})`);
     expect(lines[0]).toContain(`Delete ${file}`);

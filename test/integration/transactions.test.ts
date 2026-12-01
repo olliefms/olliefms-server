@@ -8,7 +8,8 @@ import { writeEvent } from "../../src/events/journal.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 let t: TestApp;
 let h: Record<string, string>;
@@ -45,7 +46,7 @@ beforeAll(async () => {
   });
   t = await testApp();
   await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] });
-  h = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
+  h = (await accessTokenFor(t, "olivia.owner")).headers;
 });
 afterAll(async () => {
   await t.stop();

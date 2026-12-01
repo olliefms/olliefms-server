@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // API keys are gone. What is shaped like one is an unusable bearer, and the
 // routes that managed them are paths no route declares. External mode is covered
@@ -16,7 +17,7 @@ let session: { token: string; headers: Record<string, string> };
 beforeAll(async () => {
   t = await testApp();
   userId = (await createUser(t, { username: "olga.owner", password: PASSWORD, roles: ["owner"] })).id;
-  session = await signInAs(t, "olga.owner", PASSWORD);
+  session = await accessTokenFor(t, "olga.owner");
 });
 afterAll(async () => {
   await t.stop();

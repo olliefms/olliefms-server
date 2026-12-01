@@ -5,7 +5,8 @@ import type { Scope } from "../../src/core/auth/scopes.js";
 import { idempotencyKeys, user as userTable } from "../../src/db/schema/index.js";
 import type { Role } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 import { registerWidgetActions, seedWidget, widgets } from "../helpers/widgets.js";
 
 // A stored response was masked for the caller that ran the action. It is replayed
@@ -34,7 +35,7 @@ const user = (username: string, roles: Role[], extraScopes?: Scope[]) =>
   createUser(t, { username, password: PASSWORD, roles, ...(extraScopes ? { extraScopes } : {}) });
 
 const session = async (username: string, scopes?: Scope[]) =>
-  (await signInAs(t, username, PASSWORD, scopes)).headers;
+  (await accessTokenFor(t, username, scopes)).headers;
 
 const poke = (widget: string, key: string, headers: Record<string, string>) =>
   t.app.request(`/v1/widgets/${widget}/poke`, {
@@ -92,7 +93,8 @@ describe("idempotent replay between sessions of one user", () => {
       .update(userTable)
       .set({ roles: ["dispatcher"], extraScopes: [ACT] })
       .where(eq(userTable.id, u.id));
-    await expectRefused(await poke("s3", "demoted", headers));
+    // A token issued after the demotion: one issued before keeps its scopes until it expires.
+    await expectRefused(await poke("s3", "demoted", await session("dana.demoted")));
     expect(pokes("s3")).toBe(1);
   });
 

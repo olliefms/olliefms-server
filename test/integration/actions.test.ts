@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resetRegistry } from "../../src/actions/registry.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 import { registerWidgetActions, seedWidget } from "../helpers/widgets.js";
 
 let t: TestApp;
@@ -31,9 +32,9 @@ beforeAll(async () => {
       extraScopes: ["maintenance:delete"],
     })
   ).id;
-  ownerH = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
-  driverH = (await signInAs(t, "dan.driver", "correct horse battery")).headers;
-  scopedDriverH = (await signInAs(t, "diego.driver", "correct horse battery")).headers;
+  ownerH = (await accessTokenFor(t, "olivia.owner")).headers;
+  driverH = (await accessTokenFor(t, "dan.driver")).headers;
+  scopedDriverH = (await accessTokenFor(t, "diego.driver")).headers;
   seedWidget("w1", o.id);
   seedWidget("w2", d.id);
 });

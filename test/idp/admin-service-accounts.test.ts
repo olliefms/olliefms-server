@@ -9,7 +9,8 @@ import { hashSecret } from "../../src/idp/secrets.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, SECRETS } from "../helpers/cli.js";
 import { enrol, unlock } from "../helpers/devices.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // Service accounts over /v1/idp/clients (plan §4.4): kind "service" on the
 // same collection, system:admin on every route, and a caller that must cover
@@ -63,8 +64,8 @@ beforeAll(async () => {
   t = await testApp();
   ownerId = (await createUser(t, { username: "olive", password: SECRETS.first, roles: ["owner"] })).id;
   await createUser(t, { username: "fiona", password: SECRETS.first, roles: ["fleet_manager"] });
-  owner = (await signInAs(t, "olive", SECRETS.first)).headers;
-  fleet = (await signInAs(t, "fiona", SECRETS.first)).headers;
+  owner = (await accessTokenFor(t, "olive")).headers;
+  fleet = (await accessTokenFor(t, "fiona")).headers;
   if (!t.authServer) throw new Error("built-in mode");
   await checkSigningKey(t.authServer, t.config);
 });
@@ -110,7 +111,7 @@ describe("POST /v1/idp/clients with kind service", () => {
         osUser: "(api)",
         actorPrincipalId: ownerId,
         target: client.clientId,
-        detail: { name: "Telematics", principalId: principal?.id, credentialKind: "user" },
+        detail: { name: "Telematics", principalId: principal?.id, credentialKind: "token" },
       },
     ]);
     expect(JSON.stringify(rows)).not.toContain(secret);
@@ -159,8 +160,7 @@ describe("POST /v1/idp/clients with kind service", () => {
   });
 
   it("refuses a caller that does not cover a requested scope, naming it; service-account-only scopes excepted", async () => {
-    const narrowed = (await signInAs(t, "olive", SECRETS.first, [SCOPE.systemAdmin, SCOPE.tripsRead]))
-      .headers;
+    const narrowed = (await accessTokenFor(t, "olive", [SCOPE.systemAdmin, SCOPE.tripsRead])).headers;
     const before = (await t.db.select().from(oauthClient)).length;
     const { result, rows } = await auditDuring(t, () =>
       create({ name: "Wide", scopes: ["trips:read", "pay:write", "rates:write"] }, narrowed),
@@ -252,8 +252,7 @@ describe("changing a service account over /v1/idp/clients", () => {
 
   it("needs a caller that covers the account, for every change", async () => {
     const sa = await made(["trips:read", "pay:write"]);
-    const narrowed = (await signInAs(t, "olive", SECRETS.first, [SCOPE.systemAdmin, SCOPE.tripsRead]))
-      .headers;
+    const narrowed = (await accessTokenFor(t, "olive", [SCOPE.systemAdmin, SCOPE.tripsRead])).headers;
     for (const [method, path] of [
       ["POST", `/v1/idp/clients/${sa.clientId}/disable`],
       ["POST", `/v1/idp/clients/${sa.clientId}/enable`],
@@ -329,7 +328,7 @@ describe("review fixes (S1, minors)", () => {
     });
 
   it("a first-party client needs a caller covering its scopes, every scope a person holds for none", async () => {
-    const narrowed = (await signInAs(t, "olive", SECRETS.first, [SCOPE.systemAdmin])).headers;
+    const narrowed = (await accessTokenFor(t, "olive", [SCOPE.systemAdmin])).headers;
     const any = await firstParty(null, narrowed);
     expect(any.status).toBe(403);
     expect(any.body.type).toBe(`${TYPE}insufficient_scope`);

@@ -6,6 +6,7 @@ import { setPasswordHashDelay } from "../../src/idp/passwordWork.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { SECRETS } from "../helpers/cli.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // What the account routes hold while they work: no global owner lock for a
 // user removing its own passkey, and no lock at all while a new password is
@@ -54,10 +55,10 @@ const within = <T>(promise: Promise<T>, ms: number) =>
 beforeAll(async () => {
   t = await testApp();
   await createUser(t, { username: "omar", password: SECRETS.first, roles: ["owner"] });
-  owner = (await signInAs(t, "omar", SECRETS.first)).headers;
+  owner = (await accessTokenFor(t, "omar")).headers;
   const id = (await createUser(t, { username: "fern", password: SECRETS.first, roles: ["fleet_manager"] }))
     .id;
-  fleet = { id, headers: (await signInAs(t, "fern", SECRETS.first)).headers };
+  fleet = { id, headers: (await accessTokenFor(t, "fern")).headers };
 });
 afterEach(() => {
   setPasswordHashDelay(undefined);
@@ -68,6 +69,8 @@ afterAll(async () => {
 
 describe("a user removing its own passkey", () => {
   it("does not wait on the owner lock", async () => {
+    // The own-session exemption: a legacy session until it is removed.
+    const session = (await signInAs(t, "fern", SECRETS.first)).headers;
     const [row] = await t.db
       .insert(passkeyTable)
       .values({
@@ -81,15 +84,12 @@ describe("a user removing its own passkey", () => {
       .returning({ id: passkeyTable.id });
     const release = await holdOwnerLock();
     try {
-      const own = await within(
-        call("DELETE", `/v1/users/${fleet.id}/credentials/${row?.id}`, fleet.headers),
-        3000,
-      );
+      const own = await within(call("DELETE", `/v1/users/${fleet.id}/credentials/${row?.id}`, session), 3000);
       expect(own).not.toBe("timeout");
       expect((own as { status: number }).status).toBe(204);
       // A missing one too.
       const missing = await within(
-        call("DELETE", `/v1/users/${fleet.id}/credentials/${randomUUID()}`, fleet.headers),
+        call("DELETE", `/v1/users/${fleet.id}/credentials/${randomUUID()}`, session),
         3000,
       );
       expect((missing as { status: number }).status).toBe(404);
@@ -123,7 +123,7 @@ describe("a new password over the admin API", () => {
 
   it("is not hashed for a caller the route's scope refuses", async () => {
     const driver = (await createUser(t, { username: "dirk", password: SECRETS.first, roles: ["driver"] })).id;
-    const headers = (await signInAs(t, "dirk", SECRETS.first)).headers;
+    const headers = (await accessTokenFor(t, "dirk")).headers;
     let hashed = 0;
     setPasswordHashDelay(async () => {
       hashed++;

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AUTHENTICATED_BODY_MAX, UNAUTHENTICATED_AUTH_BODY_MAX } from "../../src/app.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 let t: TestApp;
 let userId: string;
@@ -11,7 +12,7 @@ beforeAll(async () => {
   userId = (
     await createUser(t, { username: "r10.body", password: "correct horse battery", roles: ["driver"] })
   ).id;
-  headers = (await signInAs(t, "r10.body", "correct horse battery")).headers;
+  headers = (await accessTokenFor(t, "r10.body")).headers;
 });
 afterAll(async () => {
   await t.stop();

@@ -4,6 +4,7 @@ import { resetRegistry } from "../../src/actions/registry.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 import { registerWidgetActions } from "../helpers/widgets.js";
 
 // The error contract, discovery and CORS in built-in mode, where the built-in
@@ -19,7 +20,6 @@ const insufficient = (scope: string) =>
 
 let t: TestApp;
 let ownerId: string;
-let owner: Record<string, string>;
 let driverId: string;
 let driver: Record<string, string>;
 
@@ -29,8 +29,7 @@ beforeAll(async () => {
   t = await testApp({ CORS_ORIGINS: ORIGIN });
   ownerId = (await createUser(t, { username: "olive.owner", password: PASSWORD, roles: ["owner"] })).id;
   driverId = (await createUser(t, { username: "dan.driver", password: PASSWORD, roles: ["driver"] })).id;
-  owner = (await signInAs(t, "olive.owner", PASSWORD)).headers;
-  driver = (await signInAs(t, "dan.driver", PASSWORD)).headers;
+  driver = (await accessTokenFor(t, "dan.driver")).headers;
 });
 afterAll(async () => {
   await t.stop();
@@ -96,7 +95,7 @@ describe("the error contract in built-in mode", () => {
   );
 
   it("challenges a missing scope on requireScope, action and stream routes with the metadata URL", async () => {
-    const narrowed = (await signInAs(t, "olive.owner", PASSWORD, [SCOPE.meRead])).headers;
+    const narrowed = (await accessTokenFor(t, "olive.owner", [SCOPE.meRead])).headers;
     for (const [method, path, scope] of [
       ["GET", "/v1/events", "events:read"],
       ["GET", "/v1/events/stream", "events:read"],
@@ -117,9 +116,11 @@ describe("the error contract in built-in mode", () => {
     // Another user's account needs the scope, whoever asks without it: a driver,
     // or an owner's session narrowed past it.
     const narrowed = (await signInAs(t, "olive.owner", PASSWORD, [SCOPE.meRead])).headers;
+    // The credential route takes a legacy session only until it is removed.
+    const legacyDriver = (await signInAs(t, "dan.driver", PASSWORD)).headers;
     const probes = [
       ["GET", `/v1/users/${ownerId}/credentials`, driver, "users:read"],
-      ["DELETE", `/v1/users/${ownerId}/credentials/${randomUUID()}`, driver, "users:write"],
+      ["DELETE", `/v1/users/${ownerId}/credentials/${randomUUID()}`, legacyDriver, "users:write"],
       ["GET", `/v1/users/${driverId}/credentials`, narrowed, "users:read"],
     ] as const;
     for (const [method, path, headers, scope] of probes) {
@@ -132,7 +133,9 @@ describe("the error contract in built-in mode", () => {
       });
     }
     // The user's own session still needs no scope for its own account.
-    expect((await t.app.request(`/v1/users/${driverId}/credentials`, { headers: driver })).status).toBe(200);
+    expect((await t.app.request(`/v1/users/${driverId}/credentials`, { headers: legacyDriver })).status).toBe(
+      200,
+    );
   });
 
   it("leaves a wrong password and a failed unlock their own type, with no bearer challenge", async () => {
@@ -177,7 +180,7 @@ describe("CORS in built-in mode", () => {
     );
     expect(failed.status).toBe(401);
     expect(failed.headers.get("access-control-allow-origin")).toBe(ORIGIN);
-    const scoped = (await signInAs(t, "olive.owner", PASSWORD, [SCOPE.meRead])).headers;
+    const scoped = (await accessTokenFor(t, "olive.owner", [SCOPE.meRead])).headers;
     const refused = await t.app.request("/v1/auth/passkey/list-user-passkeys", {
       headers: { ...scoped, origin: ORIGIN },
     });
@@ -186,7 +189,8 @@ describe("CORS in built-in mode", () => {
   });
 
   it("marks a forwarded auth response and exposes the session token header", async () => {
-    const res = await t.app.request("/v1/auth/get-session", { headers: { ...owner, origin: ORIGIN } });
+    const legacy = (await signInAs(t, "olive.owner", PASSWORD)).headers;
+    const res = await t.app.request("/v1/auth/get-session", { headers: { ...legacy, origin: ORIGIN } });
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     expect(res.headers.get("access-control-expose-headers")).toBe(
@@ -196,8 +200,9 @@ describe("CORS in built-in mode", () => {
   });
 
   it("leaves an unlisted origin no CORS header on a forwarded auth response", async () => {
+    const legacy = (await signInAs(t, "olive.owner", PASSWORD)).headers;
     const res = await t.app.request("/v1/auth/get-session", {
-      headers: { ...owner, origin: "https://evil.example.com" },
+      headers: { ...legacy, origin: "https://evil.example.com" },
     });
     expect(res.status).toBe(200);
     expect([...res.headers.keys()].filter((name) => name.startsWith("access-control-"))).toEqual([]);

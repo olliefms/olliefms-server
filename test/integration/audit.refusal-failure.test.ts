@@ -3,7 +3,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { uuidv7 } from "../../src/ids.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { SECRETS } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // A refusal is recorded in admin_audit on its own, after the change rolled
 // back. When that row cannot be written, the caller still gets the refusal it
@@ -16,7 +17,7 @@ let owner: Record<string, string>;
 beforeAll(async () => {
   t = await testApp();
   await createUser(t, { username: "olly", password: SECRETS.first, roles: ["owner"] });
-  owner = (await signInAs(t, "olly", SECRETS.first)).headers;
+  owner = (await accessTokenFor(t, "olly")).headers;
   await t.db.execute(
     sql.raw(`create or replace function refuse_refusals() returns trigger language plpgsql as $$
       begin

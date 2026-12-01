@@ -9,7 +9,8 @@ import { checkSigningKey } from "../../src/idp/keys.js";
 import { hashSecret } from "../../src/idp/secrets.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { assertCleanOutput, auditDuring, cli } from "../helpers/cli.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 // Service accounts (plan §5.1.2, §7.2 Admin CLI and Machine access):
 // `olliefms idp service-account …`, the client_credentials grant they use, and
@@ -595,7 +596,7 @@ describe("a service principal as the target of /v1/principals", () => {
       roles: ["dispatcher"],
       extraScopes: ["users:write"],
     });
-    const dispatcher = (await signInAs(t, "dora", PASSWORD)).headers;
+    const dispatcher = (await accessTokenFor(t, "dora")).headers;
     const made = await create(["--name", "Wide", "--scope", "trips:read", "--scope", "pay:write"]);
     const post = (verb: string) =>
       t.app.request(`/v1/principals/${made.principalId}/${verb}`, { method: "POST", headers: dispatcher });
@@ -623,7 +624,7 @@ describe("a service principal as the target of /v1/principals", () => {
 describe("review fixes (S2, minors)", () => {
   it("lets a person who covers the rest change a service account holding positions:write", async () => {
     await createUser(t, { username: "fran", password: PASSWORD, roles: ["fleet_manager"] });
-    const fleet = (await signInAs(t, "fran", PASSWORD)).headers;
+    const fleet = (await accessTokenFor(t, "fran")).headers;
     const made = await create(["--name", "Telemetry", "--scope", "positions:write", "--scope", "trips:read"]);
     const off = await t.app.request(`/v1/principals/${made.principalId}/disable`, {
       method: "POST",
@@ -641,7 +642,7 @@ describe("review fixes (S2, minors)", () => {
   it("refuses to enable a service principal whose client is disabled (HTTP 409, CLI exit 4)", async () => {
     const owner =
       (await createUser(t, { username: "otto", password: PASSWORD, roles: ["owner"] })) &&
-      (await signInAs(t, "otto", PASSWORD)).headers;
+      (await accessTokenFor(t, "otto")).headers;
     const made = await create(["--name", "Half", "--scope", "trips:read"]);
     await cli(t, ["idp", "service-account", "disable", made.clientId]);
     const res = await t.app.request(`/v1/principals/${made.principalId}/enable`, {

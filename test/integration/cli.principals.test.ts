@@ -9,6 +9,7 @@ import {
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, removeAllUsers, SECRETS } from "../helpers/cli.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 let t: TestApp;
 let opsId: string;
@@ -125,7 +126,7 @@ describe("user disable and enable keep both rows in step", () => {
   });
 
   it.each(ONE_SIDE)("disables the other row of a user with %s disabled", async (_name, off) => {
-    await signInAs(t, "bob", SECRETS.first);
+    await accessTokenFor(t, "bob");
     await off(bobId);
     const res = await cli(t, ["user", "disable", "bob", "--json"]);
     expect(res.code).toBe(0);
@@ -135,7 +136,7 @@ describe("user disable and enable keep both rows in step", () => {
 
   it.each(["disable", "enable"])("changes neither row when %s cannot write the principal", async (verb) => {
     if (verb === "enable") expect((await cli(t, ["user", "disable", "bob"])).code).toBe(0);
-    else await signInAs(t, "bob", SECRETS.first);
+    else await accessTokenFor(t, "bob");
     const before = await statuses(bobId);
     const sessions = await t.db.select().from(sessionTable);
     await t.pool.query(`

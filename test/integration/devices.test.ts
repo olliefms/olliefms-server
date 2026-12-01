@@ -30,6 +30,7 @@ import {
   unlockRequest,
 } from "../helpers/devices.js";
 import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
 const PROBLEM = "https://olliefms.org/problems/";
@@ -73,7 +74,7 @@ beforeAll(async () => {
   });
   t = await testApp();
   ownerId = (await createUser(t, { username: "ops", password: PASSWORD, roles: ["owner"] })).id;
-  ownerH = (await signInAs(t, "ops", PASSWORD)).headers;
+  ownerH = (await accessTokenFor(t, "ops")).headers;
   // Every line the server logs, so a secret or token can be looked for in it.
   for (const level of ["log", "info", "warn", "error", "debug"] as const) {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
@@ -102,7 +103,7 @@ async function person(roles: Role[], extraScopes?: Scope[], narrow?: Scope[]) {
     roles,
     ...(extraScopes ? { extraScopes } : {}),
   });
-  const { headers } = await signInAs(t, username, PASSWORD, narrow);
+  const { headers } = await accessTokenFor(t, username, narrow);
   return { id, headers: headers as H };
 }
 
@@ -658,9 +659,11 @@ describe("the legacy device sessions", () => {
     ["POST", "/v1/auth/device-sessions"],
     ["POST", "/v1/auth/unlock"],
   ])("%s %s is gone", async (method, path) => {
+    // A legacy session: the forwarded routes refuse an access token before routing.
+    const legacy = (await signInAs(t, "ops", PASSWORD)).headers;
     const res = await t.app.request(path, {
       method,
-      headers: { ...ownerH, "content-type": "application/json" },
+      headers: { ...legacy, "content-type": "application/json" },
       body: JSON.stringify({ deviceName: "x", platform: "ios", pin: "4821" }),
     });
     expect(res.status).toBe(404);

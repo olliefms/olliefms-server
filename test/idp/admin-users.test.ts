@@ -21,8 +21,9 @@ import { hashToken } from "../../src/idp/links.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, SECRETS } from "../helpers/cli.js";
 import { seedDevice, unlock } from "../helpers/devices.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
 import { oauthKit } from "../helpers/oauth.js";
+import { accessTokenFor, signInWithPassword } from "../helpers/tokens.js";
 
 // /v1/idp/users: the built-in accounts over HTTP. Reads need users:read,
 // changes users:write and the dominance rule (src/policy/accounts.ts); every
@@ -77,10 +78,10 @@ beforeAll(async () => {
     drew: await make("drew", ["driver"]),
   };
   as = {
-    olive: (await signInAs(t, "olive", SECRETS.first)).headers,
-    fiona: (await signInAs(t, "fiona", SECRETS.first)).headers,
-    dan: (await signInAs(t, "dan", SECRETS.first)).headers,
-    drew: (await signInAs(t, "drew", SECRETS.first)).headers,
+    olive: (await accessTokenFor(t, "olive")).headers,
+    fiona: (await accessTokenFor(t, "fiona")).headers,
+    dan: (await accessTokenFor(t, "dan")).headers,
+    drew: (await accessTokenFor(t, "drew")).headers,
   };
   if (!t.authServer) throw new Error("built-in mode");
   await checkSigningKey(t.authServer, t.config);
@@ -160,7 +161,7 @@ describe("creating", () => {
     });
     const id = result.body.id as string;
     expect((await t.db.select().from(principalTable).where(eq(principalTable.id, id))).length).toBe(1);
-    await signInAs(t, "nell", SECRETS.second);
+    await signInWithPassword(t, "nell", SECRETS.second);
     expect(rows).toMatchObject([
       {
         command: "user add",
@@ -172,7 +173,7 @@ describe("creating", () => {
           username: "nell",
           roles: ["dispatcher"],
           extraScopes: ["pay:read"],
-          credentialKind: "user",
+          credentialKind: "token",
         },
       },
     ]);
@@ -279,7 +280,7 @@ describe("disable and enable", () => {
         command: "user disable",
         result: "ok",
         osUser: "(api)",
-        detail: { reason: "left", credentialKind: "user" },
+        detail: { reason: "left", credentialKind: "token" },
       },
     ]);
     const on = await call("POST", `/v1/idp/users/${victim}/enable`, as.fiona ?? null);
@@ -305,7 +306,7 @@ describe("disable and enable", () => {
   it("never disables the last active owner, even when two owners disable each other at once", async () => {
     // oona is disabled first, leaving olive and otto.
     expect((await call("POST", `/v1/idp/users/${ids.oona}/disable`, as.olive ?? null)).status).toBe(200);
-    const otto = (await signInAs(t, "otto", SECRETS.first)).headers;
+    const otto = (await accessTokenFor(t, "otto")).headers;
     const [a, b] = await Promise.all([
       call("POST", `/v1/idp/users/${ids.otto}/disable`, as.olive ?? null),
       call("POST", `/v1/idp/users/${ids.olive}/disable`, otto),
@@ -320,7 +321,7 @@ describe("disable and enable", () => {
     expect(active).toHaveLength(1);
     // Put both back, through the CLI (the host's break-glass).
     for (const name of ["olive", "otto"]) expect((await cli(t, ["user", "enable", name])).code).toBe(0);
-    as.olive = (await signInAs(t, "olive", SECRETS.first)).headers;
+    as.olive = (await accessTokenFor(t, "olive")).headers;
   });
 });
 
@@ -408,7 +409,7 @@ describe("roles and scopes", () => {
       .update(userTable)
       .set({ extraScopes: ["users:write", "users:read"] })
       .where(eq(userTable.id, ids.dan ?? ""));
-    const dan = (await signInAs(t, "dan", SECRETS.first)).headers;
+    const dan = (await accessTokenFor(t, "dan")).headers;
     const lacking = await call("PUT", `/v1/idp/users/${id}/scopes`, dan, { scopes: ["olliefms:pay:write"] });
     expect(lacking.status).toBe(403);
     await t.db
@@ -421,13 +422,13 @@ describe("roles and scopes", () => {
 describe("passwords", () => {
   it("sets a password and signs the user out; refuses a bad length", async () => {
     const id = await make("pat", ["driver"]);
-    await signInAs(t, "pat", SECRETS.first);
+    await accessTokenFor(t, "pat");
     const { result, rows } = await auditDuring(t, () =>
       call("POST", `/v1/idp/users/${id}/password`, as.fiona ?? null, { password: SECRETS.third }),
     );
     expect(result.status).toBe(200);
     expect(result.body.revoked).toMatchObject({ sessions: 1 });
-    await signInAs(t, "pat", SECRETS.third);
+    await signInWithPassword(t, "pat", SECRETS.third);
     expect(rows).toMatchObject([{ command: "user password set", result: "ok" }]);
     const short = await call("POST", `/v1/idp/users/${id}/password`, as.fiona ?? null, { password: "short" });
     expect(short.status).toBe(422);

@@ -4,14 +4,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { Role } from "../../src/auth/roles.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import {
-  deviceSessions,
   passkey as passkeyTable,
   principal as principalTable,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
-import { from, type TestApp, testApp } from "../helpers/app.js";
-import { json, removeAllUsers } from "../helpers/cli.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { removeAllUsers } from "../helpers/cli.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
 // users:write manages users other than the owner. Changing an owner's
@@ -30,9 +29,6 @@ beforeEach(async () => {
   await removeAllUsers(t);
   await t.db.delete(principalTable);
 });
-
-let address = 0;
-const ip = () => from(`198.51.100.${(address++ % 250) + 1}`);
 
 async function person(username: string, roles: Role[], extraScopes?: Scope[]) {
   const { id } = await createUser(t, {
@@ -54,41 +50,33 @@ const remove = (path: string, by: Person) => t.app.request(path, { method: "DELE
 const removeCredential = (userId: string, credId: string, by: Person) =>
   remove(`/v1/users/${userId}/credentials/${credId}`, by);
 
-// One of each credential the user routes can delete, made by the user.
+// Two credentials the user routes can delete: passkeys are the only kind. A
+// truck device is not a user's credential.
 async function credentialsOf(user: Person) {
-  const enrolled = await t.app.request(
-    "/v1/auth/device-sessions",
-    json({ deviceName: "phone", platform: "ios", pin: "4821" }, user.headers),
-    ip(),
-  );
-  expect(enrolled.status).toBe(201);
-  const device = (await enrolled.json()) as { deviceSessionId: string; deviceSecret: string };
-  const unlocked = await t.app.request("/v1/auth/unlock", json({ ...device, pin: "4821" }), ip());
-  expect(unlocked.status).toBe(200);
-  const [passkey] = await t.db
-    .insert(passkeyTable)
-    .values({
-      userId: user.id,
-      publicKey: "key",
-      credentialID: randomUUID(),
-      counter: 0,
-      deviceType: "singleDevice",
-      backedUp: false,
-    })
-    .returning({ id: passkeyTable.id });
-  if (!passkey) throw new Error("no passkey");
-  return { deviceId: device.deviceSessionId, passkeyId: passkey.id };
+  const ids: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const [passkey] = await t.db
+      .insert(passkeyTable)
+      .values({
+        userId: user.id,
+        publicKey: "key",
+        credentialID: randomUUID(),
+        counter: 0,
+        deviceType: "singleDevice",
+        backedUp: false,
+      })
+      .returning({ id: passkeyTable.id });
+    if (!passkey) throw new Error("no passkey");
+    ids.push(passkey.id);
+  }
+  const [passkeyId, otherId] = ids as [string, string];
+  return { passkeyId, otherId };
 }
 
 async function held(userId: string) {
-  const devices = await t.db.select().from(deviceSessions).where(eq(deviceSessions.userId, userId));
   const passkeys = await t.db.select().from(passkeyTable).where(eq(passkeyTable.userId, userId));
   const sessions = await t.db.select().from(sessionTable).where(eq(sessionTable.userId, userId));
-  return {
-    liveDevices: devices.filter((d) => d.revokedAt === null).length,
-    passkeys: passkeys.length,
-    sessions: sessions.length,
-  };
+  return { passkeys: passkeys.length, sessions: sessions.length };
 }
 
 async function refusedForScope(res: Response, label?: string) {
@@ -106,27 +94,27 @@ const setRoles = (userId: string, roles: Role[]) =>
   t.db.update(userTable).set({ roles }).where(eq(userTable.id, userId));
 
 describe("an owner's credentials, for a caller without system:admin", () => {
-  it("keep a device session and a passkey", async () => {
+  it("keep their passkeys", async () => {
     const ops = await owner();
     const fleet = await manager();
-    const { deviceId, passkeyId } = await credentialsOf(ops);
+    const { otherId, passkeyId } = await credentialsOf(ops);
     const before = await held(ops.id);
-    for (const id of [deviceId, passkeyId, randomUUID()]) {
+    for (const id of [otherId, passkeyId, randomUUID()]) {
       await refusedForScope(await removeCredential(ops.id, id, fleet), id);
     }
-    await refusedForScope(await removeCredential(ops.id.toUpperCase(), deviceId, fleet));
+    await refusedForScope(await removeCredential(ops.id.toUpperCase(), otherId, fleet));
     expect(await held(ops.id)).toEqual(before);
-    expect(before).toMatchObject({ liveDevices: 1, passkeys: 1 });
+    expect(before).toMatchObject({ passkeys: 2 });
   });
 
   it("are kept for an owner who is not active", async () => {
     const ops = await owner();
     const fleet = await manager();
-    const { deviceId, passkeyId } = await credentialsOf(ops);
+    const { otherId, passkeyId } = await credentialsOf(ops);
     await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, ops.id));
-    await refusedForScope(await removeCredential(ops.id, deviceId, fleet));
+    await refusedForScope(await removeCredential(ops.id, otherId, fleet));
     await refusedForScope(await removeCredential(ops.id, passkeyId, fleet));
-    expect(await held(ops.id)).toMatchObject({ liveDevices: 1, passkeys: 1 });
+    expect(await held(ops.id)).toMatchObject({ passkeys: 2 });
   });
 
   it("can still be read with users:read", async () => {
@@ -141,10 +129,10 @@ describe("an owner's credentials, for a caller without system:admin", () => {
 
 describe("who may still change credentials", () => {
   const changesEverything = async (target: Person, by: Person) => {
-    const { deviceId, passkeyId } = await credentialsOf(target);
-    expect((await removeCredential(target.id, deviceId, by)).status).toBe(204);
+    const { otherId, passkeyId } = await credentialsOf(target);
+    expect((await removeCredential(target.id, otherId, by)).status).toBe(204);
     expect((await removeCredential(target.id, passkeyId, by)).status).toBe(204);
-    expect(await held(target.id)).toMatchObject({ liveDevices: 0, passkeys: 0 });
+    expect(await held(target.id)).toMatchObject({ passkeys: 0 });
   };
 
   it("an owner, on their own account", async () => {
@@ -174,40 +162,37 @@ describe("the target's roles", () => {
     await owner();
     const fleet = await manager();
     const bob = await driver();
-    const { deviceId } = await credentialsOf(bob);
+    const { passkeyId } = await credentialsOf(bob);
     await setRoles(bob.id, ["driver", "owner"]);
-    await refusedForScope(await removeCredential(bob.id, deviceId, fleet));
+    await refusedForScope(await removeCredential(bob.id, passkeyId, fleet));
     await setRoles(bob.id, ["driver"]);
-    expect((await removeCredential(bob.id, deviceId, fleet)).status).toBe(204);
+    expect((await removeCredential(bob.id, passkeyId, fleet)).status).toBe(204);
   });
 
-  it.each(["device session", "passkey"] as const)(
-    "wait for a grant of owner in progress before deleting from %s",
-    async (kind) => {
-      await owner();
-      const fleet = await manager();
-      const bob = await driver();
-      const { deviceId, passkeyId } = await credentialsOf(bob);
-      const before = await held(bob.id);
-      const client = await t.pool.connect();
-      try {
-        await client.query("begin");
-        await client.query(`update "user" set roles = array['owner'] where id = $1`, [bob.id]);
-        const running = removeCredential(bob.id, kind === "passkey" ? passkeyId : deviceId, fleet);
-        await vi.waitFor(
-          async () => {
-            const waiting = await client.query("select count(*)::int as n from pg_locks where not granted");
-            expect(waiting.rows[0].n).toBe(1);
-          },
-          { timeout: 10_000, interval: 50 },
-        );
-        await client.query("commit");
-        await refusedForScope(await running);
-      } finally {
-        await client.query("rollback");
-        client.release();
-      }
-      expect(await held(bob.id)).toEqual(before);
-    },
-  );
+  it.each(["passkey"] as const)("wait for a grant of owner in progress before deleting from %s", async () => {
+    await owner();
+    const fleet = await manager();
+    const bob = await driver();
+    const { passkeyId } = await credentialsOf(bob);
+    const before = await held(bob.id);
+    const client = await t.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query(`update "user" set roles = array['owner'] where id = $1`, [bob.id]);
+      const running = removeCredential(bob.id, passkeyId, fleet);
+      await vi.waitFor(
+        async () => {
+          const waiting = await client.query("select count(*)::int as n from pg_locks where not granted");
+          expect(waiting.rows[0].n).toBe(1);
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+      await client.query("commit");
+      await refusedForScope(await running);
+    } finally {
+      await client.query("rollback");
+      client.release();
+    }
+    expect(await held(bob.id)).toEqual(before);
+  });
 });

@@ -29,15 +29,9 @@ beforeAll(async () => {
   await createUser(t, { username: "dee.dispatch", password: "correct horse battery", roles: ["dispatcher"] });
   ownerH = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
   dispatcherH = (await signInAs(t, "dee.dispatch", "correct horse battery")).headers;
-  registerEventVisibility(
-    "widget",
-    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes(SCOPE.systemAdmin),
-  );
+  registerEventVisibility("widget", (p) => p.kind !== "anonymous" && p.scopes.includes(SCOPE.systemAdmin));
   registerEventVisibility("mixed", (_p, e) => e.entityId !== "hidden");
-  registerEventVisibility(
-    "sincelist",
-    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes(SCOPE.systemAdmin),
-  );
+  registerEventVisibility("sincelist", (p) => p.kind !== "anonymous" && p.scopes.includes(SCOPE.systemAdmin));
 });
 afterAll(async () => {
   await t.stop();

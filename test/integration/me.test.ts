@@ -1,31 +1,21 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { roleScopes } from "../../src/auth/roles.js";
+import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 import {
   principal as principalTable,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
-import { from, type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { enrol, unlock } from "../helpers/devices.js";
+import { createUser, onWire, signInAs } from "../helpers/fixtures.js";
 
 const PASSWORD = "correct horse battery";
 const DAY = 86_400_000;
 
 type Me = { scopes: string[]; expiresAt: string | null; displayName: string };
-
-let address = 0;
-const post = (t: TestApp, path: string, body: unknown, headers: Record<string, string> = {}) =>
-  t.app.request(
-    path,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify(body),
-    },
-    from(`198.51.100.${(address++ % 250) + 1}`),
-  );
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
@@ -226,24 +216,28 @@ describe("/v1/me details", () => {
     expect(new Date(expiresAt ?? 0).getTime()).toBeGreaterThan(Date.now() + 29 * DAY);
   });
 
-  it("treats a device-unlocked session as a user", async () => {
-    const user = await signedIn("dev.unlocked");
-    const enrolled = await post(
-      t,
-      "/v1/auth/device-sessions",
-      { deviceName: "tablet", platform: "web", pin: "4821" },
-      user.headers,
-    );
-    expect(enrolled.status).toBe(201);
-    const unlocked = await post(t, "/v1/auth/unlock", { ...(await enrolled.json()), pin: "4821" });
-    expect(unlocked.status).toBe(200);
-    const { token } = (await unlocked.json()) as { token: string };
-    expect(await me(t, bearer(token))).toMatchObject({
-      id: user.id,
-      kind: "user",
+  it("reports a truck device as itself, with its truck and an empty roster", async () => {
+    await createUser(t, { username: "dev.enroller", password: PASSWORD, roles: ["owner"] });
+    const user = await signInAs(t, "dev.enroller", PASSWORD);
+    const truckId = "00000000-0000-7000-8000-0000000000aa";
+    const { device, secret } = await enrol(t.app, user.headers, { truckId, name: "tablet" });
+    const { token, expiresAt } = await unlock(t.app, device.id, secret);
+    expect(await me(t, bearer(token))).toEqual({
+      id: device.id,
+      displayName: "tablet",
+      kind: "device",
+      scopes: onWire(TRUCK_DEVICE_SCOPES),
+      scopePrefix: "olliefms:",
       scopedDown: false,
-      expiresAt: await sessionExpiry(t, token),
+      driverProfileId: null,
+      expiresAt,
       issuer: null,
+      truck: { id: truckId },
+      roster: [],
     });
+    // A person's answer has neither field.
+    const person = await me(t, user.headers);
+    expect(person).not.toHaveProperty("truck");
+    expect(person).not.toHaveProperty("roster");
   });
 });

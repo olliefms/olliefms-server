@@ -10,17 +10,20 @@ import { endPool } from "../helpers/db.js";
 
 // The migration that replaces the roles columns with scopes columns.
 const TARGET = 14;
+// Device sessions are removed by 0021 (migration.device-credentials.test.ts), so
+// this file stops before it to see what 0014 left.
+const DEVICE_SESSIONS_REMOVED = 21;
 
 let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;
 
-// A migrations folder that stops before the target.
-function previousMigrations(): string {
+// A migrations folder that stops before the given migration.
+function migrationsBefore(target: number): string {
   const dir = mkdtempSync(join(tmpdir(), "olliefms-migrations-"));
   cpSync(migrationsFolderPath(), dir, { recursive: true });
   const path = join(dir, "meta", "_journal.json");
   const journal = JSON.parse(readFileSync(path, "utf8")) as { entries: Array<{ idx: number }> };
-  journal.entries = journal.entries.filter((entry) => entry.idx < TARGET);
+  journal.entries = journal.entries.filter((entry) => entry.idx < target);
   writeFileSync(path, JSON.stringify(journal));
   return dir;
 }
@@ -57,16 +60,7 @@ const SURVIVORS = [{ name: "full-child" }, { name: "full-device" }, { name: "ful
 beforeAll(async () => {
   container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
   pool = createDb(container.getConnectionUri()).pool;
-  const before = previousMigrations();
-  const saved = process.env.MIGRATIONS_DIR;
-  process.env.MIGRATIONS_DIR = before;
-  try {
-    await runMigrations(pool);
-  } finally {
-    if (saved === undefined) delete process.env.MIGRATIONS_DIR;
-    else process.env.MIGRATIONS_DIR = saved;
-    rmSync(before, { recursive: true, force: true });
-  }
+  await migrateBefore(TARGET);
   expect(await columns("session")).toContain("roles");
 
   await pool.query(`insert into "user" (id, name, email, roles) values ($1, 'm', 'm@local.invalid', $2)`, [
@@ -124,8 +118,21 @@ beforeAll(async () => {
     );
   }
 
-  await runMigrations(pool);
+  await migrateBefore(DEVICE_SESSIONS_REMOVED);
 });
+
+async function migrateBefore(target: number) {
+  const before = migrationsBefore(target);
+  const saved = process.env.MIGRATIONS_DIR;
+  process.env.MIGRATIONS_DIR = before;
+  try {
+    await runMigrations(pool);
+  } finally {
+    if (saved === undefined) delete process.env.MIGRATIONS_DIR;
+    else process.env.MIGRATIONS_DIR = saved;
+    rmSync(before, { recursive: true, force: true });
+  }
+}
 
 afterAll(async () => {
   await endPool(pool);

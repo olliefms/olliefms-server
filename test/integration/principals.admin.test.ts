@@ -10,7 +10,8 @@ import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import { createDb } from "../../src/db/client.js";
 import {
   adminAudit,
-  deviceSessions,
+  deviceCredential,
+  device as deviceTable,
   events,
   idempotencyKeys,
   principal as principalTable,
@@ -20,12 +21,12 @@ import {
 import { uuidv7 } from "../../src/ids.js";
 import { LocalIssuer } from "../auth-matrix/localIssuer.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
-import { auditDuring, cli, json, removeAllUsers } from "../helpers/cli.js";
+import { auditDuring, cli, removeAllUsers } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
+import { enrol, unlock } from "../helpers/devices.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
 const PASSWORD = "correct horse battery";
-const PIN = "4821";
 const HEARTBEAT_MS = 300;
 const BASE = "http://localhost:3000";
 const BUILTIN_URL = `${BASE}/idp`;
@@ -85,9 +86,6 @@ function externalApp(): App {
     config,
     version: "test",
     driverProfileIdFor: async () => null,
-    issueSession: async () => {
-      throw new Error("a session was issued in external mode");
-    },
     eventBus: t.eventBus,
     sseHeartbeatMs: HEARTBEAT_MS,
   });
@@ -104,12 +102,14 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await removeAllUsers(t);
+  await t.db.delete(deviceCredential);
+  await t.db.delete(deviceTable);
   await t.db.delete(principalTable);
   await t.db.delete(idempotencyKeys);
 });
 
 let address = 0;
-const ip = () => from(`198.51.100.${(address++ % 250) + 1}`);
+const _ip = () => from(`198.51.100.${(address++ % 250) + 1}`);
 const get = async (path: string, headers: Headers_ = {}, app: App = t.app) => app.request(path, { headers });
 const post = async (path: string, headers: Headers_ = {}, app: App = t.app) =>
   app.request(path, { method: "POST", headers });
@@ -143,17 +143,10 @@ const driver = (username = "bob") => person(username, ["driver"]);
 const narrowedTo = async (username: string, scopes: Scope[]) =>
   bearer((await signInAs(t, username, PASSWORD, scopes)).token);
 
+// A truck device the caller enrols, unlocked.
 async function device(headers: Headers_) {
-  const enrolled = await t.app.request(
-    "/v1/auth/device-sessions",
-    json({ deviceName: "phone", platform: "ios", pin: PIN }, headers),
-    ip(),
-  );
-  expect(enrolled.status).toBe(201);
-  const body = (await enrolled.json()) as { deviceSessionId: string; deviceSecret: string };
-  const unlocked = await t.app.request("/v1/auth/unlock", json({ ...body, pin: PIN }), ip());
-  expect(unlocked.status).toBe(200);
-  return { ...body, headers: bearer(((await unlocked.json()) as { token: string }).token) };
+  const { device: row, secret } = await enrol(t.app, headers);
+  return { id: row.id, secret, headers: (await unlock(t.app, row.id, secret)).headers };
 }
 
 async function insertPrincipal(over: Partial<typeof principalTable.$inferInsert> & { subject: string }) {
@@ -169,10 +162,6 @@ const statusOf = async (id: string) =>
   (await t.db.select().from(principalTable).where(eq(principalTable.id, id)))[0]?.status;
 const sessionsOf = async (userId: string) =>
   t.db.select().from(sessionTable).where(eq(sessionTable.userId, userId));
-const liveDevicesOf = async (userId: string) =>
-  (await t.db.select().from(deviceSessions).where(eq(deviceSessions.userId, userId))).filter(
-    (d) => d.revokedAt === null,
-  );
 async function list(query: string, headers: Headers_, app?: App): Promise<Listed> {
   const res = await get(`/v1/principals${query}`, headers, app);
   expect(res.status, query).toBe(200);
@@ -459,11 +448,12 @@ describe("disabling and enabling in built-in mode", () => {
     const body = (await res.json()) as Shown;
     expect(Object.keys(body).sort()).toEqual(FIELDS);
     expect(body).toMatchObject({ id: fleet.id, status: "disabled", issuer: BUILTIN_URL });
-    for (const headers of [fleet.headers, phone.headers, narrowed]) {
+    for (const headers of [fleet.headers, narrowed]) {
       await problemOf(await get("/v1/me", headers), 401, "unauthenticated");
     }
     expect(await sessionsOf(fleet.id)).toEqual([]);
-    expect(await liveDevicesOf(fleet.id)).toEqual([]);
+    // A device belongs to its truck, not to whoever enrolled it.
+    expect((await get("/v1/me", phone.headers)).status).toBe(200);
     const [user] = await t.db.select().from(userTable).where(eq(userTable.id, fleet.id));
     expect(user?.status).toBe("active");
     expect(rows).toHaveLength(1);
@@ -478,13 +468,13 @@ describe("disabling and enabling in built-in mode", () => {
       principalId: fleet.id,
       credentialKind: "user",
       previousStatus: "active",
-      revoked: { sessions, deviceSessions: 1, passkeys: 0 },
+      revoked: { sessions },
     });
 
     const back = await enable(fleet.id, ops.headers);
     expect(back.status).toBe(200);
     expect(await back.json()).toMatchObject({ id: fleet.id, status: "active" });
-    for (const headers of [fleet.headers, phone.headers, narrowed]) {
+    for (const headers of [fleet.headers, narrowed]) {
       expect((await get("/v1/me", headers)).status).toBe(401);
     }
   });
@@ -501,26 +491,17 @@ describe("disabling and enabling in built-in mode", () => {
     expect(await endsWithin(mine, HEARTBEAT_MS * 3)).toBe(false);
   });
 
-  it("leaves no session or device after a disable then enable, whatever arrived between", async () => {
+  it("leaves no session after a disable then enable, whatever arrived between", async () => {
     const ops = await owner();
     const fleet = await manager();
-    const phone = await device(fleet.headers);
     expect((await disable(fleet.id, ops.headers)).status).toBe(200);
-    // As a request already past its checks would leave them.
-    const late = await createSessionIssuer(t.auth, t.db)(fleet.id, null);
-    await t.db
-      .update(deviceSessions)
-      .set({ revokedAt: null })
-      .where(eq(deviceSessions.id, phone.deviceSessionId));
+    // As a request already past its checks would leave it.
+    const late = await createSessionIssuer(t.auth)(fleet.id, null);
     const { result: res, rows } = await auditDuring(t, () => enable(fleet.id, ops.headers));
     expect(res.status).toBe(200);
     expect(await sessionsOf(fleet.id)).toEqual([]);
-    expect(await liveDevicesOf(fleet.id)).toEqual([]);
     expect((await get("/v1/me", bearer(late))).status).toBe(401);
-    expect(rows[0]?.detail).toMatchObject({
-      previousStatus: "disabled",
-      revoked: { sessions: 1, deviceSessions: 1 },
-    });
+    expect(rows[0]?.detail).toMatchObject({ previousStatus: "disabled", revoked: { sessions: 1 } });
   });
 
   it("is idempotent: a call that changes nothing is 200, and enabling an active one revokes nothing", async () => {
@@ -596,22 +577,41 @@ describe("disabling and enabling in built-in mode", () => {
     expect((await enable(ops.id, ops.headers)).status).toBe(200);
   });
 
-  it.each([
-    ["disable", "active"],
-    ["enable", "disabled"],
-  ] as const)("refuses to %s a device principal", async (verb, status) => {
+  it("disables a device's principal, deleting its bearers, and enables it again", async () => {
     const ops = await owner();
-    const truck = await insertPrincipal({ subject: "truck", issuer: "device", kind: "device", status });
-    const { result, rows } = await auditDuring(t, () => setStatusOf(verb, truck.id, ops.headers));
-    await problemOf(result, 409, "device-principal");
-    expect(await statusOf(truck.id)).toBe(status);
-    expect(rows).toMatchObject([
-      {
-        target: truck.id,
-        result: "refused",
-        detail: { previousStatus: status, refusal: "device-principal" },
-      },
-    ]);
+    const phone = await device(ops.headers);
+    const { result, rows } = await auditDuring(t, () => disable(phone.id, ops.headers));
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      id: phone.id,
+      kind: "device",
+      issuer: null,
+      status: "disabled",
+    });
+    expect(rows[0]?.detail).toMatchObject({ previousStatus: "active", revoked: { deviceCredentials: 1 } });
+    await problemOf(await get("/v1/me", phone.headers), 401, "invalid_token");
+    expect((await enable(phone.id, ops.headers)).status).toBe(200);
+    await problemOf(await get("/v1/me", phone.headers), 401, "invalid_token");
+  });
+
+  it("refuses to enable the principal of a revoked device, or of a principal with no device", async () => {
+    const ops = await owner();
+    const phone = await device(ops.headers);
+    expect((await post(`/v1/devices/${phone.id}/revoke`, ops.headers)).status).toBe(200);
+    const bare = await insertPrincipal({
+      subject: "truck",
+      issuer: "device",
+      kind: "device",
+      status: "disabled",
+    });
+    for (const id of [phone.id, bare.id]) {
+      const { result, rows } = await auditDuring(t, () => enable(id, ops.headers));
+      await problemOf(result, 409, "device-revoked");
+      expect(await statusOf(id)).toBe("disabled");
+      expect(rows).toMatchObject([
+        { target: id, result: "refused", detail: { previousStatus: "disabled", refusal: "device-revoked" } },
+      ]);
+    }
   });
 });
 
@@ -701,7 +701,6 @@ describe("owners in built-in mode", () => {
         config: t.config,
         version: "test",
         driverProfileIdFor: async () => null,
-        issueSession: createSessionIssuer(t.auth, db),
         eventBus: t.eventBus,
       });
       try {
@@ -906,7 +905,6 @@ describe("audit", () => {
   ])("changes nothing when %s fails", async (_name, event) => {
     const ops = await owner();
     const fleet = await manager();
-    await device(fleet.headers);
     const sessions = await sessionsOf(fleet.id);
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -922,7 +920,6 @@ describe("audit", () => {
     }
     expect(await statusOf(fleet.id)).toBe("active");
     expect(await sessionsOf(fleet.id)).toHaveLength(sessions.length);
-    expect(await liveDevicesOf(fleet.id)).toHaveLength(1);
     expect(await t.db.select().from(idempotencyKeys)).toEqual([]);
     expect(await t.db.select().from(adminAudit).where(eq(adminAudit.target, fleet.id))).toEqual([]);
   });
@@ -962,7 +959,7 @@ describe("external mode", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: "disabled", issuer: null });
     expect(await sessionsOf(ops.id)).toEqual([]);
-    await createSessionIssuer(t.auth, t.db)(ops.id, null);
+    await createSessionIssuer(t.auth)(ops.id, null);
     expect((await enable(ops.id, admin.headers, ext)).status).toBe(200);
     expect(await sessionsOf(ops.id)).toEqual([]);
   });
@@ -1011,27 +1008,25 @@ describe("external mode", () => {
 });
 
 describe("CLI principal disable and enable", () => {
-  it("revokes a built-in account's sessions and devices, and records the counts", async () => {
+  it("revokes a built-in account's sessions, and records the counts", async () => {
     await owner();
     const fleet = await manager();
-    await device(fleet.headers);
     const sessions = (await sessionsOf(fleet.id)).length;
     const { result, rows } = await auditDuring(t, () => cli(t, ["principal", "disable", fleet.id, "--json"]));
     expect(result.code).toBe(0);
-    const revoked = { sessions, deviceSessions: 1, passkeys: 0 };
+    const revoked = { sessions };
     expect(result.json()).toMatchObject({ revoked });
     expect(rows).toMatchObject([{ detail: { previousStatus: "active", revoked } }]);
     expect(await sessionsOf(fleet.id)).toEqual([]);
-    expect(await liveDevicesOf(fleet.id)).toEqual([]);
 
-    await createSessionIssuer(t.auth, t.db)(fleet.id, null);
+    await createSessionIssuer(t.auth)(fleet.id, null);
     const back = await auditDuring(t, () => cli(t, ["principal", "enable", fleet.id]));
     expect(back.result.code).toBe(0);
     expect(back.result.stdout).toContain("sessions removed: 1");
     expect(back.rows).toMatchObject([{ detail: { previousStatus: "disabled", revoked: { sessions: 1 } } }]);
     expect(await sessionsOf(fleet.id)).toEqual([]);
 
-    await createSessionIssuer(t.auth, t.db)(fleet.id, null);
+    await createSessionIssuer(t.auth)(fleet.id, null);
     expect((await cli(t, ["principal", "enable", fleet.id])).code).toBe(0);
     expect(await sessionsOf(fleet.id)).toHaveLength(1);
   });

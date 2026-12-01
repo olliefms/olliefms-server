@@ -47,13 +47,9 @@ export const session = pgTable(
     // The scopes a narrowed session asked for. NULL is not narrowed. No default:
     // a default would narrow every session that does not name scopes.
     scopes: text("scopes").array(),
-    // The device session that unlocked this session. There is no foreign key.
-    // Device sessions are revoked and never deleted, and identity.ts imports this file.
-    deviceSessionId: uuid("device_session_id"),
   },
   (table) => [
     index("session_userId_idx").on(table.userId),
-    index("session_deviceSessionId_idx").on(table.deviceSessionId),
     check("session_scopes_not_empty", sql`${table.scopes} IS NULL OR cardinality(${table.scopes}) > 0`),
   ],
 );
@@ -120,17 +116,14 @@ export const passkey = pgTable(
     transports: text("transports"),
     createdAt: timestamp("created_at", { withTimezone: true }),
     aaguid: text("aaguid"),
-    // The device session that registered this passkey. No foreign key: devices are revoked, not deleted.
-    mintedByDeviceSessionId: uuid("minted_by_device_session_id"),
   },
   (table) => [
     index("passkey_userId_idx").on(table.userId),
     index("passkey_credentialID_idx").on(table.credentialID),
-    index("passkey_mintedByDeviceSessionId_idx").on(table.mintedByDeviceSessionId),
   ],
 );
 
-// One row per submitted username, per submitted email, or per device session.
+// One row per submitted username or per submitted email.
 // chargeFailure inserts or updates a row. undoCharge updates or deletes it.
 // resetFailures deletes it. pruneExpiredFailures deletes rows past the horizon.
 export const authFailure = pgTable(

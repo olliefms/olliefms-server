@@ -7,7 +7,7 @@ import { roleScopes } from "../../src/auth/roles.js";
 import { DEFAULT_SCOPE_PREFIX, fromWire } from "../../src/core/auth/prefix.js";
 import { SCOPE, type Scope } from "../../src/core/auth/scopes.js";
 import {
-  deviceSessions,
+  device as deviceTable,
   passkey as passkeyTable,
   session as sessionTable,
   user as userTable,
@@ -244,13 +244,13 @@ describe("a narrowed session", () => {
     });
     expect(drop.status).toBe(403);
     const enrol = await post(
-      "/v1/auth/device-sessions",
-      { deviceName: "phone", platform: "ios", pin: "4821" },
+      "/v1/devices",
+      { truckId: "00000000-0000-7000-8000-0000000000e2", name: "phone" },
       headers,
     );
     expect(enrol.status).toBe(403);
     expect((await get("/v1/auth/passkey/generate-register-options", headers)).status).toBe(403);
-    const devices = await t.db.select().from(deviceSessions).where(eq(deviceSessions.userId, user.id));
+    const devices = await t.db.select().from(deviceTable).where(eq(deviceTable.enrolledBy, user.id));
     expect(devices).toEqual([]);
   });
 
@@ -261,75 +261,23 @@ describe("a narrowed session", () => {
       t.db.update(sessionTable).set({ scopes: [] }).where(eq(sessionTable.userId, user.id)),
     ).rejects.toMatchObject({ cause: { constraint: "session_scopes_not_empty" } });
     await expect(
-      t.db.insert(deviceSessions).values({
-        userId: user.id,
-        deviceName: "x",
-        platform: "ios",
+      t.db.insert(deviceTable).values({
+        id: user.id,
+        truckId: "00000000-0000-7000-8000-0000000000e3",
+        name: "x",
         secretHash: "x",
         scopes: [],
+        enrolledBy: user.id,
       }),
-    ).rejects.toMatchObject({ cause: { constraint: "device_sessions_scopes_not_empty" } });
+    ).rejects.toMatchObject({ cause: { constraint: "device_scopes_not_empty" } });
   });
 
-  // Neither writer may turn an empty list into NULL, which would be unrestricted.
-  it("is refused by both session writers when the list is empty", async () => {
+  // The writer may not turn an empty list into NULL, which would be unrestricted.
+  it("is refused by the session writer when the list is empty", async () => {
     const user = await newUser("empty.issue", ["owner"]);
-    const issue = createSessionIssuer(t.auth, t.db);
+    const issue = createSessionIssuer(t.auth);
     await expect(issue(user.id, [])).rejects.toThrow();
-    await expect(issue(user.id, [], t.db, "00000000-0000-7000-8000-0000000000e1")).rejects.toThrow();
     expect(await sessionsOf(user.id)).toEqual([]);
-  });
-});
-
-describe("a device unlock", () => {
-  async function enrolled(username: string) {
-    const user = await newUser(username, ["owner"]);
-    const { headers } = await signInAs(t, username, PASSWORD);
-    const res = await post(
-      "/v1/auth/device-sessions",
-      { deviceName: "phone", platform: "ios", pin: "4821" },
-      headers,
-    );
-    expect(res.status).toBe(201);
-    const device = (await res.json()) as { deviceSessionId: string; deviceSecret: string };
-    const unlock = async () => {
-      const out = await post("/v1/auth/unlock", { ...device, pin: "4821" });
-      expect(out.status).toBe(200);
-      return (await out.json()) as { token: string; scopedDown: boolean };
-    };
-    return { user, device, unlock };
-  }
-
-  const storedDevice = async (id: string) =>
-    (
-      await t.db
-        .select({ scopes: deviceSessions.scopes })
-        .from(deviceSessions)
-        .where(eq(deviceSessions.id, id))
-    )[0];
-
-  it("from a full session stores NULL on the device and on the unlocked session", async () => {
-    const { user, device, unlock } = await enrolled("unlock.full");
-    expect(await storedDevice(device.deviceSessionId)).toEqual({ scopes: null });
-    const unlocked = await unlock();
-    expect(unlocked.scopedDown).toBe(false);
-    expect(await sessionsOf(user.id)).toEqual([{ scopes: null }, { scopes: null }]);
-  });
-
-  it("carries the device's scopes onto the session, bounded by the current entitlement", async () => {
-    const { user, device, unlock } = await enrolled("unlock.narrow");
-    const asked = [SCOPE.usersWrite, SCOPE.tripsRead];
-    await t.db
-      .update(deviceSessions)
-      .set({ scopes: asked })
-      .where(eq(deviceSessions.id, device.deviceSessionId));
-    await setRoles(user.id, ["dispatcher"]);
-    const unlocked = await unlock();
-    expect(unlocked.scopedDown).toBe(true);
-    expect(await sessionsOf(user.id)).toContainEqual({ scopes: asked });
-    expect(await me(bearer(unlocked.token))).toMatchObject({ scopes: [SCOPE.tripsRead], scopedDown: true });
-    await setRoles(user.id, ["driver"]);
-    expect(await me(bearer(unlocked.token))).toMatchObject({ scopes: [], scopedDown: true });
   });
 });
 

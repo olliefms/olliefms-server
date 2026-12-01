@@ -260,6 +260,24 @@ function provisioningConfig(env: NodeJS.ProcessEnv): ProvisioningConfig {
   return { mode, bootstrapSubject, userinfo };
 }
 
+export const DEFAULT_DEVICE_CREDENTIAL_MINUTES = 60;
+const MAX_DEVICE_CREDENTIAL_MINUTES = 24 * 60;
+
+// How long an olldv_ bearer from a device unlock lives. A whole number of
+// minutes, 1 to 1440, written as digits only.
+function deviceCredentialMinutes(env: NodeJS.ProcessEnv): number {
+  const raw = env.DEVICE_CREDENTIAL_MINUTES;
+  if (raw === undefined || raw === "") return DEFAULT_DEVICE_CREDENTIAL_MINUTES;
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw) || n < 1 || n > MAX_DEVICE_CREDENTIAL_MINUTES) {
+    fail(
+      "DEVICE_CREDENTIAL_MINUTES",
+      `must be a whole number of minutes, 1 to ${MAX_DEVICE_CREDENTIAL_MINUTES}`,
+    );
+  }
+  return n;
+}
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -295,5 +313,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     oidc,
     // Set exactly when oidc is.
     provisioning,
+    // Both modes: device credentials do not depend on the identity provider.
+    deviceCredentialMinutes: deviceCredentialMinutes(env),
   };
 }

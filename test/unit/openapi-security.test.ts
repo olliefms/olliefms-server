@@ -60,7 +60,6 @@ function externalStub(issuer: string, env: Record<string, string> = {}) {
     config,
     version: "test",
     eventBus: { subscribe: () => () => {} } as never,
-    issueSession: async () => "",
     driverProfileIdFor: async () => null,
   });
 }
@@ -112,7 +111,6 @@ describe("the committed openapi.json", () => {
       "https://olliefms.org/problems/insufficient_scope",
     ];
     expect(types("/v1/users/{id}/credentials/{credId}", "delete")).toEqual(both);
-    expect(types("/v1/auth/device-sessions", "post")).toEqual([both[0]]);
   });
 
   it("is what a built-in server serves", async () => {

@@ -277,8 +277,9 @@ async function changePrincipals<T>(
   return result;
 }
 
-const deviceRefusal = () =>
-  refused("device-principal", "device principals are not relinked, unlinked, disabled or enabled");
+const deviceRefusal = () => refused("device-principal", "device principals are not relinked or unlinked");
+const revokedDeviceRefusal = () =>
+  refused("device-revoked", "the device is revoked; its principal stays disabled. Enrol a new device");
 const lastOwnerRefusal = () => refused("last-owner", "that would leave no active owner");
 const changedMeanwhile = () => failed("a principal changed while this ran; run it again");
 
@@ -290,7 +291,7 @@ const refuseDevice = (row: PrincipalRecord) => {
 function statusRefusal(err: unknown): never {
   if (!(err instanceof StatusRefused)) throw err;
   if (err.refusal === "not-found") throw noSuchPrincipal();
-  if (err.refusal === "device") throw deviceRefusal();
+  if (err.refusal === "device-revoked") throw revokedDeviceRefusal();
   if (err.refusal === "last-owner") throw lastOwnerRefusal();
   throw changedMeanwhile();
 }
@@ -511,8 +512,7 @@ function statusCommand(status: PrincipalStatus): Command {
               draft.detail.previousStatus = before.status;
             },
           }).catch(statusRefusal);
-          const { account } = change;
-          const removed = account && revocation(account.revoked);
+          const removed = change.revoked && revocation(change.revoked);
           Object.assign(draft.detail, removed);
           return { row: change.principal, removed };
         });

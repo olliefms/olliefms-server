@@ -156,8 +156,10 @@ export const lastOwner = () =>
     "That would disable the last active owner. First give another user the owner role with the " +
       "olliefms CLI on the server host: `olliefms user role add <user> owner`",
   );
-export const devicePrincipal = () =>
-  new Problem(409, "device-principal", "Conflict", "Device principals are not disabled or enabled here");
+// A revoked device stays revoked: its secret cannot be rotated and its
+// principal cannot be enabled. Enrol a new device instead.
+export const deviceRevoked = () =>
+  new Problem(409, "device-revoked", "Conflict", "The device is revoked; enrol a new one");
 export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);

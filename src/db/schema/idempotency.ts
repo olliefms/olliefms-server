@@ -1,8 +1,13 @@
 import { integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 
 // What the caller that ran the action could see: its effective scopes and the
-// record it is linked to.
-export type PrincipalFingerprint = { scopes: string[]; driverProfileId: string | null };
+// record it is linked to: a driver profile, or a device's truck. truckId is
+// absent from rows written before devices could act, which is no truck.
+export type PrincipalFingerprint = {
+  scopes: string[];
+  driverProfileId: string | null;
+  truckId?: string | null;
+};
 
 export const idempotencyKeys = pgTable(
   "idempotency_keys",

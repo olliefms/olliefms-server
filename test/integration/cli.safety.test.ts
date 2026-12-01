@@ -5,7 +5,6 @@ import { OWNER_LOCK } from "../../src/auth/ownerProtection.js";
 import {
   account,
   adminAudit,
-  deviceSessions,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
@@ -238,43 +237,6 @@ describe("under a repeatable read database default", () => {
       client.release();
     }
     expect(await activeOwners()).toHaveLength(1);
-  });
-});
-
-// An unlock holds its device row and then inserts a session that references the
-// user. The revocation holds the user row while it waits for that device.
-describe("a revocation that meets an unlock", () => {
-  it.each([
-    ["disable", ["user", "disable", "bob"]],
-    ["sessions revoke", ["user", "sessions", "revoke", "bob"]],
-    ["enable", ["user", "enable", "bob"]],
-  ])("does not deadlock %s, and removes the session the unlock committed", async (_name, argv) => {
-    const bob = await createUser(t, { username: "bob", password: SECRETS.first, roles: ["driver"] });
-    // Enable revokes only a user who is not active.
-    if (argv[1] === "enable")
-      await t.pool.query("update \"user\" set status = 'disabled' where id = $1", [bob.id]);
-    const [device] = await t.db
-      .insert(deviceSessions)
-      .values({ userId: bob.id, deviceName: "phone", platform: "ios", secretHash: "00" })
-      .returning({ id: deviceSessions.id });
-    const client = await t.pool.connect();
-    try {
-      await client.query("begin");
-      await client.query("select id from device_sessions where id = $1 for update", [device?.id]);
-      const pending = cli(t, argv);
-      await waitingFor(client, "transactionid", 1);
-      await client.query(
-        `insert into session (id, token, user_id, device_session_id, expires_at, updated_at)
-         values (gen_random_uuid(), 'unlocked', $1, $2, now() + interval '1 day', now())`,
-        [bob.id, device?.id],
-      );
-      await client.query("commit");
-      expect((await pending).code).toBe(0);
-    } finally {
-      await client.query("rollback");
-      client.release();
-    }
-    expect(await t.db.select().from(sessionTable)).toEqual([]);
   });
 });
 

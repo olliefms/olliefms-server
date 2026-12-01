@@ -1,9 +1,10 @@
 import type { CommandModule } from "../runner.js";
+import { deviceCommands } from "./device.js";
 import { oidcCommands } from "./oidc.js";
 import { principalCommands } from "./principal.js";
 
-// The commands of the core: the local principal directory and the trusted
-// issuer. They work in either mode, except oidc verify (external mode).
+// The commands of the core: the local principal directory, truck devices and
+// the trusted issuer. They work in either mode, except oidc verify (external mode).
 export const coreCommands: CommandModule = {
-  commands: [...principalCommands, ...oidcCommands],
+  commands: [...principalCommands, ...deviceCommands, ...oidcCommands],
 };

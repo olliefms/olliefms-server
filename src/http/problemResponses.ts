@@ -23,11 +23,6 @@ const tooLargeSchema = z.object({
   detail: z.string(),
 });
 
-export const credentialForbiddenResponse = {
-  description: "Credential management requires a full user session",
-  content: { "application/problem+json": { schema: forbiddenSchema } },
-};
-
 export const userCredentialForbiddenResponse = {
   description: "Credential management requires a full user session, or the caller lacks a scope",
   content: { "application/problem+json": { schema: userForbiddenSchema } },

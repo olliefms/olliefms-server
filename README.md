@@ -47,15 +47,13 @@ committed `openapi.json` uses the default prefix. The scopes are listed in
 Authorization reads scopes. `POST /v1/auth/sign-in` takes an optional `scopes`
 list that narrows the session, and `GET /v1/events` and `/v1/events/stream`
 need `events:read`. Upgrading from a version that narrowed sessions by role
-deletes those sessions and revokes narrowed devices, along with any devices
-they enrolled and the passkeys they created, so those clients sign in or enrol
-again.
+deletes those sessions, so those clients sign in again.
 
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
 gain access if roles return. To cut access off, run
-`olliefms user disable <user>`. It also deletes their sessions and revokes
-their devices. `olliefms user enable <user>` signs a disabled user out
+`olliefms user disable <user>`. It also deletes their sessions.
+`olliefms user enable <user>` signs a disabled user out
 everywhere again before making them active. No HTTP API changes a user's
 status; the admin API disables the user's principal (see
 [Principals over HTTP](#principals-over-http)).
@@ -68,7 +66,7 @@ cuts access off, and setting it back restores every credential, unless the
 principal is disabled too. Upgrading creates a principal for every existing
 user, active only if the user was, so re-enable a user who was already inactive
 with `olliefms user enable`, not in the database. Adding principals takes
-nothing from active users: their sessions, devices, passwords and passkeys keep
+nothing from active users: their sessions, passwords and passkeys keep
 working. Disabling or enabling a principal (`olliefms principal
 disable` and `enable`, or the HTTP routes) writes the principal's status and
 leaves the user's: a built-in user is usable only when both are active, and
@@ -77,7 +75,8 @@ everywhere, on disable and on enabling a disabled one (see
 [Principals](#principals)).
 
 A response stored under an `Idempotency-Key` is replayed only to a caller that
-holds every scope the first caller held, with the same driver link. Any other
+holds every scope the first caller held, with the same driver link and, for a
+device, the same truck. Any other
 caller sharing the key gets 422 `idempotency-mismatch`. The full rule is in
 section 6 of `docs/STATE_MACHINES.md`.
 
@@ -125,9 +124,9 @@ Without `--password-file`, a command that needs a password prompts on a
 terminal and is a usage error otherwise. With `AUTH_LOCAL_SIGNIN=false` the
 password is stored, with a warning that it cannot be used to sign in.
 
-"Sign out everywhere" deletes the user's sessions and revokes their device
-sessions. Revoking a device also deletes the passkeys that device created.
-Other passkeys are left alone. A request already in progress can still finish after the command and leave a
+"Sign out everywhere" deletes the user's sessions. Passkeys are left alone,
+and so are the truck devices the user enrolled: a device belongs to its truck
+(see [Truck devices](#truck-devices)). A request already in progress can still finish after the command and leave a
 new credential behind; see [Account compromise](#account-compromise).
 
 No command takes away the last active owner.
@@ -151,7 +150,9 @@ id.
 | `principal relink <principal> --issuer I --subject S` | Point a principal at another issuer and subject, keeping its id and history. Refused (4) when another principal holds them. |
 | `principal relink --map FILE [--issuer I]` | The same for many: FILE (`-` reads stdin) is a JSON list of `{"principal": "<id>", "subject": "<sub>"}`; `--issuer` defaults to the configured one. All or nothing. |
 | `principal unlink <principal>` | Detach a principal from its subject: it matches no token and is never linked by email again. |
-| `principal disable <principal>`, `principal enable <principal>` | The local kill switch: the principal's credentials are refused from the next request and its streams end. A built-in account's sessions and device sessions are removed on disable, and again on enabling a disabled one. The user's own status is not written, and no account at an identity provider is changed. |
+| `principal disable <principal>`, `principal enable <principal>` | The local kill switch: the principal's credentials are refused from the next request and its streams end. A built-in account's sessions, or a device's bearers, are removed on disable, and again on enabling a disabled one. The user's own status is not written, and no account at an identity provider is changed. A revoked device's principal is not enabled (4, `device-revoked`). |
+| `device list [--truck T]` | Truck devices with their truck and status (`active`, `disabled`, `revoked`). Never a secret or a hash. |
+| `device revoke <device>` | Revoke a device for good: its bearers stop at once, its streams end within a heartbeat, its secret stops unlocking and its principal is disabled. Again on a revoked device changes nothing. There is no enrol or rotate command: the CLI never handles a device secret. |
 | `oidc verify <token-file\|->` | External mode. Run an access token through the real verifier: each check, the claims, the effective scopes, and the principal it maps to, or what provisioning would do. Nothing is written. Exit 4 when the token is refused. |
 | `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
 
@@ -159,7 +160,7 @@ id.
 (`PUBLIC_BASE_URL` followed by `/idp`), or any other https issuer (http on a
 loopback host), with a warning that its principals match no token until it is
 configured. The stored markers `builtin`, `device` and `unlinked` are refused.
-Device principals cannot be added, relinked, unlinked, disabled or enabled.
+Device principals cannot be added, relinked or unlinked.
 
 In built-in mode `principal disable`, `relink` and `unlink` refuse (4) a change
 that leaves no active owner. In external mode roles live at the provider, so
@@ -199,13 +200,15 @@ give another account the `owner` role (`user add --role owner` or
 3. `olliefms user enable <user>`.
 
 The order matters because a request already in flight when credentials are
-revoked can still commit one: a session, a device session or a passkey.
-`user enable` signs the user out everywhere once more, which removes a late
-session or device session, with anything that device created. A late passkey
+revoked can still commit one: a session or a passkey. `user enable` signs the
+user out everywhere once more, which removes a late session. A late passkey
 goes only with `passkey reset`, which is why step 2 comes after `disable`.
+Truck devices are not the user's: if the user may have enrolled one, or
+learned a device's secret, `olliefms device list` and `device revoke` (or
+rotate its secret over HTTP).
 
-Over HTTP, deleting the credentials of a user who holds `owner` (device
-sessions and passkeys) takes `system:admin`, so another owner, unless it is
+Over HTTP, deleting the credentials of a user who holds `owner` (passkeys)
+takes `system:admin`, so another owner, unless it is
 that user's own session; `users:write` alone is refused (403
 `insufficient_scope`).
 
@@ -219,10 +222,51 @@ accounts to the built-in identity provider.
 
 Upgrading from a version with API keys drops the `apikey` table, so every
 `olld_` key stops working and cannot be recovered. Stop servers running the
-older version first: against the migrated database they cannot revoke devices. A bearer with that prefix is
+older version first. A bearer with that prefix is
 an invalid credential like any other (401). Events and `admin_audit` rows that
 keys wrote are kept as they were written, with `apikey` as the actor or
 credential kind.
+
+## Truck devices
+
+A device is the tablet in a truck's cab. It belongs to the truck, not to a
+driver or to whoever enrolled it, and it works the same in both modes
+(capability `auth.device-credentials`). There is no PIN and no lockout: the
+device holds a 256-bit secret.
+
+| Route | Scope | What it does |
+| --- | --- | --- |
+| `POST /v1/devices` | `devices:write` | Enrol `{truckId, name}`. Answers 201 `{device, secret}`; the secret is shown this once. |
+| `GET /v1/devices` | `devices:read` | List, ordered by id, `limit` and `cursor` paged, filtered by `truckId`. |
+| `GET /v1/devices/{id}` | `devices:read` | One device. |
+| `POST /v1/devices/{id}/rotate-secret` | `devices:write` | A new secret, shown once. The old one stops unlocking and every bearer stops working. 409 `device-revoked` for a revoked device. |
+| `POST /v1/devices/{id}/revoke` | `devices:write` | Final: bearers stop, streams end within a heartbeat, the principal is disabled. Idempotent. |
+| `POST /v1/devices/{id}/unlock` | public | `{secret}` gives `{token, expiresAt}`, an `olldv_` bearer for `DEVICE_CREDENTIAL_MINUTES` (default 60). |
+
+Only owners and fleet managers hold `devices:write`; dispatchers can read.
+Enrolling also needs every scope the device will hold, the truck-device bundle
+(`me:read` and the operational `:self` scopes in `docs/scopes.md`, column
+`T`), and the device gets exactly that bundle. A device can never enrol, rotate
+or revoke a device, whatever it holds. Enrol and rotate refuse an
+`Idempotency-Key` (400) and answer with `Cache-Control: no-store`: a secret is
+never stored, logged, audited or replayed, and only its SHA-256 is kept.
+
+The device unlocks with its secret and sends `Authorization: Bearer olldv_…`,
+unlocking again before the bearer expires. An unknown device, a wrong secret,
+a revoked device and a disabled one all get the same 401 `unauthorized`. A
+bearer that stops working is 401 `invalid_token`. To cut a device off, revoke
+it, or disable its principal (`POST /v1/principals/{id}/disable` or
+`olliefms principal disable`), which deletes its bearers until it is enabled
+and unlocks again. `GET /v1/me` on a device shows its truck and an empty
+`roster`; trucks and rosters come later, and until then `truckId` is a plain
+id the server does not check. Enrol, rotate and revoke write `admin_audit`
+rows and no events.
+
+Upgrading removes the previous per-user device sessions: their table, the
+sessions they unlocked, the passkeys they registered and their PIN limiter
+rows are deleted, and `/v1/auth/device-sessions` and `/v1/auth/unlock` are
+gone. Enrol each tablet again as a truck device. Stop servers running the
+older version before migrating.
 
 ## External identity provider
 
@@ -291,7 +335,7 @@ person gets a new, active principal.
 
 In external mode `olliefms create-owner` and the `olliefms user` commands exit 4
 (`managed_by_idp`): accounts are managed at the provider. The sign-in,
-session, passkey and device-session routes do not exist in this mode.
+session and passkey routes do not exist in this mode; truck devices do.
 
 Clients find the provider through the
 [protected-resource metadata](#discovery).
@@ -404,7 +448,7 @@ sign-in, cacheable for 5 minutes) says where to get a token:
 (404).
 
 `GET /v1/system/version` lists the capability `auth.oidc` in external mode, and
-`auth.device-sessions` in built-in mode.
+`auth.device-credentials` in both.
 
 `/openapi.json` declares an HTTP `bearer` security scheme, required by every
 operation that needs a caller. In external mode the served document also
@@ -424,15 +468,15 @@ in external mode only.
 | Situation | Status and type | `WWW-Authenticate` |
 | --- | --- | --- |
 | No credential (in built-in mode, also a session token that is not usable) | 401 `unauthenticated` | `Bearer <metadata>`; `Bearer` alone in built-in mode. No `error` |
-| A bad access token: expired, another issuer or audience, a bad signature, an ID token, malformed; in built-in mode, any JWT | 401 `invalid_token` | `Bearer error="invalid_token", error_description="<fixed reason>", <metadata>` |
+| A bad access token: expired, another issuer or audience, a bad signature, an ID token, malformed; in built-in mode, any JWT; in either mode, an `olldv_` bearer that does not resolve | 401 `invalid_token` | `Bearer error="invalid_token", error_description="<fixed reason>", <metadata>` |
 | A missing scope | 403 `insufficient_scope`, with `requiredScope` and, where another scope would also do, `alsoAccepted` | `Bearer error="insufficient_scope", scope="<requiredScope>", <metadata>` |
 | A principal that is disabled, unknown or ambiguous | 403 `principal_disabled`, `principal_not_provisioned`, `principal_ambiguous` | none |
 | The identity provider cannot be reached | 503 `dependency_unavailable` with `Retry-After`: keep the token and retry | none |
 | Any other refusal, such as credential management without a full session | 403 `forbidden` | none |
 
 401 means the credential is not good, 403 that it is good and not enough. A
-wrong password or device secret on `/v1/auth/sign-in` or `/v1/auth/unlock` is
-401 `unauthorized` with no challenge: it is not a bearer credential. The routes
+wrong password on `/v1/auth/sign-in`, or a wrong device secret on
+`/v1/devices/{id}/unlock`, is 401 `unauthorized` with no challenge: it is not a bearer credential. The routes
 forwarded to better-auth (`/v1/auth/sign-in/username` and the others) answer
 their own failures in better-auth's shape.
 
@@ -471,7 +515,7 @@ identity provider. They are refused with:
 | Refusal | When |
 | --- | --- |
 | 409 `cannot_disable_self` | The caller's own principal, whatever the credential. |
-| 409 `device-principal` | A device principal. |
+| 409 `device-revoked` | Enabling the principal of a revoked device. |
 | 403 `insufficient_scope` (`system:admin`) | Built-in mode: the principal's user holds the `owner` role and the caller lacks `system:admin`. |
 | 409 `last_owner` | Built-in mode: disabling the last active owner. Give another user the role first, on the host: `olliefms user role add <user> owner`. |
 | 409 `conflict` | The principal was relinked while the call ran. Retry. |

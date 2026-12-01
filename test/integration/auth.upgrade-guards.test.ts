@@ -2,14 +2,11 @@ import { betterAuth } from "better-auth";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
-import { withMintedBy } from "../../src/auth/provenance.js";
 import {
   account as accountTable,
-  passkey as passkeyTable,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
-import { uuidv7 } from "../../src/ids.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 import { createSoftwarePasskey, passkeyChallengeCookie, registrationResponse } from "../helpers/webauthn.js";
@@ -274,7 +271,6 @@ describe("bearer sessions from the forwarded sign-in routes", () => {
       ...identifier,
       password: PASSWORD,
       scopes: ["me:read"],
-      deviceSessionId: uuidv7(),
     });
     expect(res.status).toBe(200);
     // The signed form the bearer plugin hands to clients, then the raw token.
@@ -282,39 +278,11 @@ describe("bearer sessions from the forwarded sign-in routes", () => {
     const raw = ((await res.json()) as { token: string }).token;
     expect(signed).toEqual(expect.any(String));
     expect(await sessionsOf(user.id)).toEqual([{ token: raw, scopes: null }]);
-    const [row] = await t.db
-      .select({ deviceSessionId: sessionTable.deviceSessionId })
-      .from(sessionTable)
-      .where(eq(sessionTable.userId, user.id));
-    expect(row?.deviceSessionId).toBeNull();
     for (const token of [signed, raw]) {
       const me = await t.app.request("/v1/me", { headers: { authorization: `Bearer ${token}` } });
       expect(me.status).toBe(200);
       expect(await me.json()).toMatchObject({ id: user.id, scopedDown: false });
     }
-  });
-});
-
-// Device revoke finds the passkeys a device minted by this column. It is added
-// to the plugin's schema object from outside, and a plugin that stopped reading
-// that object would leave it NULL without an error.
-describe("provenance stamping", () => {
-  it("writes the current device on each passkey insert, never a client's value", async () => {
-    const { user, token } = await signedInUser("guard.stamp.passkey");
-    const forged = { mintedByDeviceSessionId: uuidv7() };
-    const stampAfter = async (register: () => ReturnType<typeof registerOnHandler>) => {
-      const passkey = await register();
-      const [row] = await t.db
-        .select({ minted: passkeyTable.mintedByDeviceSessionId, userId: passkeyTable.userId })
-        .from(passkeyTable)
-        .where(eq(passkeyTable.credentialID, passkey.id));
-      expect(row?.userId).toBe(user.id);
-      return row?.minted;
-    };
-    const [first, second] = [uuidv7(), uuidv7()];
-    expect(await stampAfter(() => withMintedBy(first, () => registerOnHandler(token, forged)))).toBe(first);
-    expect(await stampAfter(() => withMintedBy(second, () => registerOnHandler(token, forged)))).toBe(second);
-    expect(await stampAfter(() => registerOnHandler(token, forged))).toBeNull();
   });
 });
 

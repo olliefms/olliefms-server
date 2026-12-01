@@ -33,7 +33,7 @@ describe("unauthenticated auth body limit", () => {
       "/v1/auth/sign-in",
       "/v1/auth/sign-in/username",
       "/v1/auth/sign-in/email",
-      "/v1/auth/unlock",
+      "/v1/devices/00000000-0000-7000-8000-000000000001/unlock",
       "/v1/auth/passkey/verify-authentication",
     ];
     for (const path of paths) {

@@ -22,10 +22,10 @@ const PUBLIC_OPERATIONS = [
   "GET /v1/system/health",
   "GET /v1/system/version",
   "POST /v1/auth/sign-in",
-  "POST /v1/auth/unlock",
+  "POST /v1/devices/{id}/unlock",
 ];
 
-const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions", "POST /v1/auth/device-sessions"];
+const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions"];
 
 type Published = { scopes: string[]; ownSession?: true };
 const wire = (scope: Scope) => toWire(scope, DEFAULT_SCOPE_PREFIX);
@@ -41,6 +41,11 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "POST /v1/principals/{id}/enable": any(SCOPE.usersWrite),
   "DELETE /v1/users/{id}/credentials/{credId}": orOwn(SCOPE.usersWrite),
   "GET /v1/users/{id}/credentials": orOwn(SCOPE.usersRead),
+  "GET /v1/devices": any(SCOPE.devicesRead),
+  "GET /v1/devices/{id}": any(SCOPE.devicesRead),
+  "POST /v1/devices": any(SCOPE.devicesWrite),
+  "POST /v1/devices/{id}/rotate-secret": any(SCOPE.devicesWrite),
+  "POST /v1/devices/{id}/revoke": any(SCOPE.devicesWrite),
   [PROBE]: any(SCOPE.maintenanceDelete),
 };
 

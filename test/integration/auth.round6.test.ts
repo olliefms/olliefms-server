@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { from, type TestApp, testApp } from "../helpers/app.js";
+import { enrol } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 
 const PASSWORD = "correct horse battery";
@@ -34,53 +35,34 @@ async function failureCount(key: string): Promise<number | null> {
   return Number(rows[0]?.failures);
 }
 
-describe("unlock limiter key", () => {
-  it("keeps a password failure from blocking unlock", async () => {
-    await createUser(t, { username: "m1.driver", password: PASSWORD, roles: ["driver"] });
-    const signedIn = await direct("m1.driver", PASSWORD, "203.0.113.1");
+describe("device unlock and the sign-in limiter", () => {
+  it("keeps a password failure from blocking unlock, and unlock writes no limiter row", async () => {
+    await createUser(t, { username: "m1.owner", password: PASSWORD, roles: ["owner"] });
+    const signedIn = await direct("m1.owner", PASSWORD, "203.0.113.1");
     expect(signedIn.status).toBe(200);
     const { token } = (await signedIn.json()) as { token: string };
-    const enrol = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ deviceName: "tablet", platform: "android", pin: "4821" }),
-    });
-    expect(enrol.status).toBe(201);
-    const { deviceSessionId, deviceSecret } = (await enrol.json()) as {
-      deviceSessionId: string;
-      deviceSecret: string;
-    };
-    expect((await direct("m1.driver", "nope", "203.0.113.2")).status).toBe(401);
-    const unlocked = await post(
-      "/v1/auth/unlock",
-      { deviceSessionId, deviceSecret, pin: "4821" },
-      "203.0.113.3",
+    const { device, secret } = await enrol(t.app, { authorization: `Bearer ${token}` });
+    expect((await direct("m1.owner", "nope", "203.0.113.2")).status).toBe(401);
+    expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "203.0.113.3")).status).toBe(
+      401,
     );
-    expect(unlocked.status).toBe(200);
-    expect(await failureCount("name:m1.driver")).toBe(1);
-    expect(await failureCount(`dev:${deviceSessionId}`)).toBeNull();
+    expect((await post(`/v1/devices/${device.id}/unlock`, { secret }, "203.0.113.3")).status).toBe(200);
+    expect(await failureCount("name:m1.owner")).toBe(1);
+    const keys = await t.db.execute(
+      sql`select key from auth_failure where key not like 'name:%' and key not like 'mail:%'`,
+    );
+    expect((keys as { rows: unknown[] }).rows).toEqual([]);
   });
 
-  it("keeps a PIN failure from blocking sign-in", async () => {
-    await createUser(t, { username: "m1.pin", password: PASSWORD, roles: ["driver"] });
+  it("keeps a wrong device secret from blocking sign-in", async () => {
+    await createUser(t, { username: "m1.pin", password: PASSWORD, roles: ["owner"] });
     const signedIn = await direct("m1.pin", PASSWORD, "203.0.113.4");
-    expect(signedIn.status).toBe(200);
     const { token } = (await signedIn.json()) as { token: string };
-    const enrol = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ deviceName: "tablet", platform: "android", pin: "4821" }),
-    });
-    expect(enrol.status).toBe(201);
-    const { deviceSessionId, deviceSecret } = (await enrol.json()) as {
-      deviceSessionId: string;
-      deviceSecret: string;
-    };
-    expect(
-      (await post("/v1/auth/unlock", { deviceSessionId, deviceSecret, pin: "0000" }, "203.0.113.5")).status,
-    ).toBe(401);
+    const { device } = await enrol(t.app, { authorization: `Bearer ${token}` });
+    expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "203.0.113.5")).status).toBe(
+      401,
+    );
     expect((await direct("m1.pin", PASSWORD, "203.0.113.6")).status).toBe(200);
-    expect(await failureCount(`dev:${deviceSessionId}`)).toBe(1);
   });
 });
 
@@ -120,59 +102,6 @@ describe("sign-in limiter key", () => {
     expect(real).toEqual([401, 429, 429]);
     expect(await failureCount("name:m2.run")).toBe(1);
     expect(await failureCount("name:m2.nobody")).toBe(1);
-  });
-});
-
-describe("revoke before the limiter", () => {
-  it("revokes a device already at 20 PIN failures while the limiter row is inside its wait", async () => {
-    const user = await createUser(t, { username: "m7.driver", password: PASSWORD, roles: ["driver"] });
-    const signedIn = await direct("m7.driver", PASSWORD, "203.0.113.60");
-    expect(signedIn.status).toBe(200);
-    const { token } = (await signedIn.json()) as { token: string };
-    const enrol = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ deviceName: "tablet", platform: "android", pin: "4821" }),
-    });
-    expect(enrol.status).toBe(201);
-    const { deviceSessionId, deviceSecret } = (await enrol.json()) as {
-      deviceSessionId: string;
-      deviceSecret: string;
-    };
-    const unlocked = await post(
-      "/v1/auth/unlock",
-      { deviceSessionId, deviceSecret, pin: "4821" },
-      "203.0.113.61",
-    );
-    expect(unlocked.status).toBe(200);
-    const deviceToken = ((await unlocked.json()) as { token: string }).token;
-    const me = (bearer: string) =>
-      t.app.request("/v1/me", { headers: { authorization: `Bearer ${bearer}` } });
-    expect((await me(deviceToken)).status).toBe(200);
-    await t.db.execute(sql`
-      update device_sessions set pin_failures = 20, locked_until = null where id = ${deviceSessionId}
-    `);
-    await t.db.execute(sql`
-      insert into auth_failure (key, failures, next_allowed_at) values
-        (${`acct:${user.id}`}, 11, now() + interval '900 seconds'),
-        (${`dev:${deviceSessionId}`}, 11, now() + interval '900 seconds'),
-        ('name:m7.driver', 11, now() + interval '900 seconds')
-    `);
-    const again = await post(
-      "/v1/auth/unlock",
-      { deviceSessionId, deviceSecret, pin: "0000" },
-      "203.0.113.62",
-    );
-    expect(again.status).toBe(401);
-    const revoked = await t.db.execute(
-      sql`select revoked_at from device_sessions where id = ${deviceSessionId}`,
-    );
-    expect((revoked as { rows?: Array<{ revoked_at?: unknown }> }).rows?.[0]?.revoked_at).toBeTruthy();
-    expect((await me(deviceToken)).status).toBe(401);
-    const sessions = await t.db.execute(
-      sql`select count(*)::int as n from session where token = ${deviceToken}`,
-    );
-    expect(Number((sessions as { rows?: Array<{ n?: unknown }> }).rows?.[0]?.n)).toBe(0);
   });
 });
 

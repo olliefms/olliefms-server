@@ -72,9 +72,6 @@ function externalApp(
     config,
     version: "test",
     driverProfileIdFor: async () => null,
-    issueSession: async () => {
-      throw new Error("a session was issued in external mode");
-    },
     eventBus: t.eventBus,
     ...options,
   });
@@ -348,8 +345,6 @@ describe("refusals", () => {
       ["POST", "/v1/auth/sign-out"],
       ["GET", "/v1/auth/passkey/list-user-passkeys"],
       ["GET", "/v1/auth/passkey/generate-register-options"],
-      ["POST", "/v1/auth/device-sessions"],
-      ["POST", "/v1/auth/unlock"],
       ["GET", `/v1/users/${id}/credentials`],
       ["DELETE", `/v1/users/${id}/credentials/c`],
     ];
@@ -370,6 +365,9 @@ describe("refusals", () => {
       ["POST", `/v1/users/${id}/api-keys`],
       ["DELETE", `/v1/users/${id}/api-keys/k`],
       ["POST", "/v1/auth/api-key/create"],
+      // And the removed device-session routes.
+      ["POST", "/v1/auth/device-sessions"],
+      ["POST", "/v1/auth/unlock"],
     ] as const) {
       expect((await extLocal.request(path, { method, headers: h })).status, `${method} ${path}`).toBe(404);
       expect((await extLocal.request(path, { method })).status, `anonymous ${method} ${path}`).toBe(401);
@@ -385,6 +383,7 @@ describe("refusals", () => {
     };
     expect(version.capabilities).not.toContain("auth.device-sessions");
     expect(version.capabilities).toContain("events.stream");
+    expect(version.capabilities).toContain("auth.device-credentials");
   });
 });
 

@@ -1,10 +1,13 @@
 import type { Principal, SignedIn } from "../auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
-import { insufficientScope, unauthenticated } from "../http/problems.js";
+import { forbidden, insufficientScope, unauthenticated } from "../http/problems.js";
 
 // A user session on its own account. No other kind of credential counts as one,
 // whoever it belongs to.
 const isOwnSession = (p: Principal, userId: string) => p.kind === "user" && p.userId === userId;
+
+// A device is not a person: it manages no account, whatever scopes it holds.
+const NOT_FOR_DEVICES = "A device credential cannot manage user accounts";
 
 function canManageUserWith(p: Principal, userId: string, scope: Scope): boolean {
   if (p.kind === "device" || p.kind === "anonymous") return false;
@@ -21,14 +24,15 @@ export function canWriteUser(p: Principal, userId: string): boolean {
   return canManageUserWith(p, userId, SCOPE.usersWrite);
 }
 
-// A signed-in caller refused here lacks the scope: that is the only reason the
-// check fails for one. prefix names it on the wire.
+// A person refused here lacks the scope: that is the only reason the check
+// fails for one. prefix names it on the wire.
 export function assertCanReadUser(
   p: Principal,
   userId: string,
   prefix: string,
-): asserts p is Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> {
-  if (p.kind === "device" || p.kind === "anonymous") throw unauthenticated();
+): asserts p is Exclude<SignedIn, { kind: "device" }> {
+  if (p.kind === "anonymous") throw unauthenticated();
+  if (p.kind === "device") throw forbidden(NOT_FOR_DEVICES);
   if (!canReadUser(p, userId)) throw insufficientScope(SCOPE.usersRead, prefix);
 }
 
@@ -36,8 +40,9 @@ export function assertCanWriteUser(
   p: Principal,
   userId: string,
   prefix: string,
-): asserts p is Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> {
-  if (p.kind === "device" || p.kind === "anonymous") throw unauthenticated();
+): asserts p is Exclude<SignedIn, { kind: "device" }> {
+  if (p.kind === "anonymous") throw unauthenticated();
+  if (p.kind === "device") throw forbidden(NOT_FOR_DEVICES);
   if (!canWriteUser(p, userId)) throw insufficientScope(SCOPE.usersWrite, prefix);
 }
 
@@ -50,6 +55,7 @@ export function assertCanChangeUserCredentials(
   target: { userId: string; owner: boolean },
   prefix: string,
 ): void {
+  if (p.kind === "device") throw forbidden(NOT_FOR_DEVICES);
   if (!target.owner || isOwnSession(p, target.userId)) return;
   if (!hasScope(p.scopes, SCOPE.systemAdmin)) throw insufficientScope(SCOPE.systemAdmin, prefix);
 }

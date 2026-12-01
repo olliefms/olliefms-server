@@ -3,8 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import type { AppDeps } from "../app.js";
 import { ALL_SCOPES, type Scope } from "../core/auth/scopes.js";
-import type { Db } from "../db/client.js";
-import { account, deviceSessions, session as sessionTable, user as userTable } from "../db/schema/index.js";
+import { account, session as sessionTable, user as userTable } from "../db/schema/index.js";
 import { credentialsRejected, forbidden, Problem, tooManyRequests, validation } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { findActiveAccount } from "./account.js";
@@ -18,7 +17,6 @@ import {
 } from "./accountLimit.js";
 import { waitForPasswordWork } from "./passwordWork.js";
 import type { PrincipalEnv } from "./principal.js";
-import { signInDeviceCandidate } from "./provenance.js";
 import { entitledScopes, narrowScopes } from "./roles.js";
 
 // The username plugin tests this on the raw value and rejects before lookup.
@@ -84,37 +82,6 @@ export const signInRoute = classifyRoute(
 );
 
 const busy = () => tooManyRequests("Too many failed sign-in attempts; try again later");
-
-// Sign-in routes that mint a session for whoever just authenticated. These
-// get the ownership stamp. A sign-in route that is not listed gets no device
-// stamp: the session insert does not fall back to the blanket device stamp.
-// Password sign-in and passkey authentication are the ones this router forwards.
-export function isOwnershipSignIn(method: string, path: string): boolean {
-  return (
-    method.toUpperCase() === "POST" &&
-    (path === "/v1/auth/sign-in" ||
-      path === "/v1/auth/sign-in/username" ||
-      path === "/v1/auth/sign-in/email" ||
-      path === "/v1/auth/passkey/verify-authentication")
-  );
-}
-
-// device_sessions.user_id is the assigned user. The signing-in user id is the
-// one on the session better-auth is inserting (the user sign-in authenticated),
-// not a lookup by email or username. A missing device row has no owner and
-// stamps no one. The column is NOT NULL; the null check is that missing row.
-export async function deviceIdForSignInSession(db: Db, signingInUserId: string): Promise<string | null> {
-  const deviceId = signInDeviceCandidate();
-  if (!deviceId || !signingInUserId) return null;
-  const [device] = await db
-    .select({ userId: deviceSessions.userId })
-    .from(deviceSessions)
-    .where(eq(deviceSessions.id, deviceId))
-    .limit(1);
-  const assigned = device?.userId ?? null;
-  if (assigned === null || assigned !== signingInUserId) return null;
-  return deviceId;
-}
 
 export function localSignInDisabled(): Problem {
   return new Problem(403, "local-sign-in-disabled", "Local Sign-In Disabled", "Password sign-in is disabled");
@@ -229,7 +196,6 @@ export async function throttleForwardedSignIn(
   if (field === "username" && typeof body?.password === "string") {
     await hashWhenUsernameHasNoPassword(deps, normalized, body.password);
   }
-  // The device stamp is decided on the session insert from this session's user id.
   const res = await forward();
   if (!res.ok) {
     if (res.status !== 401) await undoCharge(deps.db, key, charge);

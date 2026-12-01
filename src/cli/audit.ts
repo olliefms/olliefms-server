@@ -25,6 +25,7 @@ const DETAIL_FIELDS = {
   "principal unlink": ["principalId", "fromIssuer", "fromSubject"],
   "principal disable": ["principalId", "previousStatus", "revoked"],
   "principal enable": ["principalId", "previousStatus", "revoked"],
+  "device revoke": ["deviceId", "truckId", "changed", "credentialsDeleted"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditedCommand = keyof typeof DETAIL_FIELDS;

@@ -34,6 +34,18 @@ const token = (scopes: Scope[], driverProfileId?: string): Principal => ({
   ...(driverProfileId ? { driverProfileId } : {}),
 });
 
+const device = (scopes: Scope[], truckId: string): Principal => ({
+  kind: "device",
+  principalId: "d1",
+  label: "device",
+  deviceId: "d1",
+  credentialId: "c1",
+  truckId,
+  displayName: "tablet",
+  scopes,
+  expiresAt: new Date(),
+});
+
 describe("reachOf", () => {
   it("is all with the plain scope, with or without the :self form", () => {
     expect(reachOf(user([SCOPE.tripsRead]), SCOPE.tripsRead)).toEqual({ kind: "all" });
@@ -64,10 +76,25 @@ describe("reachOf", () => {
     expect(reachOf(user([SCOPE.usersWrite]), SCOPE.usersRead)).toEqual({ kind: "none" });
   });
 
-  it("is none for the anonymous and device kinds", () => {
-    const device: Principal = { kind: "device", deviceId: "d1", assetId: "t1" };
+  it("is none for the anonymous kind", () => {
     expect(reachOf({ kind: "anonymous" }, SCOPE.tripsRead)).toEqual({ kind: "none" });
-    expect(reachOf(device, SCOPE.tripsRead)).toEqual({ kind: "none" });
+  });
+
+  it("is own through the truck for a device holding the :self scope, and nothing more", () => {
+    const d = device([SCOPE.tripsReadSelf, SCOPE.stopsReadSelf], "t1");
+    expect(reachOf(d, SCOPE.tripsRead)).toEqual({ kind: "own", driverProfileId: null, truckId: "t1" });
+    expect(reachOf(d, SCOPE.checkCallsRead)).toEqual({ kind: "none" });
+    const reach = reachOf(d, SCOPE.stopsRead);
+    expect(inReach(reach, { driverProfileIds: ["dp1"], truckId: "t1" })).toBe(true);
+    expect(inReach(reach, { driverProfileIds: ["dp1"], truckId: "t2" })).toBe(false);
+    expect(
+      reachFilter(reach, {
+        all: () => "all",
+        nothing: () => "nothing",
+        driver: (id) => `driver ${id}`,
+        truck: (id) => `truck ${id}`,
+      }),
+    ).toBe("truck t1");
   });
 
   it("refuses a :self scope passed as the plain one, which would read as all", () => {

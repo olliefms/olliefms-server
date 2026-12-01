@@ -4,7 +4,6 @@ import { setBeforeChargeLock, setChargePrune, setLimiterClock } from "../../src/
 import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
-import { stallPasswordWork } from "../helpers/stallPasswordWork.js";
 
 const PASSWORD = "correct horse battery";
 
@@ -24,7 +23,7 @@ afterEach(() => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function arrivedGate(parties: number): () => Promise<void> {
+function _arrivedGate(parties: number): () => Promise<void> {
   let arrived = 0;
   let open: () => void = () => {};
   const opened = new Promise<void>((resolve) => {
@@ -50,88 +49,6 @@ const post = (path: string, body: unknown, ip = "203.0.113.10") =>
 
 const rows = async (query: ReturnType<typeof sql>) =>
   ((await t.db.execute(query)) as { rows: Record<string, unknown>[] }).rows;
-
-async function enrol(username: string) {
-  await createUser(t, { username, password: PASSWORD, roles: ["driver"] });
-  const signedIn = await post("/v1/auth/sign-in", { username, password: PASSWORD });
-  expect(signedIn.status).toBe(200);
-  const { token } = (await signedIn.json()) as { token: string };
-  const res = await t.app.request("/v1/auth/device-sessions", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ deviceName: "tablet", platform: "android", pin: "4821" }),
-  });
-  expect(res.status).toBe(201);
-  return (await res.json()) as { deviceSessionId: string; deviceSecret: string };
-}
-
-function variant(id: string, n: number): string {
-  let bit = 0;
-  return [...id]
-    .map((ch) => {
-      if (!/[a-f]/.test(ch)) return ch;
-      const up = (n >> bit++) & 1;
-      return up ? ch.toUpperCase() : ch;
-    })
-    .join("");
-}
-
-describe("device failure key", () => {
-  it("shares one dev row between a lower-case id and an upper-case id", async () => {
-    const { deviceSessionId, deviceSecret } = await enrol("r7.key.seq");
-    const lower = await post("/v1/auth/unlock", { deviceSessionId, deviceSecret, pin: "0000" });
-    const upper = await post("/v1/auth/unlock", {
-      deviceSessionId: deviceSessionId.toUpperCase(),
-      deviceSecret,
-      pin: "0001",
-    });
-    const again = await post("/v1/auth/unlock", { deviceSessionId, deviceSecret, pin: "0002" });
-    const keys = await rows(
-      sql`select key, failures from auth_failure where lower(key) = ${`dev:${deviceSessionId}`} order by key`,
-    );
-    expect([lower.status, upper.status, again.status]).toEqual([401, 429, 429]);
-    expect(keys).toEqual([{ key: `dev:${deviceSessionId}`, failures: 1 }]);
-  });
-
-  it("deletes the stored dev row when the correct PIN uses another spelling", async () => {
-    const { deviceSessionId, deviceSecret } = await enrol("r7.key.reset");
-    expect((await post("/v1/auth/unlock", { deviceSessionId, deviceSecret, pin: "0000" })).status).toBe(401);
-    await t.db.execute(sql`update auth_failure set next_allowed_at = now() - interval '1 second'`);
-    const ok = await post("/v1/auth/unlock", {
-      deviceSessionId: deviceSessionId.toUpperCase(),
-      deviceSecret,
-      pin: "4821",
-    });
-    expect(ok.status).toBe(200);
-    const keys = await rows(sql`select key from auth_failure where lower(key) = ${`dev:${deviceSessionId}`}`);
-    expect(keys).toEqual([]);
-  });
-
-  it("40 wrong PINs at once over case variants of one id record one failure and refuse the rest", async () => {
-    const release = stallPasswordWork();
-    try {
-      const { deviceSessionId, deviceSecret } = await enrol("r7.key.burst");
-      const res = await Promise.all(
-        Array.from({ length: 40 }, (_, i) =>
-          post("/v1/auth/unlock", {
-            deviceSessionId: variant(deviceSessionId, i + 1),
-            deviceSecret,
-            pin: "0000",
-          }),
-        ),
-      );
-      const tally: Record<number, number> = {};
-      for (const r of res) tally[r.status] = (tally[r.status] ?? 0) + 1;
-      expect(tally).toEqual({ 401: 1, 429: 39 });
-      const keys = await rows(
-        sql`select key, failures from auth_failure where lower(key) = ${`dev:${deviceSessionId}`}`,
-      );
-      expect(keys).toEqual([{ key: `dev:${deviceSessionId}`, failures: 1 }]);
-    } finally {
-      release();
-    }
-  });
-});
 
 type PasswordApi = {
   hash: (password: string) => Promise<string>;
@@ -287,54 +204,6 @@ describe("over-long email", () => {
   });
 });
 
-describe("unlock lock order", () => {
-  it("does not deadlock when two unlocks would each lock the other's dev row", async () => {
-    const a = await enrol("r7.lock.a");
-    const b = await enrol("r7.lock.b");
-    const keyA = `dev:${a.deviceSessionId}`;
-    const keyB = `dev:${b.deviceSessionId}`;
-    await t.db.execute(sql`
-      insert into auth_failure (key, failures, next_allowed_at) values
-        (${keyA}, 4, now() - interval '3 days'),
-        (${keyB}, 4, now() - interval '3 days')
-    `);
-    let turn = 0;
-    let crossedLocks = 0;
-    const held = arrivedGate(2);
-    // Opposite order deadlocks only while both statements share the device
-    // transaction. On the pool each statement commits, so the cross does not stick.
-    setChargePrune(async (db) => {
-      const mine = turn++;
-      const first = mine % 2 === 0 ? keyA : keyB;
-      const second = mine % 2 === 0 ? keyB : keyA;
-      await db.execute(sql`select key from auth_failure where key = ${first} for update`);
-      crossedLocks += 1;
-      await held();
-      await db.execute(sql`select key from auth_failure where key = ${second} for update`);
-      crossedLocks += 1;
-    });
-    const res = await Promise.all([
-      post("/v1/auth/unlock", {
-        deviceSessionId: a.deviceSessionId,
-        deviceSecret: a.deviceSecret,
-        pin: "0000",
-      }),
-      post("/v1/auth/unlock", {
-        deviceSessionId: b.deviceSessionId,
-        deviceSecret: b.deviceSecret,
-        pin: "0000",
-      }),
-    ]);
-    expect(res.map((r) => r.status).sort((x, y) => x - y)).toEqual([401, 401]);
-    expect(crossedLocks).toBe(4);
-    const pins = await rows(sql`
-      select id, pin_failures from device_sessions
-      where id = ${a.deviceSessionId} or id = ${b.deviceSessionId}
-    `);
-    expect(pins.map((row) => Number(row.pin_failures)).sort()).toEqual([1, 1]);
-  });
-});
-
 describe("malformed JSON", () => {
   it("returns a 400 problem on JSON routes and writes no limiter row", async () => {
     await createUser(t, { username: "r7.json", password: PASSWORD, roles: ["owner"] });
@@ -355,8 +224,8 @@ describe("malformed JSON", () => {
     };
     try {
       const signIn = await send("/v1/auth/sign-in");
-      const unlock = await send("/v1/auth/unlock");
-      const enrol = await send("/v1/auth/device-sessions", headers);
+      const unlock = await send("/v1/devices/00000000-0000-7000-8000-000000000001/unlock");
+      const enrol = await send("/v1/devices", headers);
       for (const res of [signIn, unlock, enrol]) {
         expect(res.status).toBe(400);
         expect(res.headers.get("content-type")).toContain("application/problem+json");

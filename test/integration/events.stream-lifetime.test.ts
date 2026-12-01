@@ -4,6 +4,7 @@ import { buildApp } from "../../src/app.js";
 import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
+import { streamPrincipalLive, tokenPrincipalLive } from "../../src/core/auth/principal.js";
 import type { Scope } from "../../src/core/auth/scopes.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { device as deviceTable, events, user as userTable } from "../../src/db/schema/index.js";
@@ -200,6 +201,26 @@ describe("SSE streams end when the principal is revoked", () => {
     expect(t.eventBus.subscriberCount()).toBe(baseline);
     expect((await me(owner.headers)).status).toBe(403);
     expect((await t.app.request("/v1/events/stream", { headers: owner.headers })).status).toBe(403);
+  });
+
+  it("re-checks a token as not live from its exp, with no leeway", async () => {
+    const owner = await user("sse.token.recheck");
+    const live = {
+      kind: "token" as const,
+      principalId: await principalOf(owner.id),
+      label: "user" as const,
+      issuer: BUILTIN_ISSUER,
+      subject: owner.id,
+      clientId: "client",
+      displayName: owner.username,
+      scopes: [SCOPE.eventsRead],
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    expect(await streamPrincipalLive(t, live)).toBe(true);
+    const at = live.expiresAt.getTime();
+    expect(await tokenPrincipalLive(t.db, live, at - 1)).toBe(true);
+    expect(await tokenPrincipalLive(t.db, live, at)).toBe(false);
+    expect(await streamPrincipalLive(t, { ...live, expiresAt: new Date(Date.now() - 1) })).toBe(false);
   });
 
   it("ends a token's stream at its exp, with no leeway", async () => {

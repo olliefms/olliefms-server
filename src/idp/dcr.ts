@@ -1,0 +1,368 @@
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import { and, eq, gte, isNull, lt, ne, or, sql } from "drizzle-orm";
+import type { Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { UNSAFE_NAME } from "../cli/args.js";
+import type { Config } from "../config.js";
+import { declareRoute, type PrincipalEnv } from "../core/auth/public.js";
+import type { Db } from "../db/client.js";
+import { adminAudit } from "../db/schema/adminAudit.js";
+import { oauthClient } from "../db/schema/idp.js";
+import { type ClientSpec, ClientSpecProblem, checkRedirectUri, registerClient } from "./clients.js";
+import { isOidcScope, OIDC_SCOPES } from "./grant.js";
+
+// Dynamic client registration (RFC 7591), with IDP_DCR=on: our own route, not
+// the plugin's, so every client row is written by one writer
+// (src/idp/clients.ts). Registration is always anonymous: no cookie, no
+// initial access token, no management (RFC 7592). What registers is a public
+// code-flow client (PKCE, no secret) that may ask only for the OpenID Connect
+// scopes and IDP_DCR_SCOPES, is never first-party, and is shown on the consent
+// page as unverified (src/idp/pages.ts).
+//
+// Bounded, without a job runner or the general limiter:
+// - a per-network bucket, 5 an hour with a burst of 2, applied before the body
+//   is read (src/core/http/limiter.ts, wired by src/app.ts; callers with no
+//   usable client network share one bucket);
+// - in one read-committed transaction under DCR_LOCK: up to 50 stale dynamic
+//   clients pruned, then at most 30 registrations in the last hour (429) and
+//   at most 1000 live dynamic clients (503), counted in the database, so they
+//   hold across instances and restarts;
+// - a body of at most 16 KiB, of allow-listed fields only.
+// An attacker can spend the hourly budget and deny registration to others for
+// up to an hour: accepted, since registration is an opt-in convenience and an
+// admin can still register clients.
+//
+// No admin_audit row: the oauth_client row (kind, created_at) is the record.
+
+export const REGISTER_PATH = "/idp/oauth2/register";
+export const DCR_BODY_MAX = 16 * 1024;
+export const DCR_GLOBAL_PER_HOUR = 30;
+export const DCR_LIVE_MAX = 1000;
+export const DCR_PRUNE_BATCH = 50;
+// Held for a registration's transaction, so concurrent ones count in turn.
+export const DCR_LOCK = 0x6f6c6c6464;
+
+const MAX_URIS = 10;
+const NAME_MAX = 100;
+
+export type Registration = {
+  name: string | null;
+  redirectUris: string[];
+  postLogoutRedirectUris: string[];
+  // The API scopes it may ask for (prefixed). OpenID Connect scopes are added
+  // by the writer.
+  scopes: string[];
+};
+
+type Refusal = { ok: false; error: "invalid_client_metadata" | "invalid_redirect_uri"; description: string };
+
+const bad = (description: string): Refusal => ({ ok: false, error: "invalid_client_metadata", description });
+const badRedirect = (description: string): Refusal => ({
+  ok: false,
+  error: "invalid_redirect_uri",
+  description,
+});
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === "string");
+
+function checkUris(value: unknown): string | null {
+  if (!isStringArray(value)) return "must be a list of URIs";
+  if (value.length > MAX_URIS) return `at most ${MAX_URIS}`;
+  for (const uri of value) {
+    try {
+      checkRedirectUri(uri);
+    } catch (err) {
+      if (err instanceof ClientSpecProblem) return err.message;
+      throw err;
+    }
+  }
+  return null;
+}
+
+// The metadata, judged. allowed: every scope such a client may ask for (the
+// OpenID Connect scopes and IDP_DCR_SCOPES). Any field not read here is
+// ignored and never stored or echoed (RFC 7591 §2): jwks, jwks_uri, logo_uri,
+// client_uri, contacts, tos_uri, policy_uri, software_*, backchannel_*,
+// subject_type, require_pkce, skip_consent, client_secret and the rest.
+export function parseRegistration(
+  body: unknown,
+  allowed: readonly string[],
+): { ok: true; registration: Registration } | Refusal {
+  if (body === null || typeof body !== "object" || Array.isArray(body))
+    return bad("the body must be a JSON object");
+  const m = body as Record<string, unknown>;
+
+  if (m.redirect_uris === undefined) return badRedirect("redirect_uris is required");
+  if (!isStringArray(m.redirect_uris) || m.redirect_uris.length === 0) {
+    return badRedirect("redirect_uris must list at least one URI");
+  }
+  const redirectProblem = checkUris(m.redirect_uris);
+  if (redirectProblem) return badRedirect(`redirect_uris: ${redirectProblem}`);
+  let postLogout: string[] = [];
+  if (m.post_logout_redirect_uris !== undefined) {
+    const problem = checkUris(m.post_logout_redirect_uris);
+    if (problem) return bad(`post_logout_redirect_uris: ${problem}`);
+    postLogout = m.post_logout_redirect_uris as string[];
+  }
+
+  let name: string | null = null;
+  if (m.client_name !== undefined) {
+    if (typeof m.client_name !== "string") return bad("client_name must be a string");
+    const trimmed = m.client_name.trim();
+    if (!trimmed || trimmed.length > NAME_MAX || UNSAFE_NAME.test(trimmed)) {
+      return bad(`client_name must be 1 to ${NAME_MAX} printable characters`);
+    }
+    name = trimmed;
+  }
+
+  if (m.token_endpoint_auth_method !== undefined && m.token_endpoint_auth_method !== "none") {
+    // Never a silent downgrade to a public client.
+    return bad("only public clients may register: token_endpoint_auth_method must be none");
+  }
+  if (m.grant_types !== undefined) {
+    const grants = m.grant_types;
+    if (
+      !isStringArray(grants) ||
+      !grants.includes("authorization_code") ||
+      grants.some((g) => g !== "authorization_code" && g !== "refresh_token")
+    ) {
+      return bad("grant_types may be authorization_code and refresh_token only");
+    }
+  }
+  if (m.response_types !== undefined) {
+    const types = m.response_types;
+    if (!isStringArray(types) || types.length !== 1 || types[0] !== "code") {
+      return bad("response_types must be code");
+    }
+  }
+  if (m.application_type !== undefined && m.application_type !== "web" && m.application_type !== "native") {
+    return bad("application_type must be web or native");
+  }
+
+  const permitted = new Set(allowed);
+  let scopes = allowed.filter((s) => !isOidcScope(s));
+  if (m.scope !== undefined) {
+    if (typeof m.scope !== "string") return bad("scope must be a string");
+    const asked = new Set(m.scope.split(" ").filter(Boolean));
+    scopes = [...asked].filter((s) => permitted.has(s) && !isOidcScope(s));
+  }
+  if (!scopes.length) return bad("no scope this server offers such a client was asked for");
+
+  return {
+    ok: true,
+    registration: {
+      name,
+      redirectUris: [...new Set(m.redirect_uris)],
+      postLogoutRedirectUris: [...new Set(postLogout)],
+      scopes,
+    },
+  };
+}
+
+const noStore = { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" };
+
+const answer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { ...noStore, ...headers } });
+
+const refusal = (r: Refusal) => answer(400, { error: r.error, error_description: r.description });
+
+const unavailable = (status: 429 | 503, retryAfter?: number) =>
+  answer(
+    status,
+    { error: "temporarily_unavailable" },
+    retryAfter ? { "retry-after": String(retryAfter) } : {},
+  );
+
+// Every scope a self-registered client may ask for.
+export const dcrAllowed = (dcrScopes: readonly string[]): string[] => [...OIDC_SCOPES, ...dcrScopes];
+
+type Outcome =
+  | { kind: "made"; clientId: string; createdAt: Date; spec: ReturnType<typeof specOf> }
+  | { kind: "impersonation" }
+  | { kind: "hourly" }
+  | { kind: "full" };
+
+const specOf = (r: Registration): ClientSpec & { kind: "dynamic" } => ({
+  kind: "dynamic",
+  name: r.name ?? "",
+  redirectUris: r.redirectUris,
+  postLogoutRedirectUris: r.postLogoutRedirectUris,
+  authMethod: "none",
+  scopes: r.scopes,
+  firstParty: false,
+});
+
+// A name that reads as this server, or as one of the operator's own clients
+// (any kind but dynamic), compared case-insensitively.
+async function impersonates(
+  db: Db | Parameters<Parameters<Db["transaction"]>[0]>[0],
+  name: string,
+  instance: string,
+) {
+  const lower = name.toLowerCase();
+  if (lower === instance.toLowerCase()) return true;
+  const [taken] = await db
+    .select({ id: oauthClient.id })
+    .from(oauthClient)
+    .where(and(ne(oauthClient.kind, "dynamic"), sql`lower(${oauthClient.name}) = ${lower}`))
+    .limit(1);
+  return taken !== undefined;
+}
+
+export function mountRegistration(
+  app: OpenAPIHono<PrincipalEnv>,
+  deps: { db: Db; config: Config; ensureResource: () => Promise<unknown> },
+) {
+  const { db, config } = deps;
+  const idp = config.idp;
+  if (!idp?.dcr) return;
+  const allowed = dcrAllowed(idp.dcr.scopes);
+  declareRoute("POST", REGISTER_PATH, "open", { kind: "public" });
+
+  app.post(
+    REGISTER_PATH,
+    bodyLimit({
+      maxSize: DCR_BODY_MAX,
+      onError: () => refusal(bad(`the body exceeds ${DCR_BODY_MAX / 1024} KiB`)),
+    }),
+    async (c: Context) => {
+      // The Cookie and Authorization headers are never read: registration is anonymous.
+      const type = (c.req.header("content-type") ?? "").toLowerCase();
+      if (!/^application\/json\s*(;|$)/.test(type)) return refusal(bad("the body must be application/json"));
+      let body: unknown;
+      try {
+        body = JSON.parse(await c.req.text());
+      } catch {
+        return refusal(bad("the body is not JSON"));
+      }
+      const parsed = parseRegistration(body, allowed);
+      if (!parsed.ok) return refusal(parsed);
+      const spec = specOf(parsed.registration);
+      // The plugin seeds the API resource the client is linked to on first use.
+      await deps.ensureResource();
+      const outcome = await db.transaction(
+        async (tx): Promise<Outcome> => {
+          await tx.execute(sql`select pg_advisory_xact_lock(${DCR_LOCK}::bigint)`);
+          if (
+            parsed.registration.name &&
+            (await impersonates(tx, parsed.registration.name, idp.instanceName))
+          ) {
+            return { kind: "impersonation" };
+          }
+          await pruneDynamicClients(tx);
+          const [hour] = await tx
+            .select({ n: sql<number>`count(*)::int` })
+            .from(oauthClient)
+            .where(
+              and(
+                eq(oauthClient.kind, "dynamic"),
+                gte(oauthClient.createdAt, sql`now() - interval '1 hour'`),
+              ),
+            );
+          if ((hour?.n ?? 0) >= DCR_GLOBAL_PER_HOUR) return { kind: "hourly" };
+          const [live] = await tx
+            .select({ n: sql<number>`count(*)::int` })
+            .from(oauthClient)
+            .where(eq(oauthClient.kind, "dynamic"));
+          if ((live?.n ?? 0) >= DCR_LIVE_MAX) return { kind: "full" };
+          const made = await registerClient(tx, config.apiResource, { ...spec, name: spec.name || "" });
+          const [stored] = await tx
+            .select({ createdAt: oauthClient.createdAt })
+            .from(oauthClient)
+            .where(eq(oauthClient.clientId, made.clientId));
+          return { kind: "made", clientId: made.clientId, createdAt: stored?.createdAt ?? new Date(), spec };
+        },
+        { isolationLevel: "read committed" },
+      );
+      if (outcome.kind === "impersonation") {
+        return refusal(bad("client_name is the name of this server or of one of its own clients"));
+      }
+      if (outcome.kind === "hourly") return unavailable(429, 3600);
+      if (outcome.kind === "full") {
+        console.warn(
+          `idp: dynamic client registration refused: ${DCR_LIVE_MAX} dynamic clients exist; remove some ` +
+            "(olliefms idp client remove) or wait for unused ones to be pruned",
+        );
+        return unavailable(503);
+      }
+      const [row] = await db.select().from(oauthClient).where(eq(oauthClient.clientId, outcome.clientId));
+      if (!row) throw new Error("the registered client is missing");
+      console.log(`idp: dynamic client ${outcome.clientId} registered`);
+      return answer(201, {
+        client_id: row.clientId,
+        client_id_issued_at: Math.floor(outcome.createdAt.getTime() / 1000),
+        ...(parsed.registration.name ? { client_name: parsed.registration.name } : {}),
+        redirect_uris: row.redirectUris,
+        post_logout_redirect_uris: row.postLogoutRedirectUris ?? [],
+        grant_types: row.grantTypes ?? [],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+        application_type: row.applicationType,
+        scope: (row.scopes ?? []).join(" "),
+      });
+    },
+  );
+}
+
+// Up to DCR_PRUNE_BATCH dynamic clients that are no use to anyone: never used
+// and a day old, or unused for 90 days (their refresh tokens, which live 30
+// days, are gone). One statement; refresh tokens, consents and resource links
+// go with the client (foreign keys). A code a pruned client never spent stays
+// in the verification table until it expires, and is refused meanwhile: its
+// client is gone. Rows another transaction holds are skipped.
+export async function pruneDynamicClients(
+  tx: Parameters<Parameters<Db["transaction"]>[0]>[0],
+): Promise<number> {
+  const stale = or(
+    and(isNull(oauthClient.lastUsedAt), lt(oauthClient.createdAt, sql`now() - interval '24 hours'`)),
+    lt(oauthClient.lastUsedAt, sql`now() - interval '90 days'`),
+  );
+  const pruned = await tx.execute(sql`
+    delete from ${oauthClient} where ${oauthClient.id} in (
+      select ${oauthClient.id} from ${oauthClient}
+      where ${oauthClient.kind} = 'dynamic' and ${stale}
+      order by ${oauthClient.createdAt}
+      limit ${DCR_PRUNE_BATCH}
+      for update skip locked
+    )`);
+  return pruned.rowCount ?? 0;
+}
+
+// At boot with IDP_DCR=on: every dynamic client's scopes cut down to what such
+// a client may ask for now, so narrowing IDP_DCR_SCOPES reaches clients that
+// registered before (a refresh is narrowed to the client's scopes). One
+// admin_audit row, `idp dcr narrow` (os_user "(server)"), when any changed.
+// The number of clients changed.
+export async function narrowDynamicClients(db: Db, config: Config): Promise<number> {
+  const dcr = config.idp?.dcr;
+  if (!dcr) return 0;
+  const allowed = dcrAllowed(dcr.scopes);
+  const allowedArray = sql`array[${sql.join(
+    allowed.map((s) => sql`${s}`),
+    sql`, `,
+  )}]::text[]`;
+  return db.transaction(
+    async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${DCR_LOCK}::bigint)`);
+      const changed = await tx.execute(sql`
+        update ${oauthClient}
+        set scopes = array(select s from unnest(${oauthClient.scopes}) with ordinality as u(s, i)
+                           where s = any(${allowedArray}) order by i),
+            updated_at = now()
+        where ${oauthClient.kind} = 'dynamic' and not (${oauthClient.scopes} <@ ${allowedArray})`);
+      const count = changed.rowCount ?? 0;
+      if (count > 0) {
+        await tx.insert(adminAudit).values({
+          command: "idp dcr narrow",
+          target: null,
+          osUser: "(server)",
+          result: "ok",
+          detail: { clients: count },
+        });
+      }
+      return count;
+    },
+    { isolationLevel: "read committed" },
+  );
+}

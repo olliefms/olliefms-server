@@ -4,6 +4,7 @@ import type { EventBus } from "../../events/stream.js";
 import type { BuiltinAccounts } from "../auth/builtin.js";
 import type { IssuerVerifier } from "../auth/issuer.js";
 import type { UserinfoSource } from "../auth/userinfo.js";
+import type { RateLimiter } from "./limiter.js";
 
 // What the app is built from. Here rather than in src/app.ts, so the core's
 // route modules can name it without importing the composition root.
@@ -24,4 +25,7 @@ export type AppDeps = {
   // External mode only. Defaults to the configured issuer's userinfo endpoint,
   // unless OIDC_USERINFO is off. Tests pass one with a shorter timeout.
   userinfo?: UserinfoSource;
+  // The per-network limiter (src/core/http/limiter.ts). Defaults to a new one
+  // for the app. Tests pass their own.
+  limiter?: RateLimiter;
 };

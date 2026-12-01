@@ -163,7 +163,7 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
     const trusted = await trustedRedirect(db, query.get("client_id"), query.get("redirect_uri"));
     if (!trusted) return null;
     const source = formActionSource(trusted.redirectUri);
-    return { client: trusted.client, formAction: source ? [source] : [] };
+    return { client: trusted.client, redirectUri: trusted.redirectUri, formAction: source ? [source] : [] };
   };
 
   // ---- Sign-in -----------------------------------------------------------
@@ -391,9 +391,18 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
     const token = csrf.sessionToken("consent", signedIn.id, query.get("sig") ?? "");
     const scopes = assessed.grant.scopes.map(describeScope);
     const name = next.client.name ?? next.client.clientId;
+    // A client that registered itself (IDP_DCR) chose its own name: say so, and
+    // show what it cannot fake, its id and where the code will go.
+    const unverified =
+      next.client.kind === "dynamic"
+        ? html`<p class="notice">This application registered itself with this server; its name is not verified.
+Client <code>${next.client.clientId}</code> will receive the answer at <strong>${new URL(next.redirectUri).host}</strong>.</p>
+`
+        : "";
     const body = html`<p><strong>${name}</strong> asks to act for you.${
       next.client.skipConsent ? html` It is an application of this server's operator.` : ""
     }</p>
+${unverified}
 <p>It will be able to:</p>
 <ul class="scopes">
 ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code></li>\n`)}

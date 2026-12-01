@@ -11,6 +11,7 @@ import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
+import { mountRegistration, narrowDynamicClients, REGISTER_PATH } from "./dcr.js";
 import { checkSigningKey, publishedKeys } from "./keys.js";
 import { mountLinkPages } from "./linkPages.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
@@ -85,6 +86,10 @@ export function createBuiltinAccounts(options: {
           `IDP_CLIENTS_FILE: ${seeded.created.length} client(s) created, ${seeded.changed.length} updated`,
         );
       }
+      if (idp.dcr) {
+        const narrowed = await narrowDynamicClients(db, config);
+        if (narrowed > 0) console.log(`IDP_DCR_SCOPES: ${narrowed} dynamic client(s) narrowed`);
+      }
     },
     resolveSession: (headers, driverProfileIdFor) => resolveSession(db, auth, headers, driverProfileIdFor),
     sessionLive: (principal) => sessionLive(db, principal),
@@ -100,10 +105,12 @@ export function createBuiltinAccounts(options: {
     },
     mountAuthorizationServer: (app) => {
       mountAuthorizationServer(app, { db, config, authServer, branding });
+      mountRegistration(app, { db, config, ensureResource: () => authServer.$context });
       mountIdpPages(app, { db, config, authServer, proxies, branding, logo });
       mountLinkPages(app, { db, config, branding });
     },
     corsPaths: IDP_CORS_PATHS,
+    limitedRoutes: idp.dcr ? [{ method: "POST", path: REGISTER_PATH, limitClass: "register" }] : [],
     forwardedRoutes: FORWARDED_AUTH_ROUTES,
     // better-auth hands a new session token back in this header.
     exposeHeaders: ["set-auth-token"],

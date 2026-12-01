@@ -121,6 +121,8 @@ export const IDP_CORS_PATHS = [
   TOKEN_PATH,
   REVOKE_PATH,
   USERINFO_PATH,
+  // Dynamic client registration (src/idp/dcr.ts); 404 unless IDP_DCR=on.
+  "/idp/oauth2/register",
 ] as const;
 
 // The same cap as the other unauthenticated auth bodies.
@@ -167,6 +169,8 @@ export function filterDiscovery(doc: Record<string, unknown>, idp: IdpConfig): R
     claims_parameter_supported: false,
     request_parameter_supported: false,
     request_uri_parameter_supported: false,
+    // Only while IDP_DCR=on (src/idp/dcr.ts).
+    ...(idp.dcr ? { registration_endpoint: `${idp.issuer}/oauth2/register` } : {}),
   };
 }
 
@@ -209,6 +213,7 @@ export type ClientRow = {
   postLogoutRedirectUris: string[] | null;
   scopes: string[] | null;
   applicationType: string | null;
+  kind: string;
 };
 
 export async function findClient(db: Db, clientId: string): Promise<ClientRow | undefined> {
@@ -223,6 +228,7 @@ export async function findClient(db: Db, clientId: string): Promise<ClientRow | 
       postLogoutRedirectUris: oauthClient.postLogoutRedirectUris,
       scopes: oauthClient.scopes,
       applicationType: oauthClient.applicationType,
+      kind: oauthClient.kind,
     })
     .from(oauthClient)
     .where(eq(oauthClient.clientId, clientId))

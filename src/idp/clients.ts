@@ -87,10 +87,12 @@ function columns(spec: ClientSpec | ServiceSpec) {
     throw new ClientSpecProblem("a self-registered client is public and asks for consent");
   }
   const loopback = spec.redirectUris.map((uri) => checkRedirectUri(uri).loopback);
+  // A self-registered client may have no name: its client id is shown instead.
+  const name = kind === "dynamic" && spec.name === "" ? null : spec.name;
   for (const uri of spec.postLogoutRedirectUris) checkRedirectUri(uri);
   if (!spec.redirectUris.length) throw new ClientSpecProblem("a client needs at least one redirect URI");
   return {
-    name: spec.name,
+    name,
     redirectUris: [...new Set(spec.redirectUris)],
     postLogoutRedirectUris: [...new Set(spec.postLogoutRedirectUris)],
     tokenEndpointAuthMethod: spec.authMethod,

@@ -1,6 +1,7 @@
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
+import type { RateLimiter } from "../../src/core/http/limiter.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { type AuthServer, createAuthServer } from "../../src/idp/authServer.js";
 import { createAuth } from "../../src/idp/betterAuth.js";
@@ -26,6 +27,7 @@ export async function testApp(
     sseHeartbeatMs?: number;
     driverProfileIdFor?: (userId: string) => Promise<string | null>;
     issuerVerifier?: IssuerVerifier;
+    limiter?: RateLimiter;
   } = {},
 ): Promise<TestApp> {
   const t = await startTestDb();
@@ -51,6 +53,7 @@ export async function testApp(
     eventBus,
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),
     ...(options.issuerVerifier ? { issuerVerifier: options.issuerVerifier } : {}),
+    ...(options.limiter ? { limiter: options.limiter } : {}),
   });
   return {
     ...t,

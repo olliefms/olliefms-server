@@ -1,6 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Tx } from "../../db/client.js";
 import type { PrincipalStatus } from "../../db/schema/index.js";
+import type { LimitClass } from "../http/limiter.js";
 import type { IssuerAlgorithm } from "./issuerConfig.js";
 import type { Caller, PrincipalEnv, UserPrincipal } from "./principal.js";
 import type { Scope } from "./scopes.js";
@@ -85,6 +86,9 @@ export type BuiltinAccounts = {
   mountAuthorizationServer(app: OpenAPIHono<PrincipalEnv>): void;
   // Paths outside /v1 that CORS covers in built-in mode, with the same origins.
   corsPaths: readonly string[];
+  // Routes of the module's that the app's per-network limiter guards, before
+  // the module reads the body: dynamic client registration, when it is on.
+  limitedRoutes: readonly { method: "POST"; path: string; limitClass: LimitClass }[];
   forwardedRoutes: readonly ForwardedRoute[];
   // Response headers CORS exposes in built-in mode only.
   exposeHeaders: readonly string[];

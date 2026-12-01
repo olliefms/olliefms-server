@@ -2,13 +2,42 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ZodIssue } from "zod";
 import type { InvalidTokenReason } from "../core/auth/issuer.js";
+import { toWire } from "../core/auth/prefix.js";
+import type { Scope } from "../core/auth/scopes.js";
+import { bearerChallenge } from "./challenges.js";
 
 const BASE = "https://olliefms.org/problems/";
 
 // Slugs are kebab-case, except the identity-provider and RFC 6750 problem types
-// (invalid_token, dependency_unavailable, principal_not_provisioned,
-// principal_disabled, principal_ambiguous). Those are snake_case: they are the error contract, and
-// the RFC 6750 codes also appear in WWW-Authenticate.
+// (invalid_token, insufficient_scope, dependency_unavailable,
+// principal_not_provisioned, principal_disabled, principal_ambiguous). Those
+// are snake_case: they are the error contract, and the RFC 6750 codes also
+// appear in WWW-Authenticate.
+
+// resourceMetadata is the URL of the protected-resource document, set by the
+// credential resolver while that document is served.
+type ChallengeEnv = { Variables: { resourceMetadata?: string } };
+
+// The one place a WWW-Authenticate header is made, chosen by problem type. A
+// type not listed here has no challenge.
+function challengeFor(problem: Problem, resourceMetadata: string | undefined): string | null {
+  const metadata = ["resource_metadata", resourceMetadata] as const;
+  switch (problem.slug) {
+    // No error parameter: nothing usable was presented (RFC 6750 §3.1).
+    case "unauthenticated":
+      return bearerChallenge([metadata]);
+    case "invalid_token":
+      return bearerChallenge([["error", problem.slug], ["error_description", problem.detail], metadata]);
+    case "insufficient_scope":
+      return bearerChallenge([
+        ["error", problem.slug],
+        ["scope", String(problem.extra.requiredScope)],
+        metadata,
+      ]);
+    default:
+      return null;
+  }
+}
 
 export class Problem extends Error {
   constructor(
@@ -17,7 +46,8 @@ export class Problem extends Error {
     public readonly title: string,
     public readonly detail?: string,
     public readonly extra: Record<string, unknown> = {},
-    // Response headers that go with this problem, such as WWW-Authenticate.
+    // Response headers that go with this problem, such as Retry-After.
+    // WWW-Authenticate is not one: respond adds it.
     public readonly headers: Record<string, string> = {},
   ) {
     super(detail ?? title);
@@ -35,29 +65,37 @@ export class Problem extends Error {
     };
   }
   respond(c: Context) {
+    const challenge = challengeFor(this, (c as Context<ChallengeEnv>).get("resourceMetadata"));
     return c.body(JSON.stringify(this.toBody()), this.status as 400, {
       ...this.headers,
+      ...(challenge ? { "www-authenticate": challenge } : {}),
       "content-type": "application/problem+json",
     });
   }
 }
 
 export const notFound = (detail?: string) => new Problem(404, "not-found", "Not Found", detail);
-export const unauthorized = (detail?: string) => new Problem(401, "unauthorized", "Unauthorized", detail);
+// No credential, or none this server can use, on a route that needs a caller.
+export const unauthenticated = (detail?: string) =>
+  new Problem(401, "unauthenticated", "Unauthenticated", detail);
+// A password or device secret that is wrong, on a route that takes one in its
+// body. Not a bearer credential, so it has a type of its own and no challenge.
+export const credentialsRejected = (detail: string) =>
+  new Problem(401, "unauthorized", "Unauthorized", detail);
 export const forbidden = (detail?: string) => new Problem(403, "forbidden", "Forbidden", detail);
 // A presented access token that is not good. description is one of the
 // verifier's fixed strings and never quotes the token. RFC 6750 §3.1.
 export const invalidToken = (description: InvalidTokenReason) =>
-  new Problem(
-    401,
-    "invalid_token",
-    "Invalid Token",
-    description,
-    {},
-    {
-      "www-authenticate": `Bearer error="invalid_token", error_description="${description}"`,
-    },
-  );
+  new Problem(401, "invalid_token", "Invalid Token", description);
+// A good credential without a scope the request needs. alsoAccepted is the
+// route's own list of other scopes that would do, never worked out from names.
+export const insufficientScope = (required: Scope, prefix: string, alsoAccepted: readonly Scope[] = []) => {
+  const requiredScope = toWire(required, prefix);
+  return new Problem(403, "insufficient_scope", "Forbidden", `Requires scope ${requiredScope}`, {
+    requiredScope,
+    ...(alsoAccepted.length > 0 ? { alsoAccepted: alsoAccepted.map((s) => toWire(s, prefix)) } : {}),
+  });
+};
 // The issuer's keys could not be had, so a token could not be judged. Clients
 // keep their tokens and retry.
 export const dependencyUnavailable = (retryAfterSeconds: number) =>

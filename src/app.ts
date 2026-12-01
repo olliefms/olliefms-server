@@ -21,7 +21,7 @@ import { withMintedBy, withSignInDevice } from "./auth/provenance.js";
 import { isOwnershipSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import { shownIssuer } from "./core/auth/directory.js";
-import { type IssuerVerifier, remoteIssuerVerifier } from "./core/auth/issuer.js";
+import { discoveryUrl, type IssuerVerifier, remoteIssuerVerifier } from "./core/auth/issuer.js";
 import { toWire } from "./core/auth/prefix.js";
 import { Provisioner } from "./core/auth/provisioning.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
@@ -30,8 +30,16 @@ import type { Db } from "./db/client.js";
 import { session as sessionTable } from "./db/schema/index.js";
 import type { EventBus } from "./events/stream.js";
 import { mountEventRoutes } from "./events/stream.js";
+import { CORS_PATHS, corsFor, EXPOSE_HEADERS } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
-import { forbidden, notFound, Problem, problemHandler, unauthorized, validation } from "./http/problems.js";
+import {
+  forbidden,
+  notFound,
+  Problem,
+  problemHandler,
+  unauthenticated,
+  validation,
+} from "./http/problems.js";
 import {
   assertRoutesClassified,
   canManageCredentials,
@@ -78,6 +86,8 @@ for (const route of FORWARDED_AUTH_ROUTES) {
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
 declareRoute("ALL", "/v1/auth/*", "open");
 declareRoute("ALL", "/v1/*", "open");
+// CORS is registered as ALL too, on these paths.
+for (const path of CORS_PATHS) declareRoute("ALL", path, "open");
 
 // Routes that read the caller's better-auth session. A revoked device must
 // not pass here even when the session row is still present.
@@ -283,6 +293,10 @@ export function buildApp(deps: AppDeps) {
   });
   app.onError(problemHandler);
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
+  // First, so a preflight is never limited, resolved or guarded, and every
+  // later answer, refusals included, carries the headers. None when no origin
+  // is listed.
+  mountCors(app, deps.config.corsOrigins, external);
   // The smaller auth cap is registered first, so an anonymous auth body never
   // reaches the wider limit that covers the authenticated routes.
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
@@ -332,9 +346,9 @@ export function buildApp(deps: AppDeps) {
           if (session && (await sessionUserInactive(bound.db, session.session.id))) {
             throw forbidden("Credential management requires an active user");
           }
-          throw unauthorized(verdict.deny);
+          throw unauthenticated(verdict.deny);
         }
-        if (p.kind === "device") throw unauthorized(verdict.deny);
+        if (p.kind === "device") throw unauthenticated(verdict.deny);
         throw forbidden(verdict.deny);
       }
     }
@@ -351,7 +365,7 @@ export function buildApp(deps: AppDeps) {
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");
     const caller = c.get("caller");
-    if (p.kind === "anonymous" || p.kind === "device" || !caller) throw unauthorized();
+    if (p.kind === "anonymous" || p.kind === "device" || !caller) throw unauthenticated();
     const { scopePrefix } = bound.config;
     return c.json({
       id: p.principalId,
@@ -374,11 +388,20 @@ export function buildApp(deps: AppDeps) {
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
     routeAuthOf,
     bound.config.scopePrefix,
+    external && bound.config.oidc ? discoveryUrl(bound.config.oidc.issuer) : undefined,
   );
   declareRoute("GET", "/openapi.json", "open", { kind: "public" });
   app.get("/openapi.json", (c) => c.json(openApiDocument));
   assertRoutesClassified(app.routes, external ? [] : FORWARDED_AUTH_ROUTES);
   return app;
+}
+
+function mountCors(app: OpenAPIHono<PrincipalEnv>, origins: string[] | undefined, external: boolean) {
+  if (!origins?.length) return;
+  // Built-in mode: better-auth hands a new session token back in this header.
+  const exposed = external ? EXPOSE_HEADERS : [...EXPOSE_HEADERS, "set-auth-token"];
+  const handler = corsFor(origins, exposed);
+  for (const path of CORS_PATHS) app.use(path, handler);
 }
 
 // The better-auth routes on the allowlist, built-in mode only.
@@ -401,7 +424,7 @@ function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: AppDeps) {
       const sessionId = session?.session.id;
       if (sessionId && (await sessionDeviceRevoked(bound.db, sessionId))) {
         if (sub === "get-session") return c.json(null);
-        throw unauthorized("Credential management requires a full user session");
+        throw unauthenticated("Credential management requires a full user session");
       }
       if (sessionId && (await sessionUserInactive(bound.db, sessionId))) {
         if (sub === "get-session") return c.json(null);

@@ -11,8 +11,19 @@ import {
   passkey as passkeyTable,
   session as sessionTable,
 } from "../db/schema/index.js";
-import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
-import { forbidden, notFound, Problem, tooManyRequests, unauthorized } from "../http/problems.js";
+import {
+  credentialForbiddenResponse,
+  payloadTooLargeResponse,
+  userCredentialForbiddenResponse,
+} from "../http/problemResponses.js";
+import {
+  credentialsRejected,
+  forbidden,
+  notFound,
+  Problem,
+  tooManyRequests,
+  unauthenticated,
+} from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { assertCanReadUser, assertCanWriteUser } from "../policy/users.js";
@@ -242,7 +253,7 @@ const deleteCredentialRoute = classifyRoute(
     request: { params: z.object({ id: z.string().uuid(), credId: z.string().uuid() }) },
     responses: {
       204: { description: "Revoked" },
-      403: credentialForbiddenResponse,
+      403: userCredentialForbiddenResponse,
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
@@ -291,7 +302,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.use("/v1/auth/device-sessions", requireUser());
   app.openapi(enrolRoute, async (c) => {
     const p = c.get("principal");
-    if (p.kind !== "user") throw unauthorized("A user session is required to enrol a device");
+    if (p.kind !== "user") throw unauthenticated("A user session is required to enrol a device");
     // The credential guard already refuses a narrowed session. Should one get
     // here with nothing left, it must not enrol: NULL would be unrestricted.
     if (p.scopedDown && p.scopes.length === 0) {
@@ -309,7 +320,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
           .where(eq(deviceSessions.id, mintedBy))
           .for("update");
         if (!parent || parent.revokedAt)
-          throw unauthorized("Credential management requires a full user session");
+          throw unauthenticated("Credential management requires a full user session");
       }
       const passkeyId = await ownedPasskeyId(tx, p.userId, body.passkeyCredentialId);
       return tx
@@ -339,12 +350,12 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       .limit(1);
     if (!row || !secretMatches(row.secretHash, body.deviceSecret)) {
       await bcrypt.compare(body.pin, DUMMY_PIN_HASH);
-      throw unauthorized("Unknown device session");
+      throw credentialsRejected("Unknown device session");
     }
     if (row.lockedUntil && row.lockedUntil > new Date()) {
       throw new Problem(423, "locked", "Locked", `Locked until ${row.lockedUntil.toISOString()}`);
     }
-    if (!(await findActiveAccount(deps.db, row.userId))) throw unauthorized("Unknown device session");
+    if (!(await findActiveAccount(deps.db, row.userId))) throw credentialsRejected("Unknown device session");
     // Prune locks auth_failure rows. Holding the device row across that lock
     // can deadlock with another unlock, so the delete finishes first.
     await pruneExpiredFailures(deps.db);
@@ -391,7 +402,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       } as const;
     });
     if (outcome.kind === "unknown" || outcome.kind === "inactive" || outcome.kind === "revoked") {
-      throw unauthorized("Unknown device session");
+      throw credentialsRejected("Unknown device session");
     }
     if (outcome.kind === "locked") {
       throw new Problem(423, "locked", "Locked", `Locked until ${outcome.until.toISOString()}`);
@@ -411,7 +422,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
           await revokeDeviceTree(tx, outcome.id);
         });
       }
-      throw unauthorized("Incorrect PIN");
+      throw credentialsRejected("Incorrect PIN");
     }
     const unlocked = await deps.db.transaction(async (tx) => {
       const [ds] = await tx
@@ -420,9 +431,9 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         .where(eq(deviceSessions.id, outcome.id))
         .for("update");
       if (!ds || ds.revokedAt || !secretMatches(ds.secretHash, body.deviceSecret)) {
-        throw unauthorized("Unknown device session");
+        throw credentialsRejected("Unknown device session");
       }
-      if (!(await findActiveAccount(tx, ds.userId))) throw unauthorized("Unknown device session");
+      if (!(await findActiveAccount(tx, ds.userId))) throw credentialsRejected("Unknown device session");
       await tx
         .update(deviceSessions)
         .set({ pinFailures: 0, lockedUntil: null, lastUnlockAt: new Date() })
@@ -434,7 +445,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         .from(deviceSessions)
         .where(eq(deviceSessions.id, ds.id))
         .for("update");
-      if (fresh?.revokedAt) throw unauthorized("Unknown device session");
+      if (fresh?.revokedAt) throw credentialsRejected("Unknown device session");
       return { token, scopedDown: ds.scopes !== null };
     });
     return c.json({ token: unlocked.token, scopedDown: unlocked.scopedDown });
@@ -443,7 +454,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(listCredentialsRoute, async (c) => {
     const p = c.get("principal");
     const userId = canonicalUserId(c.req.valid("param").id);
-    assertCanReadUser(p, userId);
+    assertCanReadUser(p, userId, c.get("scopePrefix"));
     const sessions = await deps.db.query.deviceSessions.findMany({
       where: and(eq(deviceSessions.userId, userId), isNull(deviceSessions.revokedAt)),
     });
@@ -472,7 +483,7 @@ export function mountDeviceSessions(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const p = c.get("principal");
     const { credId } = c.req.valid("param");
     const userId = canonicalUserId(c.req.valid("param").id);
-    assertCanWriteUser(p, userId);
+    assertCanWriteUser(p, userId, c.get("scopePrefix"));
     const removed = await deps.db.transaction(async (tx) => {
       // Same first lock as unlock. The cascade runs only after it.
       const [locked] = await tx

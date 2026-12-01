@@ -241,6 +241,10 @@ export async function fetchJson(
   }
 }
 
+// Where an issuer publishes its discovery document.
+export const discoveryUrl = (issuer: string) =>
+  `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+
 // An issuer's discovery document, checked: its issuer must be the configured
 // one exactly. The caller checks any URL it takes from it.
 export async function fetchDiscovery(
@@ -248,7 +252,7 @@ export async function fetchDiscovery(
   issuer: string,
   timeoutMs: number,
 ): Promise<Record<string, unknown>> {
-  const url = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
+  const url = discoveryUrl(issuer);
   let doc: unknown;
   try {
     doc = await fetchJson(fetchFn, url, timeoutMs);

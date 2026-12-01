@@ -3,7 +3,6 @@ import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
 import { builtinPrincipalOf, findPrincipalBySubject } from "../core/auth/directory.js";
 import { type IssuerVerifier, looksLikeJws } from "../core/auth/issuer.js";
-import { toWire } from "../core/auth/prefix.js";
 import type { Provisioner } from "../core/auth/provisioning.js";
 import { covers, hasScope, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
@@ -14,16 +13,17 @@ import {
   session as sessionTable,
   user as userTable,
 } from "../db/schema/index.js";
+import { resourceMetadataUrl } from "../http/challenges.js";
 import {
   dependencyUnavailable,
-  forbidden,
+  insufficientScope,
   internalError,
   invalidToken,
   type Problem,
   principalAmbiguous,
   principalDisabled,
   principalNotProvisioned,
-  unauthorized,
+  unauthenticated,
   userinfoRefused,
   userinfoUnavailable,
 } from "../http/problems.js";
@@ -76,13 +76,20 @@ export type Caller = { username: string | null; expiresAt: Date | null };
 export type SignedIn = Exclude<Principal, { kind: "device" } | { kind: "anonymous" }>;
 export const isSignedIn = (p: Principal): p is SignedIn => p.kind !== "device" && p.kind !== "anonymous";
 
-// resolvePrincipal sets principal and scopePrefix. caller is absent for an
-// anonymous request. authError is set when a credential was presented and
-// refused: the principal is then anonymous, and every route that needs a
-// caller answers with authError instead of the generic 401. A public route
-// ignores it.
+// resolvePrincipal sets principal and scopePrefix, and in external mode
+// resourceMetadata, which challenges name. caller is absent for an anonymous
+// request. authError is set when a credential was presented and refused: the
+// principal is then anonymous, and every route that needs a caller answers
+// with authError instead of the generic 401. A public route ignores it; in
+// external mode its credential is not even judged.
 export type PrincipalEnv = {
-  Variables: { principal: Principal; caller?: Caller; scopePrefix: string; authError?: Problem };
+  Variables: {
+    principal: Principal;
+    caller?: Caller;
+    scopePrefix: string;
+    resourceMetadata?: string;
+    authError?: Problem;
+  };
 };
 
 // An active account: the user, and the principal it resolves to.
@@ -303,9 +310,10 @@ type Resolved = { principal: Principal; caller?: Caller; authError?: Problem };
 // cookies, session tokens and API keys are never consulted. No header is
 // anonymous. Any header that does not resolve to an active principal is a
 // refusal, kept in authError.
-// A subject with no principal is provisioned only on a route that needs a
-// caller. A public route, or a path no route declares, writes nothing and
-// calls no userinfo endpoint.
+// A public route is not resolved at all: whatever it carries, nothing is
+// judged or fetched. A subject with no principal is provisioned only on a
+// route that needs a caller. A public route, or a path no route declares,
+// writes nothing and calls no userinfo endpoint.
 const mayProvision = (method: string, path: string) => {
   const auth = routeAuthFor(method, path);
   return auth !== undefined && auth.kind !== "public";
@@ -381,9 +389,16 @@ export function errorCodeOrName(err: unknown): string {
 
 // issuer is set in external mode, and null in built-in mode.
 export function resolvePrincipal(deps: AppDeps, issuer: IssuerMode | null) {
+  // From the configured resource, never from the request.
+  const resourceMetadata = issuer ? resourceMetadataUrl(deps.config.apiResource) : undefined;
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     c.set("scopePrefix", deps.config.scopePrefix);
     if (issuer) {
+      c.set("resourceMetadata", resourceMetadata);
+      if (routeAuthFor(c.req.method, c.req.path)?.kind === "public") {
+        c.set("principal", { kind: "anonymous" });
+        return next();
+      }
       let resolved: Resolved;
       try {
         resolved = await resolveIssuerToken(deps, issuer, c.req.header("authorization"), {
@@ -474,7 +489,7 @@ export function resolvePrincipal(deps: AppDeps, issuer: IssuerMode | null) {
 // What a route that needs a caller answers when there is none: the refusal of
 // the credential presented, or 401 when none was.
 export function signInRequired(c: { get(key: "authError"): Problem | undefined }): Problem {
-  return c.get("authError") ?? unauthorized("Sign in required");
+  return c.get("authError") ?? unauthenticated("Sign in required");
 }
 
 export const requireUser = () =>
@@ -484,12 +499,15 @@ export const requireUser = () =>
     return next();
   });
 
-export const requireScope = (scope: Scope) =>
+// scope is what the route needs. alsoAccepted is the route's declaration of
+// other scopes that also admit a caller, such as the :self form of a scope; the
+// handler of such a route limits what the caller reaches. A refusal names both.
+export const requireScope = (scope: Scope, ...alsoAccepted: Scope[]) =>
   createMiddleware<PrincipalEnv>(async (c, next) => {
     const p = c.get("principal");
     if (p.kind === "anonymous" || p.kind === "device") throw signInRequired(c);
-    if (!covers(p.scopes, scope)) {
-      throw forbidden(`Requires scope ${toWire(scope, c.get("scopePrefix"))}`);
+    if (![scope, ...alsoAccepted].some((accepted) => covers(p.scopes, accepted))) {
+      throw insufficientScope(scope, c.get("scopePrefix"), alsoAccepted);
     }
     return next();
   });

@@ -149,12 +149,15 @@ describe.each([
     for (const path of ["/v1/events", "/v1/events/stream"]) {
       const res = await t.app.request(path, { headers: narrowed.headers });
       expect(res.status, path).toBe(403);
-      expect(res.headers.get("www-authenticate")).toBeNull();
+      expect(res.headers.get("www-authenticate")).toBe(
+        `Bearer error="insufficient_scope", scope="${prefix}events:read"`,
+      );
       expect(await res.json()).toEqual({
-        type: "https://olliefms.org/problems/forbidden",
+        type: "https://olliefms.org/problems/insufficient_scope",
         title: "Forbidden",
         status: 403,
         detail: `Requires scope ${prefix}events:read`,
+        requiredScope: `${prefix}events:read`,
       });
     }
   });

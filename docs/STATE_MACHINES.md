@@ -339,7 +339,7 @@ Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, p
 | Live | rows are written as the bus delivers them; a heartbeat re-checks the principal every 25 s |
 | Ended | unsubscribed, timer cleared; *terminal* |
 
-Opening a stream needs `events:read` (401 anonymous, 403 without it), as does `GET /v1/events`. Events are filtered with the principal the stream opened with, so the re-check also re-resolves that credential's current scopes (the user's roles and extra scopes with `session.scopes`, or the key's metadata with its owner), requiring the owner's user and principal both active, and ends the stream if any opening scope is no longer held by that exact name. Gained scopes are not picked up until the client reconnects.
+Opening a stream needs `events:read` (401 anonymous, 403 `insufficient_scope` without it, both before a stream is opened, with the challenges of section 14), as does `GET /v1/events`. Events are filtered with the principal the stream opened with, so the re-check also re-resolves that credential's current scopes (the user's roles and extra scopes with `session.scopes`, or the key's metadata with its owner), requiring the owner's user and principal both active, and ends the stream if any opening scope is no longer held by that exact name. Gained scopes are not picked up until the client reconnects.
 
 On an access token (external mode, section 14) the stream also ends at the token's `exp`, with no leeway. A request whose token is already at or past `exp`, accepted elsewhere only by the clock leeway, is answered 401 `invalid_token` (`token expired`) before a stream is opened, HEAD included. One timer runs at a time: the next heartbeat, or `exp` when that comes first, never a delay over 2³¹−1 ms; the next timer is armed before a check runs, so a slow check delays neither. The heartbeat re-checks only that the principal row is still the one the token mapped to, `active`, and not a device; the token's scopes cannot change, so they are not re-read. The between-page check of a replay also stops at `exp`, and a live event that arrives after `exp` is not written, so `Last-Event-ID` stays before it and a reconnect with a new token replays it.
 
@@ -497,12 +497,20 @@ The server runs in exactly one mode, fixed at boot by `OIDC_ISSUER` (`src/config
 
 | Presented | Needs | Resolves to |
 | --- | --- | --- |
-| `Authorization: Bearer` with a compact JWS (three dot-separated parts) | | refused: 401 `invalid_token` (`error_description="wrong issuer"`) on any route that needs a caller, the `/v1/auth/*` routes included. It is never handed to better-auth, whose own bearer values (a session token, or a token and its signature) never have three parts. Public routes ignore it |
+| `Authorization: Bearer` with a compact JWS (three dot-separated parts) | | refused: 401 `invalid_token` (`error_description="wrong issuer"`) on any route that needs a caller, the `/v1/auth/*` routes included. It is never handed to better-auth, whose own bearer values (a session token, or a token and its signature) never have three parts. The other public routes ignore it |
 | `Authorization: Bearer olld_…` | a usable key (section 6) and an active account | `apikey` principal |
 | any other session bearer or cookie | a live session (section 2), its device not revoked, and an active account | `user` principal |
-| none, or anything that fails, including an error while resolving | | `anonymous`: protected routes answer 401 |
+| none, or anything that fails, including an error while resolving | | `anonymous`: protected routes answer 401 `unauthenticated`, `WWW-Authenticate: Bearer` |
 
 An **active account** is the user's `status = 'active'` and the status `active` on the principal found by `(builtin, user id)` (`src/auth/account.ts`). The same condition guards device unlock, the three password sign-in routes, passkey authentication, `get-session` and the passkey routes, API-key creation for an owner, and the SSE re-check (section 10). A disabled principal answers as an inactive user does: 401, or 403 on the credential routes that tell a signed-in but inactive user so.
+
+### Challenges
+
+The problem-to-response mapper (`src/http/problems.ts`) is the one place `WWW-Authenticate` is made, from the problem type: `unauthenticated`, `invalid_token` and `insufficient_scope` get a `Bearer` challenge, and no other type does. In external mode it carries `resource_metadata="<API_RESOURCE>/.well-known/oauth-protected-resource"`; built-in mode serves no such document yet and leaves the parameter out. Every value is a fixed string, a catalog scope name with the prefix, or built from `API_RESOURCE`, never from the request.
+
+A signed-in caller without a needed scope gets 403 `insufficient_scope` with `requiredScope` (and `alsoAccepted` where the route declares other scopes that admit it): the `requireScope` guard, action routes included, and the `users:read` and `users:write` checks on another user's resources (and on a caller's own for an API key). A wrong password or device secret is 401 `unauthorized`, with no challenge: it is not a bearer credential. A refusal that no scope would lift is 403 `forbidden`.
+
+A CORS preflight (`CORS_ORIGINS` set) is answered before credential resolution, whatever its origin.
 
 ### External mode (`OIDC_ISSUER` set)
 
@@ -510,10 +518,10 @@ Only an access token from that one issuer authenticates. better-auth may be cons
 
 | Presented | Resolves to | A route that needs a caller answers |
 | --- | --- | --- |
-| no `Authorization` header (a cookie is ignored) | `anonymous` | 401 `unauthorized` |
-| a header that is not `Bearer <value>`, or a value the verifier refuses | `anonymous` with a refusal | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", error_description="<fixed reason>"` |
+| no `Authorization` header (a cookie is ignored) | `anonymous` | 401 `unauthenticated`, `WWW-Authenticate: Bearer resource_metadata="…"`, no `error` |
+| a header that is not `Bearer <value>`, or a value the verifier refuses | `anonymous` with a refusal | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", error_description="<fixed reason>", resource_metadata="…"` |
 | a token judged while no usable key set exists | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After` |
-| a good token, no principal `(OIDC_ISSUER, sub)`, and provisioning (section 13) refuses or does not apply (a public or undeclared route), or that row is a device | `anonymous` with a refusal | 403 `principal_not_provisioned`, no challenge |
+| a good token, no principal `(OIDC_ISSUER, sub)`, and provisioning (section 13) refuses or does not apply (an undeclared route), or that row is a device | `anonymous` with a refusal | 403 `principal_not_provisioned`, no challenge |
 | a good token, no principal, and its verified email matches more than one principal under `link-verified-email` | `anonymous` with a refusal | 403 `principal_ambiguous` |
 | a good token, no principal, linking needs userinfo and it answers 401 or 403 | `anonymous` with a refusal | 403 `principal_not_provisioned`, its `detail` saying the provider refused to describe the user, no challenge |
 | a good token, no principal, linking needs userinfo and it does not answer | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After: 10` |
@@ -521,7 +529,7 @@ Only an access token from that one issuer authenticates. better-auth may be cons
 | a good token, principal `active` | `token` principal | |
 | any error while resolving | `anonymous` with a refusal | 500 |
 
-A public route (`/v1/system/*`, `/openapi.json`, `/llms.txt`) answers as it would anonymously, whatever was presented. The refusal never quotes the token.
+A public route (declared `public`: `/v1/system/health`, `/v1/system/version`, `/openapi.json`, `/llms.txt`, `/.well-known/oauth-protected-resource`) is `anonymous` whatever was presented: its credential is not judged, so nothing is fetched, provisioned or refused. Another method on such a path is not public. The refusal never quotes the token.
 
 The `token` principal carries the principal id, the issuer and subject, the client id (`client_id`, else `azp`), the display name from the row, the token's effective scopes, and its `exp`. Its `label` is `service` when `sub` equals the client id, otherwise `user`, computed per request: the row's `kind` is not rewritten and `last_seen_at` is not written. There is no principal cache, so a disable is seen on the next request.
 

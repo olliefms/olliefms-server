@@ -110,6 +110,31 @@ const list = (value: string) =>
 
 const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
 
+// A web origin as written: a scheme, an authority, and at most one slash. What
+// follows an authority (a path, query or fragment), user information, a
+// backslash, whitespace and wildcards all fail it.
+const WEB_ORIGIN = /^https?:\/\/[^/\\?#@*\s\p{Cc}]+\/?$/iu;
+
+// The browser origins CORS answers, each as a browser sends it in Origin:
+// scheme://host[:port], lowercased, without a default port.
+function corsOrigins(value: string | undefined): string[] {
+  const invalid = () =>
+    fail(
+      "CORS_ORIGINS",
+      "must be a comma list of exact http or https origins, such as https://app.example.com; " +
+        "no path, wildcard or null",
+    );
+  const origins = list(value ?? "").map((entry) => {
+    if (!WEB_ORIGIN.test(entry)) return invalid();
+    try {
+      return new URL(entry).origin;
+    } catch {
+      return invalid();
+    }
+  });
+  return [...new Set(origins)];
+}
+
 function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig | null {
   for (const name of Object.keys(env)) {
     if (name.startsWith("OIDC_") && !(OIDC_SETTINGS as readonly string[]).includes(name)) {
@@ -261,6 +286,8 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     rpId: e.RP_ID,
     rpOrigin: e.RP_ORIGIN,
     port: e.PORT,
+    // Empty: no CORS headers.
+    corsOrigins: corsOrigins(env.CORS_ORIGINS),
     authLocalSignIn: e.AUTH_LOCAL_SIGNIN,
     scopePrefix: e.OIDC_SCOPE_PREFIX,
     apiResource,

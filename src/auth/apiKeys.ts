@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import type { AppDeps } from "../app.js";
 import { ALL_SCOPES, covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import { apikey as apikeyTable } from "../db/schema/index.js";
-import { credentialForbiddenResponse, payloadTooLargeResponse } from "../http/problemResponses.js";
+import { payloadTooLargeResponse, userCredentialForbiddenResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";
 import { canonicalUserId } from "../ids.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
@@ -72,7 +72,7 @@ const deleteApiKeyRoute = classifyRoute(
     request: { params: UserId.extend({ keyId: z.string().uuid() }) },
     responses: {
       204: { description: "Revoked" },
-      403: credentialForbiddenResponse,
+      403: userCredentialForbiddenResponse,
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
@@ -92,7 +92,7 @@ export const createApiKeyRoute = classifyRoute(
     },
     responses: {
       201: { description: "Created", content: { "application/json": { schema: Created } } },
-      403: credentialForbiddenResponse,
+      403: userCredentialForbiddenResponse,
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),
@@ -113,7 +113,7 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(createApiKeyRoute, async (c) => {
     const userId = canonicalUserId(c.req.valid("param").id);
     const p = c.get("principal");
-    assertCanWriteUser(p, userId);
+    assertCanWriteUser(p, userId, c.get("scopePrefix"));
     const body = c.req.valid("json");
     const owner = await findActiveAccount(deps.db, userId);
     if (!owner) throw notFound("User not found");
@@ -141,7 +141,7 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listApiKeysRoute, async (c) => {
     const p = c.get("principal");
     const userId = canonicalUserId(c.req.valid("param").id);
-    assertCanReadUser(p, userId);
+    assertCanReadUser(p, userId, c.get("scopePrefix"));
     const rows = await deps.db.query.apikey.findMany({ where: eq(apikeyTable.referenceId, userId) });
     return c.json({
       items: rows.map((k) => ({
@@ -159,7 +159,7 @@ export function mountApiKeys(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const p = c.get("principal");
     const { keyId } = c.req.valid("param");
     const userId = canonicalUserId(c.req.valid("param").id);
-    assertCanWriteUser(p, userId);
+    assertCanWriteUser(p, userId, c.get("scopePrefix"));
     const deleted = await deps.db
       .delete(apikeyTable)
       .where(and(eq(apikeyTable.id, keyId), eq(apikeyTable.referenceId, userId)))

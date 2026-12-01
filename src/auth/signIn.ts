@@ -5,7 +5,7 @@ import type { AppDeps } from "../app.js";
 import { ALL_SCOPES, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import { account, deviceSessions, session as sessionTable, user as userTable } from "../db/schema/index.js";
-import { forbidden, Problem, tooManyRequests, unauthorized, validation } from "../http/problems.js";
+import { credentialsRejected, forbidden, Problem, tooManyRequests, validation } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { findActiveAccount } from "./account.js";
 import {
@@ -282,7 +282,7 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
   return async (c) => {
     if (!deps.config.authLocalSignIn) throw localSignInDisabled();
     const { username, password, scopes } = c.req.valid("json");
-    if (!LOOKED_UP_USERNAME.test(username)) throw unauthorized("Invalid username or password");
+    if (!LOOKED_UP_USERNAME.test(username)) throw credentialsRejected("Invalid username or password");
     const [user] = await deps.db.select().from(userTable).where(eq(userTable.username, username)).limit(1);
     const key = signInFailureKey("username", username);
     const charge = await chargeFailure(deps.db, key);
@@ -300,14 +300,15 @@ export function signInHandler(deps: AppDeps): RouteHandler<typeof signInRoute, P
     await waitForPasswordWork();
     if (!user || !passwordHash) {
       await ctx.password.hash(password);
-      throw unauthorized("Invalid username or password");
+      throw credentialsRejected("Invalid username or password");
     }
     if (!(await ctx.password.verify({ hash: passwordHash, password }))) {
-      throw unauthorized("Invalid username or password");
+      throw credentialsRejected("Invalid username or password");
     }
     // Same verify, same 401, and the charge stays. A disabled account must not
     // look faster than a wrong password or clear the limiter row.
-    if (!(await findActiveAccount(deps.db, user.id))) throw unauthorized("Invalid username or password");
+    if (!(await findActiveAccount(deps.db, user.id)))
+      throw credentialsRejected("Invalid username or password");
     const granted = narrowScopes(entitledScopes(user.roles, user.extraScopes ?? []), scopes);
     if ("deny" in granted) {
       await undoCharge(deps.db, key, charge);

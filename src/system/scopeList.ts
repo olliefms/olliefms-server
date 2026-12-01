@@ -24,3 +24,10 @@ export function publishedScopes(
       status: status(def),
     }));
 }
+
+// The names RFC 9728 scopes_supported lists: those the version route publishes,
+// less the backlog ones, which no token can usefully ask for.
+export const supportedScopeNames = (prefix: string): string[] =>
+  publishedScopes(prefix)
+    .filter((scope) => scope.status !== "backlog")
+    .map((scope) => scope.name);

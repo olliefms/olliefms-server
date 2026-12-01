@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { notFound, refused } from "../cli/errors.js";
 import type { Config } from "../config.js";
 import {
@@ -136,6 +136,8 @@ async function lockServicePrincipal(tx: Tx, clientId: string): Promise<Principal
 export type ServiceStatusChange = {
   client: ClientRecord;
   changed: boolean;
+  // What disabling the client removed (a service account holds no grants).
+  dropped: { refreshTokens: number; codes: number };
   principalBefore: PrincipalRecord;
   principalAfter: PrincipalRecord;
 };
@@ -159,6 +161,7 @@ export async function setServiceAccountStatus(
   if (!client) throw notAServiceAccount();
   return {
     client,
+    dropped: { refreshTokens: change.refreshTokens, codes: change.codes },
     changed: change.changed || principalAfter.status !== principalBefore.status,
     principalBefore,
     principalAfter,
@@ -244,16 +247,24 @@ export async function listServiceAccounts(
   }));
 }
 
-// A service account's principal and its status, for the admin API's
-// presentation of a client.
+// Service accounts' principals and their statuses, by client id, for the
+// admin API's presentation of clients.
 export async function servicePrincipalsOf(
   db: Db | Tx,
   clientIds: readonly string[],
 ): Promise<Map<string, { id: string; status: string }>> {
   const found = new Map<string, { id: string; status: string }>();
-  for (const clientId of clientIds) {
-    const row = await findPrincipalBySubject(db, BUILTIN_ISSUER, clientId);
-    if (row && row.kind === "service") found.set(clientId, { id: row.id, status: row.status });
-  }
+  if (!clientIds.length) return found;
+  const rows = await db
+    .select({ id: principalTable.id, status: principalTable.status, subject: principalTable.subject })
+    .from(principalTable)
+    .where(
+      and(
+        eq(principalTable.issuer, BUILTIN_ISSUER),
+        eq(principalTable.kind, "service"),
+        inArray(principalTable.subject, [...clientIds]),
+      ),
+    );
+  for (const row of rows) found.set(row.subject, { id: row.id, status: row.status });
   return found;
 }

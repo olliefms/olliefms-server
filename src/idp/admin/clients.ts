@@ -3,17 +3,30 @@ import type { Context } from "hono";
 import { UNSAFE_NAME } from "../../cli/args.js";
 import type { AuditDraft } from "../../cli/audit.js";
 import { refused } from "../../cli/errors.js";
-import { classifyRoute, type PrincipalEnv, requireScope, SCOPE } from "../../core/auth/public.js";
-import type { Tx } from "../../db/client.js";
+import {
+  assertCanManageServiceAccount,
+  classifyRoute,
+  fromWire,
+  isScope,
+  type PrincipalEnv,
+  requireScope,
+  SCOPE,
+  type Scope,
+} from "../../core/auth/public.js";
+import type { Db, Tx } from "../../db/client.js";
+import { OAUTH_CLIENT_KINDS } from "../../db/schema/idp.js";
+import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
 import { notFound, Problem } from "../../http/problems.js";
 import {
   AUTH_METHODS,
+  type ClientRecord,
   type ClientSpec,
   ClientSpecProblem,
-  listClients,
   lockClient,
+  pageClients,
   presentClient,
+  readClient,
   registerClient,
   removeClient,
   rotateClientSecret,
@@ -22,17 +35,31 @@ import {
 } from "../clients.js";
 import { CLIENT_ID_RE, clientScope } from "../clientsFile.js";
 import type { IdpDeps } from "../deps.js";
+import {
+  assertServiceScopes,
+  createServiceAccount,
+  deleteServiceAccount,
+  lockServiceAccount,
+  rotateServiceAccountSecret,
+  servicePrincipalsOf,
+  setServiceAccountStatus,
+} from "../serviceAccounts.js";
 import { adminCaller, adminChange, judgedRead, problemResponse, refuseIdempotencyKey } from "./common.js";
 
 // The authorization server's clients over HTTP, built-in mode only, as the
-// `olliefms idp client` commands manage them: every route needs system:admin,
-// reads included (a client's registration is the instance's configuration).
-// A client registered here uses the authorization code grant with PKCE, as
-// every client does (src/idp/clients.ts); there is no update: remove and add.
-// IDP_CLIENTS_FILE wins at the next boot for a client it names, except the
-// disabled flag. A secret is shown once, so the routes that answer one refuse
-// Idempotency-Key and answer no-store. Each change is audited as the CLI's
-// command, with os_user "(api)" and the caller's principal; none writes an event.
+// `olliefms idp client` and `idp service-account` commands manage them: every
+// route needs system:admin, reads included (a client's registration is the
+// instance's configuration). An interactive client registered here uses the
+// authorization code grant with PKCE (src/idp/clients.ts); a service account
+// (kind "service") uses client_credentials and has a principal of its own,
+// changed with it (src/idp/serviceAccounts.ts), and the caller must cover
+// every scope it has (assertCanManageServiceAccount). A dynamic client is
+// listed, disabled, enabled and removed here, never created. There is no
+// update: remove and add. IDP_CLIENTS_FILE wins at the next boot for a client
+// it names, except the disabled flag. A secret is shown once, so the routes
+// that answer one refuse Idempotency-Key and answer no-store. Each change is
+// audited as the CLI's command, with os_user "(api)" and the caller's
+// principal; none writes an event.
 
 const Client = z
   .object({
@@ -59,20 +86,33 @@ const Client = z
       .datetime()
       .nullable()
       .openapi({ description: "When a token was last issued to it, to the minute; null for never" }),
+    principalId: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ description: "A service account only: its principal, null when it is missing" }),
+    principalStatus: z
+      .enum(["active", "disabled"])
+      .nullable()
+      .optional()
+      .openapi({ description: "A service account only: its principal's status" }),
+    description: z.string().nullable().optional().openapi({ description: "A service account only" }),
   })
   .openapi("IdpClient");
 
 const ClientId = z.object({ clientId: z.string() });
 
 const uris = z.array(z.string().max(2000)).max(20);
-const CreateBody = z
+const name = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls");
+const InteractiveBody = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .min(1)
-      .max(200)
-      .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls"),
+    kind: z.literal("interactive").optional().openapi({ description: "Default interactive" }),
+    name,
     redirectUris: uris.min(1),
     postLogoutRedirectUris: uris.optional(),
     authMethod: z.enum(AUTH_METHODS).optional().openapi({ description: "Default client_secret_basic" }),
@@ -85,6 +125,35 @@ const CreateBody = z
     firstParty: z.boolean().optional(),
   })
   .strict();
+const ServiceBody = z
+  .object({
+    kind: z.literal("service"),
+    name,
+    scopes: z
+      .array(z.string().max(200))
+      .min(1)
+      .max(100)
+      .openapi({ description: "Catalog names, prefixed or short; no OpenID Connect scope, no wildcard" }),
+    authMethod: z
+      .enum(["client_secret_basic", "client_secret_post"])
+      .optional()
+      .openapi({ description: "Default client_secret_basic" }),
+    description: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .refine((v) => !UNSAFE_NAME.test(v), "must be printable, with no bidirectional controls")
+      .optional(),
+    allowPrivileged: z
+      .boolean()
+      .optional()
+      .openapi({ description: "Needed for system:admin and users:write" }),
+  })
+  .strict();
+const CreateBody = z.union([InteractiveBody, ServiceBody]);
+
+const ListQuery = listParamsSchema.extend({ kind: z.enum(OAUTH_CLIENT_KINDS).optional() });
 
 const admin = { kind: "scoped", scopes: [SCOPE.systemAdmin] } as const;
 const ok = <T extends z.ZodTypeAny>(description: string, schema: T) => ({
@@ -106,8 +175,14 @@ const listRoute = classifyRoute(
     tags: ["idp"],
     operationId: "idp.clients.list",
     summary: "List the authorization server's clients, never their secrets",
+    description: "In creation order, a page at a time; kind filters.",
     middleware: [requireScope(SCOPE.systemAdmin)],
-    responses: { 200: ok("Clients", z.object({ items: z.array(Client) })), 403: common[403] },
+    request: { query: ListQuery },
+    responses: {
+      200: ok("Clients", z.object({ items: z.array(Client), nextCursor: z.string().nullable() })),
+      400: problemResponse("A bad query or cursor (validation, invalid-cursor)"),
+      403: common[403],
+    },
   }),
   admin,
 );
@@ -134,18 +209,35 @@ const createClientRoute = classifyRoute(
     path: "/v1/idp/clients",
     tags: ["idp"],
     operationId: "idp.clients.create",
-    summary: "Register a client for the authorization code flow with PKCE",
+    summary: "Register a client for the authorization code flow with PKCE, or a service account",
     description:
-      "Confidential (client_secret_basic or client_secret_post) unless authMethod is none. A confidential " +
-      `client's secret is returned once and only its hash is stored. firstParty skips consent.${SECRET}`,
+      "kind interactive (the default): confidential (client_secret_basic or client_secret_post) unless " +
+      "authMethod is none; firstParty skips consent. kind service: a service account, an OAuth client " +
+      "using client_credentials for exactly the scopes listed, and its principal, together; system:admin " +
+      "and users:write need allowPrivileged, and the caller must hold every scope listed except a " +
+      "service-account-only one (403 insufficient_scope naming the first it lacks). A secret is returned " +
+      `once and only its hash is stored.${SECRET}`,
     middleware: [requireScope(SCOPE.systemAdmin), refuseIdempotencyKey()],
     request: { body: { content: { "application/json": { schema: CreateBody } }, required: true } },
     responses: {
-      201: ok("Registered", z.object({ client: Client, clientSecret: z.string().nullable() })),
+      201: ok(
+        "Registered",
+        z.object({
+          client: Client,
+          clientSecret: z.string().nullable(),
+          principalId: z.string().optional().openapi({ description: "A service account only" }),
+        }),
+      ),
       400: problemResponse("A bad body, or an Idempotency-Key (validation)"),
-      403: common[403],
+      403: problemResponse(
+        "insufficient_scope naming system:admin, or a scope a service account is to have that the caller " +
+          "lacks; or a device credential (forbidden)",
+      ),
       413: payloadTooLargeResponse("1 MiB"),
-      422: problemResponse("invalid-client (a redirect URI this server refuses) or unknown-scope"),
+      422: problemResponse(
+        "invalid-client (a redirect URI this server refuses), unknown-scope, unavailable-scope or " +
+          "privileged-scope",
+      ),
     },
   }),
   admin,
@@ -170,27 +262,35 @@ const statusRoute = (verb: "disable" | "enable", summary: string, description: s
             client: Client,
             changed: z.boolean(),
             dropped: z.object({ refreshTokens: z.number().int().optional(), codes: z.number().int() }),
+            principal: z
+              .object({ id: z.string(), status: z.enum(["active", "disabled"]) })
+              .optional()
+              .openapi({ description: "A service account only: its principal, changed with it" }),
           }),
         ),
         ...common,
-        409: problemResponse("idempotency-in-progress"),
+        409: problemResponse("idempotency-in-progress, or service-principal-missing"),
         422: problemResponse("idempotency-mismatch"),
       },
     }),
     admin,
   );
 
+const SERVICE_CHANGE =
+  " A service account's principal changes with it, and the caller must hold every scope it has " +
+  "(service-account-only ones excepted).";
 const disableRoute = statusRoute(
   "disable",
   "Disable a client",
   "Refused at authorize and token from now on. Its refresh tokens and unspent codes are removed; access " +
-    "tokens already issued run out. Consents stay.",
+    "tokens already issued run out, except a service account's, whose principal is disabled so they are " +
+    `refused at once. Consents stay.${SERVICE_CHANGE}`,
 );
 const enableRoute = statusRoute(
   "enable",
   "Enable a client",
   "Its unspent codes are removed again, so none minted while it was being disabled is spent after; refresh " +
-    "tokens are not restored. Consents stay.",
+    `tokens are not restored. Consents stay. A service account's principal is enabled too.${SERVICE_CHANGE}`,
 );
 
 const rotateRoute = classifyRoute(
@@ -200,8 +300,8 @@ const rotateRoute = classifyRoute(
     path: "/v1/idp/clients/{clientId}/rotate-secret",
     tags: ["idp"],
     operationId: "idp.clients.rotateSecret",
-    summary: "Give a confidential client a new secret",
-    description: `The old secret stops working at once; grants stay.${SECRET}`,
+    summary: "Give a confidential client or a service account a new secret",
+    description: `The old secret stops working at once; grants stay.${SERVICE_CHANGE}${SECRET}`,
     middleware: [requireScope(SCOPE.systemAdmin), refuseIdempotencyKey()],
     request: { params: ClientId },
     responses: {
@@ -224,7 +324,8 @@ const removeRoute = classifyRoute(
     summary: "Remove a client",
     description:
       "With its refresh tokens, unspent codes and consents. Access tokens it holds run out. A client " +
-      `IDP_CLIENTS_FILE names comes back at the next boot.${KEYED}`,
+      "IDP_CLIENTS_FILE names comes back at the next boot. A service account's principal is disabled, " +
+      `unlinked and kept, so its tokens stop working at once.${SERVICE_CHANGE}${KEYED}`,
     middleware: [requireScope(SCOPE.systemAdmin)],
     request: { params: ClientId },
     responses: {
@@ -238,11 +339,45 @@ const removeRoute = classifyRoute(
 );
 
 type Presented = ReturnType<typeof presentClient>;
-const wire = (c: Presented) => ({
+type ServicePart = { principal: { id: string; status: string } | null; description: string | null };
+const wire = (c: Presented, service?: ServicePart) => ({
   ...c,
   createdAt: c.createdAt?.toISOString() ?? null,
   lastUsedAt: c.lastUsedAt?.toISOString() ?? null,
+  ...(service
+    ? {
+        principalId: service.principal?.id ?? null,
+        principalStatus: service.principal?.status ?? null,
+        description: service.description,
+      }
+    : {}),
 });
+
+// Clients as the API shows them, a service account with its principal.
+async function presentAll(db: Db | Tx, clients: readonly ClientRecord[]) {
+  const principals = await servicePrincipalsOf(
+    db,
+    clients.filter((c) => c.kind === "service").map((c) => c.clientId),
+  );
+  return clients.map((c) =>
+    wire(
+      presentClient(c),
+      c.kind === "service"
+        ? { principal: principals.get(c.clientId) ?? null, description: c.description }
+        : undefined,
+    ),
+  );
+}
+
+// A service account's registered scopes, as catalog names.
+const scopesOf = (client: ClientRecord, prefix: string): Scope[] =>
+  (client.scopes ?? []).flatMap((name) => {
+    const scope = fromWire(name, prefix);
+    return scope ? [scope] : [];
+  });
+
+const unknownScope = () =>
+  new Problem(422, "unknown-scope", "Unprocessable Content", "A scope is not in the catalog");
 
 // ensureResource: the authorization server's instance resolved, which seeds
 // the API resource a client is linked to.
@@ -260,6 +395,10 @@ export function mountIdpClients(
   // The client a path names. Anything that is not a client id matches none
   // and is not recorded: it may be a secret pasted in the wrong place.
   const idOf = (given: string) => (CLIENT_ID_RE.test(given) ? given : null);
+  // A client's kind never changes, so it is read before the change, to choose
+  // the command the change is audited as. Undefined: no such client.
+  const kindOf = async (clientId: string | null) =>
+    clientId === null ? undefined : (await readClient(deps.db, clientId))?.kind;
   const locked = async (tx: Tx, clientId: string | null, draft: AuditDraft) => {
     const client = clientId === null ? undefined : await lockClient(tx, clientId);
     if (!client) throw notFound("Client not found");
@@ -269,39 +408,106 @@ export function mountIdpClients(
     }
     return client;
   };
+  // A service account, locked after the owner lock, and judged: the caller
+  // must cover every scope it has.
+  const lockedService = async (
+    tx: Tx,
+    clientId: string,
+    draft: AuditDraft,
+    current: Parameters<typeof assertCanManageServiceAccount>[0],
+  ) => {
+    const client = await lockServiceAccount(tx, clientId);
+    draft.target = client.clientId;
+    assertCanManageServiceAccount(current, scopesOf(client, prefix), prefix);
+    return client;
+  };
 
   app.openapi(listRoute, async (c) => {
     await judgedRead(deps, adminCaller(c, what), SCOPE.systemAdmin);
-    const items = (await listClients(deps.db)).map((client) => wire(presentClient(client)));
-    return respond(c, { status: 200, body: { items } });
+    const { limit, cursor, kind } = c.req.valid("query");
+    const rows = await pageClients(deps.db, {
+      limit,
+      ...(kind ? { kind } : {}),
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
+    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    return respond(c, { status: 200, body: { items: await presentAll(deps.db, items), nextCursor } });
   });
 
   app.openapi(getRoute, async (c) => {
     await judgedRead(deps, adminCaller(c, what), SCOPE.systemAdmin);
     const clientId = idOf(c.req.valid("param").clientId);
-    const client =
-      clientId === null ? undefined : (await listClients(deps.db)).find((x) => x.clientId === clientId);
+    const client = clientId === null ? undefined : await readClient(deps.db, clientId);
     if (!client) throw notFound("Client not found");
-    return respond(c, { status: 200, body: wire(presentClient(client)) });
+    const [shown] = await presentAll(deps.db, [client]);
+    return respond(c, { status: 200, body: shown });
   });
 
   app.openapi(createClientRoute, async (c) => {
     const p = adminCaller(c, what);
     const body = c.req.valid("json");
+    if (body.kind === "service") {
+      const scopes = body.scopes.map((value) => {
+        const scopeName = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+        if (!isScope(scopeName)) throw unknownScope();
+        return scopeName;
+      });
+      const unique = [...new Set(scopes)];
+      const authMethod = body.authMethod ?? "client_secret_basic";
+      const allowPrivileged = body.allowPrivileged ?? false;
+      await ensureResource();
+      const draft: AuditDraft = {
+        target: null,
+        detail: {
+          name: body.name,
+          scopes: unique.map((scope) => `${prefix}${scope}`),
+          allowPrivileged,
+          authMethod,
+          descriptionSet: body.description !== undefined,
+        },
+      };
+      const result = await adminChange(
+        deps,
+        c,
+        p,
+        {
+          command: "idp service-account create",
+          draft,
+          path: c.req.path,
+          idempotent: false,
+          scope: SCOPE.systemAdmin,
+        },
+        async (tx, current) => {
+          // What may be asked first (422), then whether this caller may (403).
+          assertServiceScopes(unique, allowPrivileged);
+          assertCanManageServiceAccount(current, unique, prefix);
+          const made = await createServiceAccount(tx, config, {
+            name: body.name,
+            scopes: unique,
+            allowPrivileged,
+            authMethod,
+            description: body.description ?? null,
+          });
+          draft.target = made.clientId;
+          Object.assign(draft.detail, { clientId: made.clientId, principalId: made.principalId });
+          const client = await lockClient(tx, made.clientId);
+          if (!client) throw new Error("the new client is missing");
+          const [shown] = await presentAll(tx, [client]);
+          return {
+            status: 201,
+            body: { client: shown, clientSecret: made.clientSecret, principalId: made.principalId },
+          };
+        },
+      );
+      return respond(c, result, { "cache-control": "no-store" });
+    }
     const scopes =
       body.scopes === null || body.scopes === undefined
         ? null
         : body.scopes.map((value) => {
             const scope =
               value.startsWith(prefix) || !value.includes(":") ? clientScope(value, prefix) : null;
-            if (!scope) {
-              throw new Problem(
-                422,
-                "unknown-scope",
-                "Unprocessable Content",
-                "A scope is not in the catalog",
-              );
-            }
+            if (!scope) throw unknownScope();
             return scope;
           });
     const spec: ClientSpec = {
@@ -361,17 +567,50 @@ export function mountIdpClients(
       const clientId = idOf(c.req.valid("param").clientId);
       const verb = disabled ? "disable" : "enable";
       const draft: AuditDraft = { target: null, detail: { clientId } };
+      const service = (await kindOf(clientId)) === "service" && clientId !== null;
+      const spec = {
+        draft,
+        path: clientId === null ? c.req.path : `/v1/idp/clients/${clientId}/${verb}`,
+        idempotent: true,
+        scope: SCOPE.systemAdmin,
+      } as const;
+      if (service) {
+        const result = await adminChange(
+          deps,
+          c,
+          p,
+          { ...spec, command: disabled ? "idp service-account disable" : "idp service-account enable" },
+          async (tx, current) => {
+            await lockedService(tx, clientId, draft, current);
+            const change = await setServiceAccountStatus(tx, clientId, disabled);
+            Object.assign(draft.detail, {
+              name: change.client.name,
+              principalId: change.principalAfter.id,
+              changed: change.changed,
+              principalBefore: change.principalBefore.status,
+            });
+            const [shown] = await presentAll(tx, [change.client]);
+            return {
+              status: 200,
+              body: {
+                client: shown,
+                changed: change.changed,
+                dropped: {
+                  ...(disabled ? { refreshTokens: change.dropped.refreshTokens } : {}),
+                  codes: change.dropped.codes,
+                },
+                principal: { id: change.principalAfter.id, status: change.principalAfter.status },
+              },
+            };
+          },
+        );
+        return respond(c, result);
+      }
       const result = await adminChange(
         deps,
         c,
         p,
-        {
-          command: disabled ? "idp client disable" : "idp client enable",
-          draft,
-          path: clientId === null ? c.req.path : `/v1/idp/clients/${clientId}/${verb}`,
-          idempotent: true,
-          scope: SCOPE.systemAdmin,
-        },
+        { ...spec, command: disabled ? "idp client disable" : "idp client enable" },
         async (tx) => {
           const client = await locked(tx, clientId, draft);
           const change = await setClientDisabled(tx, client.clientId, disabled);
@@ -400,17 +639,26 @@ export function mountIdpClients(
     const p = adminCaller(c, what);
     const clientId = idOf(c.req.valid("param").clientId);
     const draft: AuditDraft = { target: null, detail: { clientId } };
+    const spec = { draft, path: c.req.path, idempotent: false, scope: SCOPE.systemAdmin } as const;
+    if ((await kindOf(clientId)) === "service" && clientId !== null) {
+      const result = await adminChange(
+        deps,
+        c,
+        p,
+        { ...spec, command: "idp service-account rotate-secret" },
+        async (tx, current) => {
+          await lockedService(tx, clientId, draft, current);
+          const rotated = await rotateServiceAccountSecret(tx, clientId);
+          return { status: 200, body: { clientId, clientSecret: rotated.clientSecret } };
+        },
+      );
+      return respond(c, result, { "cache-control": "no-store" });
+    }
     const result = await adminChange(
       deps,
       c,
       p,
-      {
-        command: "idp client rotate-secret",
-        draft,
-        path: c.req.path,
-        idempotent: false,
-        scope: SCOPE.systemAdmin,
-      },
+      { ...spec, command: "idp client rotate-secret" },
       async (tx) => {
         const client = await locked(tx, clientId, draft);
         if (client.authMethod === "none") throw refused("public-client", "A public client has no secret");
@@ -425,24 +673,37 @@ export function mountIdpClients(
     const p = adminCaller(c, what);
     const clientId = idOf(c.req.valid("param").clientId);
     const draft: AuditDraft = { target: null, detail: { clientId } };
-    await adminChange(
-      deps,
-      c,
-      p,
-      {
-        command: "idp client remove",
-        draft,
-        path: clientId === null ? c.req.path : `/v1/idp/clients/${clientId}`,
-        idempotent: true,
-        scope: SCOPE.systemAdmin,
-      },
-      async (tx) => {
-        const client = await locked(tx, clientId, draft);
-        const removed = await removeClient(tx, client.clientId);
-        Object.assign(draft.detail, { name: client.name, ...removed });
-        return { status: 204, body: {} };
-      },
-    );
+    const spec = {
+      draft,
+      path: clientId === null ? c.req.path : `/v1/idp/clients/${clientId}`,
+      idempotent: true,
+      scope: SCOPE.systemAdmin,
+    } as const;
+    if ((await kindOf(clientId)) === "service" && clientId !== null) {
+      await adminChange(
+        deps,
+        c,
+        p,
+        { ...spec, command: "idp service-account delete" },
+        async (tx, current) => {
+          await lockedService(tx, clientId, draft, current);
+          const deleted = await deleteServiceAccount(tx, clientId);
+          Object.assign(draft.detail, {
+            name: deleted.client.name,
+            principalId: deleted.principalId,
+            scopes: deleted.client.scopes,
+          });
+          return { status: 204, body: {} };
+        },
+      );
+      return c.body(null, 204) as never;
+    }
+    await adminChange(deps, c, p, { ...spec, command: "idp client remove" }, async (tx) => {
+      const client = await locked(tx, clientId, draft);
+      const removed = await removeClient(tx, client.clientId);
+      Object.assign(draft.detail, { name: client.name, ...removed });
+      return { status: 204, body: {} };
+    });
     return c.body(null, 204) as never;
   });
 }

@@ -1,5 +1,5 @@
 import type { SignedIn } from "../core/auth/principal.js";
-import { covers, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, hasScope, SCOPE, SCOPE_CATALOG, type Scope } from "../core/auth/scopes.js";
 import { cannotDisableSelf, forbidden, insufficientScope } from "../http/problems.js";
 import { fields, internal, present } from "./present.js";
 
@@ -27,6 +27,20 @@ export function assertCanChangeAccount(
     throw insufficientScope(SCOPE.systemAdmin, prefix);
   }
   for (const scope of [...(target.before ?? []), ...target.after]) {
+    if (!covers(p.scopes, scope)) throw insufficientScope(scope, prefix);
+  }
+}
+
+// A service account over the admin API (/v1/idp/clients, system:admin): the
+// caller must cover every scope the account has, or is to have, so a token a
+// client narrowed cannot make or take over one wider than itself. A scope
+// marked service-account-only, which no person holds, needs only the route's
+// system:admin. Applies to creating one and to every change of one (disable,
+// enable, a new secret, delete). The first scope missing is named.
+export function assertCanManageServiceAccount(p: SignedIn, scopes: readonly Scope[], prefix: string): void {
+  if (p.kind === "device") throw forbidden("A device credential cannot manage service accounts");
+  for (const scope of scopes) {
+    if (SCOPE_CATALOG[scope].serviceAccountsOnly) continue;
     if (!covers(p.scopes, scope)) throw insufficientScope(scope, prefix);
   }
 }

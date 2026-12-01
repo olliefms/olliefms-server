@@ -61,14 +61,6 @@ describe("a non-active user cannot sign in with a passkey or manage one", () => 
       .where(eq(passkeyTable.credentialID, passkey.id));
     if (!row) throw new Error("registered passkey was not stored");
 
-    const enrolled = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ deviceName: "phone", platform: "ios", pin: "4821" }),
-    });
-    expect(enrolled.status).toBe(201);
-    const device = (await enrolled.json()) as { deviceSessionId: string; deviceSecret: string };
-
     await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, user.id));
     const before = await sessionTokens(user.id);
 
@@ -124,18 +116,6 @@ describe("a non-active user cannot sign in with a passkey or manage one", () => 
       from("198.51.100.40"),
     );
     expect(signIn.status).toBe(401);
-    expect(await sessionTokens(user.id)).toEqual(before);
-
-    const unlock = await t.app.request("/v1/auth/unlock", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        deviceSessionId: device.deviceSessionId,
-        deviceSecret: device.deviceSecret,
-        pin: "4821",
-      }),
-    });
-    expect(unlock.status).toBe(401);
     expect(await sessionTokens(user.id)).toEqual(before);
   });
 });

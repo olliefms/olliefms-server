@@ -23,10 +23,6 @@ function firstRow(result: unknown): Record<string, unknown> | undefined {
   return rows[0] as Record<string, unknown> | undefined;
 }
 
-export function deviceFailureKey(deviceSessionId: string): string {
-  return `dev:${deviceSessionId}`;
-}
-
 // Real and unknown identifiers share this shape. The key does not say whether
 // an account exists. Authentication still resolves email and username to one user.
 export function signInFailureKey(kind: "username" | "email", normalized: string): string {
@@ -68,8 +64,8 @@ function limiterNow() {
 }
 
 export async function pruneExpiredFailures(db: SqlDb): Promise<void> {
-  // The hook runs here so a prune that moves back under the device lock
-  // holds these row locks in that same transaction.
+  // The hook runs here so a test can hold these row locks in the caller's
+  // transaction.
   if (chargePrune) await chargePrune(db);
   await db.execute(sql`
     with doomed as (

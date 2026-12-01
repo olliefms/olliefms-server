@@ -94,7 +94,6 @@ export type Scope = (typeof SCOPE)[keyof typeof SCOPE];
 
 // The change that adds the first route requiring a scope no route uses yet.
 export type ReservedRef =
-  | "P12"
   | "P16"
   | "R19"
   | "R20"
@@ -156,12 +155,10 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.devicesRead]: {
     description: "List enrolled truck devices, their truck and status",
     reach: "all",
-    reserved: "P12",
   },
   [SCOPE.devicesWrite]: {
     description: "Enrol a device for a truck, rotate its secret, revoke it",
     reach: "all",
-    reserved: "P12",
   },
   [SCOPE.eventsRead]: {
     description: "The event list and stream, each event still filtered by policy",

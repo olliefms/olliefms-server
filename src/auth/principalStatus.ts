@@ -1,15 +1,21 @@
 import { eq } from "drizzle-orm";
+import { deleteDeviceCredentials } from "../core/auth/devices.js";
 import { BUILTIN_ISSUER, findPrincipal, type PrincipalRecord, setStatus } from "../core/auth/directory.js";
 import { DEVICE_ISSUER } from "../core/auth/provisioning.js";
 import type { Tx } from "../db/client.js";
-import { type PrincipalStatus, principal as principalTable, user as userTable } from "../db/schema/index.js";
+import {
+  device as deviceTable,
+  type PrincipalStatus,
+  principal as principalTable,
+  user as userTable,
+} from "../db/schema/index.js";
 import { UUID_RE } from "../ids.js";
-import type { RevokedCounts } from "./deviceSessions.js";
 import { holdsOwnerRole, lockOwners, removesLastActiveOwner } from "./ownerProtection.js";
-import { NOTHING_REVOKED, revokeUserCredentials } from "./revokeUser.js";
+import { type RevokedCounts, revokeUserCredentials } from "./revokeUser.js";
 
 // changed: the principal was relinked while this ran, so nothing was judged.
-export type StatusRefusal = "not-found" | "changed" | "device" | "last-owner";
+// device-revoked: enabling the principal of a revoked device, which stays revoked.
+export type StatusRefusal = "not-found" | "changed" | "device-revoked" | "last-owner";
 
 export class StatusRefused extends Error {
   constructor(readonly refusal: StatusRefusal) {
@@ -35,8 +41,9 @@ export type StatusRequest = {
 
 export type StatusChange = {
   principal: PrincipalRecord;
-  // For the account of a built-in principal: what signing it out removed.
-  account: { revoked: RevokedCounts } | null;
+  // For a built-in account, what signing it out removed; for a device, its
+  // bearers. Null for any other principal.
+  revoked: RevokedCounts | null;
 };
 
 async function lockAccount(tx: Tx, userId: string) {
@@ -52,11 +59,14 @@ async function lockAccount(tx: Tx, userId: string) {
 // transaction must be read committed, and rolls back when this throws.
 //
 // Locks, in the order every writer takes them: the owner lock (built-in mode),
-// the user row, the principal row, then the devices.
+// the user row, the principal row, then a device's row.
 //
 // A built-in account is signed out when it is disabled, and again when it is
 // enabled from disabled, which removes what a request in flight committed in
-// between. The user's own status is not written.
+// between. The user's own status is not written. A device's bearers are
+// deleted on the same two occasions, so one from before a disable never works
+// again; the device unlocks with its secret. A revoked device's principal is
+// not enabled.
 export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promise<StatusChange> {
   const { principalId, status, builtinMode } = request;
   if (builtinMode) await lockOwners(tx);
@@ -72,10 +82,23 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
     .for("no key update");
   if (!row || row.issuer !== seen.issuer || row.subject !== seen.subject) throw new StatusRefused("changed");
   request.locked?.(row);
-  if (isDevicePrincipal(row)) throw new StatusRefused("device");
   // From the locked user row: active or not, a holder of the role is an owner.
   const owner = builtinMode && user !== undefined && holdsOwnerRole(user.roles);
   request.authorize?.({ principal: row, owner });
+  const signOut = status === "disabled" || row.status === "disabled";
+  if (isDevicePrincipal(row)) {
+    const [device] = await tx
+      .select({ revokedAt: deviceTable.revokedAt })
+      .from(deviceTable)
+      .where(eq(deviceTable.id, row.id))
+      .for("no key update");
+    if (status === "active" && (!device || device.revokedAt !== null))
+      throw new StatusRefused("device-revoked");
+    const updated = row.status === status ? row : await setStatus(tx, row.id, status);
+    if (!updated) throw new StatusRefused("not-found");
+    const deviceCredentials = signOut ? await deleteDeviceCredentials(tx, row.id) : 0;
+    return { principal: updated, revoked: { deviceCredentials } };
+  }
   if (user && owner && status === "disabled") {
     const active = user.status === "active" && row.status === "active";
     const before = { roles: user.roles, status: active ? "active" : "disabled" };
@@ -85,8 +108,7 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
   }
   const updated = row.status === status ? row : await setStatus(tx, row.id, status);
   if (!updated) throw new StatusRefused("not-found");
-  if (!user) return { principal: updated, account: null };
-  const signOut = status === "disabled" || row.status === "disabled";
-  const revoked = signOut ? await revokeUserCredentials(tx, user.id) : NOTHING_REVOKED;
-  return { principal: updated, account: { revoked } };
+  if (!user) return { principal: updated, revoked: null };
+  const revoked = signOut ? await revokeUserCredentials(tx, user.id) : { sessions: 0 };
+  return { principal: updated, revoked };
 }

@@ -51,9 +51,6 @@ function appWith(env: Record<string, string>, options: Partial<Pick<AppDeps, "us
     config,
     version: "test",
     driverProfileIdFor: async () => null,
-    issueSession: async () => {
-      throw new Error("a session was issued in external mode");
-    },
     eventBus: t.eventBus,
     ...options,
   });

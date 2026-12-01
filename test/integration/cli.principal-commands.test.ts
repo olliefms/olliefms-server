@@ -4,11 +4,17 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { BUILTIN_ISSUER, findPrincipal } from "../../src/core/auth/directory.js";
-import { principal as principalTable, user as userTable } from "../../src/db/schema/index.js";
+import {
+  deviceCredential,
+  device as deviceTable,
+  principal as principalTable,
+  user as userTable,
+} from "../../src/db/schema/index.js";
 import { uuidv7 } from "../../src/ids.js";
 import { LocalIssuer } from "../auth-matrix/localIssuer.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, removeAllUsers, SECRETS } from "../helpers/cli.js";
+import { seedDevice, unlock, unlockRequest } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 
 const RESOURCE = "http://localhost:3000";
@@ -35,6 +41,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await removeAllUsers(t);
+  await t.db.delete(deviceCredential);
+  await t.db.delete(deviceTable);
   await t.db.delete(principalTable);
   local.discovery = "ok";
   local.jwks = "ok";
@@ -401,27 +409,61 @@ describe("principal disable and enable", () => {
     expect(ext.stderr).toContain("principal enable");
   });
 
-  it.each([
-    ["disable", "active", "built-in"],
-    ["disable", "active", "external"],
-    ["enable", "disabled", "built-in"],
-    ["enable", "disabled", "external"],
-  ] as const)("refuses to %s a device principal (%s, %s mode)", async (verb, status, mode) => {
-    const d = await insertPrincipal({ subject: "truck", issuer: "device", kind: "device", status });
-    const { result, rows } = await auditDuring(t, () =>
-      cli(t, ["principal", verb, d.id], mode === "external" ? { env: external } : {}),
-    );
-    expect(result.code).toBe(4);
-    expect(rows).toMatchObject([
-      {
-        command: `principal ${verb}`,
-        target: d.id,
-        result: "refused",
-        detail: { refusal: "device-principal" },
-      },
-    ]);
-    expect(await row(d.id)).toMatchObject({ status });
-  });
+  it.each([["built-in"], ["external"]] as const)(
+    "disables a device's principal, deleting its bearers, and enables it again (%s mode)",
+    async (mode) => {
+      const env = mode === "external" ? { env: external } : {};
+      const d = await seedDevice(t.db, { enrolledBy: opsId });
+      const { headers } = await unlock(t.app, d.id, d.secret);
+      const { result, rows } = await auditDuring(t, () =>
+        cli(t, ["principal", "disable", d.id, "--json"], env),
+      );
+      expect(result.code).toBe(0);
+      expect(result.json()).toMatchObject({ revoked: { deviceCredentials: 1 } });
+      expect(rows).toMatchObject([
+        {
+          command: "principal disable",
+          target: d.id,
+          result: "ok",
+          detail: { revoked: { deviceCredentials: 1 } },
+        },
+      ]);
+      expect(await row(d.id)).toMatchObject({ status: "disabled" });
+      expect((await t.app.request("/v1/me", { headers })).status).toBe(401);
+      expect((await cli(t, ["principal", "enable", d.id], env)).code).toBe(0);
+      expect(await row(d.id)).toMatchObject({ status: "active" });
+      expect((await t.app.request("/v1/me", { headers })).status).toBe(401);
+      expect((await unlockRequest(t.app, d.id, { secret: d.secret })).status).toBe(200);
+    },
+  );
+
+  it.each([["built-in"], ["external"]] as const)(
+    "refuses to enable the principal of a revoked device, or of none (%s mode)",
+    async (mode) => {
+      const env = mode === "external" ? { env: external } : {};
+      const revoked = await seedDevice(t.db, { enrolledBy: opsId });
+      expect((await cli(t, ["device", "revoke", revoked.id], env)).code).toBe(0);
+      const bare = await insertPrincipal({
+        subject: "truck",
+        issuer: "device",
+        kind: "device",
+        status: "disabled",
+      });
+      for (const id of [revoked.id, bare.id]) {
+        const { result, rows } = await auditDuring(t, () => cli(t, ["principal", "enable", id], env));
+        expect(result.code).toBe(4);
+        expect(rows).toMatchObject([
+          {
+            command: "principal enable",
+            target: id,
+            result: "refused",
+            detail: { refusal: "device-revoked" },
+          },
+        ]);
+        expect(await row(id)).toMatchObject({ status: "disabled" });
+      }
+    },
+  );
 
   it("disables an external principal at once", async () => {
     const p = await insertPrincipal({ subject: "ext" });

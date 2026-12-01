@@ -1,13 +1,13 @@
-import { and, eq, gt, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { and, eq, gt, ne } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppDeps } from "../app.js";
+import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "../core/auth/devices.js";
 import { builtinPrincipalOf, findPrincipalBySubject } from "../core/auth/directory.js";
 import { type IssuerVerifier, looksLikeJws } from "../core/auth/issuer.js";
 import type { Provisioner } from "../core/auth/provisioning.js";
 import { covers, hasScope, type Scope } from "../core/auth/scopes.js";
 import type { Db } from "../db/client.js";
 import {
-  deviceSessions,
   principal as principalTable,
   session as sessionTable,
   user as userTable,
@@ -59,20 +59,35 @@ export type TokenPrincipal = {
   driverProfileId?: string;
   expiresAt: Date;
 };
+// An olldv_ bearer from a device unlock. principalId is the device's principal,
+// whose id is the device id. scopes are the ones stored at enrolment, never
+// re-derived. truckId is what "own" means for it. credentialId and expiresAt are
+// the bearer's, for the stream re-check and its end. It is not a person: routes
+// about accounts, credentials and principals refuse it whatever it holds.
+export type DevicePrincipal = {
+  kind: "device";
+  principalId: string;
+  label: "device";
+  deviceId: string;
+  credentialId: string;
+  truckId: string;
+  displayName: string;
+  scopes: Scope[];
+  expiresAt: Date;
+};
 export type Principal =
   | (Base & { kind: "user"; sessionId: string; scopedDown: boolean })
   | TokenPrincipal
-  // Reserved for the signed-device phase (RFC 9421 signed requests).
-  | { kind: "device"; deviceId: string; assetId?: string }
+  | DevicePrincipal
   | { kind: "anonymous" };
 
 // What /v1/me reports about a signed-in caller besides the principal. expiresAt is
-// that of the session or access token presented.
+// that of the session, access token or device bearer presented.
 export type Caller = { username: string | null; expiresAt: Date };
 
 // Every kind that is signed in and holds scopes.
-export type SignedIn = Exclude<Principal, { kind: "device" } | { kind: "anonymous" }>;
-export const isSignedIn = (p: Principal): p is SignedIn => p.kind !== "device" && p.kind !== "anonymous";
+export type SignedIn = Exclude<Principal, { kind: "anonymous" }>;
+export const isSignedIn = (p: Principal): p is SignedIn => p.kind !== "anonymous";
 
 // resolvePrincipal sets principal and scopePrefix, and in external mode
 // resourceMetadata, which challenges name. caller is absent for an anonymous
@@ -129,34 +144,6 @@ export function principalFromUser(
   };
 }
 
-// The device row, not a cached session. A revoke that has committed is visible
-// on the next request even when the session row is still there.
-export async function sessionDeviceId(db: Db, sessionId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ deviceSessionId: sessionTable.deviceSessionId })
-    .from(sessionTable)
-    .where(eq(sessionTable.id, sessionId));
-  return row?.deviceSessionId ?? null;
-}
-
-export async function sessionDeviceBound(db: Db, sessionId: string): Promise<boolean> {
-  return (await sessionDeviceId(db, sessionId)) != null;
-}
-
-export async function sessionDeviceRevoked(db: Db, sessionId: string): Promise<boolean> {
-  const [row] = await db
-    .select({
-      deviceSessionId: sessionTable.deviceSessionId,
-      deviceId: deviceSessions.id,
-      revokedAt: deviceSessions.revokedAt,
-    })
-    .from(sessionTable)
-    .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
-    .where(eq(sessionTable.id, sessionId));
-  if (!row?.deviceSessionId) return false;
-  return !row.deviceId || row.revokedAt !== null;
-}
-
 // The columns of an AccountRow, for a query that joins the user to its principal.
 const ACCOUNT_COLUMNS = {
   id: userTable.id,
@@ -167,39 +154,29 @@ const ACCOUNT_COLUMNS = {
 };
 
 // The scopes an open stream's session holds now, or null when it is not live: a
-// missing or expired session, a revoked device, or a user or principal that is
-// not active.
+// missing or expired session, or a user or principal that is not active.
 async function currentSessionScopes(db: Db, sessionId: string): Promise<Scope[] | null> {
   const [row] = await db
     .select({ ...ACCOUNT_COLUMNS, scopes: sessionTable.scopes })
     .from(sessionTable)
     .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
     .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
-    .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
-    .where(
-      and(
-        eq(sessionTable.id, sessionId),
-        accountActive,
-        gt(sessionTable.expiresAt, new Date()),
-        or(
-          isNull(sessionTable.deviceSessionId),
-          and(isNotNull(deviceSessions.id), isNull(deviceSessions.revokedAt)),
-        ),
-      ),
-    )
+    .where(and(eq(sessionTable.id, sessionId), accountActive, gt(sessionTable.expiresAt, new Date())))
     .limit(1);
   if (!row) return null;
   return principalFromUser(row, { id: sessionId, scopes: row.scopes }, null).scopes;
 }
 
 // One indexed read for an open SSE stream. The session id is a primary key, as
-// are the user and device joins, and the principal join uses the unique
-// (issuer, subject) index. A stream stays open only while its credential is live
-// and still holds every scope the stream opened with, because events are
-// filtered with that first principal. Callers check this on the heartbeat, not
-// per event.
+// is the user join, and the principal join uses the unique (issuer, subject)
+// index. A stream stays open only while its credential is live and still holds
+// every scope the stream opened with, because events are filtered with that
+// first principal. Callers check this on the heartbeat, not per event. A
+// device's scopes are stored at enrolment and never change, so only its
+// credential, device and principal are re-checked.
 export async function streamPrincipalLive(db: Db, principal: Principal): Promise<boolean> {
   if (principal.kind === "token") return tokenPrincipalLive(db, principal);
+  if (principal.kind === "device") return deviceCredentialLive(db, principal);
   if (principal.kind !== "user") return false;
   const current = await currentSessionScopes(db, principal.sessionId);
   return current !== null && principal.scopes.every((scope) => hasScope(current, scope));
@@ -246,6 +223,29 @@ export function bearerValue(header: string | undefined): string | null {
 }
 
 type Resolved = { principal: Principal; caller?: Caller; authError?: Problem };
+
+// Either mode. An olldv_ bearer is a device's and nothing else's: it never
+// reaches the issuer's verifier or better-auth.
+const isDeviceBearer = (bearer: string): boolean => bearer.startsWith(DEVICE_TOKEN_PREFIX);
+
+async function resolveDeviceBearer(db: Db, bearer: string): Promise<Resolved> {
+  const row = await resolveDeviceToken(db, bearer);
+  if (!row) return { principal: { kind: "anonymous" }, authError: invalidToken("invalid token") };
+  return {
+    principal: {
+      kind: "device",
+      principalId: row.deviceId,
+      label: "device",
+      deviceId: row.deviceId,
+      credentialId: row.credentialId,
+      truckId: row.truckId,
+      displayName: row.displayName,
+      scopes: row.scopes,
+      expiresAt: row.expiresAt,
+    },
+    caller: { username: null, expiresAt: row.expiresAt },
+  };
+}
 
 // External mode. Only an access token from the configured issuer authenticates:
 // cookies and session tokens are never consulted. No header is
@@ -342,10 +342,12 @@ export function resolvePrincipal(deps: AppDeps, issuer: IssuerMode | null) {
       }
       let resolved: Resolved;
       try {
-        resolved = await resolveIssuerToken(deps, issuer, c.req.header("authorization"), {
-          method: c.req.method,
-          path: c.req.path,
-        });
+        const header = c.req.header("authorization");
+        const bearer = bearerValue(header);
+        resolved =
+          bearer !== null && isDeviceBearer(bearer)
+            ? await resolveDeviceBearer(deps.db, bearer)
+            : await resolveIssuerToken(deps, issuer, header, { method: c.req.method, path: c.req.path });
       } catch (err) {
         // Fails closed: a route that needs a caller answers 500, never anonymous.
         console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
@@ -359,9 +361,22 @@ export function resolvePrincipal(deps: AppDeps, issuer: IssuerMode | null) {
     const header = c.req.header("authorization") ?? "";
     let principal: Principal = { kind: "anonymous" };
     let caller: Caller | undefined;
+    const bearer = bearerValue(header);
+    if (bearer !== null && isDeviceBearer(bearer)) {
+      let resolved: Resolved;
+      try {
+        resolved = await resolveDeviceBearer(deps.db, bearer);
+      } catch (err) {
+        console.error(`credential resolution failed: ${errorCodeOrName(err)}`);
+        resolved = { principal, authError: internalError() };
+      }
+      c.set("principal", resolved.principal);
+      if (resolved.caller) c.set("caller", resolved.caller);
+      if (resolved.authError) c.set("authError", resolved.authError);
+      return next();
+    }
     // Built-in mode trusts no issuer yet. A JWS is refused here and never reaches
     // better-auth, whose own bearer values are never three-part.
-    const bearer = bearerValue(header);
     if (bearer !== null && looksLikeJws(bearer)) {
       c.set("principal", principal);
       c.set("authError", invalidToken("wrong issuer"));
@@ -386,17 +401,12 @@ export function resolvePrincipal(deps: AppDeps, issuer: IssuerMode | null) {
             scopes: sessionTable.scopes,
             // The row, so an expiry getSession has just extended is the one reported.
             expiresAt: sessionTable.expiresAt,
-            deviceSessionId: sessionTable.deviceSessionId,
-            deviceId: deviceSessions.id,
-            revokedAt: deviceSessions.revokedAt,
           })
           .from(sessionTable)
           .innerJoin(userTable, eq(userTable.id, sessionTable.userId))
           .innerJoin(principalTable, builtinPrincipalOf(userTable.id))
-          .leftJoin(deviceSessions, eq(deviceSessions.id, sessionTable.deviceSessionId))
           .where(and(eq(sessionTable.id, s.session.id), accountActive));
-        const deviceRevoked = !!row?.deviceSessionId && (!row.deviceId || row.revokedAt !== null);
-        if (row && !deviceRevoked) {
+        if (row) {
           caller = { username: row.username, expiresAt: row.expiresAt };
           principal = principalFromUser(
             row,
@@ -424,10 +434,11 @@ export function signInRequired(c: { get(key: "authError"): Problem | undefined }
   return c.get("authError") ?? unauthenticated("Sign in required");
 }
 
-export const requireUser = () =>
+// Any signed-in caller: a session, an access token or a device.
+export const requireCaller = () =>
   createMiddleware<PrincipalEnv>(async (c, next) => {
     const p = c.get("principal");
-    if (p.kind === "anonymous" || p.kind === "device") throw signInRequired(c);
+    if (p.kind === "anonymous") throw signInRequired(c);
     return next();
   });
 
@@ -437,7 +448,7 @@ export const requireUser = () =>
 export const requireScope = (scope: Scope, ...alsoAccepted: Scope[]) =>
   createMiddleware<PrincipalEnv>(async (c, next) => {
     const p = c.get("principal");
-    if (p.kind === "anonymous" || p.kind === "device") throw signInRequired(c);
+    if (p.kind === "anonymous") throw signInRequired(c);
     if (![scope, ...alsoAccepted].some((accepted) => covers(p.scopes, accepted))) {
       throw insufficientScope(scope, c.get("scopePrefix"), alsoAccepted);
     }

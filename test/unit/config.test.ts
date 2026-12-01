@@ -50,4 +50,17 @@ describe("loadConfig", () => {
       "https://x.example",
     );
   });
+  it("gives a device credential 60 minutes unless DEVICE_CREDENTIAL_MINUTES says otherwise", () => {
+    expect(loadConfig(base).deviceCredentialMinutes).toBe(60);
+    expect(loadConfig({ ...base, DEVICE_CREDENTIAL_MINUTES: "1" }).deviceCredentialMinutes).toBe(1);
+    expect(loadConfig({ ...base, DEVICE_CREDENTIAL_MINUTES: "1440" }).deviceCredentialMinutes).toBe(1440);
+  });
+  it.each(["0", "1441", "-5", "1.5", "60m", "abc", " 60", "1e2"])(
+    "rejects DEVICE_CREDENTIAL_MINUTES %j at boot",
+    (value) => {
+      expect(() => loadConfig({ ...base, DEVICE_CREDENTIAL_MINUTES: value })).toThrow(
+        /^Invalid configuration: DEVICE_CREDENTIAL_MINUTES: /,
+      );
+    },
+  );
 });

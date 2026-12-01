@@ -10,11 +10,11 @@ import { adminAudit, type PrincipalStatus, principal as principalTable } from ".
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
-import { conflict, devicePrincipal, lastOwner, notFound, Problem } from "../http/problems.js";
+import { conflict, deviceRevoked, forbidden, lastOwner, notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { assertCanSetPrincipalStatus, type Instance, presentPrincipal } from "../policy/principals.js";
-import { isSignedIn, type PrincipalEnv, requireScope, signInRequired } from "./principal.js";
+import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "./principal.js";
 import { StatusRefused, setPrincipalStatus } from "./principalStatus.js";
 import { describeRevoked, NOTHING_REVOKED } from "./revokeUser.js";
 
@@ -151,7 +151,8 @@ const statusRoute = (verb: "disable" | "enable", summary: string, description: s
       },
       404: missing,
       409: problemResponse(
-        "Refused: device-principal, cannot_disable_self, last_owner, conflict or idempotency-in-progress",
+        "Refused: device-revoked (enabling a revoked device), cannot_disable_self, last_owner, conflict or " +
+          "idempotency-in-progress",
       ),
       413: payloadTooLargeResponse("1 MiB"),
       422: problemResponse("The Idempotency-Key was used for another request (idempotency-mismatch)"),
@@ -198,16 +199,18 @@ function issuerIs(value: string, { externalIssuer, publicBaseUrl }: Instance) {
 
 const noSuchPrincipal = () => notFound("Principal not found");
 
-const caller = (c: Context<PrincipalEnv>) => {
+// A person or a service. A device is refused whatever scopes it holds.
+const caller = (c: Context<PrincipalEnv>): Exclude<SignedIn, { kind: "device" }> => {
   const p = c.get("principal");
-  if (!isSignedIn(p)) throw signInRequired(c);
+  if (p.kind === "anonymous") throw signInRequired(c);
+  if (p.kind === "device") throw forbidden("A device credential cannot manage principals");
   return p;
 };
 
 function refusalProblem(err: unknown): never {
   if (!(err instanceof StatusRefused)) throw err;
   if (err.refusal === "not-found") throw noSuchPrincipal();
-  if (err.refusal === "device") throw devicePrincipal();
+  if (err.refusal === "device-revoked") throw deviceRevoked();
   if (err.refusal === "last-owner") throw lastOwner();
   throw conflict("The principal changed while this ran; try again");
 }
@@ -259,7 +262,7 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
           authorize: ({ principal, owner }) =>
             assertCanSetPrincipalStatus(p, status, { id: principal.id, owner }, c.get("scopePrefix")),
         }).catch(refusalProblem);
-        await record(tx, "ok", { revoked: describeRevoked(change.account?.revoked ?? NOTHING_REVOKED) });
+        await record(tx, "ok", { revoked: describeRevoked(change.revoked ?? NOTHING_REVOKED) });
         return { status: 200, body: presentPrincipal(p, change.principal, instance) };
       },
       // Owner protection depends on it, and the database default can differ.

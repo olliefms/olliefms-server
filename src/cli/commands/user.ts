@@ -1,14 +1,13 @@
-import { and, arrayContains, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, arrayContains, asc, eq, sql } from "drizzle-orm";
 import { accountActive } from "../../auth/account.js";
 import { lockOwners, OWNER_ROLE, removesLastActiveOwner, type Standing } from "../../auth/ownerProtection.js";
-import { lockUserDevices, NOTHING_REVOKED, revokeUserCredentials } from "../../auth/revokeUser.js";
+import { NOTHING_REVOKED, revokeUserCredentials } from "../../auth/revokeUser.js";
 import { entitledScopes, type Role, roleScopes } from "../../auth/roles.js";
 import { builtinPrincipalOf } from "../../core/auth/directory.js";
 import { covers, isScope } from "../../core/auth/scopes.js";
 import type { Db, Tx } from "../../db/client.js";
 import {
   account as accountTable,
-  deviceSessions,
   passkey as passkeyTable,
   principal as principalTable,
   session as sessionTable,
@@ -178,10 +177,6 @@ const show: Command = {
         hasPassword: await hasPassword(db, record.id),
         passkeys: await db.$count(passkeyTable, eq(passkeyTable.userId, record.id)),
         sessions: await db.$count(sessionTable, eq(sessionTable.userId, record.id)),
-        deviceSessions: await db.$count(
-          deviceSessions,
-          and(eq(deviceSessions.userId, record.id), isNull(deviceSessions.revokedAt)),
-        ),
       };
       return {
         data: { user },
@@ -201,7 +196,6 @@ const show: Command = {
           ["password", user.hasPassword ? "set" : "not set"],
           ["passkeys", String(user.passkeys)],
           ["sessions", String(user.sessions)],
-          ["device sessions", String(user.deviceSessions)],
           ["created", user.createdAt.toISOString()],
           ["updated", user.updatedAt.toISOString()],
         ]),
@@ -526,10 +520,8 @@ const passkeyReset: Command = {
       });
       const done = await audited(db, "user passkey reset", draft, async (tx) => {
         const user = await lockUser(tx, ref, draft);
-        await lockUserDevices(tx, user.id);
         const missing = () => notFound("passkey-not-found", "this user has no passkey with that id");
         if (credential !== undefined && !UUID_RE.test(credential)) throw missing();
-        // Before the cascade, so a passkey a device created still counts as asked for.
         const deleted = await tx
           .delete(passkeyTable)
           .where(
@@ -571,7 +563,7 @@ const passkeyReset: Command = {
 const sessionsRevoke: Command = {
   name: "user sessions revoke",
   synopsis: "<user>",
-  summary: "Sign a user out everywhere: every session and device session.",
+  summary: "Sign a user out everywhere: every session.",
   args: [1, 1],
   prepare(input) {
     const ref = userRef(input);

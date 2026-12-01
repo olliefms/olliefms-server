@@ -9,7 +9,6 @@ const app = buildApp({
   config: { scopePrefix: DEFAULT_SCOPE_PREFIX } as never,
   version: process.env.npm_package_version ?? "0.0.0",
   eventBus: { subscribe: () => () => {} } as never,
-  issueSession: async () => "",
   driverProfileIdFor: async () => null,
 });
 const doc = await (await app.request("/openapi.json")).json();

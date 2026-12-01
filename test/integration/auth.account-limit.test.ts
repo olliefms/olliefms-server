@@ -362,49 +362,4 @@ describe("per-account sign-in limit", () => {
       setLimiterClock(undefined);
     }
   });
-
-  it("does not let a password failure block unlock", async () => {
-    await createUser(t, { username: "unlock.user", password: PASSWORD, roles: ["driver"] });
-    const signedIn = await direct("unlock.user", PASSWORD, "198.51.100.27");
-    expect(signedIn.status).toBe(200);
-    const { token } = (await signedIn.json()) as { token: string };
-    const enrol = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ deviceName: "phone", platform: "android", pin: "4821" }),
-    });
-    expect(enrol.status).toBe(201);
-    const { deviceSessionId, deviceSecret } = (await enrol.json()) as {
-      deviceSessionId: string;
-      deviceSecret: string;
-    };
-    expect((await direct("unlock.user", "nope", "198.51.100.28")).status).toBe(401);
-    const unlock = await post(
-      "/v1/auth/unlock",
-      { deviceSessionId, deviceSecret, pin: "4821" },
-      "198.51.100.29",
-    );
-    expect(unlock.status).toBe(200);
-  });
-
-  it("does not let a PIN failure block sign-in", async () => {
-    await createUser(t, { username: "pin.user", password: PASSWORD, roles: ["driver"] });
-    const signedIn = await direct("pin.user", PASSWORD, "198.51.100.30");
-    expect(signedIn.status).toBe(200);
-    const { token } = (await signedIn.json()) as { token: string };
-    const enrol = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify({ deviceName: "phone", platform: "android", pin: "4821" }),
-    });
-    expect(enrol.status).toBe(201);
-    const { deviceSessionId, deviceSecret } = (await enrol.json()) as {
-      deviceSessionId: string;
-      deviceSecret: string;
-    };
-    expect(
-      (await post("/v1/auth/unlock", { deviceSessionId, deviceSecret, pin: "0000" }, "198.51.100.31")).status,
-    ).toBe(401);
-    expect((await direct("pin.user", PASSWORD, "198.51.100.32")).status).toBe(200);
-  });
 });

@@ -17,7 +17,8 @@ export type PlainScope = Exclude<Scope, `${string}:self`>;
 // The part of a principal that reach reads. Core does not know how one is resolved.
 export type ReachPrincipal =
   | { kind: "user" | "token"; scopes: readonly string[]; driverProfileId?: string }
-  | { kind: "device" | "anonymous" };
+  | { kind: "device"; scopes: readonly string[]; truckId: string }
+  | { kind: "anonymous" };
 
 export type Reach =
   | { kind: "all" }
@@ -31,7 +32,8 @@ export function reachOf(principal: ReachPrincipal, plain: PlainScope): Reach {
   if (hasScope(principal.scopes, plain)) return { kind: "all" };
   const self = `${plain}:self`;
   if (!isScope(self) || !hasScope(principal.scopes, self)) return { kind: "none" };
-  // No principal links to a truck yet.
+  // A device links to its truck, anyone else to at most a driver profile.
+  if (principal.kind === "device") return { kind: "own", driverProfileId: null, truckId: principal.truckId };
   return { kind: "own", driverProfileId: principal.driverProfileId || null, truckId: null };
 }
 

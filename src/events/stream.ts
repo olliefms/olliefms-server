@@ -152,7 +152,9 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     // A stream gets no leeway on exp. A token accepted only by the leeway is
     // refused here, so the client is told to get a new one.
     const principal = c.get("principal");
-    if (principal.kind === "token" && Date.now() >= principal.expiresAt.getTime()) {
+    // An access token or a device bearer: each authorises the stream until it expires.
+    const expiry = principal.kind === "token" || principal.kind === "device" ? principal.expiresAt : null;
+    if (expiry !== null && Date.now() >= expiry.getTime()) {
       throw invalidToken("token expired");
     }
     // HEAD runs this GET handler. Validate the cursor before the early return
@@ -187,9 +189,10 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
       // back short or empty. If the buffer overflowed, that close then runs
       // and the buffered live rows are not written. Hidden rows are not sent
       // as id-only frames.
-      // An access token authorises the stream until its exp, with no leeway.
-      // The client reconnects with a new token and Last-Event-ID.
-      const expiresAt = principal.kind === "token" ? principal.expiresAt.getTime() : null;
+      // An access token authorises the stream until its exp, and a device
+      // bearer until its expiry, with no leeway. The client reconnects with a
+      // new one and Last-Event-ID.
+      const expiresAt = expiry === null ? null : expiry.getTime();
       const expired = () => expiresAt !== null && Date.now() >= expiresAt;
       let buffering = true;
       let stop = false;

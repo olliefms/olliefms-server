@@ -148,6 +148,20 @@
       "when": 1796106630677,
       "tag": "0020_remove_api_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796108932958,
+      "tag": "0021_remove_device_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796108933787,
+      "tag": "0022_device_credentials",
+      "breakpoints": true
     }
   ]
 }

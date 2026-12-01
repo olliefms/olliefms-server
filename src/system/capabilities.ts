@@ -1,8 +1,9 @@
 import { capabilityName, listActions } from "../actions/registry.js";
 
-const COMMON_CAPABILITIES = ["events.stream"];
+// Device credentials are the core's own, so both modes have them.
+const COMMON_CAPABILITIES = ["auth.device-credentials", "events.stream"];
 // The built-in account features. External mode mounts none of them.
-const BUILTIN_CAPABILITIES = ["auth.device-sessions"];
+const BUILTIN_CAPABILITIES: string[] = [];
 // Access tokens from an external OpenID Connect provider.
 const EXTERNAL_CAPABILITIES = ["auth.oidc"];
 

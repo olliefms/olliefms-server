@@ -8,26 +8,29 @@ export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type IdempotentResult = { status: number; body: unknown };
 
-// One key space per principal, whatever credential it presents: its sessions
-// and access tokens share it, and the fingerprint below decides which of them
-// may see a recorded response.
-export const principalKey = (p: Principal) =>
-  isSignedIn(p) ? `principal:${p.principalId}` : p.kind === "device" ? `device:${p.deviceId}` : "anonymous";
+// One key space per principal, whatever credential it presents: its sessions,
+// access tokens and device bearers share it, and the fingerprint below decides
+// which of them may see a recorded response.
+export const principalKey = (p: Principal) => (isSignedIn(p) ? `principal:${p.principalId}` : "anonymous");
 
-// A truck link belongs here too once a principal can have one, and mayReplay
-// must then compare it.
-function fingerprintOf(p: Principal): PrincipalFingerprint {
+// The records "own" reaches through: a driver profile, or a device's truck.
+// truckId is recorded for a device only; absent means no truck.
+export function fingerprintOf(p: Principal): PrincipalFingerprint {
   if (!isSignedIn(p)) return { scopes: [], driverProfileId: null };
-  return { scopes: [...p.scopes].sort(), driverProfileId: p.driverProfileId || null };
+  const scopes = [...p.scopes].sort();
+  if (p.kind === "device") return { scopes, driverProfileId: null, truckId: p.truckId };
+  return { scopes, driverProfileId: p.driverProfileId || null };
 }
 
 // Several credentials share a key row, and the stored response was masked and
 // reach-checked for the one that ran the action. It goes only to a caller that
-// holds each of those scopes by name, linked to the same record.
-function mayReplay(recorded: PrincipalFingerprint | null, caller: PrincipalFingerprint): boolean {
+// holds each of those scopes by name, linked to the same records. A row from
+// before trucks were recorded has no truck.
+export function mayReplay(recorded: PrincipalFingerprint | null, caller: PrincipalFingerprint): boolean {
   if (!recorded) return false;
   return (
     recorded.driverProfileId === caller.driverProfileId &&
+    (recorded.truckId ?? null) === (caller.truckId ?? null) &&
     recorded.scopes.every((scope) => caller.scopes.includes(scope))
   );
 }
@@ -102,7 +105,7 @@ export async function replayOrRun(
         if (existing.method !== method || existing.path !== path) throw idempotencyMismatch();
         if (!mayReplay(existing.principalFingerprint, caller)) {
           throw idempotencyMismatch(
-            "This key's response was recorded for a caller whose scopes or driver link this credential does not match. The action was not run again.",
+            "This key's response was recorded for a caller whose scopes or driver link (or, for a device, truck) this credential does not match. The action was not run again.",
           );
         }
         return { status: existing.status, body: existing.body };

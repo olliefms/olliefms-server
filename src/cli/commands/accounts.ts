@@ -1,8 +1,7 @@
 import { APIError } from "better-auth";
 import { eq, sql } from "drizzle-orm";
 import { createAuth } from "../../auth/betterAuth.js";
-import type { RevokedCounts } from "../../auth/deviceSessions.js";
-import { describeRevoked } from "../../auth/revokeUser.js";
+import { describeRevoked, type RevokedCounts } from "../../auth/revokeUser.js";
 import { type CreateUserInput, createUserAccount } from "../../auth/users.js";
 import type { Config } from "../../config.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../core/auth/directory.js";
@@ -29,9 +28,8 @@ export const USER_COLUMNS = {
 
 // An id first, then a username, with the user's principal. With lock, both rows
 // are held until commit, the user's first, so two commands cannot overwrite each
-// other's change. "no key update" still lets a sign-in or unlock insert rows that
-// reference the user, which a full row lock would block while this transaction
-// waits for that unlock's device.
+// other's change. "no key update" still lets a sign-in insert rows that
+// reference the user.
 export async function findUser(
   store: Db | Tx,
   ref: string,
@@ -138,13 +136,12 @@ export const signInWarnings = (config: Config): string[] =>
     ? []
     : ["AUTH_LOCAL_SIGNIN is false: the password is stored but cannot be used to sign in"];
 
-export type Revocation = { revoked: { sessions: number; deviceSessions: number; passkeys: number } };
+export type Revocation = { revoked: RevokedCounts };
 
-// What a sign-out-everywhere removed.
+// What a sign-out-everywhere, or cutting a device off, removed.
 export const revocation = (counts: RevokedCounts): Revocation => ({ revoked: describeRevoked(counts) });
 
-export const revocationLines = ({ revoked }: Revocation) => [
-  `sessions removed: ${revoked.sessions}`,
-  `device sessions revoked: ${revoked.deviceSessions}`,
-  `passkeys removed with revoked devices: ${revoked.passkeys}`,
-];
+export const revocationLines = ({ revoked }: Revocation) =>
+  "sessions" in revoked
+    ? [`sessions removed: ${revoked.sessions}`]
+    : [`device credentials removed: ${revoked.deviceCredentials}`];

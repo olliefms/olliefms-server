@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
-import { deviceSessions, passkey as passkeyTable } from "../../src/db/schema/index.js";
+import { passkey as passkeyTable } from "../../src/db/schema/index.js";
 import {
   AUTH_DISPATCHER_PATH,
   assertRoutesClassified,
@@ -10,6 +10,7 @@ import {
   UNLISTED_AUTH_METHOD,
 } from "../../src/policy/credentials.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { enrol, unlock } from "../helpers/devices.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 
 const PASSWORD = "correct horse battery";
@@ -19,15 +20,10 @@ let t: TestApp;
 let userId: string;
 let fullHeaders: Record<string, string>;
 let scopedHeaders: Record<string, string>;
+// A truck device's bearer: signed in, never a person.
 let deviceHeaders: Record<string, string>;
 // Narrowed to the very scope the user routes ask for, and still not full.
 let writerHeaders: Record<string, string>;
-
-const json = (body: unknown, headers: Record<string, string>) => ({
-  method: "POST" as const,
-  headers: { "content-type": "application/json", ...headers },
-  body: JSON.stringify(body),
-});
 
 function concrete(path: string): string {
   return path.replaceAll(/:([A-Za-z0-9_]+)/g, (_match, name: string) =>
@@ -71,18 +67,8 @@ beforeAll(async () => {
   userId = user.id;
   fullHeaders = (await signInAs(t, "r12.guard", PASSWORD)).headers;
   scopedHeaders = (await signInAs(t, "r12.guard", PASSWORD, ["trips:read:self"])).headers;
-  const enrol = await t.app.request(
-    "/v1/auth/device-sessions",
-    json({ deviceName: "guard phone", platform: "ios", pin: "4821" }, fullHeaders),
-  );
-  expect(enrol.status).toBe(201);
-  const device = (await enrol.json()) as { deviceSessionId: string; deviceSecret: string };
-  const unlock = await t.app.request(
-    "/v1/auth/unlock",
-    json({ deviceSessionId: device.deviceSessionId, deviceSecret: device.deviceSecret, pin: "4821" }, {}),
-  );
-  expect(unlock.status).toBe(200);
-  deviceHeaders = { authorization: `Bearer ${((await unlock.json()) as { token: string }).token}` };
+  const { device, secret } = await enrol(t.app, fullHeaders);
+  deviceHeaders = (await unlock(t.app, device.id, secret)).headers;
   writerHeaders = (await signInAs(t, "r12.guard", PASSWORD, ["users:write"])).headers;
 });
 
@@ -121,18 +107,11 @@ describe("every credential route goes through the central guard", () => {
     });
   });
 
-  it("refuses a device session and narrowed sessions, users:write included, on every credential route", async () => {
-    const devices = async () =>
-      (
-        await t.db
-          .select({ id: deviceSessions.id })
-          .from(deviceSessions)
-          .where(eq(deviceSessions.userId, userId))
-      ).length;
+  it("refuses a device and narrowed sessions, users:write included, on every credential route", async () => {
     const passkeys = async () =>
       (await t.db.select({ id: passkeyTable.id }).from(passkeyTable).where(eq(passkeyTable.userId, userId)))
         .length;
-    const before = { devices: await devices(), passkeys: await passkeys() };
+    const before = { passkeys: await passkeys() };
     const callers = [deviceHeaders, scopedHeaders, writerHeaders];
     const credential = discoveredRoutes().filter((route) => route.access === "credential");
     expect(credential.length).toBeGreaterThan(0);
@@ -142,9 +121,7 @@ describe("every credential route goes through the central guard", () => {
         const res = await t.app.request(path, {
           method: route.method,
           headers: route.method === "GET" ? headers : { ...headers, "content-type": "application/json" },
-          ...(route.method === "POST"
-            ? { body: JSON.stringify({ name: "nope", deviceName: "nope", platform: "ios", pin: "4821" }) }
-            : {}),
+          ...(route.method === "POST" ? { body: JSON.stringify({ name: "nope" }) } : {}),
         });
         expect(res.status, `${route.method} ${path}`).toBe(403);
         expect(await res.json()).toMatchObject({
@@ -154,10 +131,10 @@ describe("every credential route goes through the central guard", () => {
         });
       }
     }
-    expect(await devices()).toBe(before.devices);
     expect(await passkeys()).toBe(before.passkeys);
+    // Not a credential route, but about a person's account: a device is refused there too.
     const list = await t.app.request(`/v1/users/${userId}/credentials`, { headers: deviceHeaders });
-    expect(list.status).toBe(200);
+    expect(list.status).toBe(403);
   });
 
   it("sends HEAD through the same class as GET and does not forward an unlisted method", async () => {
@@ -220,21 +197,14 @@ describe("every credential route goes through the central guard", () => {
   });
 
   it("declared credential routes still require a full session", async () => {
-    const anon = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ deviceName: "x", platform: "ios", pin: "4821" }),
-    });
+    const path = `/v1/users/${userId}/credentials/00000000-0000-4000-8000-000000000099`;
+    const anon = await t.app.request(path, { method: "DELETE" });
     expect(anon.status).toBe(401);
     expect(await anon.json()).toMatchObject({
       type: "https://olliefms.org/problems/unauthenticated",
       detail: GUARD_DETAIL,
     });
-    const device = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { ...deviceHeaders, "content-type": "application/json" },
-      body: JSON.stringify({ deviceName: "x", platform: "ios", pin: "4821" }),
-    });
+    const device = await t.app.request(path, { method: "DELETE", headers: deviceHeaders });
     expect(device.status).toBe(403);
     expect(await device.json()).toMatchObject({
       type: "https://olliefms.org/problems/forbidden",
@@ -242,7 +212,7 @@ describe("every credential route goes through the central guard", () => {
     });
   });
 
-  it("refuses scoped and device sessions on passkey list the same way as other credential routes", async () => {
+  it("refuses a device and scoped sessions on passkey list the same way as other credential routes", async () => {
     for (const headers of [deviceHeaders, scopedHeaders, writerHeaders]) {
       const res = await t.app.request("/v1/auth/passkey/list-user-passkeys", { headers });
       expect(res.status).toBe(403);

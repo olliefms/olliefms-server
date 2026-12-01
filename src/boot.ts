@@ -1,5 +1,5 @@
 import { buildApp } from "./app.js";
-import { createAuth, createSessionIssuer } from "./auth/betterAuth.js";
+import { createAuth } from "./auth/betterAuth.js";
 import type { Config } from "./config.js";
 import { bootstrapIgnored } from "./core/auth/provisioning.js";
 import { createDb, type Db } from "./db/client.js";
@@ -33,7 +33,6 @@ export async function boot(config: Config, version: string) {
     config,
     version,
     eventBus,
-    issueSession: createSessionIssuer(auth, db),
     driverProfileIdFor: async () => null,
   });
   return {

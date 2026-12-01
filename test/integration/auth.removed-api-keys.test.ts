@@ -44,7 +44,7 @@ describe("an olld_ bearer in built-in mode", () => {
       ["GET", "/v1/events/stream"],
       ["GET", `/v1/users/${userId}/credentials`],
       ["DELETE", `/v1/users/${userId}/credentials/${userId}`],
-      ["POST", "/v1/auth/device-sessions"],
+      ["POST", "/v1/devices"],
       ["GET", "/v1/auth/get-session"],
       ["GET", "/v1/auth/passkey/list-user-passkeys"],
       ["GET", "/v1/auth/passkey/generate-register-options"],

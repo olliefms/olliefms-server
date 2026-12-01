@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FORWARDED_AUTH_ROUTES } from "../../src/app.js";
 import type { Principal } from "../../src/auth/principal.js";
-import { mintedByDevice, withMintedBy } from "../../src/auth/provenance.js";
 import {
   assertRoutesClassified,
   canManageCredentials,
@@ -25,7 +24,6 @@ const user = (over: Partial<Extract<Principal, { kind: "user" }>> = {}): Princip
 describe("credential route decision", () => {
   it("guards the registered mint and remove routes, including hono templates", () => {
     const guarded = [
-      ["POST", "/v1/auth/device-sessions"],
       ["DELETE", "/v1/users/11111111-1111-4111-8111-111111111111/credentials/c"],
       ["DELETE", "/v1/users/:id/credentials/:credId"],
       ["GET", "/v1/auth/passkey/generate-register-options"],
@@ -44,7 +42,10 @@ describe("credential route decision", () => {
       ["GET", "/v1/users/:id/credentials"],
       ["HEAD", "/v1/users/:id/credentials"],
       ["POST", "/v1/auth/sign-in"],
-      ["POST", "/v1/auth/unlock"],
+      ["POST", "/v1/devices/:id/unlock"],
+      ["POST", "/v1/devices/11111111-1111-4111-8111-111111111111/unlock"],
+      ["POST", "/v1/devices"],
+      ["POST", "/v1/devices/:id/revoke"],
       ["GET", "/v1/auth/passkey/generate-authenticate-options"],
       ["POST", "/v1/auth/passkey/verify-authentication"],
       ["HEAD", "/v1/me"],
@@ -58,7 +59,9 @@ describe("credential route decision", () => {
       ["POST", "/v1/auth/passkey/brand-new-mint"],
       ["GET", "/v1/auth/passkey/brand-new-mint"],
       ["POST", "/v1/users/:id/credentials/c/rotate"],
-      ["POST", "/v1/auth/device-sessions/extra"],
+      // The removed device-session routes.
+      ["POST", "/v1/auth/device-sessions"],
+      ["POST", "/v1/auth/unlock"],
       ["GET", "/v1/no-such-route"],
       ["POST", "/v1/me"],
       ["ALL", "/v1/users/:id/pin"],
@@ -72,13 +75,13 @@ describe("credential route decision", () => {
     expect(credentialDecision("ALL", "/v1/auth/*")).toBe("unknown");
     // A real method is declared on this path, so an undeclared verb is refused.
     // It must not be open just because middleware is mounted here as ALL.
-    expect(credentialDecision("ALL", "/v1/auth/device-sessions")).toBe("refuse");
+    expect(credentialDecision("ALL", "/v1/auth/sign-in")).toBe("refuse");
     expect(credentialDecision("ALL", "/v1/users/:id/credentials")).toBe("unknown");
   });
 
   it("refuses a method that a known auth path does not list", () => {
     expect(credentialDecision("POST", "/v1/auth/get-session")).toBe("refuse");
-    expect(credentialDecision("GET", "/v1/auth/device-sessions")).toBe("refuse");
+    expect(credentialDecision("GET", "/v1/auth/sign-in")).toBe("refuse");
     expect(credentialDecision("HEAD", "/v1/auth/sign-in")).toBe("refuse");
   });
 });
@@ -104,10 +107,21 @@ describe("route classification startup check", () => {
 
 describe("canManageCredentials", () => {
   it("allows only a full user session", () => {
-    expect(isDeny(canManageCredentials(user(), false))).toBe(false);
-    expect(isDeny(canManageCredentials(user({ scopedDown: true }), false))).toBe(true);
-    expect(isDeny(canManageCredentials(user(), true))).toBe(true);
-    expect(isDeny(canManageCredentials({ kind: "anonymous" }, false))).toBe(true);
+    expect(isDeny(canManageCredentials(user()))).toBe(false);
+    expect(isDeny(canManageCredentials(user({ scopedDown: true })))).toBe(true);
+    expect(isDeny(canManageCredentials({ kind: "anonymous" }))).toBe(true);
+    const device: Principal = {
+      kind: "device",
+      principalId: "device-1",
+      label: "device",
+      deviceId: "device-1",
+      credentialId: "credential-1",
+      truckId: "truck-1",
+      displayName: "tablet",
+      scopes: ["users:write"],
+      expiresAt: new Date(),
+    };
+    expect(isDeny(canManageCredentials(device))).toBe(true);
     const token: Principal = {
       kind: "token",
       principalId: "principal-1",
@@ -119,16 +133,6 @@ describe("canManageCredentials", () => {
       scopes: ["users:write"],
       expiresAt: new Date(),
     };
-    expect(isDeny(canManageCredentials(token, false))).toBe(true);
-  });
-});
-
-describe("mintedByDevice", () => {
-  it("is set only inside the request that carries a device session", async () => {
-    expect(mintedByDevice()).toBeUndefined();
-    await withMintedBy("device-1", async () => {
-      expect(mintedByDevice()).toBe("device-1");
-    });
-    expect(mintedByDevice()).toBeUndefined();
+    expect(isDeny(canManageCredentials(token))).toBe(true);
   });
 });

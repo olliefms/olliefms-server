@@ -13,8 +13,8 @@ export type RouteAuth =
   // scopes is any-of: one of them is enough. /openapi.json publishes it as such.
   // orOwnSession: only a user session acting on its own account is exempt from
   // the scopes (canManageUserWith in users.ts). A "credential" route also refuses
-  // every other kind of credential, and scoped-down and device-unlocked
-  // sessions, whatever scopes they hold.
+  // every other kind of credential, devices included, and scoped-down sessions,
+  // whatever scopes they hold.
   | { kind: "scoped"; scopes: readonly Scope[]; orOwnSession?: true };
 
 export type CredentialDecision = "open" | "guard" | "refuse" | "unknown";
@@ -211,11 +211,10 @@ export const PASSKEY_MANAGEMENT_SUBPATHS = [
   "passkey/update-passkey",
 ] as const;
 
-// A full user session only. Scoped-down sessions, device unlocks, and
-// credentials that are not sessions must not mint or remove credentials.
-// deviceBound is the session row's device_session_id, looked up by the router.
-export function canManageCredentials(p: Principal, deviceBound: boolean): Allow | Deny {
-  if (p.kind !== "user" || p.scopedDown || deviceBound) {
+// A full user session only. Scoped-down sessions, devices, and credentials
+// that are not sessions must not mint or remove credentials.
+export function canManageCredentials(p: Principal): Allow | Deny {
+  if (p.kind !== "user" || p.scopedDown) {
     return deny("Credential management requires a full user session");
   }
   return ALLOW;

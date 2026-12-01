@@ -1,5 +1,5 @@
 import { buildApp } from "../../src/app.js";
-import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
+import { createAuth } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
 import { createEventBus } from "../../src/events/bus.js";
@@ -41,7 +41,6 @@ export async function testApp(
     config,
     version: "test",
     driverProfileIdFor: options.driverProfileIdFor ?? (async () => null),
-    issueSession: createSessionIssuer(auth, t.db),
     eventBus,
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),
     ...(options.issuerVerifier ? { issuerVerifier: options.issuerVerifier } : {}),

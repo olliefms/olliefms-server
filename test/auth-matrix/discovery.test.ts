@@ -57,7 +57,6 @@ function externalApp(
     config,
     version: "test",
     driverProfileIdFor: async () => null,
-    issueSession: async () => "",
     eventBus: t.eventBus,
     ...options,
   });
@@ -404,7 +403,12 @@ describe("a public route", () => {
 describe("capabilities", () => {
   it("add auth.oidc and nothing built in", async () => {
     const body = (await (await app.request("/v1/system/version")).json()) as { capabilities: string[] };
-    expect(body.capabilities).toEqual(["auth.oidc", "events.stream", "notes.touch"]);
+    expect(body.capabilities).toEqual([
+      "auth.device-credentials",
+      "auth.oidc",
+      "events.stream",
+      "notes.touch",
+    ]);
   });
 });
 
@@ -531,7 +535,7 @@ describe("CORS", () => {
     ["a missing scope", 403, "/v1/events", "GET", async () => bearer(await token({}, "openid"))],
     ["an unknown subject", 403, "/v1/me", "GET", async () => bearer(await token({ sub: "nobody" }))],
     ["an unknown path", 404, "/v1/nope", "GET", async () => bearer(await token())],
-    ["an unmounted credential route", 404, "/v1/auth/device-sessions", "POST", async () => ({})],
+    ["an unmounted credential route", 404, "/v1/auth/passkey/delete-passkey", "POST", async () => ({})],
     ["an unknown well-known document", 404, "/.well-known/nope", "GET", async () => ({})],
     ["a validation problem", 400, "/v1/events?since=x", "GET", async () => bearer(await token())],
   ] as const)("marks the %s answer (%i)", async (_name, status, path, method, headers) => {

@@ -1,16 +1,16 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { setPasswordWorkDelay } from "../../src/auth/passwordWork.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
 import {
   authFailure,
-  deviceSessions,
+  passkey as passkeyTable,
   principal as principalTable,
   session as sessionTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { json } from "../helpers/cli.js";
+import { enrol, enrolRequest, unlock } from "../helpers/devices.js";
 import { createUser, signInAs } from "../helpers/fixtures.js";
 import {
   authenticationResponse,
@@ -20,7 +20,6 @@ import {
 } from "../helpers/webauthn.js";
 
 const PASSWORD = "correct horse battery";
-const PIN = "4821";
 const HEARTBEAT_MS = 300;
 
 let t: TestApp;
@@ -36,7 +35,6 @@ const ip = () => from(`198.51.100.${(address++ % 250) + 1}`);
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
   t.app.request(path, json(body, headers), ip());
 const get = (path: string, headers: Record<string, string> = {}) => t.app.request(path, { headers });
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 const sessionTokens = async (userId: string) =>
   (await t.db.select({ token: sessionTable.token }).from(sessionTable).where(eq(sessionTable.userId, userId)))
@@ -79,25 +77,17 @@ async function passkeySignIn(passkey: ReturnType<typeof createSoftwarePasskey>) 
   });
 }
 
-// An owner with every kind of credential: a full session, a narrowed one, an
-// unlocked device and a passkey.
+// An owner with every kind of credential: a full session, a narrowed one and a
+// passkey. And a truck device it enrolled, which is not its credential.
 async function account(username: string) {
   const email = `${username}@example.com`;
   const { id } = await createUser(t, { username, email, password: PASSWORD, roles: ["owner"] });
   const { headers } = await signInAs(t, username, PASSWORD);
-  const enrolled = await post(
-    "/v1/auth/device-sessions",
-    { deviceName: "phone", platform: "ios", pin: PIN },
-    headers,
-  );
-  expect(enrolled.status).toBe(201);
-  const device = (await enrolled.json()) as { deviceSessionId: string; deviceSecret: string };
-  const unlocked = await post("/v1/auth/unlock", { ...device, pin: PIN });
-  expect(unlocked.status).toBe(200);
-  const deviceHeaders = bearer(((await unlocked.json()) as { token: string }).token);
   const narrowed = (await signInAs(t, username, PASSWORD, ["events:read"])).headers as Record<string, string>;
   const passkey = await registerPasskey(headers);
-  return { id, username, email, headers, narrowed, deviceHeaders, device, passkey };
+  const enrolled = await enrol(t.app, headers);
+  const deviceHeaders = (await unlock(t.app, enrolled.device.id, enrolled.secret)).headers;
+  return { id, username, email, headers, narrowed, passkey, deviceHeaders };
 }
 
 // Reads a stream until it ends. False when it is still open after the budget.
@@ -143,7 +133,7 @@ describe.each([
 ])("disabling %s", (_name, disable, tag) => {
   it("cuts off every session, a narrowed one included, at once, and enabling gives them back", async () => {
     const a = await account(`cut.${tag}`);
-    const credentials = [a.headers, a.narrowed, a.deviceHeaders];
+    const credentials = [a.headers, a.narrowed];
     for (const headers of credentials) {
       expect((await get("/v1/me", headers)).status).toBe(200);
     }
@@ -161,83 +151,15 @@ describe.each([
     expect(await credential.json()).toMatchObject({
       detail: "Credential management requires an active user",
     });
-    const enrolment = { deviceName: "late", platform: "ios", pin: PIN };
-    expect((await post("/v1/auth/device-sessions", enrolment, a.headers)).status).toBe(403);
+    expect((await enrolRequest(t.app, a.headers)).status).toBe(401);
+    // A device belongs to its truck, not to whoever enrolled it.
+    expect((await get("/v1/me", a.deviceHeaders)).status).toBe(200);
 
     await disable(a.id, true);
     for (const headers of credentials) {
       expect((await get("/v1/me", headers)).status).toBe(200);
     }
-    expect((await post("/v1/auth/device-sessions", enrolment, a.headers)).status).toBe(201);
-  });
-
-  it("refuses a device unlock without charging it", async () => {
-    const a = await account(`unlock.${tag}`);
-    await disable(a.id, false);
-    const before = await sessionTokens(a.id);
-    for (const pin of [PIN, "0000"]) {
-      const res = await post("/v1/auth/unlock", { ...a.device, pin });
-      expect(res.status).toBe(401);
-      expect(await res.json()).toMatchObject({ detail: "Unknown device session" });
-    }
-    expect(await sessionTokens(a.id)).toEqual(before);
-    expect(await failures(`dev:${a.device.deviceSessionId}`)).toBe(0);
-    const [row] = await t.db
-      .select()
-      .from(deviceSessions)
-      .where(eq(deviceSessions.id, a.device.deviceSessionId));
-    expect(row).toMatchObject({ pinFailures: 0, revokedAt: null });
-  });
-
-  // The pre-check passes, and the disable commits before the charge.
-  it("refuses an unlock disabled before its charge", async () => {
-    const a = await account(`unlock.charge.${tag}`);
-    const before = await sessionTokens(a.id);
-    const client = await t.pool.connect();
-    try {
-      // The prune between the pre-check and the charge waits on this.
-      await client.query("begin");
-      await client.query("lock table auth_failure in exclusive mode");
-      const pending = post("/v1/auth/unlock", { ...a.device, pin: PIN });
-      const started = Date.now();
-      for (;;) {
-        const { rows } = await client.query(
-          `select count(*)::int as n from pg_locks
-           where relation = 'auth_failure'::regclass and not granted`,
-        );
-        if (rows[0].n > 0) break;
-        if (Date.now() - started > 5_000) throw new Error("the unlock never reached the prune");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      await disable(a.id, false);
-      await client.query("commit");
-      expect((await pending).status).toBe(401);
-    } finally {
-      await client.query("rollback");
-      client.release();
-    }
-    expect(await sessionTokens(a.id)).toEqual(before);
-    const [row] = await t.db
-      .select()
-      .from(deviceSessions)
-      .where(eq(deviceSessions.id, a.device.deviceSessionId));
-    expect(row?.pinFailures).toBe(0);
-  });
-
-  // The charge passes, and the disable commits while the PIN is compared.
-  it("mints no session for an unlock disabled during the PIN compare", async () => {
-    const a = await account(`unlock.compare.${tag}`);
-    const before = await sessionTokens(a.id);
-    setPasswordWorkDelay(async () => {
-      await disable(a.id, false);
-    });
-    try {
-      const res = await post("/v1/auth/unlock", { ...a.device, pin: PIN });
-      expect(res.status).toBe(401);
-    } finally {
-      setPasswordWorkDelay(undefined);
-    }
-    expect(await sessionTokens(a.id)).toEqual(before);
+    expect((await enrolRequest(t.app, a.headers)).status).toBe(201);
   });
 
   it.each([
@@ -277,13 +199,12 @@ describe.each([
     expect((await passkeySignIn(a.passkey)).status).toBe(200);
   });
 
-  it.each(["session", "device session", "narrowed session"] as const)(
+  it.each(["session", "narrowed session"] as const)(
     "ends an open %s stream within one heartbeat",
     async (credential) => {
       const a = await account(`sse.${tag}.${credential.replaceAll(" ", ".").toLowerCase()}`);
       const headers = {
         session: a.headers,
-        "device session": a.deviceHeaders,
         "narrowed session": a.narrowed,
       }[credential];
       const res = await get("/v1/events/stream", headers);
@@ -300,7 +221,7 @@ describe.each([
     const a = await account(`other.${tag}.a`);
     const b = await account(`other.${tag}.b`);
     await disable(a.id, false);
-    for (const headers of [b.headers, b.narrowed, b.deviceHeaders]) {
+    for (const headers of [b.headers, b.narrowed]) {
       expect((await get("/v1/me", headers)).status).toBe(200);
     }
   });
@@ -327,10 +248,7 @@ describe("a principal whose id is not the user's", () => {
     const a = await split("split.resolve");
     expect(a.principalId).not.toBe(a.id);
     const signedIn = await signInAs(t, a.username, PASSWORD);
-    const unlocked = await post("/v1/auth/unlock", { ...a.device, pin: PIN });
-    expect(unlocked.status).toBe(200);
-    const device = bearer(((await unlocked.json()) as { token: string }).token);
-    for (const headers of [a.headers, a.narrowed, a.deviceHeaders, signedIn.headers, device]) {
+    for (const headers of [a.headers, a.narrowed, signedIn.headers]) {
       const res = await get("/v1/me", headers);
       expect(res.status).toBe(200);
       expect(await res.json()).toMatchObject({
@@ -346,7 +264,11 @@ describe("a principal whose id is not the user's", () => {
   it("still owns its account's credentials by user id", async () => {
     const a = await split("split.own");
     expect((await get(`/v1/users/${a.id}/credentials`, a.headers)).status).toBe(200);
-    const dropped = await t.app.request(`/v1/users/${a.id}/credentials/${a.device.deviceSessionId}`, {
+    const [key] = await t.db
+      .select({ id: passkeyTable.id })
+      .from(passkeyTable)
+      .where(eq(passkeyTable.userId, a.id));
+    const dropped = await t.app.request(`/v1/users/${a.id}/credentials/${key?.id}`, {
       method: "DELETE",
       headers: a.headers,
     });
@@ -363,7 +285,6 @@ describe("a principal whose id is not the user's", () => {
     await setStatus(t.db, a.principalId, "disabled");
     expect((await get("/v1/me", a.headers)).status).toBe(401);
     expect((await get("/v1/me", a.narrowed)).status).toBe(401);
-    expect((await post("/v1/auth/unlock", { ...a.device, pin: PIN })).status).toBe(401);
     expect((await post("/v1/auth/sign-in", { username: a.username, password: PASSWORD })).status).toBe(401);
   });
 
@@ -374,7 +295,6 @@ describe("a principal whose id is not the user's", () => {
       .where(and(eq(principalTable.issuer, BUILTIN_ISSUER), eq(principalTable.subject, a.id)));
     expect((await get("/v1/me", a.headers)).status).toBe(401);
     expect((await get("/v1/me", a.narrowed)).status).toBe(401);
-    expect((await post("/v1/auth/unlock", { ...a.device, pin: PIN })).status).toBe(401);
     expect((await post("/v1/auth/sign-in", { username: a.username, password: PASSWORD })).status).toBe(401);
   });
 });

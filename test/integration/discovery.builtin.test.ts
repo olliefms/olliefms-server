@@ -53,7 +53,7 @@ describe("discovery in built-in mode", () => {
 
   it("lists neither auth.oidc nor a later capability", async () => {
     const body = (await (await t.app.request("/v1/system/version")).json()) as { capabilities: string[] };
-    expect(body.capabilities).toEqual(["auth.device-sessions", "events.stream", "widgets.poke"]);
+    expect(body.capabilities).toEqual(["auth.device-credentials", "events.stream", "widgets.poke"]);
   });
 });
 
@@ -66,7 +66,8 @@ describe("the error contract in built-in mode", () => {
     ["POST", "/v1/widgets/w/poke"],
     ["GET", "/v1/no-such-route"],
     ["GET", "/v1/auth/passkey/list-user-passkeys"],
-    ["POST", "/v1/auth/device-sessions"],
+    ["POST", "/v1/devices"],
+    ["GET", "/v1/devices"],
   ])(
     "%s %s with no usable credential is 401 unauthenticated and the bare challenge",
     async (method, path) => {
@@ -123,11 +124,7 @@ describe("the error contract in built-in mode", () => {
     const attempts = [
       await post("/v1/auth/sign-in", { username: "dan.driver", password: "wrong" }),
       await post("/v1/auth/sign-in", { username: "No.Such", password: "wrong" }),
-      await post("/v1/auth/unlock", {
-        deviceSessionId: randomUUID(),
-        deviceSecret: "0".repeat(64),
-        pin: "4821",
-      }),
+      await post(`/v1/devices/${randomUUID()}/unlock`, { secret: "0".repeat(43) }),
     ];
     for (const res of attempts) {
       expect(res.status).toBe(401);
@@ -146,7 +143,7 @@ describe("the error contract in built-in mode", () => {
 
 describe("CORS in built-in mode", () => {
   it("answers a preflight before any body limit, guard or resolver", async () => {
-    for (const path of ["/v1/auth/sign-in", "/v1/auth/device-sessions", "/v1/auth/passkey/delete-passkey"]) {
+    for (const path of ["/v1/auth/sign-in", "/v1/devices", "/v1/auth/passkey/delete-passkey"]) {
       const res = await t.app.request(path, {
         method: "OPTIONS",
         headers: { origin: ORIGIN, "access-control-request-method": "POST" },

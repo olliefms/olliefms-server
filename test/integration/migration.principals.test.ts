@@ -3,11 +3,10 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
-import bcrypt from "bcryptjs";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
-import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
+import { createAuth } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
 import { isRealEmail } from "../../src/core/auth/email.js";
 import { createDb, type Db } from "../../src/db/client.js";
@@ -21,7 +20,6 @@ import { endPool } from "../helpers/db.js";
 // The migration that adds the principal table and backfills it.
 const TARGET = 18;
 const PASSWORD = "correct horse battery";
-const PIN = "4821";
 
 let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;
@@ -171,14 +169,9 @@ beforeAll(async () => {
   );
   held.deviceSecret = randomBytes(32).toString("hex");
   await pool.query(
-    `insert into device_sessions (id, user_id, device_name, platform, secret_hash, pin_hash)
-     values ($1, $2, 'phone', 'ios', $3, $4)`,
-    [
-      held.deviceId,
-      held.userId,
-      createHash("sha256").update(held.deviceSecret).digest("hex"),
-      await bcrypt.hash(PIN, 10),
-    ],
+    `insert into device_sessions (id, user_id, device_name, platform, secret_hash)
+     values ($1, $2, 'phone', 'ios', $3)`,
+    [held.deviceId, held.userId, createHash("sha256").update(held.deviceSecret).digest("hex")],
   );
 
   await runMigrations(pool);
@@ -192,7 +185,6 @@ beforeAll(async () => {
     config,
     version: "test",
     driverProfileIdFor: async () => null,
-    issueSession: createSessionIssuer(auth, db),
     eventBus: bus,
   });
 });
@@ -315,14 +307,17 @@ describe("no existing user loses access on upgrade", () => {
     expect(res.status).toBe(200);
   });
 
-  it("keeps a device enrolled before the migration", async () => {
+  // Migration 0021 later removed device sessions; that one's own test covers it.
+  it("leaves no device session from before the migration, and no device", async () => {
     const res = await app.request(
-      "/v1/auth/unlock",
-      json({ deviceSessionId: held.deviceId, deviceSecret: held.deviceSecret, pin: PIN }),
+      `/v1/devices/${held.deviceId}/unlock`,
+      json({ secret: held.deviceSecret }),
       from("198.51.100.2"),
     );
-    expect(res.status).toBe(200);
-    expect((await me(((await res.json()) as { token: string }).token)).status).toBe(200);
+    expect(res.status).toBe(401);
+    expect((await pool.query("select to_regclass('device_sessions') as found")).rows).toEqual([
+      { found: null },
+    ]);
   });
 
   it("gives nothing back to a user who was disabled", async () => {

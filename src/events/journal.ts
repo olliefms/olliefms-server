@@ -21,8 +21,11 @@ function actorColumns(actor: NewEvent["actor"]) {
   if (actor.kind === "system" || actor.kind === "anonymous") {
     return { actorKind: actor.kind, actorId: null, onBehalfOfUserId: null };
   }
+  // A device records its principal, whose id is the device id. Who sat in the
+  // truck is the domain row's to record, with the first route that takes a
+  // device's action.
   if (actor.kind === "device")
-    return { actorKind: "device", actorId: actor.deviceId, onBehalfOfUserId: null };
+    return { actorKind: "device", actorId: actor.principalId, onBehalfOfUserId: null };
   if (actor.kind === "user") return { actorKind: "user", actorId: actor.principalId, onBehalfOfUserId: null };
   // An access token records its audit label: user, or service for client credentials.
   return { actorKind: actor.label, actorId: actor.principalId, onBehalfOfUserId: null };

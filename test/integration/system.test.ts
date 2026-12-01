@@ -21,7 +21,7 @@ describe("system", () => {
     const body = await res.json();
     expect(body).toMatchObject({ version: "test", apiMajor: 1, minSdkVersion: "3.0.0", deprecations: [] });
     expect(body.capabilities).toEqual(
-      expect.arrayContaining(["widgets.poke", "events.stream", "auth.device-sessions"]),
+      expect.arrayContaining(["widgets.poke", "events.stream", "auth.device-credentials"]),
     );
   });
   it("requires auth for the actions descriptor", async () => {

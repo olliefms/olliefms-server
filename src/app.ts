@@ -3,22 +3,19 @@ import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
 import { findActiveAccount } from "./auth/account.js";
-import type { Auth, SessionWriter } from "./auth/betterAuth.js";
-import { mountDeviceSessions } from "./auth/deviceSessions.js";
+import type { Auth } from "./auth/betterAuth.js";
+import { mountUserCredentials } from "./auth/credentials.js";
+import { mountDevices } from "./auth/devices.js";
 import {
   type IssuerMode,
   type PrincipalEnv,
-  requireUser,
+  requireCaller,
   resolvePrincipal,
-  sessionDeviceBound,
-  sessionDeviceId,
-  sessionDeviceRevoked,
   sessionUserInactive,
   signInRequired,
 } from "./auth/principal.js";
 import { mountPrincipalAdmin } from "./auth/principalAdmin.js";
-import { withMintedBy, withSignInDevice } from "./auth/provenance.js";
-import { isOwnershipSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
+import { signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
 import { shownIssuer } from "./core/auth/directory.js";
 import { discoveryUrl, type IssuerVerifier, remoteIssuerVerifier } from "./core/auth/issuer.js";
@@ -61,6 +58,8 @@ import { mountSystemRoutes } from "./system/routes.js";
 // Methods are the ones better-auth actually mounts. The wildcard handler
 // accepts GET and POST; this list is what the router forwards.
 const PUBLIC = { kind: "public" } as const;
+// Public, like sign-in, so it gets the same smaller body cap.
+const DEVICE_UNLOCK_PATH = "/v1/devices/:id/unlock";
 const AUTHENTICATED = { kind: "authenticated" } as const;
 export const FORWARDED_AUTH_ROUTES = [
   { method: "POST", sub: "sign-in/username", access: "open", auth: PUBLIC },
@@ -85,11 +84,12 @@ for (const route of FORWARDED_AUTH_ROUTES) {
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
 declareRoute("ALL", "/v1/auth/*", "open");
+declareRoute("ALL", DEVICE_UNLOCK_PATH, "open");
 declareRoute("ALL", "/v1/*", "open");
 // CORS is registered as ALL too, on these paths.
 for (const path of CORS_PATHS) declareRoute("ALL", path, "open");
 
-// Routes that read the caller's better-auth session. A revoked device must
+// Routes that read the caller's better-auth session. An inactive account must
 // not pass here even when the session row is still present.
 const CALLER_SESSION_SUBPATHS = new Set<string>([
   "get-session",
@@ -98,8 +98,8 @@ const CALLER_SESSION_SUBPATHS = new Set<string>([
   ...PASSKEY_MANAGEMENT_SUBPATHS,
 ]);
 
-// Sign-in, unlock, and the other forwarded auth routes read the body with no
-// session. One anonymous payload must not exhaust the process.
+// Sign-in, device unlock, and the other forwarded auth routes read the body
+// with no session. One anonymous payload must not exhaust the process.
 export const UNAUTHENTICATED_AUTH_BODY_MAX = 64 * 1024;
 export const AUTHENTICATED_BODY_MAX = 1024 * 1024;
 
@@ -124,8 +124,8 @@ function limitAuthenticatedBody() {
 }
 
 // better-auth's verify-registration calls internalAdapter.createSession when
-// this field is set. That session has no narrowing and no device, so it is a full
-// session that survives device revoke. Drop the field before the handler.
+// this field is set. That would mint a full session from a passkey registration.
+// Drop the field before the handler.
 export async function stripCreateSession(req: Request): Promise<Request> {
   if (!JSON_TYPE.test(req.headers.get("content-type") ?? "")) return req;
   const text = await req.clone().text();
@@ -190,12 +190,6 @@ export type AppDeps = {
   config: Config;
   version: string;
   driverProfileIdFor: (principalId: string) => Promise<string | null>;
-  issueSession: (
-    userId: string,
-    scopes: string[] | null,
-    store?: SessionWriter,
-    deviceSessionId?: string,
-  ) => Promise<string>;
   eventBus: EventBus;
   // SSE keepalive and the principal re-check. Defaults to 25s inside the stream.
   sseHeartbeatMs?: number;
@@ -222,17 +216,28 @@ const Me = z.object({
   scopePrefix: z.string(),
   scopedDown: z.boolean(),
   driverProfileId: z.string().nullable(),
+  truck: z
+    .object({ id: z.string() })
+    .optional()
+    .openapi({ description: "A device only: the truck it belongs to" }),
+  roster: z
+    .array(z.object({ driverProfileId: z.string() }))
+    .optional()
+    .openapi({
+      description: "A device only: the drivers seated in its truck now. Empty until rosters exist.",
+    }),
   expiresAt: z
     .string()
     .datetime()
     .nullable()
     .openapi({
       description:
-        "When the presented credential expires: an access token's exp, or a session's expiry. A session's " +
-        "expiry may be extended as it is used.",
+        "When the presented credential expires: an access token's exp, a device bearer's expiry, or a " +
+        "session's expiry. A session's expiry may be extended as it is used.",
     }),
   issuer: z.string().nullable().openapi({
-    description: "The identity provider that issued the principal. Null for a built-in account.",
+    description:
+      "The identity provider that issued the principal. Null for a built-in account and for a device.",
   }),
 });
 
@@ -246,7 +251,7 @@ const meRoute = classifyRoute(
     description:
       "Who the caller is and what it may do, for any signed-in caller. A convenience for clients that " +
       "decide what to show, never a check: the server enforces every request.",
-    middleware: [requireUser()],
+    middleware: [requireCaller()],
     responses: {
       200: {
         description: "The current principal",
@@ -282,9 +287,9 @@ function issuerModeFor(deps: AppDeps): IssuerMode | null {
 export function buildApp(deps: AppDeps) {
   const bound = deps;
   const issuerMode = issuerModeFor(deps);
-  // External mode: only the issuer's tokens authenticate, and the built-in
-  // account routes (sign-in, sessions, passkeys, device sessions)
-  // are not mounted. better-auth may exist but is never consulted.
+  // External mode: only the issuer's tokens and device bearers authenticate,
+  // and the built-in account routes (sign-in, sessions, passkeys) are not
+  // mounted. better-auth may exist but is never consulted.
   const external = issuerMode !== null;
   const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
@@ -300,23 +305,9 @@ export function buildApp(deps: AppDeps) {
   // The smaller auth cap is registered first, so an anonymous auth body never
   // reaches the wider limit that covers the authenticated routes.
   app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
+  app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
   app.use("/v1/*", resolvePrincipal(bound, issuerMode));
-  // A device-unlocked session stamps provenance on inserts this request
-  // reaches. The credential guard below refuses those routes; the stamp is
-  // there for a handler that runs anyway. Passkeys still take it. A listed
-  // sign-in records the device as a candidate only, and the session hook stamps
-  // it when the new session's user owns it. Any other sign-in still runs under
-  // the blanket context, and that hook writes no device on the session. Unlock
-  // writes deviceSessionId itself.
-  app.use("/v1/*", async (c, next) => {
-    const p = c.get("principal");
-    if (p.kind !== "user") return next();
-    const deviceId = await sessionDeviceId(bound.db, p.sessionId);
-    if (!deviceId) return next();
-    if (isOwnershipSignIn(c.req.method, c.req.path)) return withSignInDevice(deviceId, () => next());
-    return withMintedBy(deviceId, () => next());
-  });
   // Credential routes require a full session. A known auth path whose method
   // is not the one that path declared is refused. An unknown path or method
   // requires a signed-in caller and then falls through to 404 or 405.
@@ -328,8 +319,7 @@ export function buildApp(deps: AppDeps) {
     }
     if (decision === "refuse") throw forbidden(UNLISTED_AUTH_METHOD);
     if (decision === "unknown") {
-      const p = c.get("principal");
-      if (p.kind === "anonymous" || p.kind === "device") throw signInRequired(c);
+      if (c.get("principal").kind === "anonymous") throw signInRequired(c);
       return next();
     }
     if (decision === "guard") {
@@ -338,8 +328,7 @@ export function buildApp(deps: AppDeps) {
       // never handed to better-auth below.
       const authError = c.get("authError");
       if (authError) throw authError;
-      const deviceBound = p.kind === "user" && (await sessionDeviceBound(bound.db, p.sessionId));
-      const verdict = canManageCredentials(p, deviceBound);
+      const verdict = canManageCredentials(p);
       if (isDeny(verdict)) {
         if (p.kind === "anonymous") {
           const session = await bound.auth.api.getSession({ headers: c.req.raw.headers });
@@ -348,23 +337,23 @@ export function buildApp(deps: AppDeps) {
           }
           throw unauthenticated(verdict.deny);
         }
-        if (p.kind === "device") throw unauthenticated(verdict.deny);
         throw forbidden(verdict.deny);
       }
     }
     return next();
   });
-  // After the principal resolver and the device stamp. Body limits stay first.
+  // After the principal resolver. Body limits stay first.
   if (!external) app.openapi(signInRoute, signInHandler(bound));
   mountSystemRoutes(app, bound, external);
   if (!external) {
-    mountDeviceSessions(app, bound);
+    mountUserCredentials(app, bound);
     mountForwardedAuth(app, bound);
   }
+  mountDevices(app, bound);
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");
     const caller = c.get("caller");
-    if (p.kind === "anonymous" || p.kind === "device" || !caller) throw unauthenticated();
+    if (p.kind === "anonymous" || !caller) throw unauthenticated();
     const { scopePrefix } = bound.config;
     return c.json({
       id: p.principalId,
@@ -373,10 +362,12 @@ export function buildApp(deps: AppDeps) {
       kind: p.label,
       scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
       scopePrefix,
-      scopedDown: p.kind === "token" ? false : p.scopedDown,
-      driverProfileId: p.driverProfileId ?? null,
+      scopedDown: p.kind === "user" ? p.scopedDown : false,
+      driverProfileId: p.kind === "device" ? null : (p.driverProfileId ?? null),
       expiresAt: caller.expiresAt.toISOString(),
       issuer: p.kind === "token" ? shownIssuer(p.issuer) : null,
+      // No roster exists until trucks and rosters do.
+      ...(p.kind === "device" ? { truck: { id: p.truckId }, roster: [] } : {}),
     });
   });
   mountActions(app, bound);
@@ -406,9 +397,11 @@ function mountCors(app: OpenAPIHono<PrincipalEnv>, origins: string[] | undefined
 // The better-auth routes on the allowlist, built-in mode only.
 function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: AppDeps) {
   app.on(["GET", "POST"], "/v1/auth/*", async (c) => {
-    // A refused credential (a JWS) never reaches better-auth.
+    // A refused credential (a JWS) never reaches better-auth, nor does a device's.
     const authError = c.get("authError");
     if (authError) throw authError;
+    if (c.get("principal").kind === "device")
+      throw forbidden("A device credential cannot use account routes");
     const sub = c.req.path.slice("/v1/auth/".length);
     const method = c.req.method.toUpperCase();
     const listed = FORWARDED_AUTH_ROUTES.find((route) => route.sub === sub && route.method === method);
@@ -421,10 +414,6 @@ function mountForwardedAuth(app: OpenAPIHono<PrincipalEnv>, bound: AppDeps) {
     if (CALLER_SESSION_SUBPATHS.has(sub)) {
       const session = await bound.auth.api.getSession({ headers: c.req.raw.headers });
       const sessionId = session?.session.id;
-      if (sessionId && (await sessionDeviceRevoked(bound.db, sessionId))) {
-        if (sub === "get-session") return c.json(null);
-        throw unauthenticated("Credential management requires a full user session");
-      }
       if (sessionId && (await sessionUserInactive(bound.db, sessionId))) {
         if (sub === "get-session") return c.json(null);
         throw forbidden("Credential management requires an active user");

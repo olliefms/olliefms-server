@@ -4,6 +4,7 @@ import type { Db } from "../db/client.js";
 import { type AuthServer, createAuthServer } from "./authServer.js";
 import { type Auth, createAuth } from "./betterAuth.js";
 import { builtinUserCommands } from "./cli/builtin.js";
+import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
 import { checkSigningKey, publishedKeys } from "./keys.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
@@ -41,8 +42,20 @@ export function createBuiltinAccounts(options: {
       algorithms: ["RS256", "ES256"],
       loadKeys: () => publishedKeys(db, idp),
     },
+    // At boot, after the migrations: the signing key (made on first boot), then
+    // the clients IDP_CLIENTS_FILE declares. Either failing fails boot.
     prepare: async () => {
       await checkSigningKey(authServer, config);
+      if (idp.clientsFile) {
+        const seeded = await applyClientsFile(
+          db,
+          config,
+          readClientsFile(idp.clientsFile, config.scopePrefix),
+        );
+        console.log(
+          `IDP_CLIENTS_FILE: ${seeded.created.length} client(s) created, ${seeded.changed.length} updated`,
+        );
+      }
     },
     resolveSession: (headers, driverProfileIdFor) => resolveSession(db, auth, headers, driverProfileIdFor),
     sessionLive: (principal) => sessionLive(db, principal),

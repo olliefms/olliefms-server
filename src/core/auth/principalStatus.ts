@@ -98,6 +98,8 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
   const updated = row.status === status ? row : await setStatus(tx, row.id, status);
   if (!updated) throw new StatusRefused("not-found");
   if (!user) return { principal: updated, revoked: null };
-  const revoked = signOut ? await revokeUserCredentials(tx, user.id) : { sessions: 0 };
+  const revoked = signOut
+    ? await revokeUserCredentials(tx, user.id, { consents: status === "disabled" })
+    : { sessions: 0, refreshTokens: 0 };
   return { principal: updated, revoked };
 }

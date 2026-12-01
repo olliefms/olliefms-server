@@ -27,6 +27,19 @@ const DETAIL_FIELDS = {
   "principal enable": ["principalId", "previousStatus", "revoked"],
   "device revoke": ["deviceId", "truckId", "changed", "credentialsDeleted"],
   "idp key rotate": ["kid", "alg", "retired"],
+  "idp client add": [
+    "clientId",
+    "name",
+    "authMethod",
+    "redirectUris",
+    "postLogoutRedirectUris",
+    "scopes",
+    "firstParty",
+  ],
+  "idp client remove": ["clientId", "name", "refreshTokens"],
+  "idp client disable": ["clientId", "changed", "refreshTokens"],
+  "idp client enable": ["clientId", "changed"],
+  "idp client rotate-secret": ["clientId"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type AuditedCommand = keyof typeof DETAIL_FIELDS;

@@ -1,0 +1,216 @@
+import { readFileSync } from "node:fs";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import type { Config } from "../config.js";
+import { isScope, toWire } from "../core/auth/public.js";
+import type { Db } from "../db/client.js";
+import { adminAudit } from "../db/schema/adminAudit.js";
+import { oauthClientResource } from "../db/schema/idp.js";
+import {
+  AUTH_METHODS,
+  type ClientSpec,
+  ClientSpecProblem,
+  registerClient,
+  specColumns,
+  storedSpec,
+  updateClient,
+} from "./clients.js";
+import { isOidcScope } from "./grant.js";
+import { hashSecret } from "./secrets.js";
+
+// IDP_CLIENTS_FILE: the clients an operator declares, applied at every boot
+// after the migrations (src/boot.ts, through BuiltinAccounts.prepare). A client
+// the file names is created when missing and otherwise brought to what the file
+// says; one it does not name is left alone, and so is a client's disabled flag.
+// A confidential client's secret comes from a file of its own
+// (clientSecretFile), never from this one, and is stored hashed. Each create or
+// change writes an admin_audit row (os_user "(server)") in the transaction
+// that makes it. A file that does not parse, or names an impossible client,
+// fails boot and changes nothing.
+//
+// {
+//   "clients": [
+//     { "clientId": "fleet-web", "name": "Fleet web", "authMethod": "none",
+//       "redirectUris": ["https://fleet.example.com/callback"],
+//       "postLogoutRedirectUris": ["https://fleet.example.com/"],
+//       "scopes": ["olliefms:trips:read"], "firstParty": true },
+//     { "clientId": "reports", "name": "Reports", "authMethod": "client_secret_basic",
+//       "clientSecretFile": "reports.secret", "redirectUris": ["https://reports.example.com/cb"] }
+//   ]
+// }
+
+export class ClientsFileProblem extends Error {}
+
+// Held for the seed's transaction, so instances booting together apply it once each, in turn.
+export const CLIENT_SEED_LOCK = 0x6f6c6c6963;
+export const CLIENT_ID_RE = /^[A-Za-z0-9._~-]{3,128}$/;
+export const SECRET_MIN = 32;
+
+const Entry = z
+  .object({
+    clientId: z.string().regex(CLIENT_ID_RE),
+    name: z.string().trim().min(1).max(200),
+    authMethod: z.enum(AUTH_METHODS),
+    clientSecretFile: z.string().min(1).optional(),
+    redirectUris: z.array(z.string()).min(1).max(20),
+    postLogoutRedirectUris: z.array(z.string()).max(20).default([]),
+    scopes: z.array(z.string()).max(200).optional(),
+    firstParty: z.boolean().default(false),
+  })
+  .strict();
+const ClientsFile = z.object({ clients: z.array(Entry).max(500) }).strict();
+
+export type SeedEntry = { clientId: string; spec: ClientSpec; secret: string | null };
+
+// A scope a client may be limited to: an OpenID Connect scope, or a catalog
+// name with or without the prefix. The wire form is stored.
+export function clientScope(value: string, prefix: string): string | null {
+  if (isOidcScope(value)) return value;
+  const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+  return isScope(name) ? toWire(name, prefix) : null;
+}
+
+// Parsed and checked in full before anything is written. Messages name the
+// entry by position and never quote a secret.
+export function readClientsFile(path: string, prefix: string): SeedEntry[] {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    throw new ClientsFileProblem("IDP_CLIENTS_FILE cannot be read");
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    throw new ClientsFileProblem("IDP_CLIENTS_FILE is not JSON");
+  }
+  const parsed = ClientsFile.safeParse(json);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new ClientsFileProblem(
+      `IDP_CLIENTS_FILE: ${issue?.path.join(".") ?? ""} ${issue?.message ?? "is invalid"}`,
+    );
+  }
+  const seen = new Set<string>();
+  return parsed.data.clients.map((entry, at) => {
+    const where = `IDP_CLIENTS_FILE: clients.${at}`;
+    if (seen.has(entry.clientId)) throw new ClientsFileProblem(`${where}: clientId is listed twice`);
+    seen.add(entry.clientId);
+    let secret: string | null = null;
+    if (entry.authMethod === "none") {
+      if (entry.clientSecretFile) throw new ClientsFileProblem(`${where}: a public client has no secret`);
+    } else {
+      if (!entry.clientSecretFile) throw new ClientsFileProblem(`${where}: clientSecretFile is required`);
+      const file = isAbsolute(entry.clientSecretFile)
+        ? entry.clientSecretFile
+        : resolve(dirname(path), entry.clientSecretFile);
+      try {
+        secret = readFileSync(file, "utf8").replace(/\r?\n$/, "");
+      } catch {
+        throw new ClientsFileProblem(`${where}: clientSecretFile cannot be read`);
+      }
+      if (secret.length < SECRET_MIN || /\s/.test(secret)) {
+        throw new ClientsFileProblem(
+          `${where}: the secret must be at least ${SECRET_MIN} characters, no spaces`,
+        );
+      }
+    }
+    let scopes: string[] | null = null;
+    if (entry.scopes) {
+      scopes = entry.scopes.map((value) => {
+        const scope = clientScope(value, prefix);
+        if (!scope) throw new ClientsFileProblem(`${where}: an unknown scope is listed`);
+        return scope;
+      });
+    }
+    const spec: ClientSpec = {
+      name: entry.name,
+      redirectUris: entry.redirectUris,
+      postLogoutRedirectUris: entry.postLogoutRedirectUris,
+      authMethod: entry.authMethod,
+      scopes,
+      firstParty: entry.firstParty,
+    };
+    try {
+      specColumns(spec);
+    } catch (err) {
+      if (err instanceof ClientSpecProblem) throw new ClientsFileProblem(`${where}: ${err.message}`);
+      throw err;
+    }
+    return { clientId: entry.clientId, spec, secret };
+  });
+}
+
+const sameList = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined) =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((value, i) => value === b[i]));
+
+export type SeedResult = { created: string[]; changed: string[] };
+
+// One transaction for the whole file: it applies entirely or not at all.
+export async function applyClientsFile(
+  db: Db,
+  config: Config,
+  entries: readonly SeedEntry[],
+): Promise<SeedResult> {
+  const result: SeedResult = { created: [], changed: [] };
+  if (!entries.length) return result;
+  await db.transaction(
+    async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${CLIENT_SEED_LOCK}::bigint)`);
+      for (const entry of entries) {
+        const stored = await storedSpec(tx, entry.clientId);
+        const audit = (fields: Record<string, unknown>) =>
+          tx.insert(adminAudit).values({
+            command: "idp client seed",
+            target: entry.clientId,
+            osUser: "(server)",
+            result: "ok",
+            detail: { clientId: entry.clientId, name: entry.spec.name, ...fields },
+          });
+        if (!stored) {
+          await registerClient(tx, config.apiResource, entry.spec, {
+            clientId: entry.clientId,
+            ...(entry.secret !== null ? { clientSecret: entry.secret } : {}),
+          });
+          await audit({ created: true, authMethod: entry.spec.authMethod });
+          result.created.push(entry.clientId);
+          continue;
+        }
+        const want = specColumns(entry.spec);
+        const differs: string[] = [];
+        if (stored.name !== want.name) differs.push("name");
+        if (!sameList(stored.redirectUris, want.redirectUris)) differs.push("redirectUris");
+        if (!sameList(stored.postLogoutRedirectUris ?? [], want.postLogoutRedirectUris)) {
+          differs.push("postLogoutRedirectUris");
+        }
+        if (stored.tokenEndpointAuthMethod !== want.tokenEndpointAuthMethod) differs.push("authMethod");
+        if (!sameList(stored.scopes, want.scopes)) differs.push("scopes");
+        if ((stored.skipConsent === true) !== want.skipConsent) differs.push("firstParty");
+        const storedSecret = stored.clientSecret ?? null;
+        const wantSecret = entry.secret === null ? null : hashSecret(entry.secret);
+        if (storedSecret !== wantSecret) differs.push("secret");
+        if (
+          stored.applicationType !== want.applicationType ||
+          stored.requirePKCE !== true ||
+          stored.enableEndSession !== true ||
+          !sameList(stored.grantTypes, want.grantTypes) ||
+          (stored.clientCredentialsScopes?.length ?? 0) > 0
+        ) {
+          differs.push("settings");
+        }
+        await tx
+          .insert(oauthClientResource)
+          .values({ clientId: entry.clientId, resourceId: config.apiResource, createdAt: new Date() })
+          .onConflictDoNothing();
+        if (!differs.length) continue;
+        await updateClient(tx, entry.clientId, entry.spec, entry.secret);
+        await audit({ changed: differs });
+        result.changed.push(entry.clientId);
+      }
+    },
+    { isolationLevel: "read committed" },
+  );
+  return result;
+}

@@ -88,7 +88,7 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
   {
     name: "user sessions revoke",
     synopsis: "<user>",
-    summary: "Sign a user out everywhere: every session.",
+    summary: "Sign a user out everywhere: every session and refresh token.",
   },
   {
     name: "idp key rotate",
@@ -96,6 +96,41 @@ const BUILTIN_COMMANDS: ReadonlyArray<Pick<Command, "name" | "synopsis" | "summa
     summary:
       "Make a new signing key for IDP_SIGNING_ALG and retire the others. A retired key stays published " +
       "until every token it signed has expired. Also the fix when AUTH_SECRET or IDP_SIGNING_ALG changed.",
+  },
+  {
+    name: "idp client add",
+    synopsis:
+      "--name N --redirect-uri U... [--post-logout-redirect-uri U...] [--public | --auth-method M] " +
+      "[--scope S...] [--first-party]",
+    summary:
+      "Register an OAuth client for the authorization code flow with PKCE. Confidential unless --public; " +
+      "its secret is printed once. --first-party skips consent. --scope limits what it may ask for.",
+  },
+  {
+    name: "idp client list",
+    synopsis: "",
+    summary: "List the OAuth clients, never their secrets.",
+  },
+  {
+    name: "idp client remove",
+    synopsis: "<client>",
+    summary: "Remove a client with its refresh tokens and consents. Access tokens it holds run out.",
+  },
+  {
+    name: "idp client disable",
+    synopsis: "<client>",
+    summary:
+      "Disable a client: it can no longer authorize or get tokens, and its refresh tokens are removed.",
+  },
+  {
+    name: "idp client enable",
+    synopsis: "<client>",
+    summary: "Enable a disabled client. Nothing it held before is restored.",
+  },
+  {
+    name: "idp client rotate-secret",
+    synopsis: "<client>",
+    summary: "Give a confidential client a new secret, printed once. The old secret stops working at once.",
   },
 ];
 

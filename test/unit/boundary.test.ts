@@ -143,7 +143,7 @@ describe("the module boundary", () => {
     expect([...readers].sort()).toEqual([...AUTH_SCHEMA_IMPORTERS].sort());
   });
 
-  it("lets no core file read the authorization server's tables", () => {
+  it("lets only the account residue touch the authorization server's tables", () => {
     const readers = new Set<string>();
     for (const f of core) {
       for (const i of importsOf(f.text)) {
@@ -153,7 +153,9 @@ describe("the module boundary", () => {
         if (to === "src/db/schema/index.ts" && i.names.some((n) => IDP_TABLES.has(n))) readers.add(f.rel);
       }
     }
-    expect([...readers].sort()).toEqual(["src/db/schema/index.ts"]);
+    // builtinAccount.ts deletes a user's refresh tokens and consents when it
+    // signs them out, in either mode (as it deletes their sessions).
+    expect([...readers].sort()).toEqual(["src/core/auth/builtinAccount.ts", "src/db/schema/index.ts"]);
   });
 
   it("names no role in the core", () => {

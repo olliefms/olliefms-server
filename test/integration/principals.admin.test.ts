@@ -469,7 +469,7 @@ describe("disabling and enabling in built-in mode", () => {
       principalId: fleet.id,
       credentialKind: "user",
       previousStatus: "active",
-      revoked: { sessions },
+      revoked: { sessions, refreshTokens: 0, consents: 0 },
     });
 
     const back = await enable(fleet.id, ops.headers);

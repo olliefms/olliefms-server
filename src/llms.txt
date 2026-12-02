@@ -121,3 +121,20 @@ lockout. It returns `{token, expiresAt}`; send `Authorization: Bearer olldv_…`
 one all get the same 401 `unauthorized`. A bearer that no longer works is 401 `invalid_token`: revoking the
 device, rotating its secret or disabling its principal ends every bearer at once, and any stream it opened within
 a heartbeat. A device holds only `:self` scopes and `me:read`, so other routes answer it 403.
+
+## Notifications
+
+A notification is addressed to one principal: a person (driver, dispatcher, owner, fleet manager) or a service,
+never a truck device. The write that causes it creates it in that write's own transaction, so a write that fails
+leaves none. Which events raise notifications, and for whom, is not defined yet: `type` is free text and no scope
+exists for any particular notification. Every path shows the caller's own notifications only.
+
+GET /v1/notifications (`notifications:read`) lists them oldest first, in cursor pages; `unread=true` keeps those
+not yet read. POST /v1/notifications/{id}/read (`notifications:write`) sets `readAt` once and answers with the
+notification; repeating it changes nothing. Another principal's notification, or none, is 404.
+
+GET /v1/notifications/stream (`notifications:read`) is a server-sent stream of the caller's own notifications,
+each as `event: notification` with the notification as its data and its id as the event id. It follows the event
+stream's rules: it ends when the token or device bearer expires and within a heartbeat of the principal being
+disabled, a token at or past its `exp` is 401 `invalid_token`, and a reconnect with `Last-Event-ID` replays what
+was missed. A truck device holds no `notifications:*` scope, so these routes answer it 403.

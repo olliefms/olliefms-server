@@ -24,6 +24,7 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 14. [Built-in authorization server](#14-built-in-authorization-server)
 15. [Findings](#15-findings)
 16. [Account link](#16-account-link)
+17. [Notification](#17-notification)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -259,7 +260,7 @@ Invariants:
 
 ## 8. Events listener connection
 
-In memory, one per process (`src/events/listener.ts`). It holds a dedicated pool client running `LISTEN olliefms_events`.
+In memory, one per process (`src/events/listener.ts`). It holds a dedicated pool client listening on two channels, `olliefms_events` and `olliefms_notifications` (since B1), started by one query. One connection means one state below for both: a period without LISTEN is a gap on both channels, and `onGap()` reaches the subscribers of both buses.
 
 | State | Condition |
 | --- | --- |
@@ -282,11 +283,11 @@ Invariants:
 
 - **N1.** At most one active LISTEN client per listener. Stale error handlers from replaced clients are ignored.
 - **N2.** Since #15, every period without LISTEN ends with `onGap()`. The bus also signals a gap when it cannot load a notified row. Before #15 both cases dropped events silently (F4).
-- **N3.** The bus hands events to subscribers in id order. NOTIFYs arrive in commit order, E2 makes that id order, and the bus loads and delivers one notification at a time. A gap is queued behind loads already in flight, so it reaches subscribers before any later event. Before, each NOTIFY loaded its row concurrently, so a stream could write a later id first and resume past the earlier one (F8).
+- **N3.** The bus hands events to subscribers in id order (and notifications likewise: one queue serves both channels, and section 17's lock makes notification commit order id order). NOTIFYs arrive in commit order, E2 makes that id order, and the bus loads and delivers one notification at a time. A gap is queued behind loads already in flight, so it reaches subscribers before any later event. Before, each NOTIFY loaded its row concurrently, so a stream could write a later id first and resume past the earlier one (F8).
 
 ## 9. SSE stream
 
-In memory, one per `GET /v1/events/stream` (`src/events/stream.ts`).
+In memory, one per `GET /v1/events/stream` (`src/events/stream.ts`) and one per `GET /v1/notifications/stream` (`src/notifications/routes.ts`). Since B1 both run the same lifecycle, `serveStream` (`src/events/sse.ts`); they differ only in the rows read after a cursor, which of them the caller may see, and the frame. Everything in this section holds for both. The notifications stream needs `notifications:read` instead of `events:read`, sees only the caller's own rows (live and replayed, section 17), and writes `event: notification` frames.
 
 Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, plus the `delivered` id set (capped at 1000) and the heartbeat timer.
 
@@ -829,3 +830,24 @@ Explicit: `account_link` rows (`src/db/schema/auth.ts`, migration `0027`; `src/i
 - **AL3.** An enrolment challenge lives 5 minutes, is stored by its hash under `idp-passkey-enrol:`, names the link it was made for, and is answered once.
 - **AL4.** A redemption re-checks, under the user row's lock, that the account is still active, so one disabled after the link was looked up is refused and keeps its link. An enrolment stores only a credential whose verified id equals the answer's `id` and is at most 1366 base64url characters, with only the known transports.
 - **AL5.** Naming the account (`POST /idp/account/reset/account`, the enrolment options) spends nothing and answers every token that is not a live link for an active account alike. The pages' script uses the fragment's token, else the one a redrawn page carries, so a page drawn again after a mistake can be submitted again. A token can stay in the browser's history until the link is spent or expires.
+
+## 17. Notification
+
+Since B1 (migration 0030). One `notification` row per recipient (`recipient_principal_id`, a foreign key to `principal.id`, never `user.id`). `type` is free text with no CHECK: which events notify whom (the catalog, recipients and delivery preferences) is open (plan §10 question 18) and is not defined here. Production has no producer yet. An AFTER INSERT trigger sends `pg_notify('olliefms_notifications', id)`, delivered at commit.
+
+Per row: Uncommitted → Unread (committed, `read_at` null) → Read (`read_at` set; *terminal*), or Uncommitted → rolled back (the id becomes a permanent gap, and nothing is delivered).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `createNotification(tx, …)` in the causing write's transaction | Uncommitted |
+| Uncommitted | that transaction commits | Unread (delivered on the recipient's streams) |
+| Uncommitted | that transaction rolls back | (none) |
+| Unread | `POST /v1/notifications/{id}/read` by the recipient | Read |
+| Read | the same request again | Read (no change; `read_at` keeps its first value) |
+
+Invariants:
+
+- **O1.** A notification exists only if its causing write committed. `createNotification` refuses to run outside a transaction.
+- **O2.** Ids become visible in increasing order, as events do (E2): `createNotification` takes `EVENTS_WRITE_LOCK` before its insert, held until commit, so call it last, just before `writeEvent` (the lock is reentrant within the transaction).
+- **O3.** A principal reaches only its own notifications, on every path: the list, mark-read (another's is 404), the stream's live frames and its `Last-Event-ID` replay (`src/policy/notifications.ts`). There is no scope for any particular notification, and the truck-device bundle holds no `notifications:*`, so a device is refused by the routes' scope gate.
+- **O4.** Marking read writes no event and is the only change a row sees. Rows are not deleted.

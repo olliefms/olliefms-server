@@ -1,6 +1,12 @@
 // The multi-IdP matrix's fixtures, rendered without Docker on every PR: they
 // are generated from the catalog and the bundles, so they cannot drift.
 import { describe, expect, it } from "vitest";
+import {
+  authentikBlueprint,
+  FILTER_EXPRESSION,
+  groupScopes,
+  toYaml,
+} from "../auth-matrix/idps/authentik/blueprint.js";
 import { ALL_WIRE, bundle, OFFERED, ROLES, wireBundle } from "../auth-matrix/idps/bundles.js";
 import { dexConfig } from "../auth-matrix/idps/dex/config.js";
 import { selectedIdps } from "../auth-matrix/idps/harness.js";
@@ -123,5 +129,41 @@ describe("Dex config", () => {
     const text = dexConfig("http://127.0.0.1:5556/dex");
     expect(text).not.toContain("olliefms:");
     expect(text).toContain("issuer: http://127.0.0.1:5556/dex");
+  });
+});
+
+describe("Authentik blueprint", () => {
+  type Entry = { model: string; identifiers: Record<string, unknown>; attrs: Record<string, unknown> };
+  const entries = authentikBlueprint().entries as Entry[];
+
+  it("gives each role group its bundle", () => {
+    for (const role of ROLES) expect(groupScopes()[role]).toEqual(wireBundle(role));
+    const groups = entries.filter((e) => e.model === "authentik_core.group");
+    for (const group of groups) {
+      const scopes = (group.attrs.attributes as { olliefms_scopes: string[] }).olliefms_scopes;
+      expectWireNames(scopes);
+    }
+  });
+
+  it("filters every API scope by the user's bundles", () => {
+    const mappings = entries.filter((e) => e.model === "authentik_providers_oauth2.scopemapping");
+    const api = mappings.filter((m) => String(m.attrs.scope_name).startsWith("olliefms:"));
+    expect(expectWireNames(api.map((m) => String(m.attrs.scope_name)))).toEqual(ALL_WIRE);
+    for (const mapping of api) expect(mapping.attrs.expression).toBe(FILTER_EXPRESSION);
+  });
+
+  it("names a signing key, so tokens are not HS256", () => {
+    const provider = entries.find((e) => e.model === "authentik_providers_oauth2.oauth2provider");
+    expect(provider?.attrs.signing_key).toBeDefined();
+    expect(toYaml(authentikBlueprint())).toContain(
+      'signing_key: !Find ["authentik_crypto.certificatekeypair",["name","authentik Self-signed Certificate"]]',
+    );
+  });
+
+  it("renders as block YAML with tags and literal expressions", () => {
+    const yaml = toYaml(authentikBlueprint());
+    expect(yaml.startsWith("version: 1\nmetadata:\n")).toBe(true);
+    expect(yaml).toContain("expression: |\n");
+    expect(yaml).not.toContain("[object Object]");
   });
 });

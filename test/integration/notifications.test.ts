@@ -1,0 +1,435 @@
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
+import { ALL_SCOPES, SCOPE } from "../../src/core/auth/scopes.js";
+import type { Db } from "../../src/db/client.js";
+import { events, notification } from "../../src/db/schema/index.js";
+import { writeEvent } from "../../src/events/journal.js";
+import { createNotification } from "../../src/notifications/create.js";
+import { LocalIssuer } from "../auth-matrix/localIssuer.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { enrol, unlock } from "../helpers/devices.js";
+import { externalApp, provision } from "../helpers/external.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
+
+// The notification mechanism (plan §4.2, §7.2 Notifications and Streams). No
+// event catalog exists: the producer below is the tests' own, standing in for
+// whatever write will one day cause a notification. The tests assert the
+// mechanism, never a list of notification types.
+
+const PASSWORD = "correct horse battery";
+const HEARTBEAT_MS = 300;
+const CLOSE_BUDGET_MS = HEARTBEAT_MS + 150;
+const RESOURCE = "http://localhost:3000";
+
+type Person = { userId: string; principalId: string; headers: Record<string, string> };
+
+let t: TestApp;
+let local: LocalIssuer;
+
+beforeAll(async () => {
+  t = await testApp({}, { sseHeartbeatMs: HEARTBEAT_MS });
+  local = await LocalIssuer.start(RESOURCE);
+});
+
+afterAll(async () => {
+  await local?.stop();
+  await t?.stop();
+});
+
+async function person(username: string, role: "driver" | "dispatcher" | "owner"): Promise<Person> {
+  const row = await createUser(t, { username, password: PASSWORD, roles: [role] });
+  const principal = await findPrincipalBySubject(t.db, BUILTIN_ISSUER, row.id);
+  if (!principal) throw new Error("no principal");
+  const { headers } = await accessTokenFor(t, username);
+  return { userId: row.id, principalId: principal.id, headers };
+}
+
+class Refused extends Error {}
+
+// The id the last produce() drew, whether or not it committed.
+let lastDrawn = 0;
+
+// The tests' stand-in for a causing write: a notification, then the write's
+// event last, in one transaction. fail rolls the whole write back.
+async function produce(recipient: string, opts: { type?: string; fail?: boolean } = {}) {
+  try {
+    return await t.db.transaction(async (tx) => {
+      const row = await createNotification(tx, {
+        recipient,
+        type: opts.type ?? "test.caused",
+        entity: { kind: "testcause", id: "c-1" },
+        payload: { note: "from the test producer" },
+      });
+      lastDrawn = row.id;
+      await writeEvent(tx, {
+        type: "testcause.written",
+        entityKind: "testcause",
+        entityId: String(row.id),
+        actor: { kind: "system" },
+      });
+      if (opts.fail) throw new Refused("the causing write failed");
+      return row;
+    });
+  } catch (err) {
+    if (err instanceof Refused) return null;
+    throw err;
+  }
+}
+
+const json = async <T>(res: Response) => (await res.json()) as T;
+
+type View = {
+  id: number;
+  type: string;
+  entityKind: string | null;
+  entityId: string | null;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  readAt: string | null;
+};
+type List = { items: View[]; nextCursor: string | null };
+
+const list = (headers: Record<string, string>, query = "") =>
+  t.app.request(`/v1/notifications${query}`, { headers });
+const markRead = (headers: Record<string, string>, id: number | string) =>
+  t.app.request(`/v1/notifications/${id}/read`, { method: "POST", headers });
+
+type Read = { text: string; ids: number[]; ended: boolean; endedAt: number };
+
+async function readStream(
+  res: Response,
+  budgetMs: number,
+  until?: (ids: number[]) => boolean,
+): Promise<Read> {
+  if (!res.body) throw new Error("no body");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const idsOf = () => [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+  const deadline = Date.now() + budgetMs;
+  try {
+    for (;;) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return { text, ids: idsOf(), ended: false, endedAt: 0 };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<"timeout">((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), remaining);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (chunk === "timeout") return { text, ids: idsOf(), ended: false, endedAt: 0 };
+      if (chunk.done) return { text, ids: idsOf(), ended: true, endedAt: Date.now() };
+      text += decoder.decode(chunk.value, { stream: true });
+      if (until?.(idsOf())) return { text, ids: idsOf(), ended: false, endedAt: 0 };
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+async function openStream(headers: Record<string, string>, lastEventId?: number) {
+  const res = await t.app.request("/v1/notifications/stream", {
+    headers: lastEventId === undefined ? headers : { ...headers, "last-event-id": String(lastEventId) },
+  });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toContain("text/event-stream");
+  // Subscribed once the handler has run up to its first await.
+  await new Promise((resolve) => setImmediate(resolve));
+  return res;
+}
+
+const notificationsFor = (principalId: string) =>
+  t.db.select().from(notification).where(eq(notification.recipientPrincipalId, principalId));
+
+describe("createNotification", () => {
+  it("refuses to run outside a transaction", async () => {
+    const driver = await person("nt.pool", "driver");
+    await expect(
+      createNotification(t.db as Db, { recipient: driver.principalId, type: "test.caused" }),
+    ).rejects.toThrow(/transaction/);
+    expect(await notificationsFor(driver.principalId)).toEqual([]);
+  });
+
+  it("leaves nothing, and sends nothing, when the causing write rolls back", async () => {
+    const driver = await person("nt.rollback", "driver");
+    const res = await openStream(driver.headers);
+    expect(await produce(driver.principalId, { fail: true })).toBeNull();
+    const rolledBack = lastDrawn;
+    expect(rolledBack).toBeGreaterThan(0);
+    const kept = await produce(driver.principalId);
+    if (!kept) throw new Error("no notification");
+    const read = await readStream(res, 2_000, (ids) => ids.includes(kept.id));
+    expect(read.ids).toEqual([kept.id]);
+    // The rolled-back row drew an id, and neither it nor its causing write committed.
+    expect((await notificationsFor(driver.principalId)).map((n) => n.id)).toEqual([kept.id]);
+    expect(await t.db.select().from(notification).where(eq(notification.id, rolledBack))).toEqual([]);
+    const caused = await t.db.select().from(events).where(eq(events.entityKind, "testcause"));
+    expect(caused.map((e) => e.entityId)).toContain(String(kept.id));
+    expect(caused.map((e) => e.entityId)).not.toContain(String(rolledBack));
+  });
+
+  it("commits notifications in id order: a later writer waits for an earlier one to commit", async () => {
+    const driver = await person("nt.order", "driver");
+    const res = await openStream(driver.headers);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let firstId = 0;
+    let firstInserted!: () => void;
+    const inserted = new Promise<void>((resolve) => {
+      firstInserted = resolve;
+    });
+    // The first writer draws its id and holds its transaction open.
+    const first = t.db.transaction(async (tx) => {
+      const row = await createNotification(tx, { recipient: driver.principalId, type: "test.first" });
+      firstId = row.id;
+      firstInserted();
+      await held;
+      return row;
+    });
+    await inserted;
+    // The second writer starts while the first is open, and must not commit
+    // ahead of it: a reader at its id would skip the first one forever.
+    const second = t.db.transaction((tx) =>
+      createNotification(tx, { recipient: driver.principalId, type: "test.second" }),
+    );
+    await expect
+      .poll(
+        async () =>
+          (
+            await t.pool.query<{ n: string }>(
+              "select count(*)::text as n from pg_locks where locktype = 'advisory' and not granted",
+            )
+          ).rows[0]?.n,
+        { timeout: 5_000 },
+      )
+      .toBe("1");
+    expect(await notificationsFor(driver.principalId)).toEqual([]);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.id).toBe(firstId);
+    expect(b.id).toBeGreaterThan(a.id);
+    const read = await readStream(res, 2_000, (ids) => ids.length >= 2);
+    expect(read.ids).toEqual([a.id, b.id]);
+  });
+});
+
+describe("own notifications only", () => {
+  let driver: Person;
+  let dispatcher: Person;
+  let mine: number;
+  let theirs: number;
+
+  beforeAll(async () => {
+    driver = await person("nt.driver", "driver");
+    dispatcher = await person("nt.dispatcher", "dispatcher");
+    const a = await produce(driver.principalId);
+    const b = await produce(dispatcher.principalId);
+    if (!a || !b) throw new Error("no notification");
+    mine = a.id;
+    theirs = b.id;
+  });
+
+  it("lists the caller's own, for a driver and a dispatcher alike", async () => {
+    const d = await list(driver.headers);
+    expect(d.status).toBe(200);
+    const dl = await json<List>(d);
+    expect(dl.items.map((n) => n.id)).toEqual([mine]);
+    expect(dl.items[0]).toEqual({
+      id: mine,
+      type: "test.caused",
+      entityKind: "testcause",
+      entityId: "c-1",
+      payload: { note: "from the test producer" },
+      createdAt: expect.any(String),
+      readAt: null,
+    });
+    const x = await json<List>(await list(dispatcher.headers));
+    expect(x.items.map((n) => n.id)).toEqual([theirs]);
+  });
+
+  it("pages the caller's own with a cursor, and filters unread", async () => {
+    const pager = await person("nt.pager", "dispatcher");
+    const made: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const row = await produce(pager.principalId);
+      if (row) made.push(row.id);
+      // Someone else's between each, which a page must skip.
+      await produce(driver.principalId);
+    }
+    const first = await json<List>(await list(pager.headers, "?limit=2"));
+    expect(first.items.map((n) => n.id)).toEqual(made.slice(0, 2));
+    expect(first.nextCursor).not.toBeNull();
+    const rest = await json<List>(await list(pager.headers, `?limit=2&cursor=${first.nextCursor}`));
+    expect(rest.items.map((n) => n.id)).toEqual(made.slice(2));
+    expect(rest.nextCursor).toBeNull();
+
+    expect((await markRead(pager.headers, made[1] as number)).status).toBe(200);
+    const unread = await json<List>(await list(pager.headers, "?unread=true"));
+    expect(unread.items.map((n) => n.id)).toEqual([made[0], made[2]]);
+  });
+
+  it("marks the caller's own read, once, and answers 404 for another's or none", async () => {
+    const first = await markRead(driver.headers, mine);
+    expect(first.status).toBe(200);
+    const view = await json<View>(first);
+    expect(view.id).toBe(mine);
+    expect(view.readAt).not.toBeNull();
+    // Idempotent: the first readAt stays.
+    const again = await json<View>(await markRead(driver.headers, mine));
+    expect(again.readAt).toBe(view.readAt);
+
+    for (const id of [theirs, 999_999_999, "nope", "1e3", "-1"]) {
+      const res = await markRead(driver.headers, id);
+      expect(res.status, String(id)).toBe(404);
+    }
+    const [row] = await t.db.select().from(notification).where(eq(notification.id, theirs));
+    expect(row?.readAt).toBeNull();
+  });
+
+  it("streams only the caller's own live notifications", async () => {
+    const res = await openStream(driver.headers);
+    const other = await produce(dispatcher.principalId);
+    const own = await produce(driver.principalId);
+    if (!other || !own) throw new Error("no notification");
+    const read = await readStream(res, 2_000, (ids) => ids.includes(own.id));
+    expect(read.ids).toEqual([own.id]);
+    expect(read.text).toContain(`id: ${own.id}\nevent: notification\ndata: `);
+    expect(read.text).not.toContain("from another");
+  });
+
+  it("replays after Last-Event-ID without loss, only the caller's own", async () => {
+    const marker = await produce(driver.principalId);
+    if (!marker) throw new Error("no notification");
+    // Written while no stream is open: someone else's between the caller's own.
+    const missed1 = await produce(driver.principalId);
+    await produce(dispatcher.principalId, { type: "from another" });
+    const missed2 = await produce(driver.principalId);
+    if (!missed1 || !missed2) throw new Error("no notification");
+    const res = await openStream(driver.headers, marker.id);
+    const read = await readStream(res, 2_000, (ids) => ids.includes(missed2.id));
+    expect(read.ids).toEqual([missed1.id, missed2.id]);
+    expect(read.text).not.toContain("from another");
+  });
+});
+
+describe("scopes", () => {
+  it("refuses a token without notifications:read, naming it", async () => {
+    await createUser(t, { username: "nt.narrow", password: PASSWORD, roles: ["owner"] });
+    const { headers } = await accessTokenFor(t, "nt.narrow", [SCOPE.eventsRead]);
+    for (const path of ["/v1/notifications", "/v1/notifications/stream"]) {
+      const res = await t.app.request(path, { headers });
+      expect(res.status, path).toBe(403);
+      expect((await json<{ requiredScope: string }>(res)).requiredScope).toBe("olliefms:notifications:read");
+    }
+  });
+
+  it("refuses mark-read without notifications:write, naming it", async () => {
+    const reader = await person("nt.readonly", "driver");
+    const row = await produce(reader.principalId);
+    if (!row) throw new Error("no notification");
+    const { headers } = await accessTokenFor(t, "nt.readonly", [SCOPE.notificationsRead]);
+    const res = await markRead(headers, row.id);
+    expect(res.status).toBe(403);
+    expect((await json<{ requiredScope: string }>(res)).requiredScope).toBe("olliefms:notifications:write");
+    const [stored] = await t.db.select().from(notification).where(eq(notification.id, row.id));
+    expect(stored?.readAt).toBeNull();
+  });
+
+  it("refuses a truck device on every route: its bundle holds no notifications scope", async () => {
+    const owner = await person("nt.device.owner", "owner");
+    const { device, secret } = await enrol(t.app, owner.headers);
+    const { headers } = await unlock(t.app, device.id, secret);
+    // Even one addressed to the device's own principal.
+    const row = await produce(device.id);
+    if (!row) throw new Error("no notification");
+    const cases: Array<[string, string, string]> = [
+      ["GET", "/v1/notifications", "olliefms:notifications:read"],
+      ["GET", "/v1/notifications/stream", "olliefms:notifications:read"],
+      ["POST", `/v1/notifications/${row.id}/read`, "olliefms:notifications:write"],
+    ];
+    for (const [method, path, scope] of cases) {
+      const res = await t.app.request(path, { method, headers });
+      expect(res.status, path).toBe(403);
+      expect((await json<{ requiredScope: string }>(res)).requiredScope).toBe(scope);
+    }
+  });
+
+  it("has no scope for any particular notification", () => {
+    expect(ALL_SCOPES.filter((s) => s.startsWith("notifications:"))).toEqual([
+      "notifications:read",
+      "notifications:write",
+    ]);
+  });
+});
+
+describe("the notifications stream follows the events-stream rules", () => {
+  it("ends within one heartbeat of the principal being disabled", async () => {
+    const driver = await person("nt.disable", "driver");
+    const res = await openStream(driver.headers);
+    await setStatus(t.db, driver.principalId, "disabled");
+    const started = Date.now();
+    const read = await readStream(res, 2_000);
+    expect(read.ended).toBe(true);
+    expect(read.endedAt - started).toBeLessThanOrEqual(CLOSE_BUDGET_MS);
+    expect(read.text).not.toContain("event: error");
+    expect((await t.app.request("/v1/notifications/stream", { headers: driver.headers })).status).toBe(403);
+  });
+
+  it("answers 400 to a bad Last-Event-ID, on HEAD as on GET", async () => {
+    const driver = await person("nt.badcursor", "driver");
+    for (const method of ["GET", "HEAD"]) {
+      const res = await t.app.request("/v1/notifications/stream", {
+        method,
+        headers: { ...driver.headers, "last-event-id": "x" },
+      });
+      expect(res.status, method).toBe(400);
+    }
+  });
+
+  it("in external mode, ends at the token's exp with no leeway and refuses one past it", async () => {
+    const ext = externalApp(t, local.issuer, {}, { sseHeartbeatMs: HEARTBEAT_MS });
+    const principalId = await provision(t, local.issuer, "nt-ext");
+    local.now = Date.now();
+    const exp = Math.floor(Date.now() / 1000) + 2;
+    const scope = "olliefms:notifications:read";
+    const short = await local.sign({ claims: { sub: "nt-ext", exp, scope } });
+    const headers = { authorization: `Bearer ${short}` };
+    const res = await ext.request("/v1/notifications/stream", { headers });
+    expect(res.status).toBe(200);
+    await new Promise((resolve) => setImmediate(resolve));
+    const row = await produce(principalId);
+    if (!row) throw new Error("no notification");
+    const read = await readStream(res, 4_000);
+    expect(read.ended).toBe(true);
+    expect(read.endedAt).toBeGreaterThanOrEqual(exp * 1000);
+    expect(read.endedAt).toBeLessThan(exp * 1000 + CLOSE_BUDGET_MS);
+    expect(read.ids).toEqual([row.id]);
+    expect((await ext.request("/v1/notifications/stream", { headers })).status).toBe(401);
+  });
+});
+
+describe("the table", () => {
+  it("takes any type: there is no catalog", async () => {
+    const driver = await person("nt.free", "driver");
+    const row = await produce(driver.principalId, { type: "anything at all, even unknown" });
+    expect(row?.type).toBe("anything at all, even unknown");
+    const checks = await t.db.execute<{ conname: string }>(
+      sql`select conname from pg_constraint where conrelid = 'notification'::regclass and contype = 'c'`,
+    );
+    expect(checks.rows).toEqual([]);
+  });
+
+  it("references a principal, never a user", async () => {
+    const fk = await t.db.execute<{ target: string }>(
+      sql`select confrelid::regclass::text as target from pg_constraint
+          where conrelid = 'notification'::regclass and contype = 'f'`,
+    );
+    expect(fk.rows).toEqual([{ target: "principal" }]);
+  });
+});

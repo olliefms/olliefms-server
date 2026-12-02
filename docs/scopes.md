@@ -21,8 +21,8 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `users:write` | `olliefms:users:write` | all | O F | in use | Disable and enable principals; manage built-in IdP users |
 | `me:read` | `olliefms:me:read` | own | O F D V T | reserved: R25 | Own principal details and driver profile, or a truck device's truck and roster |
 | `me:write` | `olliefms:me:write` | own | O F D V | reserved: R25 | Edit own preferences and profile fields |
-| `notifications:read` | `olliefms:notifications:read` | own | O F D V | reserved: R25 | Own notifications, delivery preferences and the notifications stream |
-| `notifications:write` | `olliefms:notifications:write` | own | O F D V | reserved: R25 | Mark own notifications read; change own preferences |
+| `notifications:read` | `olliefms:notifications:read` | own | O F D V | in use | Own notifications, delivery preferences and the notifications stream |
+| `notifications:write` | `olliefms:notifications:write` | own | O F D V | in use | Mark own notifications read; change own preferences |
 | `devices:read` | `olliefms:devices:read` | all | O F D | in use | List enrolled truck devices, their truck and status |
 | `devices:write` | `olliefms:devices:write` | all | O F | in use | Enrol a device for a truck, rotate its secret, revoke it |
 | `events:read` | `olliefms:events:read` | per-event | O F D | in use | The event list and stream, each event still filtered by policy |

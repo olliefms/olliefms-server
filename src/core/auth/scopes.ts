@@ -144,12 +144,10 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.notificationsRead]: {
     description: "Own notifications, delivery preferences and the notifications stream",
     reach: "own",
-    reserved: "R25",
   },
   [SCOPE.notificationsWrite]: {
     description: "Mark own notifications read; change own preferences",
     reach: "own",
-    reserved: "R25",
   },
   [SCOPE.devicesRead]: {
     description: "List enrolled truck devices, their truck and status",

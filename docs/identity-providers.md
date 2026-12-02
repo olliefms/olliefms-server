@@ -34,10 +34,17 @@ mode that trusts both.
   `OIDC_CLIENT_IDS` set to the same list.
 - **Clients send `resource=<API_RESOURCE>`** on every token request (RFC 8707),
   and also the provider's own audience parameter where it ignores RFC 8707:
-  Hydra and Auth0 take `audience=<API_RESOURCE>`. Hydra, Keycloak and
-  Authentik all ignored `resource` in the matrix runs.
+  Hydra and Auth0 take `audience=<API_RESOURCE>`. In the matrix, Hydra
+  issued no API audience from `resource` alone; Keycloak and Authentik set
+  `aud` from their own configuration (an audience mapper, the client id).
 - **A client claim.** `client_id`, or else `azp`, must be present (they must
-  agree when both are). ID tokens have neither and are refused.
+  agree when both are).
+- **ID tokens are refused as bearers**, but not always for the same reason.
+  Where `aud` must contain `API_RESOURCE`, an ID token (whose `aud` is the
+  client id) fails on audience. Where `OIDC_AUDIENCE` is a client id, the
+  refusal rests on the token lacking a client claim or a scope claim: an
+  Authentik ID token carries the full `scope` claim and is refused only
+  because it has no `azp` or `client_id`; Keycloak's carries `azp`.
 - **Scopes are the catalog's names with the prefix**, such as
   `olliefms:trips:read` (lowercase `a-z 0-9 : . _ -`, never `*`): the catalog
   is [docs/scopes.md](scopes.md). The server reads `scope` (a string) and
@@ -175,9 +182,18 @@ by `test/auth-matrix/idps/authentik/blueprint.ts`.
 - Authentik's default email mapping always says `email_verified: false`, so
   `link-verified-email` never links from it. If your enrolment does verify
   addresses, use a mapping that says so (the matrix reads a user attribute).
-- Subject mode "username" (or any stable one). Service accounts are users of
-  type service account in a group carrying their list; their `sub` is not the
-  client id, so the server labels them `user`.
+- Subject mode: keep Authentik's default (hashed user id) or the user's
+  UUID. A username can be changed or reused, and the principal is found by
+  `sub`. The matrix uses `user_username` only so that its subjects are known
+  in advance.
+- Leave **Include claims in id_token** on. In 2026.2 the access token is
+  built from the ID token's claims, so turning it off also drops the filtered
+  `scope` from access tokens (the matrix confirmed a driver then gets every
+  requested scope). The ID token then carries `scope` too; it is refused as a
+  bearer only because it has no `azp` or `client_id`.
+- Service accounts are users of type service account in a group carrying
+  their list; their `sub` is not the client id, so the server labels them
+  `user`.
 
 ```bash
 OIDC_ISSUER=https://authentik.example.com/application/o/olliefms/
@@ -252,7 +268,8 @@ group names the authority, which the server never allows.
   Client-credentials tokens carry their application permissions in `roles`
   too.
 - Expose one delegated scope (any unprefixed name) for sign-in; the server
-  ignores it.
+  ignores it. **Never expose a delegated scope with a prefixed name**: any
+  consenting user would get it, whatever their app roles.
 
 ## Provisioning with an external provider
 
@@ -261,8 +278,10 @@ decides what a valid token with no principal gets (`off`, `create`,
 `link-verified-email`) and `OIDC_BOOTSTRAP_SUBJECT` creates the first one: see
 the README's [Bootstrap](../README.md#bootstrap) and
 [Provisioning](../README.md#provisioning). Whatever userinfo returns (roles,
-groups) never changes a principal's scopes; the matrix checks this against
-Keycloak and Authentik, whose userinfo carries roles or groups.
+groups) never changes a principal's scopes: the server reads only profile
+fields (display name, email) from userinfo. The matrix shows the scopes a new
+principal gets are exactly its token's while Keycloak's and Authentik's
+userinfo carry roles or groups; no fixture's userinfo carries a scope name.
 
 ## Getting tokens (SDK and client note)
 

@@ -22,7 +22,7 @@ Rules that are structural, not advisory:
 - Within API major 1, only additive changes once `/v1` reaches GA; renames and removals then go to `/v2`. While pre-release (pre-GA), breaking changes to `/v1` are permitted when backed by an ADR or plan issue.
 - The previous olliefms (v2) is a behavioural reference, not code to port.
 
-Commands: npm test · npm run typecheck · npm run lint · npm run db:generate · npm run openapi · npm run scopes
+Commands: npm test · npm run typecheck · npm run lint · npm run db:generate · npm run openapi · npm run scopes · npm run test:matrix (container IdPs named by `AUTH_MATRIX_IDPS`; docs/identity-providers.md)
 Tests need Docker (testcontainers Postgres with pgvector).
 
 Action input schemas are made `.strict()` automatically by the registry

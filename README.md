@@ -178,7 +178,7 @@ id.
 | --- | --- |
 | `principal list [--issuer I] [--orphaned] [--status active\|disabled] [--kind user\|service]` | List principals with their labels (`preferred_username`, else `name`, else `sub`). `--orphaned` lists those whose issuer is not the configured one, unlinked ones included: they match no token. |
 | `principal show <principal>` | One principal. |
-| `principal add --issuer I --subject S [--name N]` | Register a person or service, active, so that provisioning `off` admits them. A service account's subject is its client id. Refused (4) when that issuer and subject exist. |
+| `principal add --issuer I --subject S [--name N]` | Register a person or service, active, so that provisioning `off` admits them. A service account's subject is its token's `sub` (the client id at Hydra-based issuers; check with `oidc verify`). Refused (4) when that issuer and subject exist. |
 | `principal relink <principal> --issuer I --subject S` | Point a principal at another issuer and subject, keeping its id and history. Refused (4) when another principal holds them. |
 | `principal relink --map FILE [--issuer I]` | The same for many: FILE (`-` reads stdin) is a JSON list of `{"principal": "<id>", "subject": "<sub>"}`; `--issuer` defaults to the configured one. All or nothing. |
 | `principal unlink <principal>` | Detach a principal from its subject: it matches no token and is never linked by email again. |
@@ -690,7 +690,9 @@ provider that is slow or unreachable delays no request they can judge. After
 that, requests that need a token answer 503 `dependency_unavailable` until it is
 back.
 
-What to configure at the provider:
+What to configure at the provider, in short (per-provider recipes, the
+recommended role bundles ready to paste, and the multi-IdP test matrix are in
+[docs/identity-providers.md](docs/identity-providers.md)):
 
 - Register the API with `API_RESOURCE` as its identifier, and have clients
   send `resource=<API_RESOURCE>` on every token request. Without it, many
@@ -701,8 +703,11 @@ What to configure at the provider:
   `docs/scopes.md`. Scopes without the prefix, unknown names and wildcards
   are ignored. Roles and groups are never read: give each role its scopes at
   the provider.
-- Machine access is a client-credentials client. Its token's `sub` equals its
-  client id, and the server labels it `service` in audit records.
+- Machine access is a client-credentials client. When its token's `sub`
+  equals its client id (Hydra, the built-in IdP), the server labels it
+  `service` in audit records; at providers that give a service account its
+  own `sub` (Keycloak, Authentik, Auth0) it is labelled `user`. Nothing else
+  differs.
 - Under `OIDC_PROVISIONING=link-verified-email`, clients that sign people in
   must request the `openid` and `email` scopes besides the API's. The server
   needs a verified email from the token, or else from userinfo, and providers
@@ -1045,7 +1050,8 @@ npm run typecheck
 npm run lint
 npm run build
 npm run openapi    # writes openapi.json to the repo root
-npm run scopes     # writes docs/scopes.md
+npm run scopes     # writes docs/scopes.md and the role bundles in docs/identity-providers.md
+npm run test:matrix  # the multi-IdP matrix (AUTH_MATRIX_IDPS, see docs/identity-providers.md)
 npm run db:generate
 ```
 

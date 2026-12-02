@@ -14,15 +14,14 @@ Complete the parametrised multi-IdP integration test matrix (`test/auth-matrix/*
 
 ### In scope
 - Add testcontainers fixtures and CI matrix jobs for upstream IdPs:
-  - **Ory Hydra** (`test/idp/hydra/`, with minimal login and consent app — exercises strict per-client token-endpoint auth enforcement and `typ: JWT` access tokens).
-  - **Keycloak** (`test/idp/keycloak/`, committed realm import — client scopes in `scope`, audience mapper, service accounts with own `sub`).
-  - **Authentik** (`test/idp/authentik/`, committed blueprint — scope mappings, `OIDC_AUDIENCE` = client ID verification).
-  - **Dex** (`test/idp/dex/`, static config — **negative case** asserting clean 403 `insufficient_scope` for role/group-only IdPs).
+  - **Ory Hydra** (`test/auth-matrix/idps/hydra/`, with minimal login and consent app — exercises strict per-client token-endpoint auth enforcement and `typ: JWT` access tokens).
+  - **Keycloak** (`test/auth-matrix/idps/keycloak/`, realm import generated at test time — client scopes in `scope`, audience mapper, service accounts with own `sub`).
+  - **Authentik** (`test/auth-matrix/idps/authentik/`, blueprint generated at test time — scope mappings, `OIDC_AUDIENCE` = client ID verification).
+  - **Dex** (`test/auth-matrix/idps/dex/`, static config — **negative case** asserting a clean 401 `invalid_token` for role/group-only IdPs: their tokens carry no scope claim, which verifier rule 6 refuses. This draft first said 403 `insufficient_scope`).
   - Optional: **Zitadel** (opaque-token negative case returning clean 401 until #20) and Docker **OpenID Conformance Suite** (`oidcc-basic` / `oidcc-config`) against the built-in IdP.
 - Wire GitHub Actions CI workflows:
-  - Built-in IdP + in-process `oidc-provider` on every PR.
-  - Keycloak on PRs labelled `auth-matrix`, nightly, and releases.
-  - Hydra, Authentik, Dex (and optional Zitadel / conformance) nightly and on releases.
+  - Built-in IdP + in-process `oidc-provider` on every PR (including the shared suite).
+  - Hydra, Keycloak, Authentik and Dex in `auth-matrix.yml`, on manual dispatch only until the owner adds a schedule (the shared self-hosted runner's disk); Zitadel and conformance deferred.
   - Include container-to-container networking pre-flight check, consistent issuer URL handling, fresh-user/consent isolation, and dedicated refresh-replay sessions.
 - Write `docs/identity-providers.md`:
   - Standalone (built-in IdP) setup.
@@ -36,6 +35,6 @@ Complete the parametrised multi-IdP integration test matrix (`test/auth-matrix/*
 - Token introspection (#20) or external IdP provisioning hooks (#21).
 
 ## Acceptance Criteria
-- Every shared suite area in ADR-0001 §9 runs against Built-in IdP, `oidc-provider`, Hydra, Keycloak, and Authentik; Dex passes as a clean 403 negative case.
+- Every shared suite area in ADR-0001 §9 runs against Built-in IdP, `oidc-provider`, Hydra, Keycloak, and Authentik; Dex passes as a clean 401 `invalid_token` negative case.
 - `docs/identity-providers.md` bundle table matches `src/idp/roles.ts` with a CI drift check.
 - `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` pass.

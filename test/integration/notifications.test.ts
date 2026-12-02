@@ -1,11 +1,15 @@
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
+import { isSignedIn } from "../../src/core/auth/principal.js";
 import { ALL_SCOPES, SCOPE } from "../../src/core/auth/scopes.js";
 import type { Db } from "../../src/db/client.js";
 import { events, notification } from "../../src/db/schema/index.js";
-import { writeEvent } from "../../src/events/journal.js";
+import { createEventBus } from "../../src/events/bus.js";
+import { EVENTS_WRITE_LOCK, writeEvent } from "../../src/events/journal.js";
+import { registerEventVisibility } from "../../src/events/policy.js";
 import { createNotification } from "../../src/notifications/create.js";
+import { notificationSource } from "../../src/notifications/routes.js";
 import { LocalIssuer } from "../auth-matrix/localIssuer.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
@@ -29,6 +33,9 @@ let t: TestApp;
 let local: LocalIssuer;
 
 beforeAll(async () => {
+  // Events of this kind are visible to any signed-in caller with events:read,
+  // so a notification that leaked onto the events bus would be written.
+  registerEventVisibility("nt-cross", (p) => isSignedIn(p));
   t = await testApp({}, { sseHeartbeatMs: HEARTBEAT_MS });
   local = await LocalIssuer.start(RESOURCE);
 });
@@ -219,6 +226,133 @@ describe("createNotification", () => {
   });
 });
 
+describe("the events lock and the id", () => {
+  it("waits for the events lock before it draws an id", async () => {
+    const driver = await person("nt.lockfirst", "driver");
+    const seq = async () =>
+      (
+        await t.pool.query<{ v: string }>(
+          "select last_value::text || ':' || is_called::text as v from notification_id_seq",
+        )
+      ).rows[0]?.v;
+    const holder = await t.pool.connect();
+    try {
+      await holder.query("begin");
+      await holder.query("select pg_advisory_xact_lock($1::bigint)", [EVENTS_WRITE_LOCK]);
+      const before = await seq();
+      const waiting = t.db.transaction((tx) =>
+        createNotification(tx, { recipient: driver.principalId, type: "test.lockfirst" }),
+      );
+      await expect
+        .poll(
+          async () =>
+            (
+              await t.pool.query<{ n: string }>(
+                "select count(*)::text as n from pg_locks where locktype = 'advisory' and not granted",
+              )
+            ).rows[0]?.n,
+          { timeout: 5_000 },
+        )
+        .toBe("1");
+      // Blocked on the lock, and no id drawn yet: an id drawn before the lock
+      // could commit after a higher one.
+      expect(await seq()).toBe(before);
+      await holder.query("commit");
+      const row = await waiting;
+      expect(row.recipientPrincipalId).toBe(driver.principalId);
+    } finally {
+      await holder.query("rollback").catch(() => {});
+      holder.release();
+    }
+  });
+});
+
+describe("the bus", () => {
+  // A bus over the test database whose loads of one table fail.
+  async function busFailing(table: "events" | "notification") {
+    const failing = { findFirst: () => Promise.reject(new Error("injected load failure")) };
+    const db = {
+      query: {
+        events: table === "events" ? failing : t.db.query.events,
+        notification: table === "notification" ? failing : t.db.query.notification,
+      },
+    } as unknown as Db;
+    const bus = await createEventBus(db, t.pool);
+    const gaps = { events: 0, notifications: 0 };
+    bus.subscribe(
+      () => {},
+      () => gaps.events++,
+    );
+    bus.notifications.subscribe(
+      () => {},
+      () => gaps.notifications++,
+    );
+    return { bus, gaps };
+  }
+
+  it("ends only the notifications subscribers when a notification fails to load", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { bus, gaps } = await busFailing("notification");
+    try {
+      await t.pool.query("notify olliefms_notifications, '1'");
+      await expect.poll(() => gaps.notifications, { timeout: 3_000 }).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(gaps.events).toBe(0);
+    } finally {
+      await bus.stop();
+      spy.mockRestore();
+    }
+  });
+
+  it("ends only the events subscribers when an event fails to load", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { bus, gaps } = await busFailing("events");
+    try {
+      await t.pool.query("notify olliefms_events, '1'");
+      await expect.poll(() => gaps.events, { timeout: 3_000 }).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(gaps.notifications).toBe(0);
+    } finally {
+      await bus.stop();
+      spy.mockRestore();
+    }
+  });
+
+  it("never carries a notification on the events stream", async () => {
+    const owner = await person("nt.cross", "owner");
+    // On the bus itself, first in line: a leaked row is not shaped as an
+    // event, so the stream's own subscriber could throw on it before a frame.
+    const carried: string[] = [];
+    const unsubscribe = t.eventBus.subscribe((e) => carried.push(e.type));
+    const baseline = t.eventBus.subscriberCount();
+    const res = await t.app.request("/v1/events/stream", { headers: owner.headers });
+    expect(res.status).toBe(200);
+    // Subscribed before anything is written, so a leaked row would reach it.
+    await expect.poll(() => t.eventBus.subscriberCount(), { timeout: 2_000 }).toBe(baseline + 1);
+    // A notification whose entity kind the events stream would show, then an event marker.
+    await t.db.transaction((tx) =>
+      createNotification(tx, {
+        recipient: owner.principalId,
+        type: "nt.crossed",
+        entity: { kind: "nt-cross", id: "n-1" },
+      }),
+    );
+    await writeEvent(t.db, {
+      type: "nt.marker",
+      entityKind: "nt-cross",
+      entityId: "e-1",
+      actor: { kind: "system" },
+    });
+    // Read for a fixed window, not only up to the marker: a leaked row could
+    // arrive after it.
+    const read = await readStream(res, 1_500);
+    expect(read.text).toContain("event: nt.marker");
+    expect(read.text).not.toContain("nt.crossed");
+    unsubscribe();
+    expect(carried).toEqual(["nt.marker"]);
+  });
+});
+
 describe("own notifications only", () => {
   let driver: Person;
   let dispatcher: Person;
@@ -315,6 +449,62 @@ describe("own notifications only", () => {
     const read = await readStream(res, 2_000, (ids) => ids.includes(missed2.id));
     expect(read.ids).toEqual([missed1.id, missed2.id]);
     expect(read.text).not.toContain("from another");
+  });
+});
+
+describe("the stream's replay query", () => {
+  it("filters to the caller in SQL, before visible() sees a row", async () => {
+    const a = await person("nt.sql.a", "driver");
+    const b = await person("nt.sql.b", "dispatcher");
+    const before = (
+      await t.db.execute<{ m: string }>(sql`select coalesce(max(id), 0)::text as m from notification`)
+    ).rows[0]?.m;
+    const own = await produce(a.principalId);
+    await produce(b.principalId);
+    if (!own) throw new Error("no notification");
+    const principal = {
+      kind: "token" as const,
+      principalId: a.principalId,
+      label: "user" as const,
+      issuer: BUILTIN_ISSUER,
+      subject: a.userId,
+      clientId: "client",
+      displayName: "a",
+      scopes: [SCOPE.notificationsRead],
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    const source = notificationSource(t, principal);
+    const rows = await source.page(Number(before), 500);
+    expect(rows.map((r) => r.id)).toEqual([own.id]);
+  });
+});
+
+describe("mark-read", () => {
+  it("refuses an Idempotency-Key with 400 and changes nothing", async () => {
+    const d = await person("nt.idem", "driver");
+    const row = await produce(d.principalId);
+    if (!row) throw new Error("no notification");
+    const res = await t.app.request(`/v1/notifications/${row.id}/read`, {
+      method: "POST",
+      headers: { ...d.headers, "idempotency-key": "k-read" },
+    });
+    expect(res.status).toBe(400);
+    const [stored] = await t.db.select().from(notification).where(eq(notification.id, row.id));
+    expect(stored?.readAt).toBeNull();
+  });
+
+  it("writes nothing when the notification is already read", async () => {
+    const d = await person("nt.reread", "driver");
+    const row = await produce(d.principalId);
+    if (!row) throw new Error("no notification");
+    const version = async () =>
+      (await t.db.execute<{ x: string }>(sql`select xmin::text as x from notification where id = ${row.id}`))
+        .rows[0]?.x;
+    expect((await markRead(d.headers, row.id)).status).toBe(200);
+    const after = await version();
+    const again = await markRead(d.headers, row.id);
+    expect(again.status).toBe(200);
+    expect(await version()).toBe(after);
   });
 });
 

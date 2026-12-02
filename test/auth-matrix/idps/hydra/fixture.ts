@@ -10,7 +10,7 @@
 // client's audience list); client credentials without audience give aud [];
 // scope_claim both gives scope and scp; the header typ is JWT; client_id is a
 // top-level claim; the registered token-endpoint auth method is enforced.
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
+import { type StartedTestContainer, Wait } from "testcontainers";
 import { EXTERNAL_RESOURCE } from "../../../helpers/external.js";
 import {
   MATRIX_ROLE,
@@ -20,7 +20,16 @@ import {
   type RealIssuer,
 } from "../../fixture.js";
 import { ALL_WIRE, FOREIGN, OPENID, serviceWire, wireBundle } from "../bundles.js";
-import { Browser, basicAuth, ensureImage, freePort, loopback, pkce, tokenRequest } from "../harness.js";
+import {
+  Browser,
+  basicAuth,
+  ensureImage,
+  freePort,
+  LoopbackContainer,
+  loopback,
+  pkce,
+  tokenRequest,
+} from "../harness.js";
 import { IMAGES } from "../images.js";
 
 export const OTHER_AUDIENCE = "https://other-api.example";
@@ -193,7 +202,7 @@ export async function startHydra(): Promise<RealIssuer> {
   await ensureImage(IMAGES.hydra);
   // The issuer is configured before start, so its port is fixed.
   const port = await freePort();
-  const container = await new GenericContainer(IMAGES.hydra)
+  const container = await new LoopbackContainer(IMAGES.hydra)
     .withCommand(["serve", "all", "--dev"])
     .withEnvironment({
       DSN: "memory",
@@ -207,7 +216,7 @@ export async function startHydra(): Promise<RealIssuer> {
       SECRETS_SYSTEM: "a-system-secret-for-the-auth-matrix-only",
       LOG_LEVEL: "warn",
     })
-    .withExposedPorts({ container: 4444, host: port }, 4445)
+    .withLoopbackPorts({ container: 4444, host: port }, 4445)
     .withWaitStrategy(Wait.forHttp("/health/ready", 4445))
     .withStartupTimeout(120_000)
     .start();

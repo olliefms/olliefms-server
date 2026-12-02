@@ -69,6 +69,8 @@ export type IssuerCaps = {
   serviceWithoutAudience: boolean;
   // Its userinfo endpoint answers a user's API access token.
   userinfo: boolean;
+  // aud is a client id, so OIDC_AUDIENCE names it (and the default refuses it).
+  audienceIsClientId: boolean;
 };
 
 // A real issuer, out of the test's control: its tokens come from its own

@@ -1,8 +1,8 @@
 // Dex, the negative case: it issues only OpenID scopes and groups, never an
 // API's scopes, so its tokens carry no scope claim the server can use and
 // are refused as invalid tokens (401), never accepted and never a 500.
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
-import { basicAuth, ensureImage, form, freePort, loopback } from "../harness.js";
+import { type StartedTestContainer, Wait } from "testcontainers";
+import { basicAuth, ensureImage, form, freePort, LoopbackContainer, loopback } from "../harness.js";
 import { IMAGES } from "../images.js";
 import { DEX_USER, dexConfig, WEB } from "./config.js";
 
@@ -17,10 +17,10 @@ export async function startDex(): Promise<Dex> {
   await ensureImage(IMAGES.dex);
   const port = await freePort();
   const configured = `http://127.0.0.1:${port}/dex`;
-  const container: StartedTestContainer = await new GenericContainer(IMAGES.dex)
+  const container: StartedTestContainer = await new LoopbackContainer(IMAGES.dex)
     .withCommand(["dex", "serve", "/etc/dex/matrix.yaml"])
     .withCopyContentToContainer([{ content: dexConfig(configured), target: "/etc/dex/matrix.yaml" }])
-    .withExposedPorts({ container: 5556, host: port })
+    .withLoopbackPorts({ container: 5556, host: port })
     .withWaitStrategy(Wait.forHttp("/dex/.well-known/openid-configuration", 5556))
     .withStartupTimeout(120_000)
     .start();

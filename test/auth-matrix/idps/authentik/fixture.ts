@@ -16,7 +16,7 @@ import {
 import { EXTERNAL_RESOURCE } from "../../../helpers/external.js";
 import type { MatrixService, MatrixUser, RealIssuer } from "../../fixture.js";
 import { OPENID, serviceWire } from "../bundles.js";
-import { basicAuth, ensureImage, loopback, tokenRequest, waitFor200 } from "../harness.js";
+import { basicAuth, ensureImage, LoopbackContainer, loopback, tokenRequest, waitFor200 } from "../harness.js";
 import { IMAGES } from "../images.js";
 import { APP, appPasswordOf, authentikBlueprint, CLIENT_ID, CLIENT_SECRET, toYaml } from "./blueprint.js";
 
@@ -53,7 +53,7 @@ class Authentik implements RealIssuer {
         username,
         password: appPasswordOf(username),
         scope: scopes.join(" "),
-        // Authentik ignores it; sent because clients always send it.
+        // aud is the client id whatever this says; sent because clients always send it.
         resource: EXTERNAL_RESOURCE,
       },
       { authorization: basicAuth(CLIENT_ID, CLIENT_SECRET) },
@@ -99,6 +99,36 @@ async function waitForApi(base: string, path: string, ready: (body: unknown) => 
   throw new Error(`authentik: ${what} not ready (last: ${last})`);
 }
 
+// Imports the blueprint. Right after readiness the server sometimes answers
+// 405, a 5xx or a non-JSON page while it finishes starting: retried for about
+// a minute. A JSON answer that says the blueprint failed is final.
+async function importBlueprint(base: string): Promise<void> {
+  const yaml = toYaml(authentikBlueprint());
+  const until = Date.now() + 60_000;
+  let last = "";
+  while (Date.now() < until) {
+    const upload = new FormData();
+    upload.set("file", new Blob([yaml], { type: "application/yaml" }), "olliefms.yaml");
+    const res = await api(base, "/flows/instances/import/", { method: "POST", body: upload });
+    const text = await res.text();
+    let result: { success?: boolean; logs?: unknown[] } | null = null;
+    try {
+      result = JSON.parse(text);
+    } catch {
+      result = null;
+    }
+    if (res.ok && result?.success) return;
+    last = `${res.status} ${text.slice(0, 500)}`;
+    if (res.ok && result)
+      throw new Error(`authentik: the blueprint did not apply: ${JSON.stringify(result.logs)}`);
+    if (!(res.status === 405 || res.status >= 500 || result === null)) {
+      throw new Error(`authentik: the blueprint import was refused: ${last}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw new Error(`authentik: the blueprint import did not succeed within 60 s (last: ${last})`);
+}
+
 export async function startAuthentik(): Promise<RealIssuer> {
   for (const ref of [IMAGES.postgres, IMAGES.authentik]) await ensureImage(ref);
   const network = await new Network().start();
@@ -133,11 +163,11 @@ export async function startAuthentik(): Promise<RealIssuer> {
         if (logs.length > 400) logs.shift();
       });
     started.push(
-      await new GenericContainer(IMAGES.authentik)
+      await new LoopbackContainer(IMAGES.authentik)
         .withNetwork(network)
         .withCommand(["server"])
         .withEnvironment(env)
-        .withExposedPorts(9000)
+        .withLoopbackPorts(9000)
         .withLogConsumer(capture("server"))
         .withWaitStrategy(Wait.forHttp("/-/health/ready/", 9000))
         .withStartupTimeout(300_000)
@@ -173,19 +203,7 @@ export async function startAuthentik(): Promise<RealIssuer> {
       (body) => ((body as { results?: unknown[] })?.results?.length ?? 0) > 0,
       "the self-signed key",
     );
-    const upload = new FormData();
-    upload.set(
-      "file",
-      new Blob([toYaml(authentikBlueprint())], { type: "application/yaml" }),
-      "olliefms.yaml",
-    );
-    const imported = await api(base, "/flows/instances/import/", { method: "POST", body: upload });
-    const result = (await imported.json().catch(() => ({}))) as { success?: boolean; logs?: unknown[] };
-    if (!result.success) {
-      throw new Error(
-        `authentik: the blueprint did not apply (${imported.status}): ${JSON.stringify(result.logs)}`,
-      );
-    }
+    await importBlueprint(base);
     await waitFor200(
       `${base}/application/o/${APP}/.well-known/openid-configuration`,
       60_000,

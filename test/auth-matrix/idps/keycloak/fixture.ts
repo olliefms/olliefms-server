@@ -2,11 +2,19 @@
 // code flow (the login form is driven over HTTP) and from client credentials.
 // Keycloak does not implement RFC 8707: aud comes from an audience mapper on a
 // default client scope. The harness still sends resource.
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers";
+import { type StartedTestContainer, Wait } from "testcontainers";
 import { EXTERNAL_RESOURCE } from "../../../helpers/external.js";
 import type { MatrixService, MatrixUser, RealIssuer } from "../../fixture.js";
 import { OPENID, serviceWire, wireBundle } from "../bundles.js";
-import { Browser, basicAuth, ensureImage, loopback, pkce, tokenRequest } from "../harness.js";
+import {
+  Browser,
+  basicAuth,
+  ensureImage,
+  LoopbackContainer,
+  loopback,
+  pkce,
+  tokenRequest,
+} from "../harness.js";
 import { IMAGES } from "../images.js";
 import {
   AUTH_METHOD,
@@ -118,13 +126,13 @@ class Keycloak implements RealIssuer {
 
 export async function startKeycloak(): Promise<RealIssuer> {
   await ensureImage(IMAGES.keycloak);
-  const container = await new GenericContainer(IMAGES.keycloak)
+  const container = await new LoopbackContainer(IMAGES.keycloak)
     .withCommand(["start-dev", "--import-realm"])
     .withEnvironment({ KC_LOG_LEVEL: "warn" })
     .withCopyContentToContainer([
       { content: JSON.stringify(keycloakRealm()), target: `/opt/keycloak/data/import/${REALM}.json` },
     ])
-    .withExposedPorts(8080)
+    .withLoopbackPorts(8080)
     .withWaitStrategy(Wait.forHttp(`/realms/${REALM}/.well-known/openid-configuration`, 8080))
     .withStartupTimeout(240_000)
     .start();

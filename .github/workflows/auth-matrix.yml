@@ -1,0 +1,64 @@
+name: auth-matrix
+# The multi-IdP matrix: the shared issuer suite against Hydra, Keycloak and
+# Authentik in containers, and Dex as the refused case
+# (docs/identity-providers.md). Manual dispatch only: the images are large
+# (Authentik's is about 1.7 GB) and the shared self-hosted runner has run out
+# of disk metadata before. To run it nightly as well, add under `on:`:
+#   schedule: [{ cron: "17 7 * * *" }]
+# ci.yml pulls no IdP image; its npm test skips these jobs.
+on:
+  workflow_dispatch:
+    inputs:
+      idps:
+        description: "Comma list of hydra, keycloak, dex, authentik; or all"
+        required: true
+        default: all
+permissions:
+  contents: read
+concurrency:
+  group: auth-matrix-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  plan:
+    # The same runner choice as ci.yml (a dispatch is never a pull request).
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    outputs:
+      idps: ${{ steps.list.outputs.idps }}
+    steps:
+      - id: list
+        env:
+          IDPS: ${{ inputs.idps }}
+        run: |
+          set -euo pipefail
+          known="hydra keycloak dex authentik"
+          if [ "$IDPS" = all ]; then list="$known"; else list=$(printf '%s' "$IDPS" | tr ',' ' '); fi
+          json="["; sep=""
+          for name in $list; do
+            case " $known " in
+              *" $name "*) ;;
+              *) echo "unknown IdP: $name (known: $known)" >&2; exit 1 ;;
+            esac
+            json="$json$sep\"$name\""; sep=","
+          done
+          json="$json]"
+          [ "$json" != "[]" ] || { echo "no IdP named" >&2; exit 1; }
+          echo "idps=$json" >> "$GITHUB_OUTPUT"
+  idp:
+    needs: plan
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      # One shared runner: Keycloak and Authentik need not be resident together.
+      max-parallel: 1
+      matrix:
+        idp: ${{ fromJSON(needs.plan.outputs.idps) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      # An image that is missing and cannot be pulled fails the job by name.
+      - run: npm run test:matrix
+        env:
+          AUTH_MATRIX_IDPS: ${{ matrix.idp }}

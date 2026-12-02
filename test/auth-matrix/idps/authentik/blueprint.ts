@@ -15,6 +15,8 @@
 //   says email_verified false; a custom mapping reads a user attribute.
 // - Without a signing key a provider signs HS256 with the client secret,
 //   which the server refuses: the provider names the self-signed key.
+// - Subject mode user_username is a convenience for the matrix (known subs);
+//   a real deployment keeps Authentik's default hashed user id or the uuid.
 // Role claim path: groups (profile scope), never read by the server.
 import { EXTERNAL_RESOURCE } from "../../../helpers/external.js";
 import { MATRIX_ROLE, MATRIX_SERVICES, MATRIX_USERS, matrixEmail } from "../../fixture.js";
@@ -146,6 +148,11 @@ export function authentikBlueprint(): { version: 1; metadata: { name: string }; 
           sub_mode: "user_username",
           issuer_mode: "per_provider",
           access_token_validity: "minutes=15",
+          // Must stay on: in this version the access token is built from the
+          // ID token's claims, so turning it off also drops the filtered scope
+          // from access tokens (a driver then gets every requested scope).
+          // The ID token keeps scope but has no azp or client_id, so the
+          // server refuses it as a bearer for the missing client claim.
           include_claims_in_id_token: true,
           property_mappings: [
             find(

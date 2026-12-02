@@ -53,11 +53,22 @@ export type IssuerUnderTest = {
   enabled: boolean;
   // Known before the issuer starts, so a case it cannot express is skipped, not passed.
   caps: IssuerCaps;
+  // The error_description the issuer's ID token is refused with as a bearer:
+  // "wrong audience" where its aud is a client id and OIDC_AUDIENCE is the
+  // API; where OIDC_AUDIENCE is that client id, the missing client claim.
+  idTokenRefusal: string;
   start: () => Promise<RealIssuer>;
   startTimeoutMs?: number;
 };
 
-export function describeIssuer({ name, enabled, caps, start, startTimeoutMs }: IssuerUnderTest) {
+export function describeIssuer({
+  name,
+  enabled,
+  caps,
+  idTokenRefusal,
+  start,
+  startTimeoutMs,
+}: IssuerUnderTest) {
   describe.skipIf(!enabled)(`${name} issuer (shared suite)`, () => {
     let t: TestApp;
     let idp: RealIssuer;
@@ -97,11 +108,28 @@ export function describeIssuer({ name, enabled, caps, start, startTimeoutMs }: I
       return token;
     }
 
-    async function expectInvalid(res: Response) {
+    // The address the issuer reports for a token: its own claims when it
+    // carries one, else userinfo's (what the server would ask).
+    async function profileOf(access: string): Promise<Record<string, unknown>> {
+      const claims = claimsOf(access);
+      if (typeof claims.email === "string") return claims;
+      const base = idp.issuer.replace(/\/$/, "");
+      const discovery = (await (await fetch(`${base}/.well-known/openid-configuration`)).json()) as {
+        userinfo_endpoint: string;
+      };
+      const res = await fetch(discovery.userinfo_endpoint, { headers: bearer(access) });
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, unknown>;
+    }
+
+    async function expectInvalid(res: Response, description?: string) {
       expect(res.status).toBe(401);
       expect(res.headers.get("www-authenticate")).toMatch(
         /^Bearer error="invalid_token", error_description="/,
       );
+      if (description) {
+        expect(res.headers.get("www-authenticate")).toContain(`error_description="${description}"`);
+      }
       expect(await res.json()).toMatchObject({ type: `${PROBLEM}invalid_token` });
     }
 
@@ -273,6 +301,10 @@ export function describeIssuer({ name, enabled, caps, start, startTimeoutMs }: I
           .returning();
         if (!local) throw new Error("no principal");
         const { access } = await idp.userToken("unverified", wireBundle("dispatcher"));
+        // The issuer does report the address, unverified: otherwise this case proves nothing.
+        const reported = await profileOf(access);
+        expect(reported.email).toBe(matrixEmail("unverified"));
+        expect(reported.email_verified).not.toBe(true);
         const res = await me(access, appWith({ OIDC_PROVISIONING: "link-verified-email" }));
         const [kept] = await t.db.select().from(principalTable).where(eq(principalTable.id, local.id));
         expect(kept).toMatchObject({ issuer: OLD_ISSUER, subject: "old-unverified" });
@@ -309,8 +341,19 @@ export function describeIssuer({ name, enabled, caps, start, startTimeoutMs }: I
       it("refuses the ID token as a bearer", async () => {
         const { id } = await signedIn("owner");
         expect(id).not.toBeNull();
-        await expectInvalid(await me(id as string));
+        await expectInvalid(await me(id as string), idTokenRefusal);
       });
+
+      it.skipIf(!caps.audienceIsClientId)(
+        "refuses a client-id audience under the default OIDC_AUDIENCE",
+        async () => {
+          const { access } = await signedIn("owner");
+          expect((await me(access)).status).toBe(200);
+          const { OIDC_AUDIENCE: _audience, ...rest } = idp.env;
+          expect(_audience).toBeDefined();
+          await expectInvalid(await me(access, externalApp(t, idp.issuer, rest)), "wrong audience");
+        },
+      );
 
       it.skipIf(!caps.otherAudience)("refuses a token for another API", async () => {
         if (!idp.otherAudienceToken) throw new Error(`${name} claims otherAudience but mints no such token`);

@@ -47,6 +47,8 @@ describeIssuer({
     serviceWithoutAudience: false,
     // It refuses a token bound to a resource at userinfo.
     userinfo: false,
+    audienceIsClientId: false,
   },
+  idTokenRefusal: "wrong audience",
   start,
 });

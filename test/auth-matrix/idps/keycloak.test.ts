@@ -16,7 +16,9 @@ describeIssuer({
     // aud comes from a default client scope, so every token has it.
     serviceWithoutAudience: false,
     userinfo: true,
+    audienceIsClientId: false,
   },
+  idTokenRefusal: "wrong audience",
   start: startKeycloak,
   startTimeoutMs: 300_000,
 });

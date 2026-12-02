@@ -3,7 +3,13 @@
 // browser for driving login pages.
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:net";
-import { getContainerRuntimeClient, ImageName, type StartedTestContainer } from "testcontainers";
+import {
+  GenericContainer,
+  getContainerRuntimeClient,
+  ImageName,
+  type PortWithOptionalBinding,
+  type StartedTestContainer,
+} from "testcontainers";
 import { MATRIX_IDPS, type MatrixIdp } from "./images.js";
 
 // AUTH_MATRIX_IDPS: a comma list of IdP names, or all. Unset: none, so nobody's
@@ -36,6 +42,18 @@ export async function ensureImage(ref: string): Promise<void> {
       `auth matrix: image ${ref} is not available and could not be pulled; ` +
         `run npm run test:matrix:pull with network access (${(err as Error).message})`,
     );
+  }
+}
+
+// A container whose published ports listen on 127.0.0.1 only, so an IdP's
+// admin API is not reachable from the network while a test runs.
+export class LoopbackContainer extends GenericContainer {
+  withLoopbackPorts(...ports: PortWithOptionalBinding[]): this {
+    this.withExposedPorts(...ports);
+    for (const bindings of Object.values(this.hostConfig.PortBindings ?? {})) {
+      for (const binding of bindings as Array<{ HostIp?: string }>) binding.HostIp = "127.0.0.1";
+    }
+    return this;
   }
 }
 

@@ -15,6 +15,8 @@ describeIssuer({
     // Without the audience parameter, aud is [].
     serviceWithoutAudience: true,
     userinfo: true,
+    audienceIsClientId: false,
   },
+  idTokenRefusal: "wrong audience",
   start: startHydra,
 });

@@ -17,7 +17,9 @@ describeIssuer({
     // aud is always the client id.
     serviceWithoutAudience: false,
     userinfo: true,
+    audienceIsClientId: true,
   },
+  idTokenRefusal: "missing client",
   start: startAuthentik,
   startTimeoutMs: 600_000,
 });

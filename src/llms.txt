@@ -85,7 +85,8 @@ The server runs in one of two modes, which /v1/system/version shows through its 
   `Authorization: Bearer <token>`. Request it with `resource` set to this server's origin and the prefixed scopes
   you need. An integration uses a service account at that provider (client credentials). Your account must be registered
   here, unless the operator lets the server register it on first use. Also request `openid` and `email`: a server
-  that matches accounts by verified email needs them.
+  that matches accounts by verified email needs them. Per-provider setup (Keycloak, Authentik, Hydra-based, Auth0,
+  Entra): docs/identity-providers.md in the source repository.
 
 Errors are problem+json, with `type` ending in the names used here. No credential is 401 `unauthenticated` with a
 `WWW-Authenticate: Bearer` challenge; an unusable one (a session token or an `olld_` value included) is 401

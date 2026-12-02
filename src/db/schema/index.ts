@@ -4,5 +4,6 @@ export * from "./device.js";
 export * from "./events.js";
 export * from "./idempotency.js";
 export * from "./idp.js";
+export * from "./notification.js";
 export * from "./principal.js";
 export * from "./settings.js";

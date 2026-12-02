@@ -56,6 +56,7 @@ function externalApp(
     version: "test",
     driverProfileIdFor: async () => null,
     eventBus: t.eventBus,
+    notificationBus: t.notificationBus,
     ...options,
   });
 }

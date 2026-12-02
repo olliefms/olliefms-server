@@ -58,6 +58,7 @@ function externalStub(issuer: string, env: Record<string, string> = {}) {
     config,
     version: "test",
     eventBus: { subscribe: () => () => {} } as never,
+    notificationBus: { subscribe: () => () => {} } as never,
     driverProfileIdFor: async () => null,
   });
 }

@@ -119,8 +119,17 @@ beforeAll(async () => {
     version: "test",
     driverProfileIdFor: async () => null,
     eventBus: bus,
+    notificationBus: bus.notifications,
   });
-  t = { app, db, pool, config, authServer, eventBus: bus } as unknown as TestApp;
+  t = {
+    app,
+    db,
+    pool,
+    config,
+    authServer,
+    eventBus: bus,
+    notificationBus: bus.notifications,
+  } as unknown as TestApp;
   seeded.userId = (
     await createUser(t, {
       username: "ops",

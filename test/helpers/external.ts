@@ -9,7 +9,7 @@ export const EXTERNAL_RESOURCE = "http://localhost:3000";
 // An app in external mode on the test database, trusting issuer. Several may
 // share one database, each with its own settings.
 export function externalApp(
-  t: Pick<TestApp, "url" | "db" | "eventBus">,
+  t: Pick<TestApp, "url" | "db" | "eventBus" | "notificationBus">,
   issuer: string,
   env: Record<string, string> = {},
   options: Partial<Pick<AppDeps, "db" | "driverProfileIdFor" | "sseHeartbeatMs" | "userinfo">> = {},
@@ -28,6 +28,7 @@ export function externalApp(
     version: "test",
     driverProfileIdFor: async () => null,
     eventBus: t.eventBus,
+    notificationBus: t.notificationBus,
     ...options,
   });
 }

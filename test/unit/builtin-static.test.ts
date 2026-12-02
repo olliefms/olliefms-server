@@ -25,6 +25,7 @@ function externalStub() {
     config: loadConfig({ ...ENV, OIDC_ISSUER: "https://id.example.com" }),
     version: "test",
     eventBus: { subscribe: () => () => {} } as never,
+    notificationBus: { subscribe: () => () => {} } as never,
     driverProfileIdFor: async () => null,
   });
 }

@@ -16,6 +16,7 @@ export function stubApp(scopePrefix: string = DEFAULT_SCOPE_PREFIX) {
     config,
     version: "test",
     eventBus: { subscribe: () => () => {} } as never,
+    notificationBus: { subscribe: () => () => {} } as never,
     driverProfileIdFor: async () => null,
   });
 }

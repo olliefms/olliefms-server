@@ -18,6 +18,7 @@ const app = buildApp({
   config,
   version: process.env.npm_package_version ?? "0.0.0",
   eventBus: { subscribe: () => () => {} } as never,
+  notificationBus: { subscribe: () => () => {} } as never,
   driverProfileIdFor: async () => null,
 });
 const doc = await (await app.request("/openapi.json")).json();

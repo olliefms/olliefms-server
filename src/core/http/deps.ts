@@ -1,5 +1,6 @@
 import type { Config } from "../../config.js";
 import type { Db } from "../../db/client.js";
+import type { NotificationBus } from "../../events/bus.js";
 import type { EventBus } from "../../events/stream.js";
 import type { BuiltinAccounts } from "../auth/builtin.js";
 import type { IssuerVerifier } from "../auth/issuer.js";
@@ -17,6 +18,8 @@ export type AppDeps = {
   version: string;
   driverProfileIdFor: (principalId: string) => Promise<string | null>;
   eventBus: EventBus;
+  // The caller's own notifications, live (src/notifications/routes.ts).
+  notificationBus: NotificationBus;
   // SSE keepalive and the principal re-check. Defaults to 25s inside the stream.
   sseHeartbeatMs?: number;
   // External mode only. Defaults to a verifier that fetches the configured

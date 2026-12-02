@@ -68,6 +68,7 @@ const freshApp = () =>
     version: "test",
     driverProfileIdFor: async () => null,
     eventBus: t.eventBus,
+    notificationBus: t.notificationBus,
   });
 
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });

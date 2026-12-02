@@ -11,7 +11,8 @@ import {
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { notification } from "../db/schema/index.js";
-import { serveStream } from "../events/sse.js";
+import { type StreamSource, serveStream } from "../events/sse.js";
+import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
@@ -58,6 +59,10 @@ const problemResponse = (description: string) => ({
   },
 });
 
+// Marking read is idempotent by itself, so nothing is recorded for a replay.
+const NO_IDEMPOTENCY =
+  "An Idempotency-Key is refused with 400: the response is never recorded for a replay, and none is needed.";
+
 const read = { kind: "scoped", scopes: [SCOPE.notificationsRead] } as const;
 const write = { kind: "scoped", scopes: [SCOPE.notificationsWrite] } as const;
 
@@ -93,15 +98,16 @@ const markReadRoute = classifyRoute(
     operationId: "notifications.markRead",
     summary: "Mark one of the caller's own notifications read",
     description:
-      "Sets readAt once; marking a read notification again changes nothing, so a retry needs no " +
-      "Idempotency-Key. Another principal's notification, or none, is 404.",
-    middleware: [requireScope(SCOPE.notificationsWrite)],
+      "Sets readAt once; marking a read notification again changes nothing, so a retry is safe as it " +
+      `is. ${NO_IDEMPOTENCY} Another principal's notification, or none, is 404.`,
+    middleware: [requireScope(SCOPE.notificationsWrite), refuseIdempotencyKey(NO_IDEMPOTENCY)],
     request: { params: NotificationId },
     responses: {
       200: {
         description: "The notification as it is now",
         content: { "application/json": { schema: Notification } },
       },
+      400: problemResponse("An Idempotency-Key (validation)"),
       404: problemResponse("No such notification of the caller's (not-found)"),
     },
   }),
@@ -152,6 +158,27 @@ function frame(row: NotificationRow) {
   return `id: ${row.id}\nevent: notification\ndata: ${JSON.stringify(view(row))}\n\n`;
 }
 
+// The stream's rows for one caller. Replay filters to the caller in SQL, and
+// visible() checks every row again, live or replayed.
+export function notificationSource(
+  deps: Pick<AppDeps, "db" | "notificationBus">,
+  principal: SignedIn,
+): StreamSource<NotificationRow> {
+  return {
+    name: "notifications",
+    bus: deps.notificationBus,
+    page: (after, limit) =>
+      deps.db
+        .select()
+        .from(notification)
+        .where(and(gt(notification.id, after), notificationReach(principal)))
+        .orderBy(notification.id)
+        .limit(limit),
+    visible: (row) => notificationVisibleTo(principal, row),
+    frame,
+  };
+}
+
 export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
@@ -173,28 +200,25 @@ export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: Ap
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
     if (id === null) throw noSuchNotification();
-    const [row] = await deps.db
+    // Only an unread row is written; a read one is answered as it is.
+    const [changed] = await deps.db
       .update(notification)
-      .set({ readAt: sql`coalesce(${notification.readAt}, now())` })
-      .where(and(eq(notification.id, id), notificationReach(p)))
+      .set({ readAt: sql`now()` })
+      .where(and(eq(notification.id, id), notificationReach(p), isNull(notification.readAt)))
       .returning();
+    const row =
+      changed ??
+      (
+        await deps.db
+          .select()
+          .from(notification)
+          .where(and(eq(notification.id, id), notificationReach(p)))
+      )[0];
     if (!row) throw noSuchNotification();
     return c.json(view(row), 200);
   });
 
   app.openapi(streamRoute, async (c) =>
-    serveStream(c, deps, (principal) => ({
-      name: "notifications",
-      bus: deps.notificationBus,
-      page: (after, limit) =>
-        deps.db
-          .select()
-          .from(notification)
-          .where(and(gt(notification.id, after), notificationReach(principal)))
-          .orderBy(notification.id)
-          .limit(limit),
-      visible: (row) => notificationVisibleTo(principal, row),
-      frame,
-    })),
+    serveStream(c, deps, (principal) => notificationSource(deps, principal)),
   );
 }

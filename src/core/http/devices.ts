@@ -1,9 +1,8 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
-import { createMiddleware } from "hono/factory";
 import type { Db, Tx } from "../../db/client.js";
 import { adminAudit } from "../../db/schema/index.js";
-import { replayOrRun } from "../../http/idempotency.js";
+import { refuseIdempotencyKey, replayOrRun } from "../../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
 import { credentialsRejected, deviceRevoked, notFound, Problem } from "../../http/problems.js";
@@ -106,13 +105,7 @@ const NO_IDEMPOTENCY =
   "An Idempotency-Key is refused with 400: the response holds a secret, which is never stored for a replay.";
 
 // A secret-bearing response is never recorded, so a retry can never replay it.
-const refuseIdempotencyKey = () =>
-  createMiddleware<PrincipalEnv>(async (c, next) => {
-    if (c.req.header("idempotency-key") !== undefined) {
-      throw new Problem(400, "validation", "Validation Failed", NO_IDEMPOTENCY);
-    }
-    return next();
-  });
+const refuseKey = () => refuseIdempotencyKey(NO_IDEMPOTENCY);
 
 const read = { kind: "scoped", scopes: [SCOPE.devicesRead] } as const;
 const write = { kind: "scoped", scopes: [SCOPE.devicesWrite] } as const;
@@ -127,7 +120,7 @@ const enrolRoute = classifyRoute(
     description:
       "Creates the device and its principal. The device holds the truck-device scopes, each of which the " +
       `caller must hold (a plain scope covers its :self form). A device cannot enrol another. ${NO_IDEMPOTENCY}`,
-    middleware: [requireScope(SCOPE.devicesWrite), refuseIdempotencyKey()],
+    middleware: [requireScope(SCOPE.devicesWrite), refuseKey()],
     request: { body: { content: { "application/json": { schema: EnrolBody } }, required: true } },
     responses: {
       201: { description: "Enrolled", content: { "application/json": { schema: WithSecret } } },
@@ -188,7 +181,7 @@ const rotateRoute = classifyRoute(
     operationId: "devices.rotateSecret",
     summary: "Give a device a new secret",
     description: `The old secret stops unlocking and every bearer the device holds stops working. ${NO_IDEMPOTENCY}`,
-    middleware: [requireScope(SCOPE.devicesWrite), refuseIdempotencyKey()],
+    middleware: [requireScope(SCOPE.devicesWrite), refuseKey()],
     request: { params: DeviceId },
     responses: {
       200: { description: "The new secret", content: { "application/json": { schema: WithSecret } } },

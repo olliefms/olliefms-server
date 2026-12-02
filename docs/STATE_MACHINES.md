@@ -283,6 +283,7 @@ Invariants:
 
 - **N1.** At most one active LISTEN client per listener. Stale error handlers from replaced clients are ignored.
 - **N2.** Since #15, every period without LISTEN ends with `onGap()`. The bus also signals a gap when it cannot load a notified row. Before #15 both cases dropped events silently (F4).
+  - Since B1, a period without LISTEN is a gap on both buses (events and notifications), but a row that fails to load is a gap only on its own bus: a failed notification load ends notification subscribers and no events stream, and the reverse.
 - **N3.** The bus hands events to subscribers in id order (and notifications likewise: one queue serves both channels, and section 17's lock makes notification commit order id order). NOTIFYs arrive in commit order, E2 makes that id order, and the bus loads and delivers one notification at a time. A gap is queued behind loads already in flight, so it reaches subscribers before any later event. Before, each NOTIFY loaded its row concurrently, so a stream could write a later id first and resume past the earlier one (F8).
 
 ## 9. SSE stream
@@ -843,11 +844,12 @@ Per row: Uncommitted → Unread (committed, `read_at` null) → Read (`read_at` 
 | Uncommitted | that transaction commits | Unread (delivered on the recipient's streams) |
 | Uncommitted | that transaction rolls back | (none) |
 | Unread | `POST /v1/notifications/{id}/read` by the recipient | Read |
-| Read | the same request again | Read (no change; `read_at` keeps its first value) |
+| Read | the same request again | Read (nothing is written; `read_at` keeps its first value) |
 
 Invariants:
 
 - **O1.** A notification exists only if its causing write committed. `createNotification` refuses to run outside a transaction.
 - **O2.** Ids become visible in increasing order, as events do (E2): `createNotification` takes `EVENTS_WRITE_LOCK` before its insert, held until commit, so call it last, just before `writeEvent` (the lock is reentrant within the transaction).
 - **O3.** A principal reaches only its own notifications, on every path: the list, mark-read (another's is 404), the stream's live frames and its `Last-Event-ID` replay (`src/policy/notifications.ts`). There is no scope for any particular notification, and the truck-device bundle holds no `notifications:*`, so a device is refused by the routes' scope gate.
-- **O4.** Marking read writes no event and is the only change a row sees. Rows are not deleted.
+- **O4.** Marking read writes no event and is the only change a row sees. Rows are not deleted. Mark-read refuses `Idempotency-Key` (400): it is idempotent by itself and records nothing for a replay.
+- **O5.** Ids come from one sequence shared by every recipient, as event ids do. A recipient can count other principals' notifications from the gaps between its own ids; the ids reveal nothing else about them.

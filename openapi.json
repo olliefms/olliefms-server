@@ -5721,7 +5721,7 @@
         "tags": ["notifications"],
         "operationId": "notifications.markRead",
         "summary": "Mark one of the caller's own notifications read",
-        "description": "Sets readAt once; marking a read notification again changes nothing, so a retry needs no Idempotency-Key. Another principal's notification, or none, is 404.",
+        "description": "Sets readAt once; marking a read notification again changes nothing, so a retry is safe as it is. An Idempotency-Key is refused with 400: the response is never recorded for a replay, and none is needed. Another principal's notification, or none, is 404.",
         "parameters": [
           {
             "schema": {
@@ -5739,6 +5739,31 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Notification"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An Idempotency-Key (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
                 }
               }
             }

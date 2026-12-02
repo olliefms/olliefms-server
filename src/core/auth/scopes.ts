@@ -142,11 +142,11 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   },
   [SCOPE.meWrite]: { description: "Edit own preferences and profile fields", reach: "own", reserved: "R25" },
   [SCOPE.notificationsRead]: {
-    description: "Own notifications, delivery preferences and the notifications stream",
+    description: "List own notifications and read the own notifications stream",
     reach: "own",
   },
   [SCOPE.notificationsWrite]: {
-    description: "Mark own notifications read; change own preferences",
+    description: "Mark own notifications read",
     reach: "own",
   },
   [SCOPE.devicesRead]: {

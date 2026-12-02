@@ -81,8 +81,11 @@ export async function createEventBus(
       try {
         row = await load(id);
       } catch (err) {
+        // A lost row of one kind ends only that bus's subscribers: an events
+        // stream has nothing to replay for a notification, nor the reverse.
+        // A LISTEN outage loses both channels, so it ends both (gap above).
         console.error(`events listener failed to load ${what}`, err);
-        gap();
+        to.gap();
         return;
       }
       if (row) to.send(row);

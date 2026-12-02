@@ -257,6 +257,7 @@ function appFor(env: Record<string, string>) {
     version: "test",
     driverProfileIdFor: async () => null,
     eventBus: t.eventBus,
+    notificationBus: t.notificationBus,
   });
   return { app, authServer, config };
 }

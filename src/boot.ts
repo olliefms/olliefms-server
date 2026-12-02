@@ -46,6 +46,7 @@ export async function boot(config: Config, version: string) {
     config,
     version,
     eventBus,
+    notificationBus: eventBus.notifications,
     driverProfileIdFor: async () => null,
   });
   return {

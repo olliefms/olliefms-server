@@ -87,6 +87,7 @@ function externalApp(): App {
     version: "test",
     driverProfileIdFor: async () => null,
     eventBus: t.eventBus,
+    notificationBus: t.notificationBus,
     sseHeartbeatMs: HEARTBEAT_MS,
   });
 }
@@ -734,6 +735,7 @@ describe("owners in built-in mode", () => {
         version: "test",
         driverProfileIdFor: async () => null,
         eventBus: t.eventBus,
+        notificationBus: t.notificationBus,
       });
       try {
         const { result, rows } = await auditDuring(t, () =>

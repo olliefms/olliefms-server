@@ -41,6 +41,7 @@ const app = () =>
     config: external,
     version: "test",
     eventBus: { subscribe: () => () => {} } as never,
+    notificationBus: { subscribe: () => () => {} } as never,
     driverProfileIdFor: async () => null,
   });
 

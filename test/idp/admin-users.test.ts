@@ -450,6 +450,7 @@ describe("passwords", () => {
       version: "test",
       driverProfileIdFor: async () => null,
       eventBus: t.eventBus,
+      notificationBus: t.notificationBus,
     });
     // The same database and signing key: the main app's token verifies here.
     const { token } = await accessTokenFor(t, "fiona");

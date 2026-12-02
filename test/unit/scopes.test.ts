@@ -64,7 +64,7 @@ describe("scope catalog", () => {
       [/^users:/, undefined],
       [/^me:read$/, "R25"],
       [/^me:write$/, "R25"],
-      [/^notifications:/, "R25"],
+      [/^notifications:/, undefined],
       [/^devices:/, undefined],
       [/^events:read$/, undefined],
       [/^webhooks:/, "post-parity"],

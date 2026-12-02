@@ -258,6 +258,7 @@ describe("SSE streams end when the principal is revoked", () => {
       version: "test",
       driverProfileIdFor: async () => null,
       eventBus: t.eventBus,
+      notificationBus: t.notificationBus,
       sseHeartbeatMs: HEARTBEAT_MS,
       issuerVerifier: verifier,
     });

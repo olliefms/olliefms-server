@@ -40,6 +40,7 @@ function appWith(env: Record<string, string>, options: Partial<Pick<AppDeps, "us
     version: "test",
     driverProfileIdFor: async () => null,
     eventBus: t.eventBus,
+    notificationBus: t.notificationBus,
     ...options,
   });
 }

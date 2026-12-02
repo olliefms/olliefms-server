@@ -23,6 +23,9 @@ const any = (scope: Scope): Published => ({ scopes: [wire(scope)] });
 const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/events": any(SCOPE.eventsRead),
   "GET /v1/events/stream": any(SCOPE.eventsRead),
+  "GET /v1/notifications": any(SCOPE.notificationsRead),
+  "GET /v1/notifications/stream": any(SCOPE.notificationsRead),
+  "POST /v1/notifications/{id}/read": any(SCOPE.notificationsWrite),
   "GET /v1/principals": any(SCOPE.usersRead),
   "GET /v1/principals/{id}": any(SCOPE.usersRead),
   "POST /v1/principals/{id}/disable": any(SCOPE.usersWrite),

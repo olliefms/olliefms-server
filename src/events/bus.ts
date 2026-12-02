@@ -1,28 +1,67 @@
 import { eq } from "drizzle-orm";
 import type pg from "pg";
 import type { Db } from "../db/client.js";
-import { events } from "../db/schema/index.js";
+import { events, notification } from "../db/schema/index.js";
+import type { NotificationRow } from "../notifications/create.js";
 import type { EventRow } from "./journal.js";
-import { startListener } from "./listener.js";
+import { EVENTS_CHANNEL, NOTIFICATIONS_CHANNEL, startListener } from "./listener.js";
+import type { RowBus } from "./sse.js";
 import type { EventBus } from "./stream.js";
 
-type Subscriber = { fn: (e: EventRow) => void; onGap: (() => void) | undefined };
+type Subscriber<R> = { fn: (r: R) => void; onGap: (() => void) | undefined };
 
+type Fanout<R> = RowBus<R> & {
+  subscriberCount(): number;
+  send(row: R): void;
+  gap(): void;
+};
+
+function fanout<R>(): Fanout<R> {
+  const subs = new Set<Subscriber<R>>();
+  return {
+    subscribe: (fn, onGap) => {
+      const s: Subscriber<R> = { fn, onGap };
+      subs.add(s);
+      return () => subs.delete(s);
+    },
+    subscriberCount: () => subs.size,
+    send: (row) => {
+      for (const s of [...subs]) s.fn(row);
+    },
+    // A subscriber that missed a row cannot get it from the bus again. It is
+    // told, and resumes from the table by id.
+    gap: () => {
+      for (const s of [...subs]) s.onGap?.();
+    },
+  };
+}
+
+export type NotificationBus = RowBus<NotificationRow>;
+
+// The events bus, with the notifications bus beside it: one LISTEN connection
+// for both channels.
 export async function createEventBus(
   db: Db,
   pool: pg.Pool,
-): Promise<EventBus & { subscriberCount(): number; stop(): Promise<void> }> {
-  const subs = new Set<Subscriber>();
-  // A subscriber that missed an event cannot get it from the bus again. It is
-  // told, and resumes from the events table by id.
+): Promise<
+  EventBus & {
+    subscriberCount(): number;
+    stop(): Promise<void>;
+    notifications: NotificationBus & { subscriberCount(): number };
+  }
+> {
+  const eventSubs = fanout<EventRow>();
+  const notificationSubs = fanout<NotificationRow>();
   const gap = () => {
-    for (const s of [...subs]) s.onGap?.();
+    eventSubs.gap();
+    notificationSubs.gap();
   };
-  // NOTIFYs arrive in commit order, and writeEvent makes commit order id order.
-  // Each one is loaded and handed out only after the one before it, so a
-  // subscriber never sees an id before a smaller one, and a failed load reports
-  // its gap before any later event goes out. A stream's Last-Event-ID is the
-  // last frame it wrote, so out-of-order delivery would let it skip an event.
+  // NOTIFYs arrive in commit order, and writeEvent and createNotification make
+  // commit order id order. Each one is loaded and handed out only after the
+  // one before it, so a subscriber never sees an id before a smaller one, and
+  // a failed load reports its gap before any later row goes out. A stream's
+  // Last-Event-ID is the last frame it wrote, so out-of-order delivery would
+  // let it skip a row.
   let queue: Promise<void> = Promise.resolve();
   // A step that throws must not stop the steps queued after it.
   const enqueue = (step: () => unknown) => {
@@ -35,30 +74,48 @@ export async function createEventBus(
       });
     return queue;
   };
-  const deliver = async (id: number) => {
-    let row: EventRow | undefined;
-    try {
-      row = await db.query.events.findFirst({ where: eq(events.id, id) });
-    } catch (err) {
-      console.error("events listener failed to load event", err);
-      gap();
-      return;
-    }
-    if (row) for (const s of [...subs]) s.fn(row);
-  };
+  const deliver =
+    <R>(to: Fanout<R>, load: (id: number) => Promise<R | undefined>, what: string) =>
+    async (id: number) => {
+      let row: R | undefined;
+      try {
+        row = await load(id);
+      } catch (err) {
+        // A lost row of one kind ends only that bus's subscribers: an events
+        // stream has nothing to replay for a notification, nor the reverse.
+        // A LISTEN outage loses both channels, so it ends both (gap above).
+        console.error(`events listener failed to load ${what}`, err);
+        to.gap();
+        return;
+      }
+      if (row) to.send(row);
+    };
+  const deliverEvent = deliver(
+    eventSubs,
+    (id) => db.query.events.findFirst({ where: eq(events.id, id) }),
+    "event",
+  );
+  const deliverNotification = deliver(
+    notificationSubs,
+    (id) => db.query.notification.findFirst({ where: eq(notification.id, id) }),
+    "notification",
+  );
   const listener = await startListener(
     pool,
-    (id) => enqueue(() => deliver(id)),
+    {
+      [EVENTS_CHANNEL]: (id) => enqueue(() => deliverEvent(id)),
+      [NOTIFICATIONS_CHANNEL]: (id) => enqueue(() => deliverNotification(id)),
+    },
     // Ordered after loads already queued, so it lands after what they send.
     () => void enqueue(gap),
   );
   return {
-    subscribe: (fn, onGap) => {
-      const s: Subscriber = { fn, onGap };
-      subs.add(s);
-      return () => subs.delete(s);
+    subscribe: eventSubs.subscribe,
+    subscriberCount: eventSubs.subscriberCount,
+    notifications: {
+      subscribe: notificationSubs.subscribe,
+      subscriberCount: notificationSubs.subscriberCount,
     },
-    subscriberCount: () => subs.size,
     stop: () => listener.stop(),
   };
 }

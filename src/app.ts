@@ -30,6 +30,7 @@ import { mountEventRoutes } from "./events/stream.js";
 import { CORS_PATHS, corsFor } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
 import { notFound, Problem, problemHandler, unauthenticated, validation } from "./http/problems.js";
+import { mountNotificationRoutes } from "./notifications/routes.js";
 import {
   assertRoutesClassified,
   classifyRoute,
@@ -228,6 +229,7 @@ export function buildApp(deps: AppDeps) {
   });
   mountActions(app, bound);
   mountEventRoutes(app, bound);
+  mountNotificationRoutes(app, bound);
   mountPrincipalAdmin(app, bound);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(

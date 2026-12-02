@@ -13,6 +13,7 @@ export type TestApp = TestDb & {
   authServer: AuthServer | null;
   config: ReturnType<typeof loadConfig>;
   eventBus: Awaited<ReturnType<typeof createEventBus>>;
+  notificationBus: Awaited<ReturnType<typeof createEventBus>>["notifications"];
 };
 
 // @hono/node-server hands the app each request's socket as env.incoming, which
@@ -47,6 +48,7 @@ export async function testApp(
     version: "test",
     driverProfileIdFor: options.driverProfileIdFor ?? (async () => null),
     eventBus,
+    notificationBus: eventBus.notifications,
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),
     ...(options.issuerVerifier ? { issuerVerifier: options.issuerVerifier } : {}),
     ...(options.limiter ? { limiter: options.limiter } : {}),
@@ -57,6 +59,7 @@ export async function testApp(
     authServer,
     config,
     eventBus,
+    notificationBus: eventBus.notifications,
     stop: async () => {
       await eventBus.stop();
       await t.stop();

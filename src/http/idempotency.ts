@@ -1,10 +1,21 @@
 import { and, eq, sql } from "drizzle-orm";
-import { isSignedIn, type Principal } from "../core/auth/principal.js";
+import { createMiddleware } from "hono/factory";
+import { isSignedIn, type Principal, type PrincipalEnv } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { idempotencyKeys, type PrincipalFingerprint } from "../db/schema/index.js";
-import { idempotencyInProgress, idempotencyMismatch } from "./problems.js";
+import { idempotencyInProgress, idempotencyMismatch, Problem } from "./problems.js";
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
+// For a route whose response is never recorded for a replay: an
+// Idempotency-Key is refused with 400, with detail saying why.
+export const refuseIdempotencyKey = (detail: string) =>
+  createMiddleware<PrincipalEnv>(async (c, next) => {
+    if (c.req.header("idempotency-key") !== undefined) {
+      throw new Problem(400, "validation", "Validation Failed", detail);
+    }
+    return next();
+  });
 
 export type IdempotentResult = { status: number; body: unknown };
 

@@ -151,6 +151,21 @@ describe("device unlock", () => {
   });
 });
 
+describe("concurrency", () => {
+  it("admits exactly the burst from one network when its requests arrive together", async () => {
+    const d = await device();
+    const address = freshPeer();
+    const statuses = await Promise.all(
+      Array.from(
+        { length: LIMITS.unlock.burst + 10 },
+        async () => (await unlockRequest(t.app, d.id, { secret: "wrong" }, {}, from(address))).status,
+      ),
+    );
+    expect(statuses.filter((s) => s === 401)).toHaveLength(LIMITS.unlock.burst);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(10);
+  });
+});
+
 describe("dynamic registration", () => {
   it("spends no token on a body of another media type", async () => {
     const address = freshPeer();

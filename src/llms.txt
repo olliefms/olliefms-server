@@ -170,8 +170,14 @@ text in the name, address line 1 or city, ignoring case; `state`; `tag`; `archiv
 `facilities:read`. POST /v1/facilities `{name, address, lat?, lng?, timezone?, notes?, tags?, contacts?}` and PATCH
 /v1/facilities/{id} need `facilities:write`. `address` is `{line1, line2?, city, state, postalCode?, country?}`:
 state is a state or province code, country an ISO 3166-1 alpha-2 code (US when left out), and a PATCH replaces the
-whole address. Nothing geocodes an address yet: `lat` and `lng` are set by hand, both
-or neither (null for both clears them), and a new address without them clears the old coordinates. Tags are stored
+whole address. A facility created or moved without `lat` and `lng` is geocoded in the background (US Census,
+then OpenStreetMap Nominatim): it answers with `geocode.status` `pending`, and a `facility.updated` event follows
+with `geocoded` (coordinates set, `geocode.source` and `geocode.matchedAddress` say how), `not_found` (no geocoder
+matched: fix the address or set coordinates) or `failed` (the geocoders could not be reached for hours). `lat` and
+`lng` given are kept as `manual`, both or neither; null for both clears them and geocodes again, and a new address
+without them clears the old coordinates. POST /v1/facilities/{id}/geocode (`facilities:write`, 202) forgets the
+coordinates and geocodes the address again. Without a `timezone` given, it is looked up from the coordinates and
+follows them (`timezoneSource` `coordinates`); one given is kept (`manual`), and null hands it back. Tags are stored
 lowercase, each once; a contact is `{name?, role?, phone?, email?, notes?}` with at least one set. DELETE
 /v1/facilities/{id} (`facilities:delete`, owner and fleet manager) answers 204; a facility something refers to (a
 terminal, later a stop) is 409 `facility-in-use` and should be archived instead. An active terminal's facility

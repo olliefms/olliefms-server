@@ -39,6 +39,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/facilities/{id}": any(SCOPE.facilitiesRead),
   "PATCH /v1/facilities/{id}": any(SCOPE.facilitiesWrite),
   "DELETE /v1/facilities/{id}": any(SCOPE.facilitiesDelete),
+  "POST /v1/facilities/{id}/geocode": any(SCOPE.facilitiesWrite),
   "DELETE /v1/users/{id}/credentials/{credId}": any(SCOPE.usersWrite),
   "GET /v1/users/{id}/credentials": any(SCOPE.usersRead),
   "GET /v1/idp/clients": any(SCOPE.systemAdmin),

@@ -27,6 +27,8 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 17. [Notification](#17-notification)
 18. [Terminal](#18-terminal)
 19. [Facility](#19-facility)
+20. [Facility geocode](#20-facility-geocode)
+21. [Job](#21-job)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -353,7 +355,7 @@ Known and tracked on #12: heartbeat checks can overlap when the database is slow
 
 ## 10. Boot
 
-`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth and, in built-in mode, check the authorization server's signing key, then create the first owner from `IDP_BOOTSTRAP_OWNER_*` when set and the IdP has no users at all, then apply `IDP_CLIENTS_FILE` when set (section 14), then with `IDP_DCR=on` narrow every dynamic client's scopes to the OpenID Connect scopes and `IDP_DCR_SCOPES` (section 14, Dynamic registration) → await LISTEN → build app → bind HTTP.
+`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth and, in built-in mode, check the authorization server's signing key, then create the first owner from `IDP_BOOTSTRAP_OWNER_*` when set and the IdP has no users at all, then apply `IDP_CLIENTS_FILE` when set (section 14), then with `IDP_DCR=on` narrow every dynamic client's scopes to the OpenID Connect scopes and `IDP_DCR_SCOPES` (section 14, Dynamic registration) → await LISTEN → start the job runner unless `JOBS=off` (section 21) → build app → bind HTTP.
 
 | Step | Concurrency rule |
 | --- | --- |
@@ -919,8 +921,61 @@ Since R19 (migration 0031). One `facility` row per place; `created_by` reference
 
 Invariants:
 
-- **F1.** `lat` and `lng` are both null or both set, in range (CHECKs `facility_coordinates_paired`, `facility_lat_range`, `facility_lng_range`). Nothing geocodes yet: coordinates are set by hand. A new address without coordinates in the same patch clears them.
+- **F1.** `lat` and `lng` are both null or both set, in range (CHECKs `facility_coordinates_paired`, `facility_lat_range`, `facility_lng_range`). They come from the geocoder or are set by hand (section 20). A new address without coordinates in the same patch clears them and queues a geocode.
 - **F2.** Terminals refer to a facility, and stops (R21, R22) will, with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays.
 - **F4.** An active terminal's facility is never archived (T4).
 - **F5.** The address is stored in parts: line 1, city, state (uppercase) and country (ISO 3166-1 alpha-2, CHECK `facility_country_code`) required; line 2 and postal code optional. A patch replaces the whole address.
 - **F3.** Each create, change and delete writes one event (`facility.created`, `facility.updated` with `payload.changed`, `facility.deleted`) last in its transaction. A patch that changes nothing writes no row and no event.
+
+---
+
+## 20. Facility geocode
+
+Since migration 0032. Explicit: `facility.geocode_status` (CHECK `facility_geocode_status`). Written only by `src/facilities/store.ts`: by the routes, and by `applyGeocode` for the `facility.geocode` job (`src/facilities/geocode.ts`, section 21), whose events have actor `system`.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/facilities` without `lat`/`lng` (a job is queued) | pending |
+| (none) | `POST /v1/facilities` with `lat`/`lng` | manual |
+| any | `PATCH` with `lat`/`lng` | manual |
+| any | `PATCH` with a new address and no `lat`/`lng` (job queued) | pending |
+| geocoded or manual | `PATCH` `lat: null, lng: null` (job queued) | pending |
+| any | `POST /v1/facilities/{id}/geocode` (job queued, or the waiting one run now) | pending |
+| pending | job: a provider matched | geocoded |
+| pending | job: every provider covering the address answered, none matched | not_found |
+| pending | job: a provider could not answer, retried with backoff until 10 attempts, then gave up | failed |
+| not pending, or address changed | job answers | unchanged (answer dropped) |
+
+Invariants:
+
+- **G1.** Coordinates are set exactly when the status is `geocoded` or `manual` (CHECK `facility_geocode_coordinates`); `geocode_source` and `geocoded_at` exactly when it is `geocoded` (CHECK `facility_geocode_result`).
+- **G2.** A `pending` facility has a queued or running `facility.geocode` job, except with `GEOCODING=off`, when its jobs wait unclaimed. One queued job per facility at most (dedupe key `facility.geocode:<id>`): queueing again runs it now with its attempts reset.
+- **G3.** A job's answer is written only while the facility is `pending` and its line 1, city, state, postal code and country are those the geocoder was asked, under a row lock; otherwise it is dropped. Coordinates set by hand are never overwritten by a late answer.
+- **G4.** No match is `not_found` only when every covering provider answered; a provider that was down makes the attempt retryable instead. `not_found` and `failed` are not retried by themselves: a new address, cleared coordinates or `POST …/geocode` queues again.
+- **G5.** `timezone_source` is `manual` (set by hand, kept through any coordinate change) or `coordinates` (the zone at `lat`/`lng`, looked up again whenever they change, cleared with them), and null exactly when `timezone` is (CHECK `facility_timezone_source`). `timezone: null` in a PATCH hands the zone back to the coordinates.
+- **G6.** A geocode result writes one `facility.updated` with `payload.changed` naming `coordinates`, `geocode` and `timezone` as they changed.
+
+Migration `0032` marks existing coordinates and time zones `manual`, and queues a geocode for each facility without coordinates.
+
+## 21. Job
+
+Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), one job at a time. States: queued, running, failed; done is no row (*terminal*).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `enqueue` in the causing write's transaction | queued |
+| queued, same dedupe key | `enqueue` again | queued (run_after now, attempts 0, new payload) |
+| failed, same dedupe key | `enqueue` again | deleted, and a new queued job |
+| queued [`run_after` ≤ now] | `claim` (attempts + 1, lease `locked_until`) | running |
+| running [`locked_until` < now] | `claim` by any runner (attempts + 1) | running |
+| running | handler returns | deleted |
+| running | `RetryableJobError` [attempts < max_attempts] | queued (`run_after` = now + backoff, at least Retry-After) |
+| running | `RetryableJobError` at max_attempts, any other error, or a lapsed claim past max_attempts | failed (`giveUp` first) |
+
+Invariants:
+
+- **J1.** A running job has a lease and no other job does (CHECK `job_lease`). `claim` takes the row with `FOR UPDATE SKIP LOCKED`, so two runners never claim one job at once; a claim that lapses (a dead or stalled runner) is claimed again, so a job may run more than once and handlers must be idempotent.
+- **J2.** Only the runner holding the claim (same `locked_by` and `attempts`) can complete, retry or fail a job; one whose claim was taken over changes nothing.
+- **J3.** At most one queued job per dedupe key (partial unique index `job_queued_dedupe`). A running job and a queued one may share a key: the queued one carries the newer request.
+- **J4.** Backoff after attempt n is `base · 2^(n-1)` capped, with ±20% jitter. Jobs are never run inside the transaction that queued them, and handlers call no external service inside a transaction.
+- **J5.** A kind without a registered handler is never claimed; its jobs wait.

@@ -1,10 +1,13 @@
 import { and, arrayContains, asc, eq, gt, ilike, isNotNull, isNull, or } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { type FacilityContact, facility, terminal } from "../db/schema/index.js";
+import { type FacilityContact, facility, type GeocodeStatus, terminal } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
+import type { AddressQuery, GeocodeMatch } from "../geocoding/geocoder.js";
+import { timeZoneAt } from "../geocoding/timezone.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf } from "../http/fields.js";
 import { facilityInUse } from "../http/problems.js";
+import { enqueue } from "../jobs/queue.js";
 import type { FacilityAddress } from "../policy/facilities.js";
 
 // Every write to the facility table. Each runs in its caller's transaction and
@@ -27,18 +30,103 @@ export type FacilityPatch = { [K in keyof FacilityInput]?: FacilityInput[K] | un
   archived?: boolean | undefined;
 };
 
-const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Record<string, unknown>) =>
-  writeEvent(tx, { type, entityKind: "facility", entityId: id, actor, payload });
+// The background job that geocodes a facility (src/facilities/geocode.ts).
+export const GEOCODE_JOB = "facility.geocode";
+export const GEOCODE_JOB_ATTEMPTS = 10;
 
+// Queues a geocode of the facility's address. One waits per facility at most:
+// queueing again while one waits runs it now with its attempts reset.
+export const queueGeocode = (tx: Tx, id: string) =>
+  enqueue(tx, {
+    kind: GEOCODE_JOB,
+    payload: { facilityId: id },
+    dedupeKey: `${GEOCODE_JOB}:${id}`,
+    maxAttempts: GEOCODE_JOB_ATTEMPTS,
+  });
+
+type GeocodeColumns = Pick<
+  FacilityRow,
+  "lat" | "lng" | "geocodeStatus" | "geocodeSource" | "geocodedAddress" | "geocodedAt"
+>;
+
+// Coordinates and where they came from, for each way a facility gets them.
+const located = {
+  awaiting: (status: Exclude<GeocodeStatus, "geocoded" | "manual">): GeocodeColumns => ({
+    lat: null,
+    lng: null,
+    geocodeStatus: status,
+    geocodeSource: null,
+    geocodedAddress: null,
+    geocodedAt: null,
+  }),
+  manual: (lat: number, lng: number): GeocodeColumns => ({
+    lat,
+    lng,
+    geocodeStatus: "manual",
+    geocodeSource: null,
+    geocodedAddress: null,
+    geocodedAt: null,
+  }),
+  geocoded: (m: GeocodeMatch, at: Date): GeocodeColumns => ({
+    lat: m.lat,
+    lng: m.lng,
+    geocodeStatus: "geocoded",
+    geocodeSource: m.source,
+    geocodedAddress: m.matchedAddress || null,
+    geocodedAt: at,
+  }),
+};
+
+// The time zone a facility should have: one set by hand stays; otherwise it is
+// the zone at its coordinates, or none without them.
+function zoneFor(
+  manual: string | null,
+  coords: { lat: number | null; lng: number | null },
+): Pick<FacilityRow, "timezone" | "timezoneSource"> {
+  if (manual !== null) return { timezone: manual, timezoneSource: "manual" };
+  const zone = coords.lat !== null && coords.lng !== null ? timeZoneAt(coords.lat, coords.lng) : null;
+  return { timezone: zone, timezoneSource: zone === null ? null : "coordinates" };
+}
+
+// The address as the geocoder is asked it.
+export const addressQueryOf = (row: FacilityRow): AddressQuery => ({
+  line1: row.addressLine1,
+  city: row.city,
+  state: row.state,
+  postalCode: row.postalCode,
+  country: row.country,
+});
+
+const sameQuery = (a: AddressQuery, b: AddressQuery) =>
+  a.line1 === b.line1 &&
+  a.city === b.city &&
+  a.state === b.state &&
+  a.postalCode === b.postalCode &&
+  a.country === b.country;
+
+const event = (
+  tx: Tx,
+  actor: SignedIn | { kind: "system" },
+  type: string,
+  id: string,
+  payload: Record<string, unknown>,
+) => writeEvent(tx, { type, entityKind: "facility", entityId: id, actor, payload });
+
+// Coordinates given are kept as set by hand; without them the address is
+// queued to be geocoded. A time zone given is kept; without one it is looked up
+// from the coordinates, when there are any.
 export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInput): Promise<FacilityRow> {
+  const where =
+    input.lat != null && input.lng != null
+      ? located.manual(input.lat, input.lng)
+      : located.awaiting("pending");
   const [row] = await tx
     .insert(facility)
     .values({
       name: input.name,
       ...addressColumns(input.address),
-      lat: input.lat ?? null,
-      lng: input.lng ?? null,
-      timezone: input.timezone ?? null,
+      ...where,
+      ...zoneFor(input.timezone ?? null, where),
       notes: input.notes ?? null,
       tags: input.tags ?? [],
       contacts: input.contacts ?? [],
@@ -46,6 +134,7 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
     })
     .returning();
   if (!row) throw new Error("createFacility: insert returned no row");
+  if (row.geocodeStatus === "pending") await queueGeocode(tx, row.id);
   await event(tx, actor, "facility.created", row.id, { name: row.name });
   return row;
 }
@@ -65,6 +154,11 @@ const addressColumns = (a: FacilityAddress) => ({
 const CHANGE_NAMES: Record<string, string> = {
   archivedAt: "archived",
   lat: "coordinates",
+  geocodeStatus: "geocode",
+  geocodeSource: "geocode",
+  geocodedAddress: "geocode",
+  geocodedAt: "geocode",
+  timezoneSource: "timezone",
   addressLine1: "address",
   addressLine2: "address",
   city: "address",
@@ -109,16 +203,24 @@ export async function updateFacility(
       }
     }
   }
-  if (patch.lat !== undefined && patch.lng !== undefined) {
-    if (patch.lat !== before.lat || patch.lng !== before.lng) {
-      next.lat = patch.lat;
-      next.lng = patch.lng;
-    }
-  } else if (moved && before.lat !== null) {
-    next.lat = null;
-    next.lng = null;
+  // Coordinates given are set by hand. null for both, or a new address without
+  // them, clears them and queues a geocode.
+  let where: GeocodeColumns | undefined;
+  if (patch.lat != null && patch.lng != null) {
+    if (patch.lat !== before.lat || patch.lng !== before.lng || before.geocodeStatus !== "manual")
+      where = located.manual(patch.lat, patch.lng);
+  } else if (patch.lat === null || moved) {
+    if (moved || before.lat !== null) where = located.awaiting("pending");
   }
-  if (patch.timezone !== undefined && patch.timezone !== before.timezone) next.timezone = patch.timezone;
+  if (where) Object.assign(next, changedColumns(before, where));
+  const coords = where ?? before;
+  const manualZone =
+    patch.timezone !== undefined
+      ? patch.timezone
+      : before.timezoneSource === "manual"
+        ? before.timezone
+        : null;
+  Object.assign(next, changedColumns(before, zoneFor(manualZone, coords)));
   if (patch.notes !== undefined && patch.notes !== before.notes) next.notes = patch.notes;
   if (patch.tags !== undefined && !sameJson(patch.tags, before.tags)) next.tags = patch.tags;
   if (patch.contacts !== undefined && !sameJson(patch.contacts, before.contacts))
@@ -127,18 +229,86 @@ export async function updateFacility(
     if (patch.archived) await assertNoActiveTerminal(tx, id);
     next.archivedAt = patch.archived ? now : null;
   }
-  const changed = [
-    ...new Set(
-      Object.keys(next)
-        .filter((key) => key !== "lng")
-        .map((key) => CHANGE_NAMES[key] ?? key),
-    ),
-  ];
+  const changed = changedNames(next);
   if (!changed.length) return before;
   const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
   if (!row) throw new Error("updateFacility: update returned no row");
+  if (where?.geocodeStatus === "pending") await queueGeocode(tx, row.id);
   await event(tx, actor, "facility.updated", row.id, { changed });
   return row;
+}
+
+// The columns of want that differ from the row.
+function changedColumns(before: FacilityRow, want: Partial<FacilityRow>): Partial<FacilityRow> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(want)) {
+    const was = before[key as keyof FacilityRow];
+    const same =
+      value instanceof Date && was instanceof Date ? value.getTime() === was.getTime() : value === was;
+    if (!same) out[key] = value;
+  }
+  return out as Partial<FacilityRow>;
+}
+
+const changedNames = (next: Partial<FacilityRow>) => [
+  ...new Set(
+    Object.keys(next)
+      .filter((key) => key !== "lng")
+      .map((key) => CHANGE_NAMES[key] ?? key),
+  ),
+];
+
+// Forget the coordinates and geocode the address again, whatever they were:
+// for an address no geocoder matched, one whose geocoding gave up, or one the
+// geocoder placed wrong. A time zone set by hand stays. Undefined when there
+// is no such facility.
+export async function regeocodeFacility(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+): Promise<FacilityRow | undefined> {
+  const [before] = await tx.select().from(facility).where(eq(facility.id, id)).for("update");
+  if (!before) return undefined;
+  const where = located.awaiting("pending");
+  const next = {
+    ...changedColumns(before, where),
+    ...changedColumns(before, zoneFor(before.timezoneSource === "manual" ? before.timezone : null, where)),
+  };
+  await queueGeocode(tx, id);
+  if (!Object.keys(next).length) return before;
+  const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
+  if (!row) throw new Error("regeocodeFacility: update returned no row");
+  await event(tx, actor, "facility.updated", row.id, { changed: changedNames(next) });
+  return row;
+}
+
+export type GeocodeOutcome =
+  | { kind: "match"; match: GeocodeMatch }
+  | { kind: "not_found" }
+  | { kind: "failed" };
+
+// The geocoder's answer for the address it was asked, written by the system.
+// Nothing is written when the facility is gone, no longer waits for a geocode
+// (coordinates were set by hand meanwhile), or has a different address now
+// (a newer job is queued for that one). True when it was written.
+export async function applyGeocode(
+  tx: Tx,
+  id: string,
+  asked: AddressQuery,
+  outcome: GeocodeOutcome,
+  now = new Date(),
+): Promise<boolean> {
+  const [before] = await tx.select().from(facility).where(eq(facility.id, id)).for("update");
+  if (before?.geocodeStatus !== "pending" || !sameQuery(asked, addressQueryOf(before))) return false;
+  const where =
+    outcome.kind === "match" ? located.geocoded(outcome.match, now) : located.awaiting(outcome.kind);
+  const next = {
+    ...changedColumns(before, where),
+    ...changedColumns(before, zoneFor(before.timezoneSource === "manual" ? before.timezone : null, where)),
+  };
+  await tx.update(facility).set(next).where(eq(facility.id, id));
+  await event(tx, { kind: "system" }, "facility.updated", id, { changed: changedNames(next) });
+  return true;
 }
 
 // True when the facility was deleted, false when there was none. One that

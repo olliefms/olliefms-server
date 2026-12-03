@@ -7,7 +7,18 @@ import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
 import { createEventBus } from "./events/bus.js";
+import { facilityGeocodeHandler } from "./facilities/geocode.js";
+import { defaultGeocoder } from "./geocoding/geocoder.js";
 import { uuidv7 } from "./ids.js";
+import { createJobRunner, type JobHandler } from "./jobs/runner.js";
+
+// Every kind of background job this server runs. A kind left out (geocoding
+// off) is not claimed: its jobs wait in the table until it is on again.
+export function jobHandlers(db: Db, config: Config, version: string): JobHandler[] {
+  const handlers: JobHandler[] = [];
+  if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
+  return handlers;
+}
 
 // Set once. Insert-if-absent, so instances booting together agree on one id
 // and none overwrites an id another has already read.
@@ -47,6 +58,8 @@ export async function boot(config: Config, version: string) {
     else console.log(line.message);
   }
   const eventBus = await createEventBus(db, pool);
+  const jobs = createJobRunner({ db, handlers: jobHandlers(db, config, version) });
+  if (config.jobs) jobs.start();
   const app = buildApp({
     db,
     ...(builtin ? { builtin } : {}),
@@ -55,12 +68,14 @@ export async function boot(config: Config, version: string) {
     eventBus,
     notificationBus: eventBus.notifications,
     driverProfileIdFor: async () => null,
+    jobs,
   });
   return {
     app,
     db,
     pool,
     stop: async () => {
+      await jobs.stop();
       await eventBus.stop();
       await pool.end();
     },

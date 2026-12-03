@@ -999,6 +999,24 @@ API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
 
+### Background jobs and geocoding
+
+Work that must survive a restart or wait on another service runs as a job: a
+row in the `job` table, claimed by a runner with a lease and `SKIP LOCKED`, so
+every instance can run one side by side. `JOBS=off` stops an instance's runner;
+the jobs wait for one that runs. A job a service refused (down, busy) is
+retried with exponential backoff; one given up on stays in the table as
+`failed`, with its last error.
+
+The first job is facility geocoding. A facility without coordinates is looked
+up with the US Census Bureau geocoder (US addresses, no key) and then
+OpenStreetMap Nominatim, and its time zone follows from the coordinates unless
+one was set by hand. Nothing leaves the server but the address's street, city,
+state, postal code and country. The public Nominatim allows one request a
+second and asks for a way to reach busy clients: set `GEOCODING_CONTACT` to an
+email address, or `NOMINATIM_URL` to your own instance. `GEOCODING=off` turns
+geocoding off; facilities without coordinates then stay `pending`.
+
 ### Per-network limits
 
 The API limits its own token, authorize, sign-in, passkey, link, unlock and

@@ -1,0 +1,157 @@
+import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
+import type { Db } from "../db/client.js";
+import { backoffMs, claim, complete, fail, type JobRow, retryLater } from "./queue.js";
+
+// The background job runner. Each server instance runs one (JOBS=off turns it
+// off), and runners on several instances share the job table safely: a claim is
+// a row lock taken with SKIP LOCKED, and a claim that lapses (its runner died)
+// is taken again after leaseMs. A job may therefore run more than once, so a
+// handler must be safe to repeat.
+//
+// Jobs run one at a time per runner. That keeps a handler that calls a rate
+// limited service (Nominatim allows one request a second) under its limit.
+
+// A failure worth trying again later: a service that was down, slow or busy.
+// retryAfterMs, when the service said how long to wait, sets the least wait.
+export class RetryableJobError extends Error {
+  constructor(
+    message: string,
+    public readonly retryAfterMs?: number,
+  ) {
+    super(message);
+  }
+}
+
+export type JobHandler = {
+  kind: string;
+  maxAttempts: number;
+  backoff: { baseMs: number; capMs: number };
+  // Runs the job. Throwing RetryableJobError queues it again with backoff until
+  // maxAttempts; any other error is a bug or bad data, and gives up at once.
+  run(payload: Record<string, unknown>, job: JobRow): Promise<void>;
+  // Called once when the job is given up on, before it is marked failed.
+  giveUp?(payload: Record<string, unknown>, error: string, job: JobRow): Promise<void>;
+};
+
+export type JobRunner = {
+  start(): void;
+  // Look for work now instead of at the next poll. A write that queued a job
+  // calls it after its transaction commits.
+  wake(): void;
+  // Claims and runs one due job. True when there was one. Tests drive the
+  // runner with this instead of start().
+  runOnce(): Promise<boolean>;
+  // Stops claiming and waits for the job in hand to finish.
+  stop(): Promise<void>;
+};
+
+type Log = Pick<Console, "log" | "warn" | "error">;
+
+export function createJobRunner(opts: {
+  db: Db;
+  handlers: JobHandler[];
+  pollMs?: number;
+  leaseMs?: number;
+  now?: () => Date;
+  log?: Log;
+}): JobRunner {
+  const { db } = opts;
+  const pollMs = opts.pollMs ?? 2_000;
+  const leaseMs = opts.leaseMs ?? 5 * 60_000;
+  const now = opts.now ?? (() => new Date());
+  const log = opts.log ?? console;
+  const handlers = new Map(opts.handlers.map((h) => [h.kind, h]));
+  const kinds = [...handlers.keys()];
+  const name = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
+
+  let running = false;
+  let loop: Promise<void> | undefined;
+  let sleeper: { timer: NodeJS.Timeout; resolve: () => void } | undefined;
+
+  const wake = () => {
+    if (!sleeper) return;
+    clearTimeout(sleeper.timer);
+    sleeper.resolve();
+    sleeper = undefined;
+  };
+
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      sleeper = { timer: setTimeout(() => wake(), ms), resolve };
+    });
+
+  async function settle(job: JobRow, handler: JobHandler, error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    const retryable = error instanceof RetryableJobError;
+    if (retryable && job.attempts < job.maxAttempts) {
+      const wait = Math.max(backoffMs(job.attempts, handler.backoff), error.retryAfterMs ?? 0);
+      await retryLater(db, job, new Date(now().getTime() + wait), message);
+      log.warn(
+        `job ${job.kind} ${job.id}: attempt ${job.attempts} failed, retrying in ${Math.round(wait / 1000)}s`,
+      );
+      return;
+    }
+    if (!retryable) log.error(`job ${job.kind} ${job.id} failed:`, error);
+    await giveUp(job, handler, message);
+  }
+
+  async function giveUp(job: JobRow, handler: JobHandler, message: string) {
+    try {
+      await handler.giveUp?.(job.payload, message, job);
+    } catch (err) {
+      log.error(`job ${job.kind} ${job.id}: giving up failed:`, err);
+    }
+    await fail(db, job, message);
+    log.warn(`job ${job.kind} ${job.id} given up after ${job.attempts} attempt(s)`);
+  }
+
+  async function runOnce(): Promise<boolean> {
+    const job = await claim(db, kinds, name, leaseMs);
+    if (!job) return false;
+    const handler = handlers.get(job.kind);
+    if (!handler) throw new Error(`job ${job.id}: no handler for ${job.kind}`);
+    // A claim that lapsed on its last attempt (its runner died mid-run) has
+    // had its tries.
+    if (job.attempts > job.maxAttempts) {
+      await giveUp(job, handler, job.lastError ?? "the runner stopped while the job ran");
+      return true;
+    }
+    try {
+      await handler.run(job.payload, job);
+    } catch (err) {
+      await settle(job, handler, err);
+      return true;
+    }
+    await complete(db, job);
+    return true;
+  }
+
+  async function run() {
+    while (running) {
+      let worked = false;
+      try {
+        worked = await runOnce();
+      } catch (err) {
+        // The database was unreachable, or a bug: wait a poll and try again.
+        log.error("job runner:", err);
+      }
+      if (!worked && running) await sleep(pollMs);
+    }
+  }
+
+  return {
+    start() {
+      if (running || !kinds.length) return;
+      running = true;
+      loop = run();
+    },
+    wake,
+    runOnce,
+    async stop() {
+      running = false;
+      wake();
+      await loop;
+    },
+  };
+}

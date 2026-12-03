@@ -87,7 +87,9 @@ describe("facilities", () => {
       },
       lat: 35.9908,
       lng: -86.5749,
+      geocode: { status: "manual", source: null, matchedAddress: null, geocodedAt: null },
       timezone: "America/Chicago",
+      timezoneSource: "manual",
       notes: null,
       tags: ["shipper", "jql"],
       contacts: [{ name: "Dock", phone: "+1 615 555 0100" }],
@@ -97,7 +99,15 @@ describe("facilities", () => {
       name: "GOOGLE 100% Sterling",
       address: { line1: "43714 Efficiency Dr", line2: "Bldg 1A", city: "Sterling", state: "VA" },
     });
-    expect(google).toMatchObject({ lat: null, lng: null, tags: [], contacts: [] });
+    expect(google).toMatchObject({
+      lat: null,
+      lng: null,
+      geocode: { status: "pending" },
+      timezone: null,
+      timezoneSource: null,
+      tags: [],
+      contacts: [],
+    });
   });
 
   it("validates its fields", async () => {
@@ -135,7 +145,7 @@ describe("facilities", () => {
     expect((await list("?state=va")).items.map((f) => f.id)).toEqual([google.id]);
   });
 
-  it("clears the coordinates when the address changes without new ones", async () => {
+  it("clears the coordinates when the address changes without new ones, and queues a geocode", async () => {
     const moved = await send("PATCH", `/v1/facilities/${sims.id}`, dispatcher, {
       address: { line1: "500 Other Rd", city: "La Vergne", state: "TN" },
     });
@@ -143,6 +153,10 @@ describe("facilities", () => {
       address: { line1: "500 Other Rd", postalCode: null },
       lat: null,
       lng: null,
+      geocode: { status: "pending", source: null },
+      // Set by hand, so it stays.
+      timezone: "America/Chicago",
+      timezoneSource: "manual",
     });
     const placed = await send("PATCH", `/v1/facilities/${sims.id}`, dispatcher, {
       address: { line1: "417 New Sanford Rd", city: "La Vergne", state: "TN", postalCode: "37086" },
@@ -156,7 +170,7 @@ describe("facilities", () => {
       .select()
       .from(events)
       .where(and(eq(events.entityId, sims.id), eq(events.type, "facility.updated")));
-    expect(row?.payload).toEqual({ changed: ["address", "coordinates"] });
+    expect(row?.payload).toEqual({ changed: ["address", "coordinates", "geocode"] });
   });
 
   it("archives a facility out of the default list, and restores it", async () => {

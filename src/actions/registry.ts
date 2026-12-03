@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import type { AppDeps } from "../app.js";
-import { type PrincipalEnv, requireScope } from "../auth/principal.js";
+import { toWire } from "../core/auth/prefix.js";
+import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
+import type { AppDeps } from "../core/http/deps.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { forbidden, notFound } from "../http/problems.js";
@@ -23,14 +24,14 @@ export function registerAction<Row extends object, In, Out>(def: ActionDefinitio
 export const listActions = () => [...registry.values()];
 export const resetRegistry = () => registry.clear();
 
-export function mcpDescriptors() {
+export function mcpDescriptors(scopePrefix: string) {
   return listActions().map((a) => ({
     name: a.mcp.name,
     description: a.mcp.description,
     aliases: a.mcp.aliases ?? [],
     capability: capabilityName(a),
     path: actionPath(a),
-    scope: a.scope,
+    scope: toWire(a.scope, scopePrefix),
     inputSchema: z.toJSONSchema(a.input, { io: "input", unrepresentable: "any" }),
   }));
 }
@@ -39,7 +40,6 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   const { db, ...handlerDeps } = deps;
   for (const a of listActions()) {
     const route = classifyRoute(
-      "open",
       createRoute({
         method: "post",
         path: actionPath(a),
@@ -65,6 +65,7 @@ export function mountActions(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           413: payloadTooLargeResponse("1 MiB"),
         },
       }),
+      { kind: "scoped", scopes: [a.scope] },
     );
     app.openapi(route, async (c) => {
       const principal = c.get("principal");

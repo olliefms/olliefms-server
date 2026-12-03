@@ -1,8 +1,8 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { getTableName } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AppDeps } from "../../src/app.js";
-import type { PrincipalEnv } from "../../src/auth/principal.js";
+import type { Principal, PrincipalEnv } from "../../src/core/auth/principal.js";
 import type { EventRow } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { mountEventRoutes } from "../../src/events/stream.js";
@@ -88,7 +88,21 @@ type QueryState = {
   onEventQuery?: (n: number) => void;
 };
 
-function mount(state: QueryState, eventBus: Bus) {
+// An access token that outlives every test here: the heartbeat's re-check of
+// its principal row is what can end the stream.
+const SESSION: Principal = {
+  kind: "token",
+  principalId: "principal-1",
+  label: "user",
+  issuer: "builtin",
+  subject: "user-1",
+  clientId: "client-1",
+  displayName: "user-1",
+  scopes: ["events:read"],
+  expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+};
+
+function mount(state: QueryState, eventBus: Bus, principal: Principal = SESSION) {
   const db = {
     select() {
       let table = "";
@@ -113,9 +127,10 @@ function mount(state: QueryState, eventBus: Bus) {
         },
         // Both replay and the principal check await the limit() call.
         limit() {
-          if (table === "session") {
+          if (table === "principal") {
             state.sessionQueries += 1;
-            return Promise.resolve(state.live ? [{ id: "session-1" }] : []);
+            // The principal row the token's re-check reads: present while live.
+            return Promise.resolve(state.live ? [{ id: "principal-1" }] : []);
           }
           if (table !== "events") return Promise.reject(new Error(`unexpected query table ${table}`));
           state.eventQueries += 1;
@@ -139,14 +154,7 @@ function mount(state: QueryState, eventBus: Bus) {
   const app = new OpenAPIHono<PrincipalEnv>();
   app.onError(problemHandler);
   app.use("*", async (c, next) => {
-    c.set("principal", {
-      kind: "user",
-      userId: "user-1",
-      sessionId: "session-1",
-      roles: ["owner"],
-      scopes: ["*"],
-      scopedDown: false,
-    });
+    c.set("principal", principal);
     await next();
   });
   mountEventRoutes(app, { db, eventBus, sseHeartbeatMs: HEARTBEAT_MS } as unknown as AppDeps);
@@ -370,6 +378,48 @@ describe("SSE replay hidden backlog under a visible load", () => {
     expect(new Set(got).size).toBe(got.length);
     expect(idsAboveGap(got, visible)).toEqual([]);
     expect(got[0]).toBe(VISIBLE_FROM);
+    expect(events.subscriberCount()).toBe(0);
+  });
+});
+
+describe("SSE live events at a token's exp", () => {
+  it("writes no live event once exp has passed, even before the exp timer fires", async () => {
+    const kind = "liveexp";
+    registerEventVisibility(kind, () => true);
+    const events = bus();
+    const state: QueryState = {
+      rows: [],
+      live: true,
+      eventQueries: 0,
+      sessionQueries: 0,
+      emptyOnce: false,
+    };
+    // Far enough off that neither timer fires during the test.
+    const expiresAt = new Date(Date.now() + HEARTBEAT_MS);
+    const app = mount(state, events, {
+      kind: "token",
+      principalId: "principal-1",
+      label: "user",
+      issuer: "https://id.example.com",
+      subject: "user-1",
+      clientId: "client-1",
+      displayName: "user-1",
+      scopes: ["events:read"],
+      expiresAt,
+    });
+    const res = await app.request("/v1/events/stream");
+    expect(res.status).toBe(200);
+    events.emit(row(1, kind));
+    // Only the clock moves, so the filter alone decides about this row.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(expiresAt.getTime());
+    try {
+      events.emit(row(2, kind));
+    } finally {
+      clock.mockRestore();
+    }
+    events.emit(row(3, kind));
+    const body = await readBody(res, 3_000, (ids) => ids.includes(3));
+    expect(body.ids).toEqual([1, 3]);
     expect(events.subscriberCount()).toBe(0);
   });
 });

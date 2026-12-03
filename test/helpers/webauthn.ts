@@ -16,9 +16,18 @@ export function createSoftwarePasskey(): SoftwarePasskey {
   return { id: randomBytes(32).toString("base64url"), privateKey };
 }
 
-export function registrationResponse(passkey: SoftwarePasskey, challenge: string) {
-  const client = clientData("webauthn.create", challenge);
-  const attestation = attestationObject(registrationAuthData(passkey));
+// What a registration may vary: the origin in the client data, and the
+// authenticator data's flags (0x01 user present, 0x04 user verified, 0x40
+// attested credential data). The default, 0x41, has no user verification.
+export type RegistrationOptions = { origin?: string; flags?: number };
+
+export function registrationResponse(
+  passkey: SoftwarePasskey,
+  challenge: string,
+  options: RegistrationOptions = {},
+) {
+  const client = clientData("webauthn.create", challenge, options.origin ?? ORIGIN);
+  const attestation = attestationObject(registrationAuthData(passkey, options.flags ?? 0x41));
   return {
     id: passkey.id,
     rawId: passkey.id,
@@ -30,12 +39,25 @@ export function registrationResponse(passkey: SoftwarePasskey, challenge: string
   };
 }
 
-export function authenticationResponse(passkey: SoftwarePasskey, challenge: string) {
-  const client = clientData("webauthn.get", challenge);
+// What an authentication may vary, for tests that need a wrong one: the origin
+// in the client data, the RP ID whose hash leads the authenticator data, its
+// flags (0x01 user present, 0x04 user verified) and its signature counter.
+export type AssertionOptions = { origin?: string; rpId?: string; flags?: number; counter?: number };
+
+export function authenticationResponse(
+  passkey: SoftwarePasskey,
+  challenge: string,
+  options: AssertionOptions = {},
+) {
+  const client = clientData("webauthn.get", challenge, options.origin ?? ORIGIN);
+  const counter = Buffer.alloc(4);
+  counter.writeUInt32BE(options.counter ?? 0);
   const authData = Buffer.concat([
-    createHash("sha256").update(RP_ID).digest(),
-    Buffer.from([0x01]),
-    Buffer.alloc(4),
+    createHash("sha256")
+      .update(options.rpId ?? RP_ID)
+      .digest(),
+    Buffer.from([options.flags ?? 0x01]),
+    counter,
   ]);
   const clientHash = createHash("sha256").update(client).digest();
   const signature = createSign("SHA256")
@@ -61,18 +83,24 @@ export function passkeyChallengeCookie(res: Response): string {
   return pair;
 }
 
-function clientData(type: "webauthn.create" | "webauthn.get", challenge: string): Buffer {
-  return Buffer.from(JSON.stringify({ type, challenge, origin: ORIGIN, crossOrigin: false }));
+function clientData(type: "webauthn.create" | "webauthn.get", challenge: string, origin = ORIGIN): Buffer {
+  return Buffer.from(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
 }
 
-function registrationAuthData(passkey: SoftwarePasskey): Buffer {
+// The passkey's public key as the passkey table stores it: COSE, base64.
+export function storedPublicKey(passkey: SoftwarePasskey): string {
+  const jwk = passkey.privateKey.export({ format: "jwk" }) as { x: string; y: string };
+  return coseP256(Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")).toString("base64");
+}
+
+function registrationAuthData(passkey: SoftwarePasskey, flags: number): Buffer {
   const jwk = passkey.privateKey.export({ format: "jwk" }) as { x: string; y: string };
   const credId = Buffer.from(passkey.id, "base64url");
   const credLen = Buffer.alloc(2);
   credLen.writeUInt16BE(credId.length);
   return Buffer.concat([
     createHash("sha256").update(RP_ID).digest(),
-    Buffer.from([0x41]),
+    Buffer.from([flags]),
     Buffer.alloc(4),
     Buffer.alloc(16),
     credLen,

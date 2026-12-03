@@ -1,0 +1,122 @@
+// A per-network rate limiter (docs/design/rate-limiter.md), in memory, per
+// process: a token bucket per (class, key), refilled continuously at tokens per
+// window, starting full at the burst. The key is the client network
+// (src/core/http/clientAddress.ts, requestClientNetwork); a request with none
+// usable (loopback, or no socket) is counted under one shared key, so all such
+// callers share one bucket per class. Bounded: at most maxKeys buckets across
+// every class, the least recently used dropped first; an evicted bucket comes
+// back full, so eviction only ever helps its owner. A restart resets every
+// bucket, and N instances allow N times every limit; both are accepted.
+//
+// Applied only by mountRateLimits (src/app.ts), to the routes the core and the
+// built-in identity provider declare. src/idp never imports this file.
+
+const MINUTE = 60_000;
+const HOUR = 3600_000;
+
+export const LIMITS = {
+  // The token and revoke endpoints.
+  token: { tokens: 60, windowMs: MINUTE, burst: 20 },
+  // The same endpoints' invalid_client and invalid_grant answers: checked
+  // before a request, charged after a failure.
+  "token-failure": { tokens: 20, windowMs: MINUTE, burst: 10 },
+  // Authorize and the sign-in and consent pages.
+  authorize: { tokens: 60, windowMs: MINUTE, burst: 30 },
+  // POST /idp/sign-in, password and passkey alike.
+  "sign-in": { tokens: 20, windowMs: MINUTE, burst: 10 },
+  passkey: { tokens: 20, windowMs: MINUTE, burst: 10 },
+  // The one-time reset and enrol links' posts.
+  reset: { tokens: 20, windowMs: MINUTE, burst: 10 },
+  // Device unlock, a core route in both modes.
+  unlock: { tokens: 60, windowMs: MINUTE, burst: 30 },
+  // Dynamic client registration.
+  register: { tokens: 5, windowMs: HOUR, burst: 2 },
+} as const satisfies Record<string, { tokens: number; windowMs: number; burst: number }>;
+
+export type LimitClass = keyof typeof LIMITS;
+
+export const SHARED_KEY = "(no client network)";
+const DEFAULT_MAX_KEYS = 50_000;
+
+export type Taken = { ok: true } | { ok: false; retryAfterSeconds: number };
+
+type Bucket = { tokens: number; at: number };
+
+export class RateLimiter {
+  private readonly buckets = new Map<string, Bucket>();
+  private readonly now: () => number;
+  private readonly maxKeys: number;
+
+  // now defaults to a monotonic clock: process-local like the buckets, and
+  // never stepped by NTP.
+  constructor(options: { now?: () => number; maxKeys?: number } = {}) {
+    this.now = options.now ?? (() => performance.now());
+    this.maxKeys = options.maxKeys ?? DEFAULT_MAX_KEYS;
+  }
+
+  get size(): number {
+    return this.buckets.size;
+  }
+
+  // The bucket's tokens now, without writing anything.
+  private level(limitClass: LimitClass, id: string, now: number): number {
+    const { tokens: rate, windowMs, burst } = LIMITS[limitClass];
+    const held = this.buckets.get(id);
+    if (!held) return burst;
+    // A clock stepped back adds nothing.
+    const elapsed = Math.max(0, now - held.at);
+    return Math.min(burst, held.tokens + (elapsed * rate) / windowMs);
+  }
+
+  private refusal(limitClass: LimitClass, tokens: number): Taken {
+    const { tokens: rate, windowMs } = LIMITS[limitClass];
+    // Whole milliseconds first, less floating-point noise, so a wait of
+    // exactly 20 s is not reported as 21.
+    const ms = Math.ceil(((1 - tokens) * windowMs) / rate - 1e-6);
+    return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil(ms / 1000)) };
+  }
+
+  // One request of the class from the key: allowed, consuming a token, or
+  // refused with the whole seconds until the next token.
+  take(limitClass: LimitClass, key: string | null): Taken {
+    const id = `${limitClass} ${key ?? SHARED_KEY}`;
+    const now = this.now();
+    const tokens = this.level(limitClass, id, now);
+    // Most recently used last.
+    this.buckets.delete(id);
+    if (tokens < 1) {
+      this.buckets.set(id, { tokens, at: now });
+      return this.refusal(limitClass, tokens);
+    }
+    this.buckets.set(id, { tokens: tokens - 1, at: now });
+    while (this.buckets.size > this.maxKeys) {
+      const oldest = this.buckets.keys().next().value;
+      if (oldest === undefined) break;
+      this.buckets.delete(oldest);
+    }
+    return { ok: true };
+  }
+
+  // What take would say, spending nothing: no token, no new entry, and the
+  // least-recently-used order unchanged.
+  peek(limitClass: LimitClass, key: string | null): Taken {
+    const tokens = this.level(limitClass, `${limitClass} ${key ?? SHARED_KEY}`, this.now());
+    return tokens < 1 ? this.refusal(limitClass, tokens) : { ok: true };
+  }
+}
+
+// No line per refusal, which a flood would turn into a line per request: one
+// per class per process, on its first refusal, so an operator learns when
+// legitimate users reach a limit. Tests replace the sink, which also forgets
+// what was logged.
+let warn: (message: string) => void = (message) => console.warn(message);
+const refused = new Set<LimitClass>();
+export function setRefusalWarner(next: ((message: string) => void) | undefined): void {
+  warn = next ?? ((message) => console.warn(message));
+  refused.clear();
+}
+export function noteRefusal(limitClass: LimitClass): void {
+  if (refused.has(limitClass)) return;
+  refused.add(limitClass);
+  warn(`rate limit: first refusal in class ${limitClass}; later ones are not logged`);
+}

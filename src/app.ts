@@ -1,87 +1,104 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { eq } from "drizzle-orm";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
-import { mountApiKeys } from "./auth/apiKeys.js";
-import type { Auth, SessionWriter } from "./auth/betterAuth.js";
-import { mountDeviceSessions } from "./auth/deviceSessions.js";
-import {
-  type PrincipalEnv,
-  requireUser,
-  resolvePrincipal,
-  sessionDeviceBound,
-  sessionDeviceId,
-  sessionDeviceRevoked,
-  sessionUserInactive,
-} from "./auth/principal.js";
-import { withMintedBy, withSignInDevice } from "./auth/provenance.js";
-import type { Role } from "./auth/roles.js";
-import { isOwnershipSignIn, signInHandler, signInRoute, throttleForwardedSignIn } from "./auth/signIn.js";
 import type { Config } from "./config.js";
-import type { Db } from "./db/client.js";
-import { session as sessionTable, user as userTable } from "./db/schema/index.js";
-import type { EventBus } from "./events/stream.js";
+import { BUILTIN_ISSUER } from "./core/auth/directory.js";
+import {
+  builtinIssuerVerifier,
+  discoveryUrl,
+  type IssuerVerifier,
+  remoteIssuerVerifier,
+} from "./core/auth/issuer.js";
+import { toWire } from "./core/auth/prefix.js";
+import {
+  type IssuerMode,
+  type PrincipalEnv,
+  requireCaller,
+  resolvePrincipal,
+  signInRequired,
+} from "./core/auth/principal.js";
+import { Provisioner } from "./core/auth/provisioning.js";
+import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
+import { RemoteUserinfo } from "./core/auth/userinfo.js";
+import "./core/http/builtinRoutes.js";
+import type { BuiltinAccounts, LimitedRoute } from "./core/auth/builtin.js";
+import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
+import type { AppDeps } from "./core/http/deps.js";
+import { mountDevices } from "./core/http/devices.js";
+import { noteRefusal, RateLimiter } from "./core/http/limiter.js";
+import { mountPrincipalAdmin } from "./core/http/principals.js";
+import { mountRetired } from "./core/http/retired.js";
 import { mountEventRoutes } from "./events/stream.js";
-import { forbidden, notFound, Problem, problemHandler, unauthorized, validation } from "./http/problems.js";
+import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
+import { annotateScopes } from "./http/openapiScopes.js";
+import {
+  forbidden,
+  notFound,
+  Problem,
+  problemHandler,
+  tooManyRequests,
+  unauthenticated,
+  validation,
+} from "./http/problems.js";
+import { mountNotificationRoutes } from "./notifications/routes.js";
 import {
   assertRoutesClassified,
-  canManageCredentials,
   classifyRoute,
-  credentialDecision,
   declareRoute,
-  PASSKEY_MANAGEMENT_SUBPATHS,
-  UNLISTED_AUTH_METHOD,
+  routeAuthFor,
+  routeAuthOf,
 } from "./policy/credentials.js";
-import { isDeny } from "./policy/types.js";
 import { mountSystemRoutes } from "./system/routes.js";
 
-// better-auth exposes many sub-routes under its own handler (including
-// api-key create/list/delete and sign-up), some of which would let a
-// signed-in caller mint credentials the API layer never intended to grant.
-// Only the sub-paths we actually rely on are forwarded to it; everything
-// else falls through to a standard 404.
-// Methods are the ones better-auth actually mounts. The wildcard handler
-// accepts GET and POST; this list is what the router forwards.
-export const FORWARDED_AUTH_ROUTES = [
-  { method: "POST", sub: "sign-in/username", access: "open" },
-  { method: "POST", sub: "sign-in/email", access: "open" },
-  { method: "POST", sub: "sign-out", access: "open" },
-  { method: "GET", sub: "get-session", access: "open" },
-  { method: "GET", sub: "passkey/generate-register-options", access: "credential" },
-  { method: "POST", sub: "passkey/verify-registration", access: "credential" },
-  { method: "GET", sub: "passkey/generate-authenticate-options", access: "open" },
-  { method: "POST", sub: "passkey/verify-authentication", access: "open" },
-  // Names and dates. Same rule as the other credential-management routes.
-  { method: "GET", sub: "passkey/list-user-passkeys", access: "credential" },
-  { method: "POST", sub: "passkey/delete-passkey", access: "credential" },
-  { method: "POST", sub: "passkey/update-passkey", access: "credential" },
-  { method: "GET", sub: "ok", access: "open" },
-  { method: "GET", sub: "error", access: "open" },
-] as const;
+export type { AppDeps };
 
-for (const route of FORWARDED_AUTH_ROUTES) {
-  declareRoute(route.method, `/v1/auth/${route.sub}`, route.access);
+// The routes of the built-in identity provider (src/idp) are its own, and it
+// mounts them in built-in mode only. Their declarations are the core's too
+// (src/core/http/builtinRoutes.ts), so external mode answers them as before.
+
+// Public: it reads its body with no credential, so it gets a smaller cap.
+const DEVICE_UNLOCK_PATH = "/v1/devices/:id/unlock";
+
+// The browser origins device unlock answers: this server's and the ones
+// CORS_ORIGINS lists. A device sends no Origin; any other Origin is a page on
+// another site, refused before any work and charged nothing.
+const unlockOrigins = (config: Config) => [new URL(config.publicBaseUrl).origin, ...config.corsOrigins];
+
+// The core's own per-network limited routes (docs/design/rate-limiter.md),
+// in both modes. The built-in identity provider declares its own
+// (BuiltinAccounts.limitedRoutes); mountRateLimits applies both.
+export function coreLimitedRoutes(config: Config): LimitedRoute[] {
+  const allowed = unlockOrigins(config);
+  return [
+    {
+      method: "POST",
+      path: DEVICE_UNLOCK_PATH,
+      limitClass: "unlock",
+      spends: (req) => !foreignOrigin(req.headers, allowed),
+      refusal: (retryAfterSeconds) =>
+        tooManyRequests("Too many unlocks from this client network", retryAfterSeconds).toResponse(),
+    },
+  ];
+}
+
+// Every route the per-network limiter guards in this mode.
+export function limitedRoutesFor(
+  config: Config,
+  builtin: BuiltinAccounts | undefined,
+): readonly LimitedRoute[] {
+  return [...coreLimitedRoutes(config), ...(builtin?.limitedRoutes ?? [])];
 }
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
-declareRoute("ALL", "/v1/auth/*", "open");
-declareRoute("ALL", "/v1/*", "open");
+declareRoute("ALL", DEVICE_UNLOCK_PATH);
+declareRoute("ALL", "/v1/*");
+// CORS is registered as ALL too, on these paths.
+for (const path of CORS_PATHS) declareRoute("ALL", path);
 
-// Routes that read the caller's better-auth session. A revoked device must
-// not pass here even when the session row is still present.
-const CALLER_SESSION_SUBPATHS = new Set<string>([
-  "get-session",
-  "passkey/generate-register-options",
-  "passkey/verify-registration",
-  ...PASSKEY_MANAGEMENT_SUBPATHS,
-]);
-
-// Sign-in, unlock, and the other forwarded auth routes read the body with no
-// session. One anonymous payload must not exhaust the process.
+// Device unlock reads its body with no credential. One anonymous payload must
+// not exhaust the process.
 export const UNAUTHENTICATED_AUTH_BODY_MAX = 64 * 1024;
 export const AUTHENTICATED_BODY_MAX = 1024 * 1024;
-
-const JSON_TYPE = /^application\/([a-z0-9.+-]*\+)?json/i;
 
 function limitUnauthenticatedAuthBody() {
   return bodyLimit({
@@ -101,119 +118,103 @@ function limitAuthenticatedBody() {
   });
 }
 
-// better-auth's verify-registration calls internalAdapter.createSession when
-// this field is set. That session has no roles and no device, so it is a full
-// session that survives device revoke. Drop the field before the handler.
-export async function stripCreateSession(req: Request): Promise<Request> {
-  if (!JSON_TYPE.test(req.headers.get("content-type") ?? "")) return req;
-  const text = await req.clone().text();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return req;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !("createSession" in parsed)) {
-    return req;
-  }
-  const rest = { ...(parsed as Record<string, unknown>) };
-  delete rest.createSession;
-  const headers = new Headers(req.headers);
-  headers.delete("content-length");
-  return new Request(req.url, { method: req.method, headers, body: JSON.stringify(rest) });
-}
-
-function authenticationFailed(): Response {
-  return new Response(JSON.stringify({ message: "Authentication failed", code: "AUTHENTICATION_FAILED" }), {
-    status: 401,
-    headers: { "content-type": "application/json" },
-  });
-}
-
-// verify-authentication always mints a session. A disabled user must not keep it,
-// and the body must match a failed authentication, with no session cookie.
-async function refuseInactivePasskeyAuthentication(deps: AppDeps, res: Response): Promise<Response> {
-  if (!res.ok) return res;
-  const body = (await res
-    .clone()
-    .json()
-    .catch(() => null)) as {
-    session?: { id?: unknown; token?: unknown; userId?: unknown };
-    user?: { id?: unknown };
-    token?: unknown;
-  } | null;
-  const userId =
-    typeof body?.user?.id === "string"
-      ? body.user.id
-      : typeof body?.session?.userId === "string"
-        ? body.session.userId
-        : undefined;
-  if (!userId) return res;
-  const [row] = await deps.db
-    .select({ status: userTable.status })
-    .from(userTable)
-    .where(eq(userTable.id, userId))
-    .limit(1);
-  if (row?.status === "active") return res;
-  const token =
-    typeof body?.session?.token === "string"
-      ? body.session.token
-      : typeof body?.token === "string"
-        ? body.token
-        : undefined;
-  const sessionId = typeof body?.session?.id === "string" ? body.session.id : undefined;
-  if (token) await deps.db.delete(sessionTable).where(eq(sessionTable.token, token));
-  if (sessionId) await deps.db.delete(sessionTable).where(eq(sessionTable.id, sessionId));
-  return authenticationFailed();
-}
-
-export type AppDeps = {
-  db: Db;
-  auth: Auth;
-  config: Config;
-  version: string;
-  driverProfileIdFor: (userId: string) => Promise<string | null>;
-  issueSession: (
-    userId: string,
-    roles: Role[] | null,
-    store?: SessionWriter,
-    deviceSessionId?: string,
-  ) => Promise<string>;
-  eventBus: EventBus;
-  // SSE keepalive and the principal re-check. Defaults to 25s inside the stream.
-  sseHeartbeatMs?: number;
-};
+const Me = z.object({
+  id: z.string().openapi({ description: "The principal id" }),
+  username: z.string().optional(),
+  displayName: z.string().openapi({
+    description: "The principal's display name, set from the username, else the name, else the id",
+  }),
+  kind: z.enum(["user", "service", "device"]),
+  scopes: z.array(z.string()).openapi({
+    description:
+      "The scopes the caller holds now, with the prefix, in catalog order. A scope without :self also " +
+      "satisfies its :self form.",
+  }),
+  scopePrefix: z.string(),
+  driverProfileId: z.string().nullable(),
+  truck: z
+    .object({ id: z.string() })
+    .optional()
+    .openapi({ description: "A device only: the truck it belongs to" }),
+  roster: z
+    .array(z.object({ driverProfileId: z.string() }))
+    .optional()
+    .openapi({
+      description: "A device only: the drivers seated in its truck now. Empty until rosters exist.",
+    }),
+  expiresAt: z.string().datetime().nullable().openapi({
+    description: "When the presented credential expires: an access token's exp or a device bearer's expiry.",
+  }),
+  issuer: z
+    .string()
+    .nullable()
+    .openapi({
+      description:
+        "The identity provider that issued the access token presented: the external issuer, or the built-in " +
+        "one (IDP_ISSUER). Null for a device.",
+    }),
+});
 
 const meRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/me",
     tags: ["auth"],
     operationId: "me",
-    middleware: [requireUser()],
+    description:
+      "Who the caller is and what it may do, for any signed-in caller. A convenience for clients that " +
+      "decide what to show, never a check: the server enforces every request.",
+    middleware: [requireCaller()],
     responses: {
       200: {
         description: "The current principal",
-        content: {
-          "application/json": {
-            schema: z.object({
-              id: z.string(),
-              username: z.string().optional(),
-              roles: z.array(z.string()),
-              scopes: z.array(z.string()),
-              scopedDown: z.boolean(),
-              driverProfileId: z.string().nullable(),
-            }),
-          },
-        },
+        content: { "application/json": { schema: Me } },
       },
     },
   }),
+  { kind: "authenticated" },
 );
+
+// The verifier and provisioner for external mode, or null in built-in mode.
+// Built when the app is: they fetch nothing until a token arrives, so boot
+// never needs the issuer.
+function issuerModeFor(deps: AppDeps): IssuerMode | null {
+  const { oidc, provisioning, scopePrefix } = deps.config;
+  if (!oidc || !provisioning) {
+    if (deps.userinfo) throw new Error("a userinfo source was given but OIDC_ISSUER is not set");
+    return null;
+  }
+  const verifier = deps.issuerVerifier ?? remoteIssuerVerifier(oidc, { scopePrefix });
+  const userinfo =
+    provisioning.userinfo === "off" ? null : (deps.userinfo ?? new RemoteUserinfo({ issuer: oidc.issuer }));
+  // Nothing to do under off without a bootstrap subject: every unmapped subject is refused.
+  const idle = provisioning.mode === "off" && provisioning.bootstrapSubject === null;
+  const provisioner = idle
+    ? null
+    : new Provisioner({ db: deps.db, issuer: oidc.issuer, settings: provisioning, userinfo });
+  return { verifier, provisioner };
+}
 
 export function buildApp(deps: AppDeps) {
   const bound = deps;
+  const issuerMode = issuerModeFor(deps);
+  // External mode: only the issuer's tokens and device bearers authenticate,
+  // and the built-in identity provider is not loaded, so none of its account
+  // routes exist. Built-in mode: only the built-in issuer's tokens and device
+  // bearers do.
+  const external = issuerMode !== null;
+  const { builtin } = deps;
+  if (external && builtin) {
+    throw new Error("the built-in identity provider was given but OIDC_ISSUER is set");
+  }
+  if (!external && !builtin) {
+    throw new Error("built-in mode (OIDC_ISSUER unset) needs the built-in identity provider");
+  }
+  // Built-in mode: the built-in identity provider's tokens, verified by the same
+  // rules as an external issuer's, with its keys read in process.
+  const builtinVerifier: IssuerVerifier | null = builtin
+    ? (deps.issuerVerifier ?? builtinIssuerVerifier(deps.config, builtin.issuer))
+    : null;
   const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
       if (!result.success) return validation(result.error.issues).respond(c);
@@ -221,103 +222,145 @@ export function buildApp(deps: AppDeps) {
   });
   app.onError(problemHandler);
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
-  // The smaller auth cap is registered first, so an anonymous auth body never
-  // reaches the wider limit that covers the authenticated routes.
-  app.use("/v1/auth/*", limitUnauthenticatedAuthBody());
-  app.use("/v1/*", limitAuthenticatedBody());
-  app.use("/v1/*", resolvePrincipal(bound));
-  // A device-unlocked session stamps provenance on inserts this request
-  // reaches. The credential guard below refuses those routes; the stamp is
-  // there for a handler that runs anyway. Passkeys and API keys still take
-  // it. A listed sign-in records the device as a candidate only, and the
-  // session hook stamps it when the new session's user owns it. Any other
-  // sign-in still runs under the blanket context, and that hook writes no
-  // device on the session. Unlock writes deviceSessionId itself.
-  app.use("/v1/*", async (c, next) => {
-    const p = c.get("principal");
-    if (p.kind !== "user") return next();
-    const deviceId = await sessionDeviceId(bound.db, p.sessionId);
-    if (!deviceId) return next();
-    if (isOwnershipSignIn(c.req.method, c.req.path)) return withSignInDevice(deviceId, () => next());
-    return withMintedBy(deviceId, () => next());
-  });
-  // Credential routes require a full session. A known auth path whose method
-  // is not the one that path declared is refused. An unknown path or method
-  // requires a signed-in caller and then falls through to 404 or 405.
-  app.use("/v1/*", async (c, next) => {
-    const decision = credentialDecision(c.req.method, c.req.path);
-    if (decision === "refuse") throw forbidden(UNLISTED_AUTH_METHOD);
-    if (decision === "unknown") {
-      const p = c.get("principal");
-      if (p.kind === "anonymous" || p.kind === "device") throw unauthorized("Sign in required");
-      return next();
-    }
-    if (decision === "guard") {
-      const p = c.get("principal");
-      const deviceBound = p.kind === "user" && (await sessionDeviceBound(bound.db, p.sessionId));
-      const verdict = canManageCredentials(p, deviceBound);
-      if (isDeny(verdict)) {
-        if (p.kind === "anonymous") {
-          const session = await bound.auth.api.getSession({ headers: c.req.raw.headers });
-          if (session && (await sessionUserInactive(bound.db, session.session.id))) {
-            throw forbidden("Credential management requires an active user");
-          }
-          throw unauthorized(verdict.deny);
-        }
-        if (p.kind === "device") throw unauthorized(verdict.deny);
-        throw forbidden(verdict.deny);
-      }
+  // First, so a preflight is never limited, resolved or guarded, and every
+  // later answer, refusals included, carries the headers. None when no origin
+  // is listed.
+  mountCors(app, deps.config.corsOrigins, builtin?.corsPaths ?? []);
+  // Before the body limits and the resolver: a retired path reads nothing.
+  mountRetired(app);
+  // After CORS, so a 429 carries its headers; before every body limit (the
+  // module's under /idp included) and the resolver, so a refused request reads
+  // no body and verifies no credential.
+  mountRateLimits(app, deps, limitedRoutesFor(deps.config, builtin));
+  // Whatever RATE_LIMIT says, before the body limit and the resolver.
+  const allowedUnlockOrigins = unlockOrigins(deps.config);
+  app.on("POST", DEVICE_UNLOCK_PATH, async (c, next) => {
+    if (foreignOrigin(c.req.raw.headers, allowedUnlockOrigins)) {
+      throw forbidden("A browser page on another origin may not unlock a device");
     }
     return next();
   });
-  // After the principal resolver and the device stamp. Body limits stay first.
-  app.openapi(signInRoute, signInHandler(bound));
-  mountSystemRoutes(app, bound);
-  mountDeviceSessions(app, bound);
-  mountApiKeys(app, bound);
-  app.on(["GET", "POST"], "/v1/auth/*", async (c) => {
-    const sub = c.req.path.slice("/v1/auth/".length);
-    const method = c.req.method.toUpperCase();
-    const listed = FORWARDED_AUTH_ROUTES.find((route) => route.sub === sub && route.method === method);
-    if (!listed) {
-      // HEAD is dispatched to this GET handler with method HEAD. It is not a
-      // listed method, so it is not forwarded. The same for POST on a GET sub.
-      if (FORWARDED_AUTH_ROUTES.some((route) => route.sub === sub)) throw forbidden(UNLISTED_AUTH_METHOD);
-      return notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c);
+  // The smaller unauthenticated cap is registered first, so an anonymous unlock
+  // body never reaches the wider limit that covers the authenticated routes.
+  app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
+  app.use("/v1/*", limitAuthenticatedBody());
+  app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
+  // A path or method no route declares requires a signed-in caller, then falls
+  // through to 404 or 405.
+  app.use("/v1/*", async (c, next) => {
+    if (routeAuthFor(c.req.method, c.req.path) === undefined && c.get("principal").kind === "anonymous") {
+      throw signInRequired(c);
     }
-    if (CALLER_SESSION_SUBPATHS.has(sub)) {
-      const session = await bound.auth.api.getSession({ headers: c.req.raw.headers });
-      const sessionId = session?.session.id;
-      if (sessionId && (await sessionDeviceRevoked(bound.db, sessionId))) {
-        if (sub === "get-session") return c.json(null);
-        throw unauthorized("Credential management requires a full user session");
-      }
-      if (sessionId && (await sessionUserInactive(bound.db, sessionId))) {
-        if (sub === "get-session") return c.json(null);
-        throw forbidden("Credential management requires an active user");
-      }
-    }
-    const request = sub === "passkey/verify-registration" ? await stripCreateSession(c.req.raw) : c.req.raw;
-    const res = await throttleForwardedSignIn(c, bound, sub, () => bound.auth.handler(request));
-    if (sub === "passkey/verify-authentication") return refuseInactivePasskeyAuthentication(bound, res);
-    return res;
+    return next();
   });
+  mountSystemRoutes(app, bound, external, builtin?.capabilities ?? []);
+  builtin?.mountAccountRoutes(app);
+  builtin?.mountAuthorizationServer(app);
+  mountDevices(app, bound);
   app.openapi(meRoute, (c) => {
     const p = c.get("principal");
-    if (p.kind !== "user" && p.kind !== "apikey") throw unauthorized();
+    const caller = c.get("caller");
+    if (p.kind === "anonymous" || !caller) throw unauthenticated();
+    const { scopePrefix } = bound.config;
     return c.json({
-      id: p.userId,
-      username: c.get("username"),
-      roles: p.roles,
-      scopes: p.scopes,
-      scopedDown: p.scopedDown,
-      driverProfileId: p.driverProfileId ?? null,
+      id: p.principalId,
+      ...(caller.username ? { username: caller.username } : {}),
+      displayName: p.displayName,
+      kind: p.label,
+      scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
+      scopePrefix,
+      driverProfileId: p.kind === "device" ? null : (p.driverProfileId ?? null),
+      expiresAt: caller.expiresAt.toISOString(),
+      // The issuer's URL: a built-in token's principal stores a marker instead.
+      issuer: p.kind === "token" ? (p.issuer === BUILTIN_ISSUER ? builtinIssuerOf(bound) : p.issuer) : null,
+      // No roster exists until trucks and rosters do.
+      ...(p.kind === "device" ? { truck: { id: p.truckId }, roster: [] } : {}),
     });
   });
   mountActions(app, bound);
   mountEventRoutes(app, bound);
-  declareRoute("GET", "/openapi.json", "open");
-  app.doc31("/openapi.json", { openapi: "3.1.0", info: { title: "olliefms", version: deps.version } });
-  assertRoutesClassified(app.routes, FORWARDED_AUTH_ROUTES);
+  mountNotificationRoutes(app, bound);
+  mountPrincipalAdmin(app, bound);
+  // After every app.openapi call: the document is built once, from what is mounted.
+  const openApiDocument = annotateScopes(
+    app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
+    routeAuthOf,
+    bound.config.scopePrefix,
+    discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
+  );
+  declareRoute("GET", "/openapi.json", { kind: "public" });
+  app.get("/openapi.json", (c) => c.json(openApiDocument));
+  assertRoutesClassified(app.routes);
   return app;
+}
+
+// The per-network limiter on the routes given (docs/design/rate-limiter.md),
+// keyed by client network. RATE_LIMIT=off mounts nothing, whatever limiter was
+// given. A request spends at most one token in its class and, after a failure,
+// one in its failure class; a refused one spends nothing more and never reaches
+// the handler, so it changes no row.
+function mountRateLimits(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, routes: readonly LimitedRoute[]) {
+  if (deps.config.rateLimit === "off" || !routes.length) return;
+  const limiter = deps.limiter ?? new RateLimiter();
+  const proxies = trustedProxySet(deps.config.trustedProxies);
+  for (const route of routes) {
+    const refuse = (retryAfterSeconds: number) => {
+      noteRefusal(route.limitClass);
+      return refusalResponse(route, retryAfterSeconds);
+    };
+    app.on(route.method, route.path, async (c, next) => {
+      if (route.spends && !route.spends(c.req.raw)) return next();
+      const key = requestClientNetwork(c, proxies);
+      // Checked, never spent: a network that has failed too often is refused
+      // outright. Between this check and the charge below, concurrent failures
+      // can slip past it; they are still bounded by the route's own class.
+      if (route.failure) {
+        const failing = limiter.peek(route.failure.limitClass, key);
+        if (!failing.ok) {
+          noteRefusal(route.failure.limitClass);
+          return refusalResponse(route, failing.retryAfterSeconds);
+        }
+      }
+      const taken = limiter.take(route.limitClass, key);
+      if (!taken.ok) return refuse(taken.retryAfterSeconds);
+      await next();
+      // At most one token, and none below empty: the result is ignored.
+      if (route.failure && (await route.failure.failed(c.res.clone()))) {
+        limiter.take(route.failure.limitClass, key);
+      }
+    });
+  }
+}
+
+// The route's refusal body, as a new response the core owns the headers of.
+function refusalResponse(route: LimitedRoute, retryAfterSeconds: number): Response {
+  const given = route.refusal
+    ? route.refusal(retryAfterSeconds)
+    : new Response(JSON.stringify({ error: "temporarily_unavailable" }), {
+        headers: { "content-type": "application/json" },
+      });
+  const headers = new Headers(given.headers);
+  headers.set("retry-after", String(retryAfterSeconds));
+  headers.set("cache-control", "no-store");
+  return new Response(given.body, { status: 429, headers });
+}
+
+// IDP_ISSUER in built-in mode, where the app is built with one.
+function builtinIssuerOf(deps: AppDeps): string {
+  const idp = deps.config.idp;
+  if (!idp)
+    throw new Error("built-in mode (OIDC_ISSUER unset) needs the built-in identity provider's settings");
+  return idp.issuer;
+}
+
+function mountCors(
+  app: OpenAPIHono<PrincipalEnv>,
+  origins: string[] | undefined,
+  extraPaths: readonly string[],
+) {
+  // Declared whether or not CORS is on: the paths are the same in every configuration.
+  for (const path of extraPaths) declareRoute("ALL", path);
+  if (!origins?.length) return;
+  const handler = corsFor(origins);
+  for (const path of [...CORS_PATHS, ...extraPaths]) app.use(path, handler);
 }

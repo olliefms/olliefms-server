@@ -4,3 +4,146 @@ olliefms is a self-hosted freight transportation management system. This server 
 the OpenAPI document is at /openapi.json and the version endpoint at /v1/system/version lists capabilities.
 
 Agents should use the olliefms MCP server (@olliefms/mcp), which is a client of this API.
+
+## Scopes
+
+Authorization is by scope. On the wire a scope name is a prefix plus the catalog name: `olliefms:trips:read` by
+default. The operator can change the prefix or make it empty, so read it from `scopePrefix` in
+/v1/system/version or /v1/me, or from `x-scope-prefix` at the root of /openapi.json. /v1/system/version lists
+every scope with its description and status: `active` (a route requires it), `reserved` (no route requires it
+yet) or `backlog` (nothing planned).
+
+In /openapi.json, `x-required-scopes` on an operation is any-of: one of the listed scopes is enough, and a scope
+without `:self` also satisfies its `:self` form. An empty list needs sign-in and no scope. An operation without
+`x-required-scopes` is public. An operation can refuse a caller for other reasons too: a device on a route about
+people, for one.
+
+A missing scope is 403 `insufficient_scope`: `requiredScope` in the body (and in the `scope` parameter of
+`WWW-Authenticate`) names the scope to ask for, with the prefix, and `alsoAccepted` lists any other that would
+also do.
+
+In /openapi.json every operation that needs a caller requires the `bearer` security scheme. The served document
+also declares an `openIdConnect` scheme (the external identity provider, or the built-in one) with each accepted
+scope as an alternative.
+
+## Built-in accounts (built-in mode only)
+
+/v1/idp/users lists (cursor pages; filters `status`, `role`, `username`) and reads built-in users with `users:read`.
+POST /v1/idp/users, POST /v1/idp/users/{id}/disable and /enable, PUT /v1/idp/users/{id}/roles and /scopes, POST
+/v1/idp/users/{id}/password and POST /v1/idp/users/{id}/links need `users:write`, and the caller's scopes must cover
+every scope the user holds before and after the change (403 `insufficient_scope` naming the first missing): an
+owner's account and an owner-role change need `system:admin`. A caller may change its own account that way but not
+disable it (409 `cannot_disable_self`); the last active owner is never disabled or demoted (409 `last_owner`).
+Disable writes the user's and the principal's status and signs out with consents. A link (`purpose`
+`password-reset` or `passkey-enrol`) is answered once with `no-store`; its route refuses `Idempotency-Key`; the
+token is in the URL's fragment. /v1/idp/clients needs `system:admin` on every route; a client secret is answered
+once. POST /v1/idp/clients with `kind: "service"` registers a service account (a client_credentials client and its
+principal) for an explicit scope list, every one of which the caller must hold (a service-account-only scope
+excepted); `allowPrivileged` is needed for system:admin and users:write. The list filters by `kind` (interactive,
+service, dynamic) and pages with `cursor`. Nothing here writes an event; each change writes an `admin_audit` row. An access token acts here with its
+account's authority now: its scopes cut down to what the account holds at the time of the change, the account
+active (else 403 `principal_disabled`), so a token minted before a demotion cannot use what was taken away; the
+same holds for principal disable and enable, the credential delete, and device enrol, rotate and revoke. A user's
+own passkeys follow the same rules: listing them needs `users:read` and removing one `users:write`; a user without
+them asks an administrator for a passkey-enrol link (POST /v1/idp/users/{id}/links).
+
+## Principals
+
+A principal is who someone is. GET /v1/principals (cursor pages; filters `status`, `kind`, `orphaned`, `issuer`)
+and GET /v1/principals/{id} need `users:read`. POST /v1/principals/{id}/disable and /enable need `users:write`,
+answer 200 with the principal even when nothing changed, and accept `Idempotency-Key`. A disabled principal is
+refused from its next request. Enabling does not re-enable a disabled built-in user or an account disabled at the
+identity provider. Disabling a device's principal cuts the device off and deletes its bearers. Refusals: 409
+`cannot_disable_self`, 409 `device-revoked` (enabling a revoked device's principal), and with built-in accounts 403
+`insufficient_scope` naming `system:admin` for an owner, and 409 `last_owner` (the operator adds another owner with
+the server's CLI). With an external identity provider nothing protects the last administrator: confirm before
+disabling one. Principals are not created or relinked over HTTP.
+
+## Callers
+
+GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
+profile and expiry; a truck device also gets `truck` and `roster` (empty until rosters exist). Use it to decide what to show. It is a convenience for clients and never a check: the server
+enforces every request.
+
+## Signing in
+
+The server runs in one of two modes, which /v1/system/version shows through its capabilities.
+
+- Built-in accounts (`idp.builtin` listed): the server is an authorization server at its issuer (see
+  /.well-known/oauth-protected-resource) with the authorization code flow (PKCE S256), refresh tokens with
+  offline_access, userinfo, revocation and end-session (it ends only the asking browser's own session, at once for
+  an unexpired id_token_hint naming it, else after the user confirms). The user signs in on the server's own
+  /idp/sign-in page (password or passkey) and consents there for a client that is not first party. There is no
+  other sign-in: /v1/auth answers 404, and no session or cookie is a credential for /v1. Request every token
+  with `resource` set to this server's origin and the prefixed scopes you need, and send it as `Authorization: Bearer <token>`. A token holds only the
+  scopes the account and the client may have. There are no API keys. An integration uses a service account: a
+  client the operator registered, which gets its token from POST /idp/oauth2/token with grant_type
+  client_credentials, `resource` and its client secret; its token holds the scopes it was registered with. When
+  discovery lists a `registration_endpoint`, a public client may register itself there (RFC 7591), and its user is
+  always asked to consent.
+- An external identity provider (`auth.oidc` listed, `idp.builtin` not): send that provider's OAuth access token (a JWT) as
+  `Authorization: Bearer <token>`. Request it with `resource` set to this server's origin and the prefixed scopes
+  you need. An integration uses a service account at that provider (client credentials). Your account must be registered
+  here, unless the operator lets the server register it on first use. Also request `openid` and `email`: a server
+  that matches accounts by verified email needs them. Per-provider setup (Keycloak, Authentik, Hydra-based, Auth0,
+  Entra): docs/identity-providers.md in the source repository.
+
+Errors are problem+json, with `type` ending in the names used here. No credential is 401 `unauthenticated` with a
+`WWW-Authenticate: Bearer` challenge; an unusable one (a session token or an `olld_` value included) is 401
+`invalid_token`. The challenge carries
+`resource_metadata`, the URL of /.well-known/oauth-protected-resource, which names the
+resource, the provider and the scopes. A wrong device secret on unlock is 401 `unauthorized`. Browser clients on another origin work only from an origin the operator listed; send the token
+in `Authorization`, never a cookie.
+
+A bad, expired or foreign token is 401 with `WWW-Authenticate: Bearer error="invalid_token"`: get a new token.
+A good token whose account is not registered here is 403 `principal_not_provisioned` (the operator may let the
+server register accounts on first use; the token then needs at least one scope with the prefix, and when the
+`detail` says the identity provider refused to describe the user, a new token with `openid` and `email`), 403
+`principal_ambiguous` when it could not tell which existing account is yours, and a disabled one 403
+`principal_disabled`. 503 `dependency_unavailable` means the server could not reach the identity provider (its
+keys, or its userinfo endpoint while registering a new account): keep the token and retry after `Retry-After`
+seconds. 429 means the client's network sent too many requests of one kind: wait `Retry-After` seconds and
+retry. The token and revoke endpoints answer it as OAuth JSON `{"error":"temporarily_unavailable"}` (also when the
+network's recent `invalid_client` and `invalid_grant` answers used up their own allowance), the browser pages as an
+HTML page, and device unlock as problem+json `too-many-requests`. Cache an access token until its `exp` rather than
+fetching one per call. An event stream opened with an access token ends when the token expires, and opening one with a token
+at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect with a new token and
+`Last-Event-ID`.
+
+## Truck devices
+
+Listed as `auth.device-credentials`, in both modes. A device belongs to a truck, not to a person. A caller with
+`devices:write` (owner or fleet manager; never a device) enrols one with POST /v1/devices `{truckId, name}`; the
+caller must hold every scope of the truck-device bundle, and the device gets exactly that bundle. The response
+shows the device secret once, and POST /v1/devices/{id}/rotate-secret shows a new one once; neither accepts
+`Idempotency-Key` (400). GET /v1/devices (cursor pages, `truckId` filter) and GET /v1/devices/{id} need
+`devices:read` and never show a secret. POST /v1/devices/{id}/revoke (`devices:write`) is final and idempotent.
+
+The device exchanges its secret for a bearer with POST /v1/devices/{id}/unlock `{secret}`: public, no PIN, no
+lockout. It returns `{token, expiresAt}`; send `Authorization: Bearer olldv_…` and unlock again before it expires
+(60 minutes unless the operator changed it). Unlock is limited per client network: a 429 `too-many-requests`
+carries `Retry-After`, which a device must honour before trying again. Back off on 401 too (exponentially, never a
+tight retry): the allowance is the whole client network's, so one device retrying hard locks out every truck
+behind the same yard address. An http or https Origin other than this server's or a listed one, `null`, or a malformed
+Origin is 403 `forbidden`; a device sends none, and a hybrid app's own scheme (capacitor://localhost and the like) is
+allowed. The token endpoint likewise refuses such an Origin with `invalid_request`. An unknown device, a wrong secret, a revoked device and a disabled
+one all get the same 401 `unauthorized`. A bearer that no longer works is 401 `invalid_token`: revoking the
+device, rotating its secret or disabling its principal ends every bearer at once, and any stream it opened within
+a heartbeat. A device holds only `:self` scopes and `me:read`, so other routes answer it 403.
+
+## Notifications
+
+A notification is addressed to one principal: a person (driver, dispatcher, owner, fleet manager) or a service,
+never a truck device. The write that causes it creates it in that write's own transaction, so a write that fails
+leaves none. Which events raise notifications, and for whom, is not defined yet: `type` is free text and no scope
+exists for any particular notification. Every path shows the caller's own notifications only.
+
+GET /v1/notifications (`notifications:read`) lists them oldest first, in cursor pages; `unread=true` keeps those
+not yet read. POST /v1/notifications/{id}/read (`notifications:write`) sets `readAt` once and answers with the
+notification; repeating it changes nothing. Another principal's notification, or none, is 404.
+
+GET /v1/notifications/stream (`notifications:read`) is a server-sent stream of the caller's own notifications,
+each as `event: notification` with the notification as its data and its id as the event id. It follows the event
+stream's rules: it ends when the token or device bearer expires and within a heartbeat of the principal being
+disabled, a token at or past its `exp` is 401 `invalid_token`, and a reconnect with `Last-Event-ID` replays what
+was missed. A truck device holds no `notifications:*` scope, so these routes answer it 403.

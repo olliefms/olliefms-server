@@ -1,146 +1,55 @@
 import { describe, expect, it } from "vitest";
-import { buildApp, FORWARDED_AUTH_ROUTES } from "../../src/app.js";
-import type { Principal } from "../../src/auth/principal.js";
-import { mintedByDevice, withMintedBy } from "../../src/auth/provenance.js";
-import {
-  assertRoutesClassified,
-  canManageCredentials,
-  credentialDecision,
-} from "../../src/policy/credentials.js";
-import { isDeny } from "../../src/policy/types.js";
+import { assertRoutesClassified, routeAuthFor } from "../../src/policy/credentials.js";
+import { stubApp } from "../helpers/stubApp.js";
 
-const user = (over: Partial<Extract<Principal, { kind: "user" }>> = {}): Principal => ({
-  kind: "user",
-  userId: "user-1",
-  sessionId: "session-1",
-  roles: ["owner"],
-  scopes: ["*"],
-  scopedDown: false,
-  ...over,
-});
+// Building the app declares every route.
+stubApp();
 
-describe("credential route decision", () => {
-  it("guards the registered mint and remove routes, including hono templates", () => {
-    const guarded = [
-      ["POST", "/v1/auth/device-sessions"],
-      ["POST", "/v1/users/11111111-1111-4111-8111-111111111111/api-keys"],
-      ["POST", "/v1/users/:id/api-keys"],
-      ["DELETE", "/v1/users/:id/api-keys/:keyId"],
+describe("the declared route a request reaches", () => {
+  it("knows the credential routes, sign-in free, by template and by concrete path", () => {
+    const known = [
+      ["DELETE", "/v1/users/11111111-1111-4111-8111-111111111111/credentials/c"],
       ["DELETE", "/v1/users/:id/credentials/:credId"],
-      ["GET", "/v1/auth/passkey/generate-register-options"],
-      ["POST", "/v1/auth/passkey/verify-registration"],
-      ["POST", "/v1/auth/passkey/update-passkey"],
-      ["POST", "/v1/auth/passkey/delete-passkey"],
-      ["GET", "/v1/auth/passkey/list-user-passkeys"],
-      ["HEAD", "/v1/auth/passkey/list-user-passkeys"],
-      ["HEAD", "/v1/auth/passkey/generate-register-options"],
-    ] as const;
-    for (const [method, path] of guarded) expect(credentialDecision(method, path), path).toBe("guard");
-  });
-
-  it("leaves reads, sign-in, and passkey authentication open", () => {
-    const open = [
-      ["GET", "/v1/users/:id/api-keys"],
       ["GET", "/v1/users/:id/credentials"],
       ["HEAD", "/v1/users/:id/credentials"],
-      ["POST", "/v1/auth/sign-in"],
-      ["POST", "/v1/auth/unlock"],
-      ["GET", "/v1/auth/passkey/generate-authenticate-options"],
-      ["POST", "/v1/auth/passkey/verify-authentication"],
+      ["POST", "/v1/devices/:id/unlock"],
+      ["POST", "/v1/devices/11111111-1111-4111-8111-111111111111/unlock"],
+      ["POST", "/v1/devices"],
       ["HEAD", "/v1/me"],
       ["GET", "/v1/me"],
     ] as const;
-    for (const [method, path] of open) expect(credentialDecision(method, path), path).toBe("open");
+    for (const [method, path] of known) expect(routeAuthFor(method, path), `${method} ${path}`).toBeDefined();
   });
 
-  it("treats an unknown path and an undeclared method as unknown, not a credential route", () => {
+  it("knows no unknown path or undeclared method, /v1/auth included", () => {
     const unknown = [
-      ["POST", "/v1/auth/passkey/brand-new-mint"],
-      ["GET", "/v1/auth/passkey/brand-new-mint"],
-      ["POST", "/v1/users/:id/api-keys/rotate"],
-      ["POST", "/v1/auth/device-sessions/extra"],
+      ["POST", "/v1/auth/sign-in"],
+      ["GET", "/v1/auth/get-session"],
+      ["GET", "/v1/auth/passkey/list-user-passkeys"],
+      ["POST", "/v1/users/:id/credentials/c/rotate"],
+      ["POST", "/v1/auth/device-sessions"],
       ["GET", "/v1/no-such-route"],
       ["POST", "/v1/me"],
       ["ALL", "/v1/users/:id/pin"],
       ["ALL", "/v1/not-mounted"],
+      ["ALL", "/v1/*"],
+      ["ALL", "/v1/auth/*"],
     ] as const;
-    for (const [method, path] of unknown) expect(credentialDecision(method, path), path).toBe("unknown");
-  });
-
-  it('does not answer open for credentialDecision("ALL", "/v1/*")', () => {
-    expect(credentialDecision("ALL", "/v1/*")).toBe("unknown");
-    expect(credentialDecision("ALL", "/v1/auth/*")).toBe("unknown");
-    // A real method is declared on this path, so an undeclared verb is refused.
-    // It must not be open just because middleware is mounted here as ALL.
-    expect(credentialDecision("ALL", "/v1/auth/device-sessions")).toBe("refuse");
-    expect(credentialDecision("ALL", "/v1/users/:id/api-keys")).toBe("unknown");
-    expect(credentialDecision("ALL", "/v1/users/:id/api-keys/*")).toBe("unknown");
-  });
-
-  it("refuses a method that a known auth path does not list", () => {
-    expect(credentialDecision("POST", "/v1/auth/get-session")).toBe("refuse");
-    expect(credentialDecision("GET", "/v1/auth/device-sessions")).toBe("refuse");
-    expect(credentialDecision("HEAD", "/v1/auth/sign-in")).toBe("refuse");
+    for (const [method, path] of unknown) {
+      expect(routeAuthFor(method, path), `${method} ${path}`).toBeUndefined();
+    }
   });
 });
 
 describe("route classification startup check", () => {
   it("buildApp accepts the real router and throws when a route has no class", () => {
-    const app = buildApp({
-      db: null as never,
-      auth: { handler: () => new Response() } as never,
-      config: {} as never,
-      version: "test",
-      eventBus: { subscribe: () => () => {} } as never,
-      issueSession: async () => "",
-      driverProfileIdFor: async () => null,
-    });
-    expect(() => assertRoutesClassified(app.routes, FORWARDED_AUTH_ROUTES)).not.toThrow();
+    const app = stubApp();
+    expect(() => assertRoutesClassified(app.routes)).not.toThrow();
+    expect(() => assertRoutesClassified([...app.routes, { method: "PUT", path: "/v1/new-thing" }])).toThrow(
+      "Unclassified route: PUT /v1/new-thing",
+    );
     expect(() =>
-      assertRoutesClassified(
-        [...app.routes, { method: "PUT", path: "/v1/new-thing" }],
-        FORWARDED_AUTH_ROUTES,
-      ),
-    ).toThrow("Unclassified route: PUT /v1/new-thing");
-    expect(() =>
-      assertRoutesClassified(
-        [...app.routes, { method: "ALL", path: "/v1/users/:id/pin" }],
-        FORWARDED_AUTH_ROUTES,
-      ),
+      assertRoutesClassified([...app.routes, { method: "ALL", path: "/v1/users/:id/pin" }]),
     ).toThrow("Unclassified route: ALL /v1/users/:id/pin");
-  });
-});
-
-describe("canManageCredentials", () => {
-  it("allows only a full user session", () => {
-    expect(isDeny(canManageCredentials(user(), false))).toBe(false);
-    expect(isDeny(canManageCredentials(user({ scopedDown: true }), false))).toBe(true);
-    expect(isDeny(canManageCredentials(user(), true))).toBe(true);
-    expect(isDeny(canManageCredentials({ kind: "anonymous" }, false))).toBe(true);
-    expect(
-      isDeny(
-        canManageCredentials(
-          {
-            kind: "apikey",
-            userId: "user-1",
-            apiKeyId: "key-1",
-            roles: ["owner"],
-            scopes: ["*"],
-            scopedDown: false,
-          },
-          false,
-        ),
-      ),
-    ).toBe(true);
-  });
-});
-
-describe("mintedByDevice", () => {
-  it("is set only inside the request that carries a device session", async () => {
-    expect(mintedByDevice()).toBeUndefined();
-    await withMintedBy("device-1", async () => {
-      expect(mintedByDevice()).toBe("device-1");
-    });
-    expect(mintedByDevice()).toBeUndefined();
   });
 });

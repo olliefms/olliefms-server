@@ -379,6 +379,12 @@ COPY package.json ./
 # write bits. node_modules is created in the runtime-deps stage as
 # 644/755, so this does not walk it.
 RUN chmod -R a+rX package.json dist
+# `docker compose exec server olliefms <command>`. The quoted delimiter keeps
+# "$@" for the shell that runs it.
+COPY --chmod=0755 <<"EOF" /usr/local/bin/olliefms
+#!/bin/sh
+exec node /app/dist/cli/index.js "$@"
+EOF
 USER olliefms
 ENV PORT=3000
 EXPOSE 3000

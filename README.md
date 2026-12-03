@@ -8,15 +8,959 @@ transportation management API under `/v1`, with OpenAPI at `/openapi.json`.
 ```bash
 cp .env.example .env
 # Set AUTH_SECRET in .env, e.g. to the output of: openssl rand -base64 32
-docker compose up
+docker compose up -d
+# Create the first owner. It asks for a password twice.
+docker compose exec server olliefms create-owner --username ops
 ```
 
-`AUTH_LOCAL_SIGNIN=false` refuses password sign-in on `/v1/auth/sign-in`,
-`/v1/auth/sign-in/username`, and `/v1/auth/sign-in/email`. The response is 403
-with problem type `local-sign-in-disabled`, and those routes charge no limiter
-row. A direct sign-in body that fails schema validation still returns that
-validation error, and it is not charged. The default is true. Passkey routes
-stay available.
+To pass the password without a prompt, pipe it to stdin. `-T` turns off the
+terminal, and `--password-file -` reads stdin:
+
+```bash
+docker compose exec -T server olliefms create-owner --username ops \
+  --password-file - < owner-password.txt
+```
+
+Or let the server create the owner unattended on its first boot: set
+`IDP_BOOTSTRAP_OWNER_USERNAME` and `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` (a file
+the container can read, such as a Docker secret). They are honoured only while
+the server has no users at all; after that they are ignored with one log line
+and the file is never opened, so delete it and unset both. A problem with the
+file or the username fails boot, naming the setting. The owner can enrol a
+passkey later from a one-time link (`olliefms user passkey reset ops --link`).
+
+Passwords are never taken from arguments. One trailing newline is removed, and
+the length must be 8 to 128 characters. The server applies database migrations
+when it starts. A command run before that finishes exits 5, so run it again.
+
+Upgrading past migration `0025` deletes duplicate passkeys: where two or more
+passkey rows share one credential id, every row but the oldest is removed
+(oldest by creation time, a row with none counting as newest), so that a
+credential id can be unique. The users who held the removed rows sign in with
+that passkey as the user who kept it, or register another. Check for them
+first with `select credential_id, count(*) from passkey group by credential_id
+having count(*) > 1;`.
+
+Upgrading past migration `0029` removes the legacy session bearer (see
+[Upgrading past migration 0029](#upgrading-past-migration-0029)): stop servers
+running an older version before migrating.
+
+`AUTH_LOCAL_SIGNIN=false` turns password sign-in off at the authorization
+server's sign-in page (`/idp/sign-in`), the only place a password is accepted:
+it removes the password form and refuses a password post before any limiter
+write. Passkey sign-in still works there, and boot warns when an active owner
+has no passkey. The default is true.
+
+`OIDC_SCOPE_PREFIX` is the prefix on scope names as an identity provider or
+client sees them. Unset means `olliefms:`, and an empty value means plain
+names. Any other value must match `^[a-z0-9][a-z0-9._-]*:$`, or the server
+does not start. Names carry the prefix in `GET /v1/me`,
+`GET /v1/system/version`, `GET /v1/system/actions`, `x-required-scopes` and the
+`openIdConnect` requirements in `/openapi.json`, `scopes_supported` in the
+protected-resource metadata, and a 403 `insufficient_scope` (its
+`WWW-Authenticate`, `detail`, `requiredScope` and `alsoAccepted`), and in every
+`scope` a client asks the authorization server for. The database uses names
+without it. The
+committed `openapi.json` uses the default prefix. The scopes are listed in
+`docs/scopes.md`.
+
+Authorization reads scopes. A client narrows what an access token carries by
+the `scope` it asks the authorization server for, and `GET /v1/events` and
+`/v1/events/stream` need `events:read`.
+
+Removing all of a user's roles no longer signs them out or blocks credential
+management. They keep only their extra scopes, and a credential they create can
+gain access if roles return. To cut access off, run
+`olliefms user disable <user>`. It also deletes their sessions.
+`olliefms user enable <user>` signs a disabled user out
+everywhere again before making them active. No HTTP API changes a user's
+status; the admin API disables the user's principal (see
+[Principals over HTTP](#principals-over-http)).
+
+Each user has a principal, the identity that events and other records name, and
+each of the two has a status. A user can sign in and use a credential only while
+both are active, and `disable` and `enable` write both. Changing the user's
+`status` in the database instead deletes nothing: any value other than `active`
+cuts access off, and setting it back restores every credential, unless the
+principal is disabled too. Upgrading creates a principal for every existing
+user, active only if the user was, so re-enable a user who was already inactive
+with `olliefms user enable`, not in the database. Adding principals takes
+nothing from active users: their sessions, passwords and passkeys keep
+working. Disabling or enabling a principal (`olliefms principal
+disable` and `enable`, or the HTTP routes) writes the principal's status and
+leaves the user's: a built-in user is usable only when both are active, and
+`user enable` writes both. For a built-in account it also signs the user out
+everywhere, on disable and on enabling a disabled one (see
+[Principals](#principals)).
+
+A response stored under an `Idempotency-Key` is replayed only to a caller that
+holds every scope the first caller held, with the same driver link and, for a
+device, the same truck. Any other
+caller sharing the key gets 422 `idempotency-mismatch`. The full rule is in
+section 6 of `docs/STATE_MACHINES.md`.
+
+Upgrading: idempotency keys recorded before keys were scoped to the principal
+(whatever credential it presents) are not matched, so a retry of such a request
+within its 24 hours runs again.
+
+## Admin CLI
+
+`olliefms` manages users from the host. It ships in the server image, reads the
+server's configuration, connects to the same database, and starts no listener.
+
+```bash
+docker compose exec server olliefms --help
+```
+
+Access to the host, or to `docker exec`, is the authority: the CLI asks for no
+sign-in, and it can grant the owner role and re-enable a disabled owner. Every
+command that changes something writes one row to the append-only `admin_audit`
+table, as does one that is refused or names a missing user, and none writes an
+event. The row's `os_user` is the account the process ran as in
+the container (`olliefms`, unless `docker compose exec -u` chose another), not
+the person on the host.
+
+`<user>` is a username or a user id.
+
+| Command | What it does |
+| --- | --- |
+| `create-owner --username U [--name N] [--email E] [--password-file F \| --prompt] [--if-none]` | Create the first owner. Refused when any user, active or disabled, holds `owner`; with `--if-none` that is a silent success. |
+| `user add --username U --role R... [--scope S...] [--name N] [--email E [--email-verified]] [--password-file F] [--allow-privileged]` | Create a user. Repeat `--role` and `--scope` for each value. Roles: `owner`, `fleet_manager`, `dispatcher`, `driver`. |
+| `user list [--status active\|disabled] [--role R]` | List users. `active` means the user and the principal are both active; `disabled` matches every other user. |
+| `user show <user>` | One user, with counts of their credentials. When the user's status and the principal's differ, both are shown. |
+| `user disable <user> [--reason T]` | Disable and sign out everywhere. The reason goes in the audit row, so put no secrets in it. |
+| `user enable <user>` | Sign out everywhere and set the user active. |
+| `user role set\|add\|remove <user> <role>...` | Change roles. Applies to the user's next request. |
+| `user scope grant <user> <scope>... [--allow-privileged]` | Add extra scopes. |
+| `user scope revoke <user> <scope>...` | Remove stored extra scopes, including invalid ones. Quote `'*'`. |
+| `user scope list <user>` | Scopes from roles, and extra scopes. |
+| `user password set <user> [--password-file F]` | Set a password and sign out everywhere. |
+| `user password reset-link <user> [--ttl D]` | Print a one-time link where the user chooses a new password (there is no mailer). |
+| `user passkey list <user>` | Passkey ids, names and dates. |
+| `user passkey reset <user> [--credential ID] [--link [--ttl D]]` | Delete one or all passkeys and sign out everywhere; `--link` also prints a one-time link to enrol a new passkey. |
+| `user sessions revoke <user>` | Sign out everywhere. |
+| `user unlock <user>` | Clear the user's sign-in limiter rows on every network (break-glass after failed sign-ins). |
+
+Without `--password-file`, a command that needs a password prompts on a
+terminal and is a usage error otherwise. With `AUTH_LOCAL_SIGNIN=false` the
+password is stored, with a warning that it cannot be used to sign in.
+
+"Sign out everywhere" deletes the user's sessions. Passkeys are left alone,
+and so are the truck devices the user enrolled: a device belongs to its truck
+(see [Truck devices](#truck-devices)). A request already in progress can still finish after the command and leave a
+new credential behind; see [Account compromise](#account-compromise).
+
+No command takes away the last active owner.
+
+A one-time link (`reset-link`, `passkey reset --link`, or the admin API) is
+printed once: hand it to the user. It works once, expires after `--ttl`
+(default `1h`, `5m` to `72h`), is replaced by a newer link of its kind, and
+stops working when the user is signed out everywhere. The token is in the
+link's `#` fragment, which browsers never send to a server, so it reaches no
+access log; the page needs JavaScript. Only its hash is stored, and the audit
+row records the link's id and expiry, never the link. Redeeming a reset link
+sets the password, signs the user out everywhere (as `user password set`) and
+clears their sign-in limiter rows; an enrolment link adds one passkey without
+signing anyone in or out.
+
+Scopes are the names in `docs/scopes.md`, alone or with the configured
+`OIDC_SCOPE_PREFIX`. `system:admin` comes only with the `owner` role.
+`users:write` needs `--allow-privileged`. Scopes marked backlog, held by
+nobody, or for service accounts only cannot be granted.
+
+### Principals
+
+A principal is who someone is: one row per (issuer, `sub`), named by events
+and records. These commands work in either mode. `<principal>` is a principal
+id.
+
+| Command | What it does |
+| --- | --- |
+| `principal list [--issuer I] [--orphaned] [--status active\|disabled] [--kind user\|service]` | List principals with their labels (`preferred_username`, else `name`, else `sub`). `--orphaned` lists those whose issuer is not the configured one, unlinked ones included: they match no token. |
+| `principal show <principal>` | One principal. |
+| `principal add --issuer I --subject S [--name N]` | Register a person or service, active, so that provisioning `off` admits them. A service account's subject is its token's `sub` (the client id at Hydra-based issuers; check with `oidc verify`). Refused (4) when that issuer and subject exist. |
+| `principal relink <principal> --issuer I --subject S` | Point a principal at another issuer and subject, keeping its id and history. Refused (4) when another principal holds them. |
+| `principal relink --map FILE [--issuer I]` | The same for many: FILE (`-` reads stdin) is a JSON list of `{"principal": "<id>", "subject": "<sub>"}`; `--issuer` defaults to the configured one. All or nothing. |
+| `principal unlink <principal>` | Detach a principal from its subject: it matches no token and is never linked by email again. |
+| `principal disable <principal>`, `principal enable <principal>` | The local kill switch: the principal's credentials are refused from the next request and its streams end. A built-in account's sessions, or a device's bearers, are removed on disable, and again on enabling a disabled one. The user's own status is not written, and no account at an identity provider is changed. A revoked device's principal is not enabled (4, `device-revoked`). |
+| `device list [--truck T]` | Truck devices with their truck and status (`active`, `disabled`, `revoked`). Never a secret or a hash. |
+| `device revoke <device>` | Revoke a device for good: its bearers stop at once, its streams end within a heartbeat, its secret stops unlocking and its principal is disabled. Again on a revoked device changes nothing. There is no enrol or rotate command: the CLI never handles a device secret. |
+| `oidc verify <token-file\|->` | External mode. Run an access token through the real verifier: each check, the claims, the effective scopes, and the principal it maps to, or what provisioning would do. Nothing is written. Exit 4 when the token is refused. |
+| `oidc check [--issuer I]` | Fetch an issuer's discovery document and keys as the verifier would, confirm its `issuer`, and list key algorithms and `scopes_supported`. |
+
+`--issuer` takes the configured `OIDC_ISSUER`, or the built-in issuer's URL
+(`IDP_ISSUER`; `PUBLIC_BASE_URL` followed by `/idp` while `OIDC_ISSUER` is set), or any other https issuer (http on a
+loopback host), with a warning that its principals match no token until it is
+configured. The stored markers `builtin`, `device` and `unlinked` are refused.
+Device principals cannot be added, relinked or unlinked.
+
+In built-in mode `principal disable`, `relink` and `unlink` refuse (4) a change
+that leaves no active owner. In external mode roles live at the provider, so
+there is no such guard: the command warns, and `principal enable` or `relink`
+undoes a mistake. Relinking or unlinking a built-in account's principal leaves
+that account unable to sign in until a principal is linked to it again.
+
+A token is never accepted as an argument: `oidc verify` reads it from a file
+or stdin, and an argument that looks like one is a usage error.
+
+Every command takes `--json` for machine output, errors included, and
+`--migrate` to apply pending database migrations first.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | Error |
+| 2 | Usage error |
+| 3 | Not found |
+| 4 | Refused (owner protection, a scope that cannot be granted, a duplicate or reserved username or email, a principal or subject that exists, a refused token in `oidc verify`) |
+| 5 | Migrations are pending, or the database is newer than this build |
+
+### Account compromise
+
+When someone else may hold a user's password, passkey or session, run these in
+this order. The last active owner cannot be disabled, so for that user first
+give another account the `owner` role (`user add --role owner` or
+`user role add <user> owner`).
+
+1. `olliefms user disable <user>`. The user is signed out everywhere, and from
+   here their credentials are refused and new requests cannot create more.
+2. `olliefms user password set <user>`, `olliefms user passkey reset <user>`,
+   or both, for whatever may be known to someone else. An intruder who was
+   signed in may have added a passkey, so reset passkeys then too. Doing this
+   while the user is disabled means the old password or passkey is never usable
+   again.
+3. Wait at least one access-token lifetime (`IDP_ACCESS_TOKEN_TTL`, 15 minutes
+   by default) after step 1, then `olliefms user enable <user>`. Disabling
+   refuses every access token of the user at once, but does not revoke them:
+   one issued before step 1 works again once the user is enabled, until it
+   expires. `principal enable` alone is refused while the user is disabled
+   (409 `user-disabled`, CLI exit 4).
+
+The order matters because a request already in flight when credentials are
+revoked can still commit one: a session or a passkey. `user enable` signs the
+user out everywhere once more, which removes a late session. A late passkey
+goes only with `passkey reset`, which is why step 2 comes after `disable`.
+Truck devices are not the user's: if the user may have enrolled one, or
+learned a device's secret, `olliefms device list` and `device revoke` (or
+rotate its secret over HTTP).
+
+Over HTTP, deleting the credentials of a user who holds `owner` (passkeys)
+takes `system:admin`, for every caller, that owner included; `users:write`
+alone is refused (403 `insufficient_scope`).
+
+## Upgrading past migration 0029
+
+Built-in mode no longer has a session bearer (`/v1/auth`). A person's client
+signs in at the authorization server (`IDP_ISSUER`, found through
+`/.well-known/oauth-protected-resource`) with the authorization code flow and
+PKCE, and sends the access token. Stop servers running an older version before
+migrating: the migration deletes every `/v1/auth` session, and the grants made
+in one, and a session an older server writes afterwards fails the database's
+check.
+
+| A client did | It now gets |
+| --- | --- |
+| `POST /v1/auth/sign-in`, or any `/v1/auth` path, any method, any credential | 404 `not-found`, naming the protected-resource metadata, in both modes |
+| `Authorization: Bearer <session token>` | 401 `invalid_token` (`malformed token`): start the code flow |
+| `Bearer olld_...` (the removed API keys) | 401 `invalid_token`, as in external mode |
+| The `better-auth.session_token` cookie on `/v1` | Ignored: 401 `unauthenticated` where a caller is needed. The cookie is harmless and is not cleared |
+| An open event stream on a session | Ends when the old server stops. Reconnect with a token and `Last-Event-ID` |
+| `/v1/me` | No `scopedDown` |
+| `/openapi.json` | No `auth.signIn` operation and no `x-own-session-without-scope` |
+
+What stays: passwords, passkeys (registered through the old routes too: the
+same table and `RP_ID`), IdP browser sessions and the refresh tokens and
+consents made through `/idp`, principals, devices and the username limiter
+rows. The email limiter rows go: no sign-in takes an email. One grant can
+outlive the migration: an `offline_access` grant made in a legacy session that
+was already signed out before the upgrade has no session left, so it cannot be
+told from an IdP grant whose browser signed out, and it keeps refreshing. If a
+client ever got refresh tokens through a `/v1/auth` session, run `olliefms user
+sessions revoke <user>` for its users. `RP_ORIGIN` is no
+longer read; a deployment that still sets it boots as before.
+
+**Self-service passkey management is gone.** A user without `users:write` can
+no longer add, list, rename or delete their own passkeys. An administrator
+issues a one-time passkey enrolment link (`olliefms user passkey reset <user>
+--link`, or `POST /v1/idp/users/{id}/links` with `purpose: "passkey-enrol"`),
+lists passkeys with `GET /v1/users/{id}/credentials` (`users:read`) and removes
+one with `DELETE /v1/users/{id}/credentials/{credId}` (`users:write`, judged by
+the same dominance rule for every caller, the user included). A passkey has no
+rename. A password was never self-service: an administrator sets one or issues
+a password-reset link.
+
+A demotion (fewer roles or extra scopes) reaches a new token at once, and one
+already issued when it expires: at most one access-token lifetime
+(`IDP_ACCESS_TOKEN_TTL`, 15 minutes by default) for data routes and event
+streams. Writes that administer accounts or create something durable judge the
+caller's current entitlement. A user with no roles gets no token at all
+(`access_denied`). For an immediate cut-off, disable: `olliefms user disable`,
+`principal disable` or the admin API refuse every token of that principal on
+its next request and end its streams within a heartbeat. `password set` and
+`sessions revoke` end the sessions and refresh tokens, not access tokens
+already issued.
+
+## Machine access
+
+There are no API keys. An integration uses a service account: an OAuth client
+using the client credentials grant, for exactly the scopes it needs. With an
+external identity provider, register it there, as
+[External identity provider](#external-identity-provider) describes. In
+built-in mode, register it here ([Service accounts](#service-accounts)).
+
+Upgrading from a version with API keys drops the `apikey` table, so every
+`olld_` key stops working and cannot be recovered. Stop servers running the
+older version first. A bearer with that prefix is
+an invalid credential like any other (401). Events and `admin_audit` rows that
+keys wrote are kept as they were written, with `apikey` as the actor or
+credential kind.
+
+## Truck devices
+
+A device is the tablet in a truck's cab. It belongs to the truck, not to a
+driver or to whoever enrolled it, and it works the same in both modes
+(capability `auth.device-credentials`). There is no PIN and no lockout: the
+device holds a 256-bit secret.
+
+| Route | Scope | What it does |
+| --- | --- | --- |
+| `POST /v1/devices` | `devices:write` | Enrol `{truckId, name}`. Answers 201 `{device, secret}`; the secret is shown this once. |
+| `GET /v1/devices` | `devices:read` | List, ordered by id, `limit` and `cursor` paged, filtered by `truckId`. |
+| `GET /v1/devices/{id}` | `devices:read` | One device. |
+| `POST /v1/devices/{id}/rotate-secret` | `devices:write` | A new secret, shown once. The old one stops unlocking and every bearer stops working. 409 `device-revoked` for a revoked device. |
+| `POST /v1/devices/{id}/revoke` | `devices:write` | Final: bearers stop, streams end within a heartbeat, the principal is disabled. Idempotent. |
+| `POST /v1/devices/{id}/unlock` | public | `{secret}` gives `{token, expiresAt}`, an `olldv_` bearer for `DEVICE_CREDENTIAL_MINUTES` (default 60). |
+
+Only owners and fleet managers hold `devices:write`; dispatchers can read.
+Enrolling also needs every scope the device will hold, the truck-device bundle
+(`me:read` and the operational `:self` scopes in `docs/scopes.md`, column
+`T`), and the device gets exactly that bundle. A device can never enrol, rotate
+or revoke a device, whatever it holds. Enrol and rotate refuse an
+`Idempotency-Key` (400) and answer with `Cache-Control: no-store`: a secret is
+never stored, logged, audited or replayed, and only its SHA-256 is kept.
+
+The device unlocks with its secret and sends `Authorization: Bearer olldv_…`,
+unlocking again before the bearer expires. Unlock is limited per client
+network (60 a minute, burst 30, before the body is read): a refused unlock is
+429 `too-many-requests` with `Retry-After`, which a device must honour, so a
+yard of trucks powering on together spreads out over about a minute. A device
+must back off on 401 as well (an exponential wait, not a tight retry): the
+allowance is the whole client network's, so one device retrying hard empties
+it for every truck behind the same yard address. An unlock whose `Origin` a
+web page on another site could send (an http or https origin that is neither
+this server's nor listed in `CORS_ORIGINS`, `null`, or a repeated or malformed
+value) is 403 `forbidden`, and the token and revoke endpoints refuse the same
+with `invalid_request`. A device sends no `Origin`, and a hybrid app's webview
+sends its own scheme (`capacitor://localhost`, `ionic://localhost`,
+`tauri://localhost`), which is allowed. A webview that loads the app from local
+files sends `null` and is refused: serve the app from an https origin listed in
+`CORS_ORIGINS`, or from an app scheme. An unknown device, a wrong secret,
+a revoked device and a disabled one all get the same 401 `unauthorized`. A
+bearer that stops working is 401 `invalid_token`. To cut a device off, revoke
+it, or disable its principal (`POST /v1/principals/{id}/disable` or
+`olliefms principal disable`), which deletes its bearers until it is enabled
+and unlocks again. `GET /v1/me` on a device shows its truck and an empty
+`roster`; trucks and rosters come later, and until then `truckId` is a plain
+id the server does not check. Enrol, rotate and revoke write `admin_audit`
+rows and no events.
+
+Upgrading removes the previous per-user device sessions: their table, the
+sessions they unlocked, the passkeys they registered and their PIN limiter
+rows are deleted, and `/v1/auth/device-sessions` and `/v1/auth/unlock` are
+gone. Enrol each tablet again as a truck device. Stop servers running the
+older version before migrating.
+
+## Built-in authorization server
+
+In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
+OpenID Connect authorization server at `IDP_ISSUER`. Its discovery document is
+served at `{IDP_ISSUER}/.well-known/openid-configuration` and at
+`/.well-known/oauth-authorization-server/idp` (RFC 8414), its public keys at
+`{IDP_ISSUER}/jwks`. The API accepts the access tokens it signs (JWT,
+`typ: at+jwt`, `aud` = `API_RESOURCE`) through the same rules as an external
+provider's. In built-in mode they are the only credential a person presents to
+`/v1`: no session is a `/v1` credential.
+
+It offers the authorization code flow with PKCE (S256 only), refresh tokens
+(issued only with `offline_access`, rotated on every use; reusing one revokes
+the client's whole grant for that user), userinfo, RFC 7009 revocation of
+refresh tokens and RP-initiated logout (`end_session_endpoint`; see below). Every request
+must name `resource=<API_RESOURCE>`: the server issues no other kind of access
+token. A token carries the scopes requested, less any the user's roles and
+extra scopes do not give and any the client may not ask for (`scope` and
+`scp`, with the prefix); a request left with no API scope is refused with
+`access_denied`, and so is an account that is not active. A refresh re-checks all of this, so a demotion reaches the next token.
+The address of a user who has none is never in a token or in userinfo.
+
+### Sign-in, consent and sign-out pages
+
+A browser signs in at `/idp/sign-in` with a username and password, or with a
+passkey (a discoverable credential, user verification required, for `RP_ID`
+from the issuer's origin). A client not marked first party then gets a consent
+page listing what it asked for and the user holds, with each scope's
+description; a first-party client skips it. Allow stores exactly what the page
+listed that the user still holds at that moment, never more: a scope the client
+asked for that the user does not hold is not consented to. A client that asks
+for more than a user holds is therefore asked about again at every
+authorization, and `prompt=none` answers it `consent_required`; register such a
+client with `--scope` limited to what its users hold, or mark it first party. The pages are plain server-rendered HTML with one small script
+for passkeys, a strict Content-Security-Policy (no inline script or style,
+`form-action` limited to this server and the client's registered address),
+`no-store`, and CSRF protection: every form post needs `Origin` equal to the
+issuer's origin and a token. An error page shows fixed text and a reference
+that is also logged; it never repeats what the request said.
+
+The sign-in makes an IdP session of its own, in a cookie named
+`__Host-olliefms-idp.session_token` on HTTPS (host-only, `Secure`, `Path=/`,
+`HttpOnly`, `SameSite=Lax`; no prefix on plain http). It lasts 30 days from its
+last use and at most 90 days from sign-in, then the browser signs in again.
+It is not a `/v1` credential: sent as a bearer it is refused as a malformed
+token, and `/v1` never reads a cookie. Signing a user out everywhere
+(`user disable`, `password set`, `sessions revoke`, ...) ends it too.
+
+RP-initiated logout ends only the session of the browser asking. With an
+unexpired `id_token_hint` naming that browser's own IdP session it signs out at
+once. Otherwise (no hint, or an expired one for that same session) the server
+asks on a confirmation page first. A hint for another session, or a hint with
+no session cookie, is refused and ends nothing. Afterwards the browser goes to
+the `post_logout_redirect_uri` if the client registered it.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `IDP_INSTANCE_NAME` | `olliefms` | The name the pages show, at most 64 characters |
+| `IDP_LOGO_FILE` | unset | A PNG, JPEG or WebP image of at most 256 KiB the pages show, read once at boot (a bad file fails boot). A client's logo is never fetched or shown |
+
+`IDP_ISSUER`'s host must be `RP_ID` or a subdomain of it, or boot fails:
+passkeys made for `RP_ID` would not work on the sign-in page otherwise.
+
+**Upgrading:** IdP browser sessions made before this release are signed out
+(they were `/v1/auth` sessions), and the plugin's JSON consent endpoint
+(`POST /idp/oauth2/consent`) is no longer reachable; consent goes through the
+page.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `IDP_ISSUER` | `PUBLIC_BASE_URL` + `/idp` | The `iss` of every token it signs. An origin followed by `/idp`, no trailing slash, written as a URL parser writes it (lowercase host, no default port such as `:443`, no `.` or `..` segment); https, or http on a loopback host or on the server's own http origin. Set it when `PUBLIC_BASE_URL` has a path |
+| `IDP_SIGNING_ALG` | `RS256` | `RS256` or `ES256`. Changing it needs `olliefms idp key rotate`, or boot fails |
+| `IDP_ACCESS_TOKEN_TTL` | `900` | Access-token lifetime in seconds, 60 to 3600 |
+| `IDP_CLIENTS_FILE` | unset | A JSON file of OAuth clients, applied at every boot (below) |
+| `IDP_BOOTSTRAP_OWNER_USERNAME`, `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` | unset | Both or neither: the first owner, created at boot only while there are no users ([Quick start](#quick-start)) |
+| `IDP_INSTANCE_NAME`, `IDP_LOGO_FILE` | | The pages' branding (above) |
+| `IDP_DCR` | `off` | `on` lets a public client register itself ([Dynamic registration](#dynamic-registration)) |
+| `IDP_DCR_SCOPES` | unset | Required with `IDP_DCR=on`, refused without it: the API scopes such a client may ask for, comma- or space-separated |
+
+Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
+modes.
+
+**Upgrading:** when `PUBLIC_BASE_URL` has a path (a server behind a proxy at
+`https://example.com/fleet`, say), neither default works any more: set
+`API_RESOURCE` (an origin) and `IDP_ISSUER` (an origin followed by `/idp`)
+explicitly, or boot fails naming the setting.
+
+The signing key is made on first boot and stored with its private half
+encrypted by `AUTH_SECRET`. `olliefms idp key rotate` makes a new one for
+`IDP_SIGNING_ALG` and retires the others; a retired key stays published until
+every token it signed has expired, so nothing is signed out. Running servers
+see the new key within a minute, and `{IDP_ISSUER}/jwks` lists it within 5
+seconds (at once on a server that has issued a token signed by it). Boot refuses a key that does not match
+`IDP_SIGNING_ALG`, or one `AUTH_SECRET` no longer decrypts (it was changed):
+run `idp key rotate`, then start the server. The command writes an
+`admin_audit` row with the key ids, never key material.
+
+### Clients
+
+Every client uses the code flow with PKCE, is linked to `API_RESOURCE` and
+nothing else, and authenticates at the token endpoint by exactly the method it
+was registered with (`none` for a public client, `client_secret_basic` or
+`client_secret_post`); another method is `invalid_client` and spends nothing.
+Redirect URIs match exactly (a native client's http loopback address may change
+its port). Register clients with the CLI:
+
+```sh
+olliefms idp client add --name "Fleet web" --redirect-uri https://fleet.example.com/callback \
+  --post-logout-redirect-uri https://fleet.example.com/ --public --first-party
+olliefms idp client add --name Reports --redirect-uri https://reports.example.com/cb --scope trips:read
+olliefms idp client list
+olliefms idp client rotate-secret <client>
+olliefms idp client disable <client>    # also removes its refresh tokens and unspent codes
+olliefms idp client enable <client>
+olliefms idp client remove <client>
+```
+
+A confidential client's secret is printed once and stored only as a hash.
+`--first-party` skips the consent page; `--scope` limits what a client may ask
+for (the user's own scopes always cap it). Each change writes an `admin_audit`
+row, never the secret. Disabling and enabling a client keep the consents users
+gave it; removing it deletes them.
+
+Holders of `system:admin` can do the same over HTTP with `/v1/idp/clients`
+(see [Admin API](#admin-api)). A first-party client skips consent, so over HTTP
+its caller must also hold every scope it may ask for (with no `scopes`, every
+scope a person can hold): `system:admin` alone, as a service account or a
+narrowed token may carry, is not enough. `idp client list` shows each client's kind
+(`interactive`, `service` or `dynamic`) and when it last got a token. A service
+account is changed only with `idp service-account` (below), since its principal
+changes with it; `idp client disable`, `enable` and `remove` are how an admin
+cleans up dynamic clients.
+
+### Service accounts
+
+A service account is a confidential client using the client credentials grant,
+for exactly the scopes listed, and a principal of its own (kind `service`, its
+subject the client id), created together:
+
+```sh
+olliefms idp service-account create --name Telematics --scope positions:write --scope trips:read \
+  [--description "pushes positions"] [--auth-method client_secret_post] [--allow-privileged]
+olliefms idp service-account list [--status enabled|disabled]
+olliefms idp service-account rotate-secret <client>
+olliefms idp service-account disable <client>
+olliefms idp service-account enable <client>
+olliefms idp service-account delete <client>
+```
+
+`--scope` takes catalog names only, short or prefixed: no wildcard, no `all`,
+no OpenID Connect scope, and no deferred (backlog) or retired scope.
+`system:admin` and `users:write` need `--allow-privileged`. The secret is
+printed once and only its hash is stored; the audit row holds neither the
+secret nor the description. The account gets a token with
+`POST {IDP_ISSUER}/oauth2/token`, `grant_type=client_credentials`,
+`resource={API_RESOURCE}`, its secret by its registered method
+(`client_secret_basic` by default), and optionally `scope` (a subset of its
+list). The token lasts `IDP_ACCESS_TOKEN_TTL`; there is no refresh token.
+
+| Change | New tokens | Tokens already issued |
+| --- | --- | --- |
+| `disable` (client and principal) | refused | refused at once (403); an open event stream ends within a heartbeat |
+| `principal disable` alone | withheld (`unauthorized_client`) | refused at once |
+| `rotate-secret` | the old secret is refused at once | keep working until they expire |
+| `delete` | the client is gone | refused at once (403 `principal_not_provisioned`); the principal is disabled, unlinked and kept |
+| `enable` | allowed again (the principal too, even if it was disabled on its own) | work again until they expire |
+
+Revoking a leaked secret or token: `rotate-secret` stops the old secret but
+not a token already issued with it (it runs until it expires), and `disable`
+refuses such a token only while the account stays disabled (`enable` brings it
+back). Deleting the account is the only change that ends every token already
+issued for good. `principal enable` on a service account whose client is
+disabled is refused: enable both with `idp service-account enable`. A service
+account cannot disable or delete itself over HTTP.
+
+Over HTTP, `POST /v1/idp/clients` with `"kind": "service"` does the same
+(`system:admin`), and the caller must hold every scope it gives the account
+except a service-account-only one such as `positions:write`, so a narrowed
+token cannot make an account wider than itself. The same rule applies to
+disabling, enabling, rotating and deleting one over HTTP, and to
+`/v1/principals/{id}/disable|enable` on its principal.
+
+### Dynamic registration
+
+With `IDP_DCR=on`, a public client may register itself at
+`POST {IDP_ISSUER}/oauth2/register` (RFC 7591), advertised as
+`registration_endpoint` in discovery. Registration is anonymous (a cookie or an
+`Authorization` header is ignored; there is no management endpoint) and makes
+only a public code-flow client: `token_endpoint_auth_method` must be `none`,
+the grants `authorization_code` and `refresh_token`, the redirect URIs as an
+admin's client's (https, or http on a loopback address; at most 10), all on one
+host and port (as the consent page shows it), and its post-logout URIs there
+too (`localhost`, `127.0.0.1` and `[::1]`, any port, count as one; paths may
+differ). A remembered consent is per
+client, not per address, so this keeps a code from going to a host the user
+never saw. A dynamic client's URIs never change: there is no update, so a
+client that needs other addresses registers again. Until the signed-in user
+has consented to it, nothing is sent to its addresses: an error, `prompt=none`
+included, is our error page, and sign-out goes to its post-logout address only
+with its own ID token as `id_token_hint`. It may ask
+for the OpenID Connect scopes and `IDP_DCR_SCOPES` only, which never include
+`system:admin`, `users:write`, `devices:write`, `webhooks:write` (credentials
+or outbound effects that would outlive the grant), a deferred or a
+service-account-only scope (boot fails otherwise). Other metadata (logos,
+`jwks_uri`, `skip_consent`, …) is ignored and not stored. A `client_name`
+holding invisible or format characters (ZWNJ, ZWJ and variation selectors
+excepted, for Persian and emoji), reading as an admin's client's name, or
+containing `IDP_INSTANCE_NAME`, is refused with one message for every reason.
+Names are compared after compatibility folding, dropping combining marks, case
+folding, i, I, l and 1 as one letter, 0 as o, Cyrillic, Greek, Armenian and
+small-capital look-alikes, and white space. The consent page always asks its user,
+saying the application registered itself and that its name is not verified,
+with its client id and the host its answer goes to; a consent the user gave is
+remembered for the same scopes, as for any other third-party client.
+
+Limits: 5 registrations an hour per client network (burst 2; every caller with
+no usable network, such as one on loopback with `TRUSTED_PROXIES` unset, shares
+one bucket), 30 an hour in all (429, `Retry-After: 3600`), and 1000 dynamic
+clients at most (503 with `Retry-After`, logged: remove some with `idp client
+remove`). A body of another media type spends no token. `RATE_LIMIT=off`
+turns the per-network bucket off; the 30-an-hour and 1000 caps stay. Each registration
+first deletes up to 50 dynamic clients that never got a token within 7 days (an
+app may register when installed and be used days later), or got none for 90
+days; at the live cap, never-used ones over a day old go first. Accepted,
+since admins can still register clients: a few networks can keep the hourly
+budget spent for as long as they keep at it, so nobody else can register; an
+anonymous registrant can keep the live cap nearly full with never-used clients
+(30 an hour), so the hourly budget is all that is left; and a signed-in user
+can fill the live cap with clients that are
+never pruned because the user consents to them and uses them, which blocks
+registration until an admin removes clients. Narrowing `IDP_DCR_SCOPES` narrows existing dynamic
+clients at the next boot (one `idp dcr narrow` audit row). Turning `IDP_DCR`
+off stops new registrations only: existing dynamic clients keep working until
+an admin disables or removes them.
+
+### Admin API
+
+Built-in mode only (`capabilities` lists `idp.builtin`); each route is
+described in `/openapi.json` under the `idp` tag.
+
+- `/v1/idp/users`: list and read need `users:read`. Creating a user, disabling
+  or enabling one (both the user's status and its principal's, unlike
+  `/v1/principals/{id}/disable`), replacing roles or extra scopes, setting a
+  password and issuing a one-time link need `users:write`, and the caller must
+  hold every scope the user holds before and after the change: an owner's
+  account, and giving or taking the owner role, need `system:admin`, and nobody
+  grants what they do not hold. A caller may change its own account under the
+  same rule, but cannot disable itself. The last active owner is never disabled
+  or demoted. With `AUTH_LOCAL_SIGNIN=false` a password and a password-reset
+  link are refused (409); issue a passkey-enrolment link instead.
+- `/v1/idp/clients`: `system:admin` for every route. Registering a client and
+  rotating its secret answer the secret once; `IDP_CLIENTS_FILE` wins at the
+  next boot for a client it names, except whether it is disabled. `kind:
+  "service"` registers a service account ([Service accounts](#service-accounts));
+  the list filters by `kind` and pages with `cursor`.
+
+A link or a client secret is answered once with `Cache-Control: no-store`, and
+those routes refuse `Idempotency-Key`; the others accept it. Every change
+writes an `admin_audit` row with `os_user` `(api)` and the caller's principal,
+and no event.
+
+Or declare them in `IDP_CLIENTS_FILE`, applied after the migrations at every
+boot. A client the file names is created, or brought to what the file says; a
+client it does not name is left alone, and so is a client someone disabled. A
+confidential client's secret is read from its own file (`clientSecretFile`,
+relative to the clients file, at least 32 characters), never from this one. A
+file that does not parse, or names a service account or a dynamic client,
+fails boot and changes nothing. Changing a client's
+`authMethod` or `redirectUris` ends what it holds: its users' refresh tokens,
+consents and unspent codes are deleted, and they sign in to it again. A new
+secret alone keeps them, as `idp client rotate-secret` does.
+
+```json
+{
+  "clients": [
+    {
+      "clientId": "fleet-web",
+      "name": "Fleet web",
+      "authMethod": "none",
+      "redirectUris": ["https://fleet.example.com/callback"],
+      "postLogoutRedirectUris": ["https://fleet.example.com/"],
+      "scopes": ["olliefms:trips:read", "openid"],
+      "firstParty": true
+    },
+    {
+      "clientId": "reports",
+      "name": "Reports",
+      "authMethod": "client_secret_basic",
+      "clientSecretFile": "reports.secret",
+      "redirectUris": ["https://reports.example.com/cb"]
+    }
+  ]
+}
+```
+
+`user disable`, `principal disable`, `user password set`, `user passkey reset`
+and `user sessions revoke` also remove the user's refresh tokens (a disable
+removes their consents too). An access token already issued stops at once when
+the principal is disabled; otherwise it runs out (at most `IDP_ACCESS_TOKEN_TTL`).
+
+## External identity provider
+
+By default the server keeps its own accounts (the built-in mode above). Set
+`OIDC_ISSUER` to trust one external OpenID Connect provider instead. The
+server then accepts only that provider's JWT access tokens, as a resource
+server: it never signs anyone in, never sees a password, and never calls the
+provider's token endpoint. It calls the userinfo endpoint only as
+[provisioning](#provisioning) describes. Exactly one provider is trusted, and
+never both modes at once.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OIDC_ISSUER` | unset | The provider's exact `iss`, compared character for character (a trailing slash matters). https, or http on a loopback host, written with a lowercase `https://` or `http://` and no whitespace or control characters. Setting it turns external mode on |
+| `API_RESOURCE` | `PUBLIC_BASE_URL` | This API's resource identifier: an origin, with no path and no trailing slash |
+| `OIDC_AUDIENCE` | `API_RESOURCE` | Comma list. A token's `aud` must contain one. For a provider that sets `aud` to the client id, set the client id here |
+| `OIDC_CLIENT_IDS` | any | Comma list of accepted `client_id` (or `azp`) values. `*` means any, and is refused when `OIDC_AUDIENCE` is set to anything but `API_RESOURCE` |
+| `OIDC_ALGORITHMS` | `RS256,ES256,PS256,EdDSA` | Accepted signing algorithms, from RS, PS and ES 256/384/512 and EdDSA. `none` and `HS*` are refused at boot |
+| `OIDC_JWKS_URI` | from discovery | The key set URL, when it is not the one `{issuer}/.well-known/openid-configuration` names. Written like `OIDC_ISSUER`. This and a discovered `jwks_uri` must be https when the issuer is |
+| `OIDC_CLOCK_TOLERANCE_SECONDS` | `60` | Leeway on `exp` and `nbf`, and on an `iat` in the future |
+| `OIDC_REQUIRE_AT_JWT` | `false` | Require the header `typ: at+jwt` (RFC 9068). Many providers send `JWT` |
+| `OIDC_SCOPE_CLAIM` | unset | One more claim to read scopes from, besides `scope` and `scp` (for example `permissions`) |
+| `OIDC_SCOPE_PREFIX` | `olliefms:` | The prefix on every scope name a provider or client sees, in both modes |
+| `OIDC_PROVISIONING` | `off` | What a valid token with no principal gets: `off`, `create` or `link-verified-email` (see [Provisioning](#provisioning)) |
+| `OIDC_BOOTSTRAP_SUBJECT` | unset | The `sub` that may create the first principal (see [Bootstrap](#bootstrap)). Blank, or with leading or trailing whitespace, is a boot error |
+| `OIDC_USERINFO` | `auto` | `auto` calls the userinfo endpoint only when provisioning needs an email or a display name; `off` never calls it |
+
+Boot fails on any other `OIDC_*` name, on an `OIDC_*` value without
+`OIDC_ISSUER` (except `OIDC_SCOPE_PREFIX`), and on any `IDP_*` value with it.
+Boot never contacts the provider: its discovery document and keys are fetched
+when the first token arrives and are fresh for five minutes. Older keys are
+refetched in the background and stay in use until they are ten minutes old, so a
+provider that is slow or unreachable delays no request they can judge. After
+that, requests that need a token answer 503 `dependency_unavailable` until it is
+back.
+
+What to configure at the provider, in short (per-provider recipes, the
+recommended role bundles ready to paste, and the multi-IdP test matrix are in
+[docs/identity-providers.md](docs/identity-providers.md)):
+
+- Register the API with `API_RESOURCE` as its identifier, and have clients
+  send `resource=<API_RESOURCE>` on every token request. Without it, many
+  providers issue a token with no audience, which is refused.
+- Issue JWT access tokens (opaque tokens are not supported) carrying `sub`,
+  `exp`, `client_id` or `azp`, and the scopes in `scope` or `scp`.
+- Name the scopes with the prefix: `olliefms:trips:read`. The catalog is in
+  `docs/scopes.md`. Scopes without the prefix, unknown names and wildcards
+  are ignored. Roles and groups are never read: give each role its scopes at
+  the provider.
+- Machine access is a client-credentials client. When its token's `sub`
+  equals its client id (Hydra, the built-in IdP), the server labels it
+  `service` in audit records; at providers that give a service account its
+  own `sub` (Keycloak, Authentik, Auth0) it is labelled `user`. Nothing else
+  differs.
+- Under `OIDC_PROVISIONING=link-verified-email`, clients that sign people in
+  must request the `openid` and `email` scopes besides the API's. The server
+  needs a verified email from the token, or else from userinfo, and providers
+  generally answer userinfo only for a token with `openid`, with the address
+  only under `email`.
+
+Each person or service needs a principal here, found by (`OIDC_ISSUER`,
+`sub`). Disabling a principal here (the CLI, or
+[`POST /v1/principals/{id}/disable`](#principals-over-http)) answers 403
+`principal_disabled` from the next request, whatever the token's expiry.
+Enabling it again does not re-enable an account disabled at the provider.
+
+A disabled or unlinked principal blocks only that identity, its issuer and
+`sub` (an unlinked one no longer holds any). Also disable the person at the
+provider: under `create` or `link-verified-email`, a new subject for the same
+person gets a new, active principal.
+
+In external mode `olliefms create-owner` and the `olliefms user` commands exit 4
+(`managed_by_idp`): accounts are managed at the provider. The sign-in,
+session and passkey routes do not exist in this mode; truck devices do.
+
+Clients find the provider through the
+[protected-resource metadata](#discovery).
+
+### Bootstrap
+
+The first principal comes from `olliefms principal add --issuer <OIDC_ISSUER>
+--subject <sub>`, or from `OIDC_BOOTSTRAP_SUBJECT=<sub>`: the first valid token
+with exactly that `sub` creates its principal, active, in any provisioning
+mode and whatever scopes it holds, but only while no user or service
+principal exists at all (built-in accounts and disabled principals count;
+devices do not). Once one exists the setting is ignored, and boot logs that it
+is, so remove it. Whoever the provider grants `system:admin` is the owner: the
+principal itself grants nothing.
+
+### Provisioning
+
+`OIDC_PROVISIONING` decides what a valid token with no principal gets. It is
+applied only after the token passed every check, and only on a route that
+needs a caller: a public route never creates or links anything.
+
+| Mode | A token with no principal |
+| --- | --- |
+| `off` (default) | 403 `principal_not_provisioned`. Register people and services first with `principal add`. |
+| `create` | A token with at least one catalog scope creates a principal: `service` when `sub` equals the client id, else `user`. Without a catalog scope, 403 `principal_not_provisioned`. |
+| `link-verified-email` | As `create`, except that a person's token whose verified email matches exactly one existing principal is linked to it instead (below). More than one match is 403 `principal_ambiguous` and nothing is written: link it with `principal relink`. |
+
+The label (`preferred_username`, else `name`, else `sub`) and the name and
+email are copied when a principal is created or linked, from the token, else
+from userinfo, and never synced afterwards. Two different subjects with the
+same email are two principals.
+
+Linking takes the token's `email` when its `email_verified` is exactly `true`.
+Otherwise, unless `OIDC_USERINFO=off`, it asks the userinfo endpoint (the
+token as the credential, no redirects followed, 10 seconds, 16 KiB, JSON only,
+its `sub` must be the token's), whose `email_verified` must be exactly `true`
+too. The address is trimmed and its ASCII letters lowercased, and nothing
+else; an address with any character outside printable ASCII never links
+(Unicode case mapping would let distinct addresses match), nor does one in
+the `.invalid` domain. It links only a principal of kind `user` whose
+own email is verified and equal, whose issuer is not the configured one, and
+which is not unlinked. A client-credentials token is never linked. Linking
+keeps the principal's id and status (a disabled principal stays disabled),
+replaces its issuer and subject, and writes an `admin_audit` row
+(`provisioning link`, OS user `(server)`) and no event.
+
+When userinfo is needed for the email:
+
+- 401 or 403 (a token without the `openid` scope, for example) is 403
+  `principal_not_provisioned`, saying the provider refused to describe the
+  user. Nothing is written, so a later request with a better token can still
+  link.
+- No answer in time, a network error or a 5xx, at the endpoint or its
+  discovery document, is 503 `dependency_unavailable`. Nothing is written.
+- A successful answer without a verified email, a `sub` that is not the
+  token's, any other 4xx or any other unusable answer counts as no email, and
+  the token gets a new principal. So does a provider with no userinfo
+  endpoint, and `OIDC_USERINFO=off`.
+
+**What a wrong link costs.** Linking trusts the provider's `email_verified`.
+A provider that marks an address verified without proving it, or lets a user
+change it, lets that person take over the matching principal: its history,
+its events and its driver profile link. It never grants scopes, which come
+only from the token. Use `link-verified-email` only with a provider that
+verifies addresses, keep it off otherwise, and prefer `principal relink` or a
+`sub`-keyed map when you can.
+
+userinfo is never read for permissions: its roles, scope and every other
+member are ignored. It is called only for a subject with no principal: under
+`link-verified-email` for the email, and under `create` or
+`link-verified-email` (bootstrap included) to fill a missing label, when a
+failure, 401 and 403 included, is ignored. It is never called under `off`.
+
+### Switching providers
+
+There is only ever one trusted issuer, so a switch is deliberate:
+
+1. Stop the server, change `OIDC_ISSUER` (or unset it to return to built-in
+   accounts), and start it.
+2. `olliefms principal list --orphaned` lists the principals that now match
+   no token.
+3. Point each at its subject at the new issuer with
+   `olliefms principal relink <principal> --issuer <new> --subject <sub>`, or
+   all at once with `principal relink --map FILE`. Each keeps its id, so its
+   history and links are untouched.
+
+Instead of step 3, `OIDC_PROVISIONING=link-verified-email` links each person
+on first sight by verified email, with the risk above. `principal unlink`
+retires a principal so nothing links it.
+
+## HTTP clients
+
+### Discovery
+
+`GET /.well-known/oauth-protected-resource` (RFC 9728, no sign-in, cacheable
+for 5 minutes) says where to get a token:
+
+```json
+{
+  "resource": "https://fleet.example.com",
+  "authorization_servers": ["https://id.example.com"],
+  "scopes_supported": ["olliefms:system:admin", "olliefms:users:read"],
+  "bearer_methods_supported": ["header"]
+}
+```
+
+`resource` is `API_RESOURCE`, `authorization_servers` is `OIDC_ISSUER`, or
+`IDP_ISSUER` in built-in mode, and `scopes_supported` lists every scope in
+`GET /v1/system/version` that is not `backlog` (shortened here). Every
+`WWW-Authenticate` challenge names the document in `resource_metadata`.
+
+`GET /v1/system/version` lists the capabilities `auth.oidc` and
+`auth.device-credentials` in both modes, and `idp.builtin` in built-in mode.
+
+`/openapi.json` declares an HTTP `bearer` security scheme, required by every
+operation that needs a caller. The served document also
+declares an `openIdConnect` scheme, `oidc`, naming the provider's discovery
+document (in built-in mode, the built-in issuer's), and lists for each
+operation the scopes that admit a caller, each as an alternative. The
+committed `openapi.json` is the built-in one, with `https://fleet.example.com`
+as its example origin.
+
+### Errors
+
+Errors are `application/problem+json`, and `type` is
+`https://olliefms.org/problems/` followed by the name below. A route that needs
+a caller refuses like this. `<metadata>` is
+`resource_metadata="<API_RESOURCE>/.well-known/oauth-protected-resource"`, sent
+in external mode only.
+
+| Situation | Status and type | `WWW-Authenticate` |
+| --- | --- | --- |
+| No credential (a cookie is not one) | 401 `unauthenticated` | `Bearer <metadata>`. No `error` |
+| A bad access token: expired, another issuer or audience, a bad signature, an ID token, malformed (a session token, an `olld_` value or a header that is not `Bearer` included); an `olldv_` bearer that does not resolve | 401 `invalid_token` | `Bearer error="invalid_token", error_description="<fixed reason>", <metadata>` |
+| A missing scope | 403 `insufficient_scope`, with `requiredScope` and, where another scope would also do, `alsoAccepted` | `Bearer error="insufficient_scope", scope="<requiredScope>", <metadata>` |
+| A principal that is disabled, unknown or ambiguous | 403 `principal_disabled`, `principal_not_provisioned`, `principal_ambiguous` | none |
+| The identity provider cannot be reached | 503 `dependency_unavailable` with `Retry-After`: keep the token and retry | none |
+| Any other refusal, such as a device on a route about people | 403 `forbidden` | none |
+
+401 means the credential is not good, 403 that it is good and not enough. A
+wrong device secret on `/v1/devices/{id}/unlock` is 401 `unauthorized` with no
+challenge: it is not a bearer credential. Any `/v1/auth` path, every method, in
+both modes, is 404 `not-found` pointing at the protected-resource metadata; it
+reads no body and judges no credential.
+
+A public route (`/v1/system/health`, `/v1/system/version`, `/openapi.json`,
+`/llms.txt`, the metadata) needs no credential and refuses none. In external
+mode a credential sent to one is not even verified.
+
+### Principals over HTTP
+
+The same directory is served in both modes. Creating, relinking and unlinking
+stay with the CLI.
+
+| Route | Scope | What it does |
+| --- | --- | --- |
+| `GET /v1/principals` | `users:read` | List principals, ordered by id. `limit` (1 to 200, default 50) and `cursor` page. Filters: `status`, `kind` (`user`, `service`, `device`), `orphaned` (`true` or `false`) and `issuer`. |
+| `GET /v1/principals/{id}` | `users:read` | One principal. An unknown or malformed id is 404. |
+| `POST /v1/principals/{id}/disable` | `users:write` | The local kill switch, as `principal disable`. |
+| `POST /v1/principals/{id}/enable` | `users:write` | Set the principal active, as `principal enable`. |
+
+A principal is shown as `id`, `kind`, `issuer`, `subject`, `status`,
+`displayName`, `username`, `name`, `email`, `emailVerified`, `orphaned`,
+`createdAt` and `lastSeenAt` (not recorded yet, so null). `issuer` is a URL: for
+a built-in account in built-in mode, `IDP_ISSUER`. It
+is null for a device, for an unlinked principal (whose `subject` is null too),
+and for a built-in account while `OIDC_ISSUER` is set. `email` is null unless
+there is a real address. `orphaned` means what it does for
+`principal list --orphaned`. The `issuer` filter matches the URL exactly; the
+stored markers match nothing, and so does the built-in URL while `OIDC_ISSUER`
+is set.
+
+Both changes answer 200 with the principal, a call that changes nothing
+included, and accept `Idempotency-Key`. Enabling a principal does not re-enable
+a disabled built-in user (`olliefms user enable`) or a disabled account at the
+identity provider. They are refused with:
+
+| Refusal | When |
+| --- | --- |
+| 409 `cannot_disable_self` | The caller's own principal, whatever the credential. |
+| 409 `device-revoked` | Enabling the principal of a revoked device. |
+| 403 `insufficient_scope` (`system:admin`) | Built-in mode: the principal's user holds the `owner` role and the caller lacks `system:admin`. |
+| 409 `last_owner` | Built-in mode: disabling the last active owner. Give another user the role first, on the host: `olliefms user role add <user> owner`. |
+| 409 `conflict` | The principal was relinked while the call ran. Retry. |
+
+With an external identity provider there is no owner guard: the server cannot
+know who holds `system:admin`, so any caller with `users:write` can disable any
+other principal, the last administrator's included. `olliefms principal enable`
+on the host recovers.
+
+Every disable or enable call by a caller holding `users:write` writes one
+`admin_audit` row, refused calls included, with `os_user` `(api)`, the
+caller's principal id in `actor_principal_id` and, in `detail`, the kind of
+credential it presented (`credentialKind`: `user` for a session, `token` for an
+access token); a response replayed under an `Idempotency-Key` writes none. A call refused before
+that, for no credential or no `users:write`, writes none. No event is written.
+
+### Browser clients (CORS)
+
+`CORS_ORIGINS` is a comma list of the web origins whose pages may call the API,
+for example `https://fleet-web.example.com,http://localhost:5173`. Each is an
+exact `http` or `https` origin: a path, query, wildcard or `null` stops the
+server at boot. A default port and letter case are normalised. Unset or empty
+means no CORS headers at all.
+
+For a listed origin, `/v1/*`, `/openapi.json`, `/llms.txt` and `/.well-known/*`
+answer with `Access-Control-Allow-Origin`, errors and event streams included,
+and expose `WWW-Authenticate`, `Retry-After` and `Location`. A preflight needs no token, allows `GET`,
+`HEAD`, `POST` and `DELETE` with `Authorization`, `Content-Type`,
+`Idempotency-Key` and `Last-Event-ID`, and may be cached for 10 minutes. An
+origin that is not listed gets no CORS header, so its browser blocks the
+answer. Credentials are never allowed: send the token in `Authorization`, not a
+cookie. CORS grants no access of its own; every request is still authorized.
+
+`/v1` never reads a cookie, in either mode, so a page on another site or a
+sibling subdomain cannot act with a signed-in browser's cookie there. The
+authorization server's pages at `/idp` use their own cookies, with `Origin` and
+CSRF checks on every post.
 
 ## Self-hosting
 
@@ -26,8 +970,27 @@ so it accepts the client connection itself. The site address matches any
 Host header and does not choose the interface. A published container port is
 served by docker-proxy, and every client then looks like the bridge gateway.
 The API is bound to `127.0.0.1:13000` for that proxy. That port is not the
-public one, and it must stay on loopback. The API does not read
-`X-Forwarded-For`. There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
+public one, and it must stay on loopback. The API reads `X-Forwarded-For` only
+from a peer listed in `TRUSTED_PROXIES` (addresses and CIDR blocks; empty by
+default, and boot warns), walking it right to left to the first untrusted
+address. The compose file pins its network's subnet and gateway
+(`10.247.13.0/24`, `10.247.13.1`; set `OLLIEFMS_NETWORK_SUBNET` and
+`OLLIEFMS_NETWORK_GATEWAY` in `.env` if that range is taken on the host) and
+trusts loopback and that gateway only, because the API sees Caddy through
+Docker's port proxy as the gateway. Upgrading from a compose file without the
+pinned network, or changing either value, needs the network recreated:
+`docker compose down`, then `docker compose up -d` (the database volume is
+kept). The server warns once if a loopback or private-range peer it does not
+trust sends `X-Forwarded-For`, or a trusted one sends a hop it cannot read. The sign-in limiter
+keys password failures on (username, client /24 or IPv6 /56), so failures from one
+network never lock the account for another. The ceiling is one attempt per 2
+seconds per identifier, from every network together: the username and the
+email address each have their own. So a retry within 2 seconds of any other
+attempt on that identifier, from a network it has not signed in from with a
+password in the last 90 days, gets 429; wait and retry. A network that has
+seen a password sign-in skips that ceiling, passkeys never meet it, and
+`olliefms user unlock <user>` clears the rows (`src/idp/LIMITER.md`, which
+states the guess budget). There is no hop count. A leftover `TRUSTED_PROXY_HOPS`
 value is ignored. Host networking is Linux-only. Docker Desktop on macOS or
 Windows will not show the proxy the real client address.
 
@@ -36,16 +999,61 @@ API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
 
-Per-IP limiting is not in effect. The `caddy:2` image has no rate limit module.
+### Per-network limits
+
+The API limits its own token, authorize, sign-in, passkey, link, unlock and
+registration routes per client network (the IPv4 /24 or IPv6 /56), in memory,
+before it reads a request's body (`docs/design/rate-limiter.md` has the table).
+A refused request gets 429 with `Retry-After` and changes nothing: the token
+endpoints answer `{"error":"temporarily_unavailable"}`, the browser pages a
+"Too many requests came from your network" page (never a redirect), the page
+scripts' calls `{"error":"rate_limited"}`, and device unlock problem+json
+`too-many-requests`. Token, revoke and unlock refuse, before any work and without charging, a
+browser `Origin` that is neither this server's nor in `CORS_ORIGINS`, and the
+authorize pages refuse another site's images, fetches and frames and any
+prefetch or prerender (`Sec-Purpose`), so a hostile page cannot spend its
+visitors' allowance. A hidden cross-site iframe doing silent renewal
+(`prompt=none`) gets the forbidden page rather than `login_required`; it never
+had a session there, since the IdP cookie is SameSite=Lax. Anyone on a network can still keep
+that network's own allowance spent while they keep sending. Token and revoke also refuse a network whose recent
+`invalid_client` and `invalid_grant` answers used up their own bucket (20 a
+minute, burst 10). Each class's first refusal is logged once per process.
+Clients should cache access tokens until `exp` (a token per API call reaches
+the token limit) and honour `Retry-After`.
+
+The limits are only as good as `TRUSTED_PROXIES`:
+
+- Every request with no usable client network (no socket, or a loopback
+  address) shares one bucket per class. With the shipped compose file that is
+  only callers on the host itself. A deployment that misconfigures
+  `TRUSTED_PROXIES` (a proxy on loopback with it empty, or a proxy on a
+  private address that is not listed) gets one instance-wide bucket per class,
+  which any stranger can empty (sign-in: a burst of 10 then 20 a minute;
+  unlock: a burst of 30 then 60 a minute), for everyone, passkeys included. Boot warns when `TRUSTED_PROXIES` is empty, and
+  the server warns once when an untrusted loopback or private peer sends
+  `X-Forwarded-For`.
+- Never trust a range untrusted clients connect from: a trusted peer can name
+  any client, which bypasses the limits and lets it spend another network's
+  budget (a yard NAT's unlocks, say). Boot warns about an entry with prefix 0.
+
+The buckets are per process: a restart empties them, and N instances allow N
+times every limit. Keep limiting general volume at the proxy, and for several
+instances limit at the load balancer. `RATE_LIMIT=off` turns every per-network
+class off (registration's included), for a proxy or balancer that limits every
+listed route; it does not touch the sign-in limiter, the registration caps or
+the body limits. Anything but `on`, `off` or empty fails boot.
+
+The `caddy:2` image has no rate limit module.
 Stock Caddy also replaces an incoming `X-Forwarded-For` with the peer it
 accepted, so a CDN or load balancer in front of it hides the client. Raising a
 hop count cannot recover that address. Put the limit on the proxy that sees
 the client, or configure that proxy with the CDN ranges (`trusted_proxies` in
-Caddy, `real_ip` in nginx).
+Caddy, `real_ip` in nginx), and list it in `TRUSTED_PROXIES`.
 
-`nginx.conf.example` is an `limit_req` config keyed on `$binary_remote_addr`.
-To use Caddy instead, build an image with the module and add a zone. The
-global `order` option and the `/v1/auth/*` matcher are required for the
+`nginx.conf.example` is an `limit_req` config keyed on `$binary_remote_addr`,
+for volume in general or for a deployment that sets `RATE_LIMIT=off`.
+To limit at Caddy as well, build an image with the module and add a zone. The
+global `order` option and the `/idp/sign-in` matcher are required for the
 snippet to load. The shipped image does not load it. The numbers are a
 starting point.
 
@@ -59,7 +1067,7 @@ xcaddy build --with github.com/mholt/caddy-ratelimit
 }
 
 :3000 {
-	rate_limit /v1/auth/* {
+	rate_limit /idp/sign-in {
 		zone auth_ip {
 			key {remote_host}
 			events 30
@@ -70,7 +1078,7 @@ xcaddy build --with github.com/mholt/caddy-ratelimit
 ```
 
 The proxy is on the host network, so on Linux it can accept IPv4 and IPv6
-clients directly. Per-IP limiting is not verified until you run this check
+clients directly. The client address the limiters key on is not verified until you run this check
 from a machine other than the server. Loopback is not that check. Run both
 commands from that machine, over IPv4 and over IPv6. Replace SERVER with
 the server's address.
@@ -84,13 +1092,14 @@ docker compose logs proxy
 The proxy log is JSON. `request.remote_ip` for those two requests must be
 that machine's IPv4 address and its IPv6 address. A bridge gateway address,
 or the same address for both, means the proxy is not seeing the client.
-Until this check has been run, per-IP limiting is not verified.
+Until this check has been run, the client address the limiters key on is not verified.
 
 ## Development
 
 ```bash
 npm install
 npm run dev
+node --env-file=.env --import tsx src/cli/index.ts --help   # the admin CLI
 ```
 
 Commands:
@@ -101,6 +1110,8 @@ npm run typecheck
 npm run lint
 npm run build
 npm run openapi    # writes openapi.json to the repo root
+npm run scopes     # writes docs/scopes.md and the role bundles in docs/identity-providers.md
+npm run test:matrix  # the multi-IdP matrix (AUTH_MATRIX_IDPS, see docs/identity-providers.md)
 npm run db:generate
 ```
 

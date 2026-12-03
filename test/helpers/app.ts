@@ -1,14 +1,19 @@
 import { buildApp } from "../../src/app.js";
-import { createAuth, createSessionIssuer } from "../../src/auth/betterAuth.js";
 import { loadConfig } from "../../src/config.js";
+import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
+import type { RateLimiter } from "../../src/core/http/limiter.js";
 import { createEventBus } from "../../src/events/bus.js";
+import { type AuthServer, createAuthServer } from "../../src/idp/authServer.js";
+import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { startTestDb, type TestDb } from "./db.js";
 
 export type TestApp = TestDb & {
   app: ReturnType<typeof buildApp>;
-  auth: ReturnType<typeof createAuth>;
+  // Built-in mode only: the authorization server at /idp.
+  authServer: AuthServer | null;
   config: ReturnType<typeof loadConfig>;
   eventBus: Awaited<ReturnType<typeof createEventBus>>;
+  notificationBus: Awaited<ReturnType<typeof createEventBus>>["notifications"];
 };
 
 // @hono/node-server hands the app each request's socket as env.incoming, which
@@ -17,7 +22,12 @@ export const from = (remoteAddress: string) => ({ incoming: { socket: { remoteAd
 
 export async function testApp(
   env: Record<string, string> = {},
-  options: { sseHeartbeatMs?: number } = {},
+  options: {
+    sseHeartbeatMs?: number;
+    driverProfileIdFor?: (userId: string) => Promise<string | null>;
+    issuerVerifier?: IssuerVerifier;
+    limiter?: RateLimiter;
+  } = {},
 ): Promise<TestApp> {
   const t = await startTestDb();
   const config = loadConfig({
@@ -25,27 +35,35 @@ export async function testApp(
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
-    RP_ORIGIN: "http://localhost:3000",
+    // Off unless the test brings its own limiter: in-process requests have no
+    // socket, so they would all share one bucket per class. A test can still
+    // set either value.
+    RATE_LIMIT: options.limiter ? "on" : "off",
     ...env,
   });
-  const auth = createAuth(t.db, config);
+  const authServer = config.oidc ? null : createAuthServer(t.db, config);
   const eventBus = await createEventBus(t.db, t.pool);
+  // Built-in mode has the built-in identity provider; external mode never does.
+  const builtin = authServer ? createBuiltinAccounts({ db: t.db, config, authServer }) : undefined;
   const app = buildApp({
     db: t.db,
-    auth,
+    ...(builtin ? { builtin } : {}),
     config,
     version: "test",
-    driverProfileIdFor: async () => null,
-    issueSession: createSessionIssuer(auth, t.db),
+    driverProfileIdFor: options.driverProfileIdFor ?? (async () => null),
     eventBus,
+    notificationBus: eventBus.notifications,
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),
+    ...(options.issuerVerifier ? { issuerVerifier: options.issuerVerifier } : {}),
+    ...(options.limiter ? { limiter: options.limiter } : {}),
   });
   return {
     ...t,
     app,
-    auth,
+    authServer,
     config,
     eventBus,
+    notificationBus: eventBus.notifications,
     stop: async () => {
       await eventBus.stop();
       await t.stop();

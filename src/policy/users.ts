@@ -1,36 +1,59 @@
-import type { Principal } from "../auth/principal.js";
-import { hasScope } from "../auth/roles.js";
-import { forbidden, unauthorized } from "../http/problems.js";
+import type { Principal, SignedIn } from "../core/auth/principal.js";
+import { covers, hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import { forbidden, insufficientScope, unauthenticated } from "../http/problems.js";
 
-function canManageUserWith(p: Principal, userId: string, scope: string): boolean {
+// A device is not a person: it manages no account, whatever scopes it holds.
+const NOT_FOR_DEVICES = "A device credential cannot manage user accounts";
+
+// The scope, for every caller: a user acting on its own account included.
+function canManageUserWith(p: Principal, scope: Scope): boolean {
   if (p.kind === "device" || p.kind === "anonymous") return false;
-  // A user session may manage its own account. An API key must hold the scope
-  // even for that same user, so a narrowed key cannot revoke sessions or keys
-  // or mint a sibling key.
-  if (p.kind === "user" && p.userId === userId) return true;
   return hasScope(p.scopes, scope);
 }
 
-export function canReadUser(p: Principal, userId: string): boolean {
-  return canManageUserWith(p, userId, "users:read");
+export function canReadUser(p: Principal): boolean {
+  return canManageUserWith(p, SCOPE.usersRead);
 }
 
-export function canWriteUser(p: Principal, userId: string): boolean {
-  return canManageUserWith(p, userId, "users:write");
+export function canWriteUser(p: Principal): boolean {
+  return canManageUserWith(p, SCOPE.usersWrite);
 }
 
+// A person refused here lacks the scope: that is the only reason the check
+// fails for one. prefix names it on the wire.
 export function assertCanReadUser(
   p: Principal,
-  userId: string,
-): asserts p is Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> {
-  if (p.kind === "device" || p.kind === "anonymous") throw unauthorized();
-  if (!canReadUser(p, userId)) throw forbidden("Only managers may access another user's resources");
+  prefix: string,
+): asserts p is Exclude<SignedIn, { kind: "device" }> {
+  if (p.kind === "anonymous") throw unauthenticated();
+  if (p.kind === "device") throw forbidden(NOT_FOR_DEVICES);
+  if (!canReadUser(p)) throw insufficientScope(SCOPE.usersRead, prefix);
 }
 
 export function assertCanWriteUser(
   p: Principal,
-  userId: string,
-): asserts p is Exclude<Principal, { kind: "device" } | { kind: "anonymous" }> {
-  if (p.kind === "device" || p.kind === "anonymous") throw unauthorized();
-  if (!canWriteUser(p, userId)) throw forbidden("Only managers may access another user's resources");
+  prefix: string,
+): asserts p is Exclude<SignedIn, { kind: "device" }> {
+  if (p.kind === "anonymous") throw unauthenticated();
+  if (p.kind === "device") throw forbidden(NOT_FOR_DEVICES);
+  if (!canWriteUser(p)) throw insufficientScope(SCOPE.usersWrite, prefix);
+}
+
+// What changing a user's credentials asks beyond assertCanWriteUser, of every
+// caller, the user itself included: an owner's also needs system:admin, and the
+// caller must cover every scope the user holds (the dominance rule,
+// src/policy/accounts.ts), so users:write alone does not reach an account that
+// holds more. owner and entitled are read from the locked user row.
+export function assertCanChangeUserCredentials(
+  p: SignedIn,
+  target: { userId: string; owner: boolean; entitled: readonly Scope[] },
+  prefix: string,
+): void {
+  if (p.kind === "device") throw forbidden(NOT_FOR_DEVICES);
+  if (target.owner && !hasScope(p.scopes, SCOPE.systemAdmin)) {
+    throw insufficientScope(SCOPE.systemAdmin, prefix);
+  }
+  for (const scope of target.entitled) {
+    if (!covers(p.scopes, scope)) throw insufficientScope(scope, prefix);
+  }
 }

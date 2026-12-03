@@ -1,12 +1,13 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Role } from "../../src/auth/roles.js";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { startListener } from "../../src/events/listener.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs: number, intervalMs = 100) {
   const deadline = Date.now() + timeoutMs;
@@ -19,25 +20,19 @@ async function waitFor(check: () => boolean | Promise<boolean>, timeoutMs: numbe
 
 let t: TestApp;
 let ownerH: Record<string, string>;
-let driverH: Record<string, string>;
+let dispatcherH: Record<string, string>;
 let ownerId: string;
 beforeAll(async () => {
   t = await testApp();
   ownerId = (
     await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] })
   ).id;
-  await createUser(t, { username: "dan.driver", password: "correct horse battery", roles: ["driver"] });
-  ownerH = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
-  driverH = (await signInAs(t, "dan.driver", "correct horse battery")).headers;
-  registerEventVisibility(
-    "widget",
-    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes("*"),
-  );
+  await createUser(t, { username: "dee.dispatch", password: "correct horse battery", roles: ["dispatcher"] });
+  ownerH = (await accessTokenFor(t, "olivia.owner")).headers;
+  dispatcherH = (await accessTokenFor(t, "dee.dispatch")).headers;
+  registerEventVisibility("widget", (p) => p.kind !== "anonymous" && p.scopes.includes(SCOPE.systemAdmin));
   registerEventVisibility("mixed", (_p, e) => e.entityId !== "hidden");
-  registerEventVisibility(
-    "sincelist",
-    (p) => p.kind !== "anonymous" && p.kind !== "device" && p.scopes.includes("*"),
-  );
+  registerEventVisibility("sincelist", (p) => p.kind !== "anonymous" && p.scopes.includes(SCOPE.systemAdmin));
 });
 afterAll(async () => {
   await t.stop();
@@ -146,12 +141,15 @@ describe("events", () => {
         entityKind: "widget",
         entityId: "w1",
         actor: {
-          kind: "user",
-          userId: ownerId,
-          sessionId: "s",
-          roles: ["owner"] as Role[],
-          scopes: ["*"],
-          scopedDown: false,
+          kind: "token",
+          principalId: ownerId,
+          label: "user" as const,
+          issuer: "builtin",
+          subject: ownerId,
+          clientId: "client",
+          displayName: "owner",
+          scopes: [SCOPE.systemAdmin],
+          expiresAt: new Date(Date.now() + 3_600_000),
         },
         payload: { times: 2 },
       }),
@@ -177,12 +175,15 @@ describe("events", () => {
         entityKind: "widget",
         entityId: "w9",
         actor: {
-          kind: "user",
-          userId: ownerId,
-          sessionId: "s",
-          roles: ["owner"] as Role[],
-          scopes: ["*"],
-          scopedDown: false,
+          kind: "token",
+          principalId: ownerId,
+          label: "user" as const,
+          issuer: "builtin",
+          subject: ownerId,
+          clientId: "client",
+          displayName: "owner",
+          scopes: [SCOPE.systemAdmin],
+          expiresAt: new Date(Date.now() + 3_600_000),
         },
       }),
     );
@@ -193,7 +194,8 @@ describe("events", () => {
   });
 
   it("does not stream to a subscriber the policy denies", async () => {
-    const res = await t.app.request("/v1/events/stream?entityKind=widget", { headers: driverH });
+    const res = await t.app.request("/v1/events/stream?entityKind=widget", { headers: dispatcherH });
+    expect(res.status).toBe(200);
     const pending = readOneSse(res, 1500).catch((e) => e);
     await t.db.transaction((tx) =>
       writeEvent(tx, {
@@ -201,12 +203,15 @@ describe("events", () => {
         entityKind: "widget",
         entityId: "w10",
         actor: {
-          kind: "user",
-          userId: ownerId,
-          sessionId: "s",
-          roles: ["owner"] as Role[],
-          scopes: ["*"],
-          scopedDown: false,
+          kind: "token",
+          principalId: ownerId,
+          label: "user" as const,
+          issuer: "builtin",
+          subject: ownerId,
+          clientId: "client",
+          displayName: "owner",
+          scopes: [SCOPE.systemAdmin],
+          expiresAt: new Date(Date.now() + 3_600_000),
         },
       }),
     );
@@ -220,12 +225,15 @@ describe("events", () => {
         entityKind: "widget",
         entityId: "w-append-only",
         actor: {
-          kind: "user",
-          userId: ownerId,
-          sessionId: "s",
-          roles: ["owner"] as Role[],
-          scopes: ["*"],
-          scopedDown: false,
+          kind: "token",
+          principalId: ownerId,
+          label: "user" as const,
+          issuer: "builtin",
+          subject: ownerId,
+          clientId: "client",
+          displayName: "owner",
+          scopes: [SCOPE.systemAdmin],
+          expiresAt: new Date(Date.now() + 3_600_000),
         },
       }),
     );
@@ -239,12 +247,15 @@ describe("events", () => {
 
   it("replays only matching events after Last-Event-ID", async () => {
     const actor = {
-      kind: "user" as const,
-      userId: ownerId,
-      sessionId: "s",
-      roles: ["owner"] as Role[],
-      scopes: ["*"],
-      scopedDown: false,
+      kind: "token" as const,
+      principalId: ownerId,
+      label: "user" as const,
+      issuer: "builtin",
+      subject: ownerId,
+      clientId: "client",
+      displayName: "owner",
+      scopes: [SCOPE.systemAdmin],
+      expiresAt: new Date(Date.now() + 3_600_000),
     };
     const e1 = await t.db.transaction((tx) =>
       writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-replay-1", actor }),
@@ -263,12 +274,15 @@ describe("events", () => {
 
   it("filtering never truncates paging: nextCursor reflects the raw page, not the visible one", async () => {
     const actor = {
-      kind: "user" as const,
-      userId: ownerId,
-      sessionId: "s",
-      roles: ["owner"] as Role[],
-      scopes: ["*"],
-      scopedDown: false,
+      kind: "token" as const,
+      principalId: ownerId,
+      label: "user" as const,
+      issuer: "builtin",
+      subject: ownerId,
+      clientId: "client",
+      displayName: "owner",
+      scopes: [SCOPE.systemAdmin],
+      expiresAt: new Date(Date.now() + 3_600_000),
     };
     await t.db.transaction((tx) => writeEvent(tx, { type: "m1", entityKind: "mixed", entityId: "a", actor }));
     await t.db.transaction((tx) =>
@@ -284,12 +298,15 @@ describe("events", () => {
 
   it("delivers an event written during replay exactly once, not twice", async () => {
     const actor = {
-      kind: "user" as const,
-      userId: ownerId,
-      sessionId: "s",
-      roles: ["owner"] as Role[],
-      scopes: ["*"],
-      scopedDown: false,
+      kind: "token" as const,
+      principalId: ownerId,
+      label: "user" as const,
+      issuer: "builtin",
+      subject: ownerId,
+      clientId: "client",
+      displayName: "owner",
+      scopes: [SCOPE.systemAdmin],
+      expiresAt: new Date(Date.now() + 3_600_000),
     };
     const e1 = await t.db.transaction((tx) =>
       writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-race-1", actor }),
@@ -350,12 +367,15 @@ describe("events", () => {
 
   it("lists only events with id greater than since", async () => {
     const actor = {
-      kind: "user" as const,
-      userId: ownerId,
-      sessionId: "s",
-      roles: ["owner"] as Role[],
-      scopes: ["*"],
-      scopedDown: false,
+      kind: "token" as const,
+      principalId: ownerId,
+      label: "user" as const,
+      issuer: "builtin",
+      subject: ownerId,
+      clientId: "client",
+      displayName: "owner",
+      scopes: [SCOPE.systemAdmin],
+      expiresAt: new Date(Date.now() + 3_600_000),
     };
     const before = await t.db.transaction((tx) =>
       writeEvent(tx, { type: "mark.set", entityKind: "sincelist", entityId: "before", actor }),

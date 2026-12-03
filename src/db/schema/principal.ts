@@ -1,0 +1,42 @@
+import { sql } from "drizzle-orm";
+import { boolean, check, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { uuidv7 } from "../../ids.js";
+
+// A label for audit and filtering. It grants nothing and refuses nothing.
+export type PrincipalKind = "user" | "service" | "device";
+export type PrincipalStatus = "active" | "disabled";
+
+// Who may act, one row per (issuer, subject). Domain tables reference id. There
+// is no roles column. Rows are never deleted. src/core/auth/directory.ts is the
+// code that reads and writes it.
+export const principal = pgTable(
+  "principal",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    kind: text("kind").$type<PrincipalKind>().notNull(),
+    // For a built-in account this is a stored sentinel, never shown. See BUILTIN_ISSUER.
+    issuer: text("issuer").notNull(),
+    subject: text("subject").notNull(),
+    // The local kill switch, whoever the issuer is.
+    status: text("status").$type<PrincipalStatus>().notNull().default("active"),
+    displayName: text("display_name").notNull(),
+    username: text("username"),
+    name: text("name"),
+    // Never a key and not unique. NULL when there is no real address.
+    email: text("email"),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    unique("principal_issuer_subject_unique").on(table.issuer, table.subject),
+    check("principal_kind", sql`${table.kind} in ('user', 'service', 'device')`),
+    check("principal_status", sql`${table.status} in ('active', 'disabled')`),
+  ],
+);

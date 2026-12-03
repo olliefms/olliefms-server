@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { boot } from "../../src/boot.js";
 import { loadConfig } from "../../src/config.js";
+import { principal } from "../../src/db/schema/index.js";
 import { getSetting } from "../../src/db/schema/settings.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
@@ -19,12 +20,59 @@ describe("boot", () => {
       AUTH_SECRET: "t".repeat(40),
       PUBLIC_BASE_URL: "http://localhost:3000",
       RP_ID: "localhost",
-      RP_ORIGIN: "http://localhost:3000",
     });
-    const b = await boot(config, "9.9.9");
-    const res = await b.app.request("/v1/system/version");
-    expect((await res.json()).version).toBe("9.9.9");
-    expect(await getSetting<string>(b.db, "install_id")).toMatch(/^[0-9a-f-]{36}$/);
-    await b.stop();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const b = await boot(config, "9.9.9");
+      const res = await b.app.request("/v1/system/version");
+      expect((await res.json()).version).toBe("9.9.9");
+      expect(await getSetting<string>(b.db, "install_id")).toMatch(/^[0-9a-f-]{36}$/);
+      await b.stop();
+      // TRUSTED_PROXIES is empty: one warning, from the core, for both limiters.
+      const trust = warn.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.includes("TRUSTED_PROXIES"));
+      expect(trust).toHaveLength(1);
+      expect(trust[0]).toMatch(/sign-in limiter/);
+      expect(trust[0]).toMatch(/one bucket per class/);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("logs that OIDC_BOOTSTRAP_SUBJECT is ignored once a user or service principal exists", async () => {
+    const config = loadConfig({
+      DATABASE_URL: t.url,
+      AUTH_SECRET: "t".repeat(40),
+      PUBLIC_BASE_URL: "http://localhost:3000",
+      RP_ID: "localhost",
+      OIDC_ISSUER: "https://id.example.com",
+      OIDC_BOOTSTRAP_SUBJECT: "first-owner-subject",
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const quiet = await boot(config, "9.9.9");
+      await quiet.stop();
+      const said = () => log.mock.calls.map((call) => String(call[0]));
+      expect(said().filter((line) => line.includes("OIDC_BOOTSTRAP_SUBJECT"))).toEqual([]);
+      const { createDb } = await import("../../src/db/client.js");
+      const { db, pool } = createDb(t.url);
+      await db.insert(principal).values({
+        kind: "service",
+        issuer: "https://id.example.com",
+        subject: "svc",
+        displayName: "svc",
+      });
+      await pool.end();
+      const loud = await boot(config, "9.9.9");
+      await loud.stop();
+      const lines = said().filter((line) => line.includes("OIDC_BOOTSTRAP_SUBJECT"));
+      expect(lines).toEqual([
+        "OIDC_BOOTSTRAP_SUBJECT is ignored: a user or service principal already exists",
+      ]);
+      expect(lines.join("")).not.toContain("first-owner-subject");
+    } finally {
+      log.mockRestore();
+    }
   });
 });

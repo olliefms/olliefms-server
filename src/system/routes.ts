@@ -1,16 +1,17 @@
 import { readFileSync } from "node:fs";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { mcpDescriptors } from "../actions/registry.js";
-import type { AppDeps } from "../app.js";
-import { type PrincipalEnv, requireUser } from "../auth/principal.js";
+import { type PrincipalEnv, requireCaller } from "../core/auth/principal.js";
+import type { AppDeps } from "../core/http/deps.js";
+import { RESOURCE_METADATA_PATH } from "../http/challenges.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { collectCapabilities } from "./capabilities.js";
 import { checkHealth } from "./health.js";
+import { publishedScopes, SCOPE_STATUSES, supportedScopeNames } from "./scopeList.js";
 
 const llms = readFileSync(new URL("../llms.txt", import.meta.url), "utf8");
 
 const versionRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/system/version",
@@ -27,16 +28,30 @@ const versionRoute = classifyRoute(
               capabilities: z.array(z.string()),
               deprecations: z.array(z.string()),
               minSdkVersion: z.string(),
+              scopePrefix: z.string().openapi({ description: "The prefix on each name in scopes" }),
+              scopes: z
+                .array(
+                  z.object({
+                    name: z.string(),
+                    description: z.string(),
+                    status: z.enum(SCOPE_STATUSES),
+                  }),
+                )
+                .openapi({
+                  description:
+                    "The scope catalog. active: a route requires the scope. reserved: no route requires " +
+                    "it yet. backlog: no feature is planned.",
+                }),
             }),
           },
         },
       },
     },
   }),
+  { kind: "public" },
 );
 
 const healthRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/system/health",
@@ -53,16 +68,16 @@ const healthRoute = classifyRoute(
       },
     },
   }),
+  { kind: "public" },
 );
 
 const actionsRoute = classifyRoute(
-  "open",
   createRoute({
     method: "get",
     path: "/v1/system/actions",
     tags: ["system"],
     operationId: "system.actions",
-    middleware: [requireUser()],
+    middleware: [requireCaller()],
     responses: {
       200: {
         description: "Registered actions",
@@ -70,16 +85,27 @@ const actionsRoute = classifyRoute(
       },
     },
   }),
+  { kind: "authenticated" },
 );
 
-export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+// builtinCapabilities are the built-in identity provider's, in built-in mode.
+export function mountSystemRoutes(
+  app: OpenAPIHono<PrincipalEnv>,
+  deps: AppDeps,
+  external = false,
+  builtinCapabilities: readonly string[] = [],
+) {
+  const { scopePrefix } = deps.config;
+  const scopes = publishedScopes(scopePrefix);
   app.openapi(versionRoute, (c) =>
     c.json({
       version: deps.version,
       apiMajor: 1,
-      capabilities: collectCapabilities(),
+      capabilities: collectCapabilities(external, builtinCapabilities),
       deprecations: [],
       minSdkVersion: "3.0.0",
+      scopePrefix,
+      scopes,
     }),
   );
   app.openapi(healthRoute, async (c) => {
@@ -87,7 +113,25 @@ export function mountSystemRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     if (!healthy) return c.json({ status: "degraded" as const }, 503);
     return c.json({ status: "ok" as const }, 200);
   });
-  app.openapi(actionsRoute, (c) => c.json({ actions: mcpDescriptors() }));
-  declareRoute("GET", "/llms.txt", "open");
+  app.openapi(actionsRoute, (c) => c.json({ actions: mcpDescriptors(deps.config.scopePrefix) }));
+  declareRoute("GET", "/llms.txt", { kind: "public" });
   app.get("/llms.txt", (c) => c.text(llms));
+  mountResourceMetadata(app, deps);
+}
+
+// The protected-resource metadata of RFC 9728: where to get a token for this
+// API (the external issuer, or the built-in one), and what to ask for. Like
+// /openapi.json it is not in the OpenAPI document. API_RESOURCE is an origin, so
+// there is no path-suffixed form.
+function mountResourceMetadata(app: OpenAPIHono<PrincipalEnv>, { config }: AppDeps) {
+  const issuer = config.oidc?.issuer ?? config.idp?.issuer;
+  if (!issuer) throw new Error("no issuer to name in the protected-resource metadata");
+  const metadata = {
+    resource: config.apiResource,
+    authorization_servers: [issuer],
+    scopes_supported: supportedScopeNames(config.scopePrefix),
+    bearer_methods_supported: ["header"],
+  };
+  declareRoute("GET", RESOURCE_METADATA_PATH, { kind: "public" });
+  app.get(RESOURCE_METADATA_PATH, (c) => c.json(metadata, 200, { "cache-control": "public, max-age=300" }));
 }

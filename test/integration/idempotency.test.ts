@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resetRegistry } from "../../src/actions/registry.js";
 import { idempotencyKeys } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 import { registerWidgetActions, seedWidget, widgets } from "../helpers/widgets.js";
 
 let t: TestApp;
@@ -18,7 +19,7 @@ beforeAll(async () => {
     roles: ["owner"],
   });
   ownerId = o.id;
-  h = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
+  h = (await accessTokenFor(t, "olivia.owner")).headers;
   seedWidget("w1", o.id);
   seedWidget("w2", o.id);
   seedWidget("w3", o.id);
@@ -77,7 +78,7 @@ describe("idempotency", () => {
     const stale = new Date(Date.now() - 25 * 60 * 60 * 1000);
     await t.db.insert(idempotencyKeys).values({
       key: "stale-key",
-      principalId: `user:${ownerId}`,
+      principalId: `principal:${ownerId}`,
       method: "POST",
       path: "/v1/widgets/w4/poke",
       status: 200,

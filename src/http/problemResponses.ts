@@ -7,6 +7,15 @@ const forbiddenSchema = z.object({
   detail: z.string(),
 });
 
+// The same routes on another user's account can also refuse for a scope.
+const userForbiddenSchema = forbiddenSchema.extend({
+  type: z.enum([
+    "https://olliefms.org/problems/forbidden",
+    "https://olliefms.org/problems/insufficient_scope",
+  ]),
+  requiredScope: z.string().optional(),
+});
+
 const tooLargeSchema = z.object({
   type: z.literal("https://olliefms.org/problems/payload-too-large"),
   title: z.string(),
@@ -14,9 +23,9 @@ const tooLargeSchema = z.object({
   detail: z.string(),
 });
 
-export const credentialForbiddenResponse = {
-  description: "Credential management requires a full user session",
-  content: { "application/problem+json": { schema: forbiddenSchema } },
+export const userCredentialForbiddenResponse = {
+  description: "The caller lacks a scope, or does not cover the account (a device is always refused)",
+  content: { "application/problem+json": { schema: userForbiddenSchema } },
 };
 
 export function payloadTooLargeResponse(limit: "64 KiB" | "1 MiB") {

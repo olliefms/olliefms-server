@@ -1,4 +1,20 @@
 import { z } from "zod";
+import {
+  ISSUER_ALGORITHMS,
+  type IssuerAlgorithm,
+  type IssuerConfig,
+  issuerUrlProblem,
+  jwksUrlProblem,
+} from "./core/auth/issuerConfig.js";
+import { DEFAULT_SCOPE_PREFIX, SCOPE_PREFIX_PATTERN } from "./core/auth/prefix.js";
+import {
+  PROVISIONING_MODES,
+  type ProvisioningConfig,
+  type ProvisioningMode,
+  type UserinfoMode,
+} from "./core/auth/provisioningConfig.js";
+import { isScope, SCOPE, SCOPE_CATALOG } from "./core/auth/scopes.js";
+import { parseCidr } from "./core/http/clientAddress.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const int = (def: number) => z.coerce.number().int().positive().default(def);
@@ -20,10 +36,491 @@ const schema = z.object({
     .url()
     .transform((u) => u.replace(/\/+$/, "")),
   RP_ID: z.string().min(1),
-  RP_ORIGIN: z.string().url(),
   PORT: int(3000),
   AUTH_LOCAL_SIGNIN: bool.default(true),
+  // Set and empty is a choice (plain scope names), so only unset takes the default.
+  OIDC_SCOPE_PREFIX: z
+    .string()
+    .refine(
+      (s) => s === "" || SCOPE_PREFIX_PATTERN.test(s),
+      `OIDC_SCOPE_PREFIX must be empty or match ${SCOPE_PREFIX_PATTERN.source}`,
+    )
+    .default(DEFAULT_SCOPE_PREFIX),
 });
+
+// Every OIDC_* name the server reads. Any other is a boot error in either mode,
+// so a misspelled or retired setting (OIDC_ISSUERS_FILE) is not silently ignored.
+const OIDC_SETTINGS = [
+  "OIDC_ISSUER",
+  "OIDC_AUDIENCE",
+  "OIDC_CLIENT_IDS",
+  "OIDC_ALGORITHMS",
+  "OIDC_JWKS_URI",
+  "OIDC_CLOCK_TOLERANCE_SECONDS",
+  "OIDC_REQUIRE_AT_JWT",
+  "OIDC_SCOPE_CLAIM",
+  "OIDC_SCOPE_PREFIX",
+  "OIDC_PROVISIONING",
+  "OIDC_BOOTSTRAP_SUBJECT",
+  "OIDC_USERINFO",
+] as const;
+// Applies in both modes.
+const BOTH_MODES = new Set<string>(["OIDC_SCOPE_PREFIX"]);
+
+const DEFAULT_ALGORITHMS: IssuerAlgorithm[] = ["RS256", "ES256", "PS256", "EdDSA"];
+const MAX_CLOCK_TOLERANCE_SECONDS = 600;
+const SCOPE_CLAIM_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+const MAX_SUBJECT_LENGTH = 1024;
+// C0, DEL and C1 control characters.
+const CONTROL = /\p{Cc}/u;
+
+class ConfigError extends Error {
+  constructor(name: string, message: string) {
+    super(`Invalid configuration: ${name}: ${message}`);
+  }
+}
+
+// Messages name the setting and the rule, never the value.
+const fail = (name: string, message: string): never => {
+  throw new ConfigError(name, message);
+};
+
+// Kept as given: an issuer is compared with iss exactly.
+function checkedUrl(name: string, value: string, problem: string | null): string {
+  return problem ? fail(name, problem) : value;
+}
+
+function origin(name: string, value: string): string {
+  let parsed: string;
+  try {
+    parsed = new URL(value).origin;
+  } catch {
+    return fail(name, "must be an origin, such as https://fleet.example.com");
+  }
+  if (parsed !== value) {
+    fail(name, "must be an origin with no path and no trailing slash, such as https://fleet.example.com");
+  }
+  return value;
+}
+
+const list = (value: string) =>
+  value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+
+const isSet = (value: string | undefined): value is string => value !== undefined && value !== "";
+
+// A web origin as written: a scheme, an authority, and at most one slash. What
+// follows an authority (a path, query or fragment), user information, a
+// backslash, whitespace and wildcards all fail it.
+const WEB_ORIGIN = /^https?:\/\/[^/\\?#@*\s\p{Cc}]+\/?$/iu;
+
+// The browser origins CORS answers, each as a browser sends it in Origin:
+// scheme://host[:port], lowercased, without a default port.
+function corsOrigins(value: string | undefined): string[] {
+  const invalid = () =>
+    fail(
+      "CORS_ORIGINS",
+      "must be a comma list of exact http or https origins, such as https://app.example.com; " +
+        "no path, wildcard or null",
+    );
+  const origins = list(value ?? "").map((entry) => {
+    if (!WEB_ORIGIN.test(entry)) return invalid();
+    try {
+      return new URL(entry).origin;
+    } catch {
+      return invalid();
+    }
+  });
+  return [...new Set(origins)];
+}
+
+function issuerConfig(env: NodeJS.ProcessEnv, apiResource: string): IssuerConfig | null {
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("OIDC_") && !(OIDC_SETTINGS as readonly string[]).includes(name)) {
+      fail(name, "unknown setting; this server trusts one issuer, set with OIDC_ISSUER");
+    }
+  }
+  const issuer = env.OIDC_ISSUER;
+  if (!isSet(issuer)) {
+    for (const name of OIDC_SETTINGS) {
+      if (!BOTH_MODES.has(name) && isSet(env[name])) fail(name, "is set but OIDC_ISSUER is not");
+    }
+    return null;
+  }
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("IDP_") && isSet(env[name])) {
+      fail(name, "configures the built-in identity provider, which is off when OIDC_ISSUER is set");
+    }
+  }
+
+  const audienceSet = isSet(env.OIDC_AUDIENCE);
+  const audiences = audienceSet ? list(env.OIDC_AUDIENCE as string) : [apiResource];
+  if (audiences.length === 0) fail("OIDC_AUDIENCE", "names no audience");
+
+  let clientIds = isSet(env.OIDC_CLIENT_IDS) ? list(env.OIDC_CLIENT_IDS as string) : [];
+  if (clientIds.includes("*")) {
+    if (clientIds.length !== 1) fail("OIDC_CLIENT_IDS", "* stands alone; it means any client");
+    // An audience that is a client id is then the only client check left, and
+    // any other client of that audience would pass.
+    if (audienceSet && !(audiences.length === 1 && audiences[0] === apiResource)) {
+      fail("OIDC_CLIENT_IDS", "* is allowed only when OIDC_AUDIENCE is API_RESOURCE");
+    }
+    clientIds = [];
+  }
+
+  let algorithms = DEFAULT_ALGORITHMS;
+  if (isSet(env.OIDC_ALGORITHMS)) {
+    const named = list(env.OIDC_ALGORITHMS as string);
+    if (named.length === 0) fail("OIDC_ALGORITHMS", "names no algorithm");
+    for (const alg of named) {
+      if (!(ISSUER_ALGORITHMS as readonly string[]).includes(alg)) {
+        fail("OIDC_ALGORITHMS", `only ${ISSUER_ALGORITHMS.join(", ")} are accepted`);
+      }
+    }
+    algorithms = [...new Set(named)] as IssuerAlgorithm[];
+  }
+
+  let clockToleranceSeconds = 60;
+  if (isSet(env.OIDC_CLOCK_TOLERANCE_SECONDS)) {
+    const raw = env.OIDC_CLOCK_TOLERANCE_SECONDS as string;
+    const n = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n > MAX_CLOCK_TOLERANCE_SECONDS) {
+      fail(
+        "OIDC_CLOCK_TOLERANCE_SECONDS",
+        `must be a whole number of seconds, 0 to ${MAX_CLOCK_TOLERANCE_SECONDS}`,
+      );
+    }
+    clockToleranceSeconds = n;
+  }
+
+  let requireAtJwt = false;
+  if (isSet(env.OIDC_REQUIRE_AT_JWT)) {
+    const raw = env.OIDC_REQUIRE_AT_JWT;
+    if (raw !== "true" && raw !== "false") fail("OIDC_REQUIRE_AT_JWT", "must be true or false");
+    requireAtJwt = raw === "true";
+  }
+
+  let scopeClaim: string | null = null;
+  if (isSet(env.OIDC_SCOPE_CLAIM)) {
+    const raw = env.OIDC_SCOPE_CLAIM as string;
+    if (!SCOPE_CLAIM_PATTERN.test(raw)) fail("OIDC_SCOPE_CLAIM", "must be a claim name");
+    scopeClaim = raw;
+  }
+
+  checkedUrl("OIDC_ISSUER", issuer, issuerUrlProblem(issuer));
+  const jwks = env.OIDC_JWKS_URI;
+  const jwksUri = isSet(jwks) ? checkedUrl("OIDC_JWKS_URI", jwks, jwksUrlProblem(jwks, issuer)) : null;
+
+  return {
+    issuer,
+    audiences,
+    clientIds,
+    algorithms,
+    jwksUri,
+    clockToleranceSeconds,
+    requireAtJwt,
+    scopeClaim,
+  };
+}
+
+// The built-in identity provider's settings, built-in mode only. Every IDP_*
+// name the server reads; any other is a boot error, so a misspelled one is not
+// silently ignored.
+const IDP_SETTINGS = [
+  "IDP_ISSUER",
+  "IDP_SIGNING_ALG",
+  "IDP_ACCESS_TOKEN_TTL",
+  "IDP_CLIENTS_FILE",
+  "IDP_INSTANCE_NAME",
+  "IDP_LOGO_FILE",
+  "IDP_BOOTSTRAP_OWNER_USERNAME",
+  "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE",
+  "IDP_DCR",
+  "IDP_DCR_SCOPES",
+] as const;
+export const IDP_SIGNING_ALGORITHMS = ["RS256", "ES256"] as const;
+export type IdpSigningAlgorithm = (typeof IDP_SIGNING_ALGORITHMS)[number];
+// The authorization server is mounted at this path, so the issuer's path is it.
+export const IDP_ISSUER_PATH = "/idp";
+export const DEFAULT_IDP_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
+const MIN_IDP_ACCESS_TOKEN_TTL_SECONDS = 60;
+const MAX_IDP_ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
+
+export type IdpConfig = {
+  // The iss of every token the built-in identity provider signs, compared
+  // exactly. Its path is /idp.
+  issuer: string;
+  signingAlg: IdpSigningAlgorithm;
+  accessTokenTtlSeconds: number;
+  // Null: no seed file.
+  clientsFile: string | null;
+  // What the sign-in, consent and sign-out pages call this server.
+  instanceName: string;
+  // A PNG, JPEG or WebP image the pages show, read once at boot (src/idp/branding.ts).
+  // Null: no logo.
+  logoFile: string | null;
+  // The first owner, created at boot only while the IdP has no users at all
+  // (src/idp/bootstrap.ts). The username's form is checked there. Null: none.
+  bootstrapOwner: { username: string; passwordFile: string } | null;
+  // Dynamic client registration (IDP_DCR=on), with the API scopes a client
+  // that registers itself may ask for (IDP_DCR_SCOPES), prefixed; OpenID
+  // Connect scopes are allowed besides. Null: off.
+  dcr: { scopes: string[] } | null;
+};
+
+export const DEFAULT_IDP_INSTANCE_NAME = "olliefms";
+const MAX_INSTANCE_NAME_LENGTH = 64;
+
+// A file path setting: no surrounding whitespace, no control characters.
+function pathSetting(env: NodeJS.ProcessEnv, name: string): string | null {
+  if (!isSet(env[name])) return null;
+  const raw = env[name] as string;
+  if (raw.trim() !== raw || CONTROL.test(raw)) {
+    fail(name, "must be a path with no surrounding whitespace or control characters");
+  }
+  return raw;
+}
+
+// Whether host is rpId or a subdomain of it: a passkey made for rpId is usable
+// on that host only then (WebAuthn's RP ID rule).
+export function hostWithinRpId(host: string, rpId: string): boolean {
+  const h = host.toLowerCase();
+  const rp = rpId.toLowerCase();
+  return h === rp || h.endsWith(`.${rp}`);
+}
+
+// IDP_DCR and IDP_DCR_SCOPES. A self-registered client is a stranger's: it
+// may never ask a person for system:admin or users:write, nor for a scope no
+// person holds or none may be given.
+const DCR_NEVER = new Set<string>([
+  SCOPE.systemAdmin,
+  SCOPE.usersWrite,
+  SCOPE.devicesWrite,
+  SCOPE.webhooksWrite,
+]);
+
+function dcrConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["dcr"] {
+  let on = false;
+  if (isSet(env.IDP_DCR)) {
+    if (env.IDP_DCR !== "on" && env.IDP_DCR !== "off") fail("IDP_DCR", "must be on or off");
+    on = env.IDP_DCR === "on";
+  }
+  if (!on) {
+    if (isSet(env.IDP_DCR_SCOPES)) fail("IDP_DCR_SCOPES", "is set but IDP_DCR is not on");
+    return null;
+  }
+  const names = isSet(env.IDP_DCR_SCOPES)
+    ? (env.IDP_DCR_SCOPES as string).split(/[\s,]+/).filter(Boolean)
+    : [];
+  if (!names.length)
+    fail("IDP_DCR_SCOPES", "is required with IDP_DCR=on: the API scopes such a client may ask for");
+  const scopes = names.map((value) => {
+    const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
+    if (!isScope(name))
+      return fail("IDP_DCR_SCOPES", "names a scope that is not in the catalog (docs/scopes.md)");
+    const def = SCOPE_CATALOG[name];
+    // Account administration, and devices and webhooks: credentials or
+    // outbound effects that outlive the OAuth grant.
+    if (DCR_NEVER.has(name)) {
+      return fail("IDP_DCR_SCOPES", `${name} is never offered to a client that registered itself`);
+    }
+    if (def.backlog || def.retired || def.serviceAccountsOnly) {
+      return fail("IDP_DCR_SCOPES", `${name} is not a scope a person can grant`);
+    }
+    return `${prefix}${name}`;
+  });
+  return { scopes: [...new Set(scopes)] };
+}
+
+function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, prefix: string): IdpConfig {
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("IDP_") && !(IDP_SETTINGS as readonly string[]).includes(name)) {
+      fail(name, "unknown setting");
+    }
+  }
+  const derived = `${publicBaseUrl}${IDP_ISSUER_PATH}`;
+  const issuer = isSet(env.IDP_ISSUER) ? (env.IDP_ISSUER as string) : derived;
+  let url: URL;
+  try {
+    url = new URL(issuer);
+  } catch {
+    return fail("IDP_ISSUER", "must be an absolute URL");
+  }
+  // The rules of an external issuer, except that plain http is also accepted on
+  // the server's own public origin: a server PUBLIC_BASE_URL already serves over
+  // http is no safer for its issuer being refused.
+  const problem = issuerUrlProblem(issuer);
+  const ownOrigin = url.origin === new URL(publicBaseUrl).origin && url.protocol === "http:";
+  if (problem && !(ownOrigin && issuerUrlProblem(issuer.replace(/^http:/, "https:")) === null)) {
+    fail("IDP_ISSUER", problem);
+  }
+  // Written as a URL parser writes it, because iss is compared exactly and every
+  // endpoint URL is built from the parsed form: a lowercase host, no default
+  // port, no dot segment and nothing escaped that need not be.
+  if (issuer !== `${url.origin}${url.pathname}`) {
+    fail(
+      "IDP_ISSUER",
+      "must be in canonical form: a lowercase host, no default port, no dot segments, no needless escapes",
+    );
+  }
+  const path = url.pathname;
+  // The server answers the issuer's endpoints at /idp, so a proxy may change
+  // the origin but not the path. Without a trailing slash: iss is compared exactly.
+  if (path !== IDP_ISSUER_PATH || !issuer.endsWith(IDP_ISSUER_PATH)) {
+    fail(
+      "IDP_ISSUER",
+      `must be an origin followed by ${IDP_ISSUER_PATH}, such as https://fleet.example.com${IDP_ISSUER_PATH}; ` +
+        "set it when PUBLIC_BASE_URL has a path",
+    );
+  }
+
+  let signingAlg: IdpSigningAlgorithm = "RS256";
+  if (isSet(env.IDP_SIGNING_ALG)) {
+    const raw = env.IDP_SIGNING_ALG as string;
+    if (!(IDP_SIGNING_ALGORITHMS as readonly string[]).includes(raw)) {
+      fail("IDP_SIGNING_ALG", `must be one of ${IDP_SIGNING_ALGORITHMS.join(", ")}`);
+    }
+    signingAlg = raw as IdpSigningAlgorithm;
+  }
+
+  let accessTokenTtlSeconds = DEFAULT_IDP_ACCESS_TOKEN_TTL_SECONDS;
+  if (isSet(env.IDP_ACCESS_TOKEN_TTL)) {
+    const raw = env.IDP_ACCESS_TOKEN_TTL as string;
+    const n = Number(raw);
+    if (!/^\d+$/.test(raw) || n < MIN_IDP_ACCESS_TOKEN_TTL_SECONDS || n > MAX_IDP_ACCESS_TOKEN_TTL_SECONDS) {
+      fail(
+        "IDP_ACCESS_TOKEN_TTL",
+        `must be a whole number of seconds, ${MIN_IDP_ACCESS_TOKEN_TTL_SECONDS} to ${MAX_IDP_ACCESS_TOKEN_TTL_SECONDS}`,
+      );
+    }
+    accessTokenTtlSeconds = n;
+  }
+
+  const clientsFile = pathSetting(env, "IDP_CLIENTS_FILE");
+  const logoFile = pathSetting(env, "IDP_LOGO_FILE");
+  const ownerName = isSet(env.IDP_BOOTSTRAP_OWNER_USERNAME)
+    ? (env.IDP_BOOTSTRAP_OWNER_USERNAME as string)
+    : null;
+  const ownerFile = pathSetting(env, "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE");
+  if (ownerName !== null && ownerFile === null) {
+    fail("IDP_BOOTSTRAP_OWNER_PASSWORD_FILE", "is needed with IDP_BOOTSTRAP_OWNER_USERNAME");
+  }
+  if (ownerName === null && ownerFile !== null) {
+    fail("IDP_BOOTSTRAP_OWNER_USERNAME", "is needed with IDP_BOOTSTRAP_OWNER_PASSWORD_FILE");
+  }
+  const bootstrapOwner =
+    ownerName !== null && ownerFile !== null ? { username: ownerName, passwordFile: ownerFile } : null;
+
+  let instanceName = DEFAULT_IDP_INSTANCE_NAME;
+  if (isSet(env.IDP_INSTANCE_NAME)) {
+    const raw = env.IDP_INSTANCE_NAME as string;
+    if (raw.trim() !== raw || raw.length > MAX_INSTANCE_NAME_LENGTH || CONTROL.test(raw)) {
+      fail(
+        "IDP_INSTANCE_NAME",
+        `must be at most ${MAX_INSTANCE_NAME_LENGTH} characters, with no surrounding whitespace or control characters`,
+      );
+    }
+    instanceName = raw;
+  }
+
+  // Passkey sign-in at the issuer checks the assertion against RP_ID and the
+  // issuer's origin, so the issuer must be a host a passkey for RP_ID can serve.
+  if (!hostWithinRpId(url.hostname, rpId)) {
+    fail("IDP_ISSUER", "its host must be RP_ID or a subdomain of RP_ID, or passkey sign-in cannot work");
+  }
+  const dcr = dcrConfig(env, prefix);
+  return {
+    issuer,
+    signingAlg,
+    accessTokenTtlSeconds,
+    clientsFile,
+    instanceName,
+    logoFile,
+    bootstrapOwner,
+    dcr,
+  };
+}
+
+// How an unmapped (issuer, sub) is handled, external mode only. See
+// src/core/auth/provisioning.ts.
+function provisioningConfig(env: NodeJS.ProcessEnv): ProvisioningConfig {
+  let mode: ProvisioningMode = "off";
+  if (isSet(env.OIDC_PROVISIONING)) {
+    const raw = env.OIDC_PROVISIONING as string;
+    if (!(PROVISIONING_MODES as readonly string[]).includes(raw)) {
+      fail("OIDC_PROVISIONING", `must be one of ${PROVISIONING_MODES.join(", ")}`);
+    }
+    mode = raw as ProvisioningMode;
+  }
+  let userinfo: UserinfoMode = "auto";
+  if (isSet(env.OIDC_USERINFO)) {
+    const raw = env.OIDC_USERINFO as string;
+    if (raw !== "auto" && raw !== "off") fail("OIDC_USERINFO", "must be auto or off");
+    userinfo = raw as UserinfoMode;
+  }
+  let bootstrapSubject: string | null = null;
+  if (isSet(env.OIDC_BOOTSTRAP_SUBJECT)) {
+    const raw = env.OIDC_BOOTSTRAP_SUBJECT as string;
+    // Compared with sub exactly, so it is kept as given, and refused where it
+    // could not be what the operator meant.
+    if (raw.trim() !== raw) {
+      fail("OIDC_BOOTSTRAP_SUBJECT", "must not be blank or have leading or trailing whitespace");
+    }
+    if (raw.length > MAX_SUBJECT_LENGTH || CONTROL.test(raw)) {
+      fail(
+        "OIDC_BOOTSTRAP_SUBJECT",
+        `must be at most ${MAX_SUBJECT_LENGTH} characters with no control characters`,
+      );
+    }
+    bootstrapSubject = raw;
+  }
+  return { mode, bootstrapSubject, userinfo };
+}
+
+export const DEFAULT_DEVICE_CREDENTIAL_MINUTES = 60;
+const MAX_DEVICE_CREDENTIAL_MINUTES = 24 * 60;
+
+// How long an olldv_ bearer from a device unlock lives. A whole number of
+// minutes, 1 to 1440, written as digits only.
+function deviceCredentialMinutes(env: NodeJS.ProcessEnv): number {
+  const raw = env.DEVICE_CREDENTIAL_MINUTES;
+  if (raw === undefined || raw === "") return DEFAULT_DEVICE_CREDENTIAL_MINUTES;
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw) || n < 1 || n > MAX_DEVICE_CREDENTIAL_MINUTES) {
+    fail(
+      "DEVICE_CREDENTIAL_MINUTES",
+      `must be a whole number of minutes, 1 to ${MAX_DEVICE_CREDENTIAL_MINUTES}`,
+    );
+  }
+  return n;
+}
+
+// TRUSTED_PROXIES: a comma list of CIDR blocks (or single addresses). Only a
+// request whose socket peer is in one of them has its X-Forwarded-For read.
+function trustedProxies(value: string | undefined): string[] {
+  const entries = list(value ?? "");
+  for (const entry of entries) {
+    if (parseCidr(entry) === null) {
+      fail(
+        "TRUSTED_PROXIES",
+        "must be a comma list of IP addresses or CIDR blocks, such as 127.0.0.1/32,::1/128",
+      );
+    }
+  }
+  return entries;
+}
+
+// RATE_LIMIT: the per-network limiter (src/core/http/limiter.ts), exactly on
+// or off; unset or empty is on. Off mounts no class at all. It never touches
+// the sign-in limiter, the dynamic registration database caps or the body
+// limits.
+function rateLimit(value: string | undefined): "on" | "off" {
+  if (!isSet(value)) return "on";
+  if (value !== "on" && value !== "off") return fail("RATE_LIMIT", "must be on or off");
+  return value;
+}
 
 export type Config = ReturnType<typeof loadConfig>;
 
@@ -34,13 +531,39 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     throw new Error(`Invalid configuration: ${first?.path.join(".")}: ${first?.message}`);
   }
   const e = parsed.data;
+  // The audience of every access token, in either mode, so it is an origin
+  // however it was set. It defaults to PUBLIC_BASE_URL.
+  const apiResource = origin(
+    "API_RESOURCE",
+    isSet(env.API_RESOURCE) ? (env.API_RESOURCE as string) : e.PUBLIC_BASE_URL,
+  );
+  const oidc = issuerConfig(env, apiResource);
+  const provisioning = oidc ? provisioningConfig(env) : null;
+  // External mode refuses every IDP_* setting (issuerConfig).
+  const idp = oidc ? null : idpConfig(env, e.PUBLIC_BASE_URL, e.RP_ID, e.OIDC_SCOPE_PREFIX);
   return {
     databaseUrl: e.DATABASE_URL,
     authSecret: e.AUTH_SECRET,
     publicBaseUrl: e.PUBLIC_BASE_URL,
     rpId: e.RP_ID,
-    rpOrigin: e.RP_ORIGIN,
     port: e.PORT,
+    // Empty: no CORS headers.
+    corsOrigins: corsOrigins(env.CORS_ORIGINS),
     authLocalSignIn: e.AUTH_LOCAL_SIGNIN,
+    scopePrefix: e.OIDC_SCOPE_PREFIX,
+    apiResource,
+    // Set: external mode, and this is the one trusted issuer. Null: built-in mode.
+    oidc,
+    // Set exactly when oidc is.
+    provisioning,
+    // Built-in mode only: the built-in identity provider. Null exactly when oidc is set.
+    idp,
+    // Both modes: device credentials do not depend on the identity provider.
+    deviceCredentialMinutes: deviceCredentialMinutes(env),
+    // The proxies whose X-Forwarded-For is believed (src/core/http/clientAddress.ts).
+    // Empty: the socket peer is the client.
+    trustedProxies: trustedProxies(env.TRUSTED_PROXIES),
+    // Both modes. In external mode it governs device unlock alone.
+    rateLimit: rateLimit(env.RATE_LIMIT),
   };
 }

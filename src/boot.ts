@@ -1,6 +1,8 @@
 import { buildApp } from "./app.js";
-import { createAuth, createSessionIssuer } from "./auth/betterAuth.js";
 import type { Config } from "./config.js";
+import type { BuiltinAccounts } from "./core/auth/builtin.js";
+import { bootstrapIgnored } from "./core/auth/provisioning.js";
+import { limitWarnings } from "./core/http/clientAddress.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
@@ -16,19 +18,42 @@ export async function ensureInstallId(db: Db): Promise<string> {
   return id;
 }
 
+// The built-in identity provider, in built-in mode (OIDC_ISSUER unset) only. The
+// module is imported here and nowhere else in the server, so in external mode
+// neither it nor better-auth is ever loaded. A failed import fails boot, and so
+// does a failed check of its own (a signing key it cannot use).
+export async function loadBuiltinAccounts(db: Db, config: Config): Promise<BuiltinAccounts | undefined> {
+  if (config.oidc) return undefined;
+  // biome-ignore lint/style/noRestrictedImports: a composition root, built-in mode only
+  const { createBuiltinAccounts } = await import("./idp/index.js");
+  const builtin = createBuiltinAccounts({ db, config });
+  await builtin.prepare();
+  return builtin;
+}
+
 export async function boot(config: Config, version: string) {
   const { db, pool } = createDb(config.databaseUrl);
   await runMigrations(pool);
   await ensureInstallId(db);
-  const auth = createAuth(db, config);
+  // A read only. The subject itself is never logged.
+  if (await bootstrapIgnored(db, config.provisioning)) {
+    console.log("OIDC_BOOTSTRAP_SUBJECT is ignored: a user or service principal already exists");
+  }
+  const builtin = await loadBuiltinAccounts(db, config);
+  // Proxy trust and RATE_LIMIT, said once, for the sign-in limiter and the
+  // per-network limits alike.
+  for (const line of limitWarnings(config)) {
+    if (line.level === "warn") console.warn(line.message);
+    else console.log(line.message);
+  }
   const eventBus = await createEventBus(db, pool);
   const app = buildApp({
     db,
-    auth,
+    ...(builtin ? { builtin } : {}),
     config,
     version,
     eventBus,
-    issueSession: createSessionIssuer(auth, db),
+    notificationBus: eventBus.notifications,
     driverProfileIdFor: async () => null,
   });
   return {

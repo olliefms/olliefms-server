@@ -6,15 +6,16 @@ import { createEventBus } from "../../src/events/bus.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 let t: TestApp;
 let h: Record<string, string>;
 beforeAll(async () => {
   t = await testApp();
   await createUser(t, { username: "olivia.owner", password: "correct horse battery", roles: ["owner"] });
-  h = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
-  registerEventVisibility("gap", (p) => p.kind === "user" || p.kind === "apikey");
+  h = (await accessTokenFor(t, "olivia.owner")).headers;
+  registerEventVisibility("gap", (p) => p.kind === "token");
 });
 afterAll(async () => {
   await t.stop();

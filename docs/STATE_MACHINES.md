@@ -10,16 +10,21 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 
 1. [User status](#1-user-status)
 2. [Session](#2-session)
-3. [Device session](#3-device-session)
-4. [Credential provenance and the revoke cascade](#4-credential-provenance-and-the-revoke-cascade)
-5. [Sign-in and unlock failure limiter](#5-sign-in-and-unlock-failure-limiter)
-6. [API key](#6-api-key)
-7. [Idempotency key](#7-idempotency-key)
-8. [Event journal](#8-event-journal)
-9. [Events listener connection](#9-events-listener-connection)
-10. [SSE stream](#10-sse-stream)
-11. [Boot](#11-boot)
-12. [Findings](#12-findings)
+3. [Device](#3-device)
+4. [Device credential](#4-device-credential)
+5. [Sign-in failure limiter](#5-sign-in-failure-limiter)
+6. [Idempotency key](#6-idempotency-key)
+7. [Event journal](#7-event-journal)
+8. [Events listener connection](#8-events-listener-connection)
+9. [SSE stream](#9-sse-stream)
+10. [Boot](#10-boot)
+11. [Admin CLI, admin API and their audit](#11-admin-cli-admin-api-and-their-audit)
+12. [Principal](#12-principal)
+13. [Credential resolution](#13-credential-resolution)
+14. [Built-in authorization server](#14-built-in-authorization-server)
+15. [Findings](#15-findings)
+16. [Account link](#16-account-link)
+17. [Notification](#17-notification)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -27,123 +32,133 @@ Notation: `→` is a transition, `[guard]` is a condition checked before it, and
 
 ## 1. User status
 
-Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). No API changes it yet; it is set at creation (`src/auth/users.ts`) or directly in the database.
+Implicit. `user.status` is free text with default `active` (`src/db/schema/auth.ts`). It is set at creation (`src/idp/users.ts`), by the admin CLI (`src/idp/cli/user.ts`, section 11), by the admin API's `POST /v1/idp/users/{id}/disable|enable` (`src/idp/admin/users.ts`, the same operation, `src/idp/accountOps.ts`), or directly in the database. That operation is the IdP-to-core status hook: in the account's transaction it writes the user's status, then the principal's (`setStatus`), then signs the user out, so the next request with any of the user's tokens is refused.
 
 | State | Meaning |
 | --- | --- |
 | Active | `status = 'active'` |
-| Inactive | any other value |
+| Inactive | any other value; the CLI writes `disabled` |
 
-| From | Event | To | Effect |
+A user is one half of a built-in **account**; the other half is its principal (section 12), which has its own status. The account is **active** only when both are active (`src/idp/account.ts`). Every credential below needs an active account, so either status alone cuts it off. The CLI shows an account as active or not, and shows both statuses when the two values differ.
+
+| From (user, principal) | Event | To | Effect |
 | --- | --- | --- | --- |
-| (none) | `createUserAccount` | Active | |
-| Active | status changed in the database | Inactive | Nothing is deleted. Every credential below stops resolving. |
-| Inactive | status changed back | Active | Every credential that was not deleted or revoked works again. |
+| (none) | `createUserAccount` (CLI `create-owner`, `user add`, `POST /v1/idp/users`, `IDP_BOOTSTRAP_OWNER_*` at boot) | Active, active | One transaction writes the user and the principal. |
+| any | CLI `user disable` or `POST /v1/idp/users/{id}/disable` [not the last active owner; over HTTP not the caller itself, and the dominance rule (section 11)] | `disabled`, disabled | In one transaction: both statuses written, every session and refresh token deleted, and every consent to a client (section 14). |
+| account not active | CLI `user enable` or `POST /v1/idp/users/{id}/enable` | Active, active | In one transaction: both statuses written and every session and refresh token deleted, as for `user disable`, so a session committed after the disable is removed. Restores nothing. Passkeys stay and work again. This also re-enables an account only one half of which was disabled. |
+| Active, active | CLI `user enable` or the API's enable | unchanged | Nothing is removed. |
+| Active, any | user status changed in the database | Inactive, same | Nothing is deleted. Every credential below stops resolving. |
+| Inactive, any | user status changed back in the database | Active, same | Credentials that were not deleted or revoked work again only if the principal is active too. |
+| any, active or disabled | principal disable or enable, CLI or API (section 12) | same, as set | The user is not written. A built-in account is signed out on disable, and on enabling a disabled principal. |
+| any, active or disabled | `setStatus` (section 12) | same, as set | Nothing is deleted. |
+
+Migration `0018` gave every existing user a principal that is active only when the user's status was `active`. So for a user who was not active at the upgrade, changing `user.status` back in the database is not enough; `user enable` restores both.
 
 Invariants, enforced at each use, not at the transition:
 
-- An inactive user resolves to the anonymous principal for sessions (`resolvePrincipal`, `src/auth/principal.ts`) and API keys.
-- Unlock answers 401 without charging the limiter (`src/auth/deviceSessions.ts`, both pre-checks).
-- Password sign-in verifies the password, keeps the charge, and answers 401 (`signInHandler`; `throttleForwardedSignIn` deletes the forwarded session).
-- Passkey authentication deletes the minted session and answers 401 (`refuseInactivePasskeyAuthentication`, `src/app.ts`).
-- Open SSE streams end at the next heartbeat (`streamPrincipalLive`).
+- A disabled principal refuses every access token that resolves to it, 403 `principal_disabled` on the next request (`resolveBuiltinToken`, `src/core/auth/principal.ts`). The resource server reads the principal's status, not the user's: every disable path writes both.
+- The authorization server issues no code, token or refresh for an account that is not active (user and principal, section 14), and the IdP sign-in page answers it as a wrong password, with one password operation.
+- Writes that administer accounts or create something durable refuse a caller whose account is not active (U6).
+- Open SSE streams of a disabled principal end at the next heartbeat (`streamPrincipalLive`).
+
+A truck device (section 3) is not a credential of the account that enrolled it. Disabling that account, or any change to it, leaves the device working.
+
+A user's **entitlement** is the scopes of their role bundles plus the catalog names in `extra_scopes`, computed per request (`entitledScopes`, `src/idp/roles.ts`). A role name the server does not know grants nothing. A user whose entitlement is empty, no roles included, is still an authenticated principal: scoped routes answer 403, not 401. In the server, role names are read only in `src/idp/`; policies, route guards and field masks read scopes. The admin CLI also takes them as input and stores them. No public route creates a user or changes `roles`: sign-up is not forwarded and is disabled. The admin CLI does both, and so does the admin API (`/v1/idp/users`, `users:write` and the dominance rule, section 11).
+
+Owner protection (`src/idp/ownerProtection.ts`). An owner is a user whose roles include `owner`; an active owner also has an active account, both statuses. An owner whose principal alone is disabled is not active, so it does not cover for another owner.
+
+- **U1.** No CLI command or API route takes away the last active owner in built-in mode. `create-owner`, `user add --role owner`, `user disable`, `user role set|remove`, `user role add` when it names `owner`, the bootstrap owner (section 10), `POST /v1/idp/users` with `owner`, `POST /v1/idp/users/{id}/disable`, `PUT /v1/idp/users/{id}/roles`, and in built-in mode the `principal` commands and the principal disable and enable routes (section 12) take the transaction lock `OWNER_LOCK` before any user row. The API's disable and roles routes refuse (409 `last_owner`) a change that would leave no active owner. `user disable`, `user role set|remove`, `principal relink|unlink|disable` and the disable route refuse a change that would leave no active owner. A change to anyone else is allowed when no owner is active.
+- **U2.** `create-owner` creates a user only when no user, active or not, holds `owner`, checked under `OWNER_LOCK`. Concurrent runs create one.
+- **U3.** Break-glass: `user enable`, `user role add|set` and `user add --role owner` may grant or restore the role while other owners exist. A `role add … owner` and a `create-owner` run one after the other: a `create-owner` that comes second creates nothing, and a `role add` that comes second adds another owner. `user enable` does not take the lock, as it neither grants nor removes the role.
+- **U5.** Over HTTP (`/v1/idp/users`), every change to a user needs `users:write` and the caller's scopes to cover every scope the user holds before and after the change (a new user: after only), plain covering `:self`, judged from the locked rows (`assertCanChangeAccount`, `src/policy/accounts.ts`); granting or removing `owner` also needs `system:admin` by name. So an owner's account needs `system:admin`, nobody grants what they do not hold, and HTTP cannot create the first owner while none is active. A caller may change its own account under the same rule but not disable it.
+- **U4.** Over HTTP, deleting another user's passkey needs `users:write` and the caller's scopes to cover every scope the user holds (as U5), and for a user who holds `owner`, active or not, `system:admin` by that name; the user's own account included (`assertCanChangeUserCredentials`, `src/policy/users.ts`; the own-session exemption went with #18). The refusal is 403 `insufficient_scope` naming `system:admin` or the first scope missing, whether or not the credential named exists. Reads need only what they did. The delete route reads the roles and extra scopes from the user row in the transaction of the delete, read committed, with the row locked `for share`, so a change of them in progress is waited for.
+- **U6.** The caller of an account write is judged on its authority now (`src/core/auth/authority.ts`): in built-in mode, first in the write's read-committed transaction, its scopes are cut down to what its own account is entitled to now, and the account must be active (else 403 `principal_disabled`). `BuiltinAccounts.entitlement` (`src/idp/authority.ts`) takes `OWNER_LOCK`, then share locks the caller's user row and then its principal row, so no change of the caller's roles, extra scopes or status commits under the write. This covers every `/v1/idp/*` write and the `system:admin` reads, principal disable and enable, the credential delete, and device enrol, rotate and revoke. So an access token minted before a demotion cannot change accounts with what was taken away, and its `Idempotency-Key` replays are judged against the cut-down scopes (section 6). Within `IDP_ACCESS_TOKEN_TTL`, ordinary data routes and the `users:read` reads still trust the token's scopes. External mode: the external issuer's token is the authority.
+- Every transaction that takes the lock runs at read committed, whatever the database's default, so what it reads after the lock is current.
+- A change made directly in the database is not guarded, and neither is `setStatus`: it knows nothing about roles. A caller that can disable an owner through it has to take `OWNER_LOCK` and check first. `user disable` does (U1) before it writes either status, and `setPrincipalStatus` (`src/core/auth/principalStatus.ts`) does for principals.
 
 ## 2. Session
 
-Implicit. A `session` row plus its `roles`, `device_session_id`, `expires_at`, and the owner's status. Created by better-auth (password sign-in, forwarded sign-in, passkey authentication) or by unlock (`createSessionIssuer`, device path).
-
-States:
-
-| State | Row | Resolves to |
-| --- | --- | --- |
-| Full | `roles IS NULL`, `device_session_id IS NULL` | user principal with all of the user's current roles |
-| Scoped | `roles` is a non-empty subset | user principal with `roles ∩ user.roles`, `scopedDown = true` |
-| Device-bound | `device_session_id` set, device not revoked | user principal; credential routes refused |
-| Orphaned | `device_session_id` set, device revoked or missing | anonymous |
-| Dormant | owner inactive | anonymous |
-| Expired | `expires_at <= now` | anonymous (better-auth) |
-| Deleted | no row | anonymous; *terminal* |
+Implicit. A `session` row plus its `kind`, `expires_at`, and the owner's account status (both the user's and the principal's, section 1). Since migration `0029` the only sessions are the authorization server's own (`kind = 'idp'`, made by its sign-in at `/idp/sign-in`): a check constraint allows no other value and the column has no default, so a row written by anything else (the account store, `src/idp/accountStore.ts`, included) is refused. Its states, events and invariants are in section 14 "IdP session". This section keeps what holds of every session.
 
 | From | Event | Guard | To |
 | --- | --- | --- | --- |
-| (none) | `POST /v1/auth/sign-in` | password ok, active, roles ⊆ held | Full or Scoped |
-| (none) | forwarded `sign-in/username` / `sign-in/email` | password ok, active | Full |
-| (none) | `passkey/verify-authentication` | active | Full |
-| (none) | `POST /v1/auth/unlock` | PIN ok, device not revoked, active | Device-bound (roles = device roles) |
-| any of the above | sign-in under a device-unlocked caller | signing-in user owns the device | Device-bound (ownership stamp, `databaseHooks.session.create.before`) |
-| Device-bound | device or an ancestor revoked | | Deleted (the cascade deletes the row) |
-| any | `sign-out` | | Deleted |
-| Full, Scoped | owner made inactive | | Dormant |
-| Scoped | user loses every role in `roles` | | anonymous at resolution (`principalFromUser` returns anonymous on an empty intersection) |
-| any live | time passes `expires_at` | | Expired |
+| any | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Deleted (every session of the user, and every refresh token the authorization server issued them, section 14) |
+| any | principal disable (CLI or API), or enable of a disabled one | a built-in principal | Deleted (every session of its user) |
+| any | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL`, or bound to a device session the migration revoked | Deleted |
+| any | migration `0021` (device sessions removed) | bound to a device session (`device_session_id` set), revoked or not | Deleted, before the column is dropped |
+| any | migration `0029` (legacy session bearer removed) | `kind <> 'idp'` | Deleted, after the access and refresh tokens anchored to it |
 
 Invariants:
 
-- **S1.** A session never resolves to more roles than the user currently holds: effective roles are `session.roles ∩ user.roles`, computed per request.
-- **S2.** A session row never carries more roles than its sign-in requested. The narrowed roles are written on the INSERT. Before #16 (F7) they were written by a follow-up UPDATE.
-- **S3.** A device-bound session never outlives its device: the session is inserted while holding the device row lock and after re-checking `revoked_at` (unlock), and revoke deletes sessions in the same transaction that sets `revoked_at`.
-- **S4.** Credential management (enrol, API-key create and delete, passkey routes, credential delete) needs a Full session: not scoped, not device-bound, not an API key (`canManageCredentials`, `src/policy/credentials.ts`).
+- **S1–S5.** Retired with the legacy session bearer (#18): no session resolves to a principal, is narrowed, or manages credentials. A person's `/v1` credential is an access token (section 13).
+- **S6.** No session other than an IdP session stands behind an authorization at the built-in authorization server (section 14, G2, I1): the database admits no other kind, and the readers still check `kind = 'idp'`.
+- **S7.** No session is a `/v1` credential, in either mode. Sent as a bearer, a session token is a malformed token (401 `invalid_token`); `/v1` never reads a cookie; every `/v1/auth` path is 404 before anything is read (section 13).
 
-## 3. Device session
+Known gap: a revocation does not stop a request already past its checks. A sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. `user sessions revoke` run later, `user enable` of a disabled user, or enabling a disabled principal, removes the sessions. A request still running when either enable commits is not covered. The same holds for an admin request already past authentication when its caller is disabled: it completes, and that includes a device enrolment. Revoking sessions does not revoke access tokens already issued: they last until they expire (section 13).
 
-Explicit columns, implicit state: `device_sessions.revoked_at`, `pin_failures`, `locked_until`, plus the limiter row `dev:<id>` (section 5). Code: `src/auth/deviceSessions.ts`.
+## 3. Device
 
-Constants: lock for 15 minutes after failures 5, 10, and 15. Revoke at 20 failures.
+Explicit: `device.revoked_at`, plus the status of the device's principal (section 12). Code: `src/core/auth/devices.ts`, routes in `src/core/http/devices.ts`, CLI in `src/core/cli/device.ts`. Rows are never deleted.
 
-States (`n = pin_failures`):
+A device belongs to one truck (`truck_id`, a plain id until trucks exist), not to a person. Its principal has the device's id, kind `device`, issuer `device`, subject the id as text, and the device's name as its display name; both rows are written in one transaction. `scopes` is the concrete truck-device bundle (`TRUCK_DEVICE_SCOPES`) stored at enrolment, never re-derived and never changed; a check constraint refuses an empty list. `secret_hash` is the SHA-256 of a 256-bit secret, shown once in the enrol or rotate response and never stored, logged, audited or replayed. There is no PIN, no failure counter and no lockout.
 
 | State | Condition |
 | --- | --- |
-| Active(n) | not revoked, `locked_until` null or past, `0 ≤ n < 20` |
-| Locked(n) | not revoked, `locked_until > now`, `n ∈ {5, 10, 15}` |
-| Backoff | limiter row `dev:<id>` has `next_allowed_at > now` (orthogonal to Active and Locked) |
-| Exhausted | not revoked, `n ≥ 20` (only between the 20th charge and its revoke) |
-| Revoked | `revoked_at` set; *terminal* (rows are never deleted) |
-
-Unlock runs as: pre-check without locks → prune limiter → transaction 1 (lock row, charge) → bcrypt compare outside any transaction → transaction 2 (revoke if exhausted) or transaction 3 (lock row, reset, insert session).
+| Active | `revoked_at` null, principal `active` |
+| Disabled | `revoked_at` null, principal `disabled` |
+| Revoked | `revoked_at` set (the principal is disabled with it); *terminal* |
 
 | From | Event | Guard | To | Side effects |
 | --- | --- | --- | --- | --- |
-| (none) | `POST /v1/auth/device-sessions` | Full session; parent device (if any) not revoked, locked | Active(0) | secret returned once, PIN bcrypt-hashed |
-| any | unlock | unknown id, wrong secret, or revoked | same | dummy bcrypt, 401, no charge |
-| Locked | unlock | | same | 423, no charge |
-| any non-revoked | unlock | owner inactive | same | 401, no charge |
-| Exhausted | unlock | | Revoked | cascade (section 4), 401 |
-| Active, Locked expired | unlock | Backoff | same | 429, no charge |
-| Active(n) | unlock, charged, wrong PIN | `n+1 ∈ {5,10,15}` | Locked(n+1) | `locked_until = now + 15 min` |
-| Active(19) | unlock, charged, wrong PIN | | Revoked | transaction 2 re-locks, re-checks `n ≥ 20`, cascades |
-| Active(n) | unlock, charged, wrong PIN | otherwise | Active(n+1) | |
-| Active(n) | unlock, charged, correct PIN | not revoked, owner active (re-checked under lock) | Active(0) | `last_unlock_at`, limiter row deleted, device-bound session inserted |
-| any | `DELETE /v1/users/{id}/credentials/{credId}` | | Revoked | cascade |
-| any | an ancestor device revoked | | Revoked | cascade |
+| (none) | `POST /v1/devices` | `devices:write`; a session or an access token, never a device; the caller covers every scope of the bundle (a plain scope covers its `:self` form; else 403 `insufficient_scope` naming the first missing); no `Idempotency-Key` (400) | Active | principal and device rows, secret returned once, `admin_audit` row `device enrol` |
+| Active, Disabled | `POST /v1/devices/{id}/rotate-secret` | `devices:write`, not a device, no `Idempotency-Key` | same | new secret returned once; `secret_rotated_at`; every credential deleted (section 4); audit row |
+| Revoked | rotate | | same | 409 `device-revoked`, refused audit row |
+| Active, Disabled | `POST /v1/devices/{id}/revoke` or CLI `device revoke` | `devices:write`, not a device (API) | Revoked | `revoked_at` set, every credential deleted, principal disabled, all in one transaction; audit row |
+| Revoked | revoke | | same | `revoked_at` kept; any credential deleted again |
+| Active | principal disable (API or CLI, section 12) | | Disabled | every credential deleted |
+| Disabled | principal enable | | Active | every credential deleted again; the device unlocks with its secret |
+| Revoked | principal enable | | same | 409 `device-revoked` (CLI exit 4) |
+| Active | principal disabled by `setStatus` | | Disabled | nothing deleted; credentials stop resolving while it lasts |
+
+Locks: the principal row, then the device row, both `for no key update`, by revoke, rotate and principal disable or enable. Unlock (section 4) holds the principal row `for share` and the device row `for no key update`, so a revoke, disable or rotation waits for an unlock in flight, and an unlock that comes second sees what they wrote.
 
 Invariants:
 
-- **D1.** Revoked is terminal and every transition into it runs the cascade in the same transaction.
-- **D2.** A failure is charged before the PIN compare, so a crash after the charge keeps the failure, and a burst loses the admit check before anyone hashes.
-- **D3.** A correct PIN also charges first, then resets. A correct PIN that lands on failure 5, 10, or 15 sets the lock and clears it in transaction 3.
-- **D4.** A new session commits only while transaction 3 holds the device row lock and sees `revoked_at IS NULL`.
+- **D1.** Revoked is terminal. Every transition into it sets `revoked_at` once, deletes every credential and disables the principal in one transaction.
+- **D2.** A device holds exactly its stored scopes. Nothing enrols with other scopes, nothing changes them, and a device can never enrol, rotate or revoke a device whatever it holds (the routes check the caller's kind as well as its scope).
+- **D3.** No device secret or bearer is stored, logged, put in an audit row or recorded for an idempotent replay: enrol and rotate refuse an `Idempotency-Key`, and only hashes are written.
+- **D4.** A device is never a person's credential. Disabling or changing the account that enrolled it leaves it alone. Routes about accounts, credentials and principals refuse it whatever it holds.
 
-## 4. Credential provenance and the revoke cascade
+## 4. Device credential
 
-Implicit tree. Device sessions, sessions, API keys, and passkeys record the device that minted them (`minted_by_device_session_id`, `session.device_session_id`). There are no foreign keys, because devices are revoked and never deleted.
+Explicit row in `device_credential`: one `olldv_` bearer from one unlock. Only `token_hash` (SHA-256) is stored, unique. Code: `src/core/auth/devices.ts`.
 
-`revokeDeviceTree` (`src/auth/deviceSessions.ts`):
+| State | Condition |
+| --- | --- |
+| Live | row present, `expires_at > now`, device not revoked, principal `active` |
+| Suspended | row present and unexpired, principal disabled by `setStatus` (no code path that disables also leaves the row) |
+| Expired | `expires_at <= now`; deleted at the device's next unlock |
+| Deleted | no row; *terminal* |
 
-1. Collect the root and its descendants breadth-first.
-2. Lock every collected device row in id order.
-3. Re-read children of the locked set and repeat until no new child appears, so a child committed before the locks is not missed.
-4. Set `revoked_at` on all of them, then delete their sessions, API keys, and passkeys.
+| From | Event | Guard | To |
+| --- | --- | --- | --- |
+| (none) | `POST /v1/devices/{id}/unlock` | the secret matches (one constant-time compare on every path, an unknown id included); under the locks of section 3: device not revoked, principal active, secret still the stored one | Live, `expires_at = now + DEVICE_CREDENTIAL_MINUTES` (default 60, 1 to 1440, a boot error otherwise); `last_unlock_at`; the device's expired credentials deleted |
+| (none) | unlock | anything else: unknown id, malformed id, wrong secret, revoked, disabled | (none): one 401 `unauthorized` for all, with no challenge and no limiter row |
+| Live | time passes `expires_at` | | Expired |
+| any | revoke, rotate, principal disable or enable of a disabled one | | Deleted |
+| Live | principal disabled by `setStatus` | | Suspended |
+
+Unlock is public and ignores any `Authorization` header; its body is `{secret}` and nothing else, capped at 64 KiB like the other public auth routes. Its response, and enrol's and rotate's, carry `Cache-Control: no-store`.
 
 Invariants:
 
-- **P1.** After a revoke commits, no session, API key, or passkey minted by any device in the subtree exists.
-- **P2.** Enrol locks the parent row and refuses a revoked parent, so a child cannot be committed under a parent whose revoke has already locked it.
-- **P3.** Locks are taken in id order, and unlock takes the device lock before the cascade does, so unlock and revoke do not deadlock (`test/integration/auth.revoke-during-unlock.test.ts`).
+- **C1.** A bearer is hashed before any lookup and resolved on every request (section 13), so a revoke, rotation or disable is seen by the next one. There is no cache.
+- **C2.** An unlock racing a revoke, rotation or disable leaves no bearer that outlives it: either the unlock commits first and the other deletes its row, or it waits and then refuses.
+- **C3.** An open stream on a device bearer ends at `expires_at` and within one heartbeat of the credential, device or principal stopping being live (section 9).
 
-## 5. Sign-in and unlock failure limiter
+## 5. Sign-in failure limiter
 
-Explicit row per key in `auth_failure`: `name:<username>`, `mail:<email>`, or `dev:<device id>` (`src/auth/accountLimit.ts`). After `n` failures the next attempt waits `min(900, 2^(n-1))` seconds.
+Explicit row per key in `auth_failure` (`src/idp/accountLimit.ts`, `src/idp/LIMITER.md`). The identifier is `name:<username>` (the `mail:<email>` rows of the removed `/v1/auth/sign-in/email` were deleted by migration `0029`). With a usable client address (`src/core/http/clientAddress.ts`) a password attempt is counted in two rows: the failure row `<identifier> net:<network>` (its /24, or its /56 for IPv6), and the identifier's pace row `pace:<identifier>`, unless the network is known: a row of `auth_known_network` under the failure row's key, written by a password success from that network within the last 90 days, makes the attempt skip the pace row entirely. Without one (no socket, or loopback) it is counted in the failure row `<identifier>` alone, as before #15. Device unlock writes no row: its secret is 256 random bits. Migration `0021` deleted the `dev:<device session id>` rows of the removed PIN limiter. After `n` failures the next attempt from that network waits `min(900, 2^(n-1))` seconds; a pace row admits one attempt per 2 seconds from all networks together. Passkey sign-in reads and writes no row.
 
 | State | Condition |
 | --- | --- |
@@ -157,48 +172,50 @@ Explicit row per key in `auth_failure`: `name:<username>`, `mail:<email>`, or `d
 | Absent | `chargeFailure` | Waiting(1) | single statement |
 | Ready(n) | `chargeFailure` | Waiting(n+1) | |
 | Waiting(n) | `chargeFailure` | Waiting(n) | returns `ok: false`, caller answers 429 without hashing |
-| Waiting(n+1) | `undoCharge` (a non-401 outcome) | the prior row, or Absent | compare-and-set on `failures`, so it never undoes someone else's charge |
-| any | `resetFailures` (success) | Absent | |
+| Waiting(n+1) | `undoSignIn` (an outcome after the charge that is neither a success nor a wrong-password 401, or an error) | pace: the prior row, or Absent. Failure row with a network: kept on a 4xx, the prior row on a 5xx or an error. Failure row without a network: the prior row | compare-and-set on `failures` and the exact `next_allowed_at`, so it never undoes someone else's charge |
+| any | `resetFailures` (success) | Absent | the failure row the attempt was counted in, and the identifier's pace row |
 | Prunable | `pruneExpiredFailures` | Absent | at most 32 rows per call, `skip locked` |
+| pace Absent or Ready | an admitted attempt (`chargeSignIn`) from a network that is not known | pace Waiting (2 s) | after the failure row admitted it; a pace that refuses puts the failure row back (`undoCharge`) and answers 429 |
+| pace any | an attempt from a known network | unchanged | the pace is neither checked nor taken |
+| known Absent or any | a password success with a network | known (now) | `auth_known_network` row for `<identifier> net:<network>` and the user; pruned (32 per write, `skip locked`) and ignored after 90 days |
+| known any | `revokeUserCredentials` (password set, disable, session revoke), or a change of the user's username or email by any path (trigger, migration `0026`) | Absent | every row of the user; `user unlock` keeps them |
+| any (every row of a user's username, every network, and its pace row) | `olliefms user unlock <user>` | Absent | audited (`rowsCleared`) |
 
 Invariants:
 
 - **L1.** At most one charge per wait window per key. The charge is one statement that locks the row (`for update`) and re-checks `next_allowed_at`.
 - **L2.** Real and unknown identifiers share key shapes, so a key does not reveal whether an account exists.
 - **L3.** A disabled account keeps its charge and looks like a wrong password.
+- **L4.** Failures from one client network never delay an attempt from another network beyond the 2-second pace, and the pace never locks: an attempt refused by it changes no row. An attempt refused by its own network's wait never touches the pace row. An attempt that is neither a success nor a wrong password never keeps the pace; a refused (4xx) one keeps only its own network's charge, so a network sending them backs off and, once waiting, never touches the pace. A known network never waits for the pace.
+- **L5.** `X-Forwarded-For` is read only from a socket peer in `TRUSTED_PROXIES`; from any other peer it changes no key. A hop may carry a port; IPv4 written as IPv6 (mapped or compatible, dotted or hex) is that IPv4 address. Wrong proxy trust is reported, once per process: a loopback or private-range peer that is not trusted sending the header, and a trusted peer sending a hop that is not an address.
 
-Known and tracked: ADV-10, failed sign-ins letting someone lock a real user out of their account (#7).
+ADV-10 (#7, failed sign-ins locking a real user out): addressed by L4, the passkey path that never consults the limiter, and `user unlock`. A distributed attacker with many networks can still keep the pace row busy for networks that are not known (it slows, never locks; LIMITER.md states the budget); the per-network limiter below bounds each network's volume.
 
-## 6. API key
+### Per-network limiter
 
-Implicit: `apikey` row (`enabled`, `expires_at`, `metadata.scopes`) plus the owner's status. Code: `src/auth/apiKeys.ts`, `resolvePrincipal`.
+In memory, per process: a token bucket per (class, client network) in `src/core/http/limiter.ts`, applied by `mountRateLimits` (`src/app.ts`) to the routes the core and the built-in module declare (`docs/design/rate-limiter.md` has the table). No row.
 
-| State | Condition |
-| --- | --- |
-| Usable | row exists, enabled, not expired, owner active |
-| Disabled | `enabled = false` (better-auth; no route sets it) |
-| Expired | `expires_at ≤ now` |
-| Dormant | owner inactive |
-| Deleted | no row; *terminal* |
-
-| From | Event | Guard | To |
+| From | Event | To | Effect |
 | --- | --- | --- | --- |
-| (none) | `POST /v1/users/{id}/api-keys` | Full session; owner active; requested scopes ⊆ owner scopes ∩ caller scopes | Usable |
-| any | `DELETE /v1/users/{id}/api-keys/{keyId}` | | Deleted |
-| any | minting device revoked | | Deleted (cascade) |
-| Usable | time passes `expires_at` | | Expired |
-| Usable | owner made inactive | | Dormant |
+| (no bucket) | a request of the class from the network | Bucket (burst − 1) | refused with 429 only when empty; a missing bucket starts full |
+| Bucket | time passes | Bucket | refills at the class's rate, never above its burst; elapsed time is floored at 0 (monotonic clock) |
+| Bucket (≥ 1 token) | a request that spends | Bucket (− 1) | the request goes on to the handler |
+| Bucket (< 1 token) | a request that spends | Bucket | 429 with `Retry-After` and `Cache-Control: no-store`, before any body is read; the handler never runs |
+| token-failure bucket | a token or revoke answer of 400 or 401 with `invalid_client` or `invalid_grant` | (− 1, floor 0) | the next request is refused while it is empty (checked with `peek`, which spends nothing) |
+| Bucket | least recently used when the map holds 50 000 | (no bucket) | evicted; it comes back full |
+| any | restart | (no bucket) | every bucket is gone |
 
 Invariants:
 
-- **K1.** A key's scopes at use are `metadata.scopes ∩ owner's current scopes` (`principalFromApiKey`).
-- **K2.** A key cannot mint or delete credentials (S4).
+- **R1.** A request spends at most one token in its class and at most one in `token-failure`; a refused request spends nothing more, and the limiter's own 429 is never a failure.
+- **R2.** A per-network 429 changes no database row: it comes before the handler, so no `auth_failure`, pace or `auth_known_network` row is created, charged, reset or undone, and no device credential is issued.
+- **R3.** `RATE_LIMIT=off` mounts nothing.
+- **R4.** At most 50 000 buckets across every class; `peek` makes no bucket and does not move the eviction order.
+- **R5.** Every request with no usable client network (no socket, loopback) shares one bucket per class. A page post whose Origin is not the issuer's spends nothing; a token, revoke or unlock request with an Origin that is neither the server's nor listed in `CORS_ORIGINS` is refused by its handler before any work and spends nothing; an authorize page request that is another site's subresource or frame (Fetch Metadata) is refused with the forbidden page and spends nothing.
 
-Known and tracked: a key's roles are the owner's current roles, not bounded by its minter. Role-based field masks can show it more than its minter could see (ADV-5, #13).
+## 6. Idempotency key
 
-## 7. Idempotency key
-
-Explicit row in `idempotency_keys`, primary key `(key, principal_id)`. Code: `src/http/idempotency.ts`, used by every registered action (`src/actions/registry.ts`).
+Explicit row in `idempotency_keys`, primary key `(key, principal_id)`. Code: `src/http/idempotency.ts`, used by every registered action (`src/actions/registry.ts`) and by principal disable and enable (`src/core/http/principals.ts`, section 12), which run theirs at read committed.
 
 ### Before #14 (c4cc30c)
 
@@ -218,7 +235,7 @@ One transaction holds the reservation, the action, and the recorded response. A 
 | --- | --- | --- |
 | Absent | yes | no row |
 | Reserved | no | inserted in the running action's transaction |
-| Completed | yes | committed with the response status and body |
+| Completed | yes | committed with the response status, the body, and the caller's `principal_fingerprint` |
 | Stale | yes | Completed, `created_at` older than 24 h |
 | Legacy in-progress | yes | `status = 0` committed by an older server |
 
@@ -230,21 +247,23 @@ One transaction holds the reservation, the action, and the recorded response. A 
 | Reserved (another request's) | request with the same key | other ends within 5 s | waits on the insert, then reads the outcome | |
 | Reserved (another request's) | request with the same key | still running after 5 s | unchanged | 409 `idempotency-in-progress` (`lock_timeout`, so a waiter holds a pool connection for at most 5 s) |
 | (row seen on insert, gone on read) | same key | | inserts again, up to 3 times | runs the action |
-| Completed | same key, same method and path | | Completed | replays the stored response |
+| Completed | same key, same method and path | the caller may see the response (I5) | Completed | replays the stored response |
+| Completed | same key, same method and path | the caller may not (I5) | Completed, unchanged | 422 `idempotency-mismatch`; the action does not run |
 | Completed | same key, different method or path | | Completed | 422 `idempotency-mismatch` |
-| Stale | same key | | Reserved (the row is reused under lock) | runs the action |
+| Stale | same key | | Reserved (the row is reused under lock) | runs the action and records this caller |
 | Legacy in-progress | same key | not stale | unchanged | 409 `idempotency-in-progress` |
 
 Invariants:
 
 - **I1.** An action with a key commits at most once per key per 24 hours. Its writes and its stored response commit together.
 - **I2.** No committed row claims a request is running, so a crash cannot strand a key.
-- **I3.** Keys are scoped per principal kind and user (`user:<id>`, `apikey:<id>`).
+- **I3.** Keys are scoped per principal (`principal:<principal id>`), whatever credential it presents: its sessions, its access tokens and a device's bearers share one row per key, so a retry after a token refresh or a new unlock does not run again, and I5 decides whether another credential of the same principal may see the recorded response. Before the external issuer verifier the scope was per credential kind (`user:<principal id>`, `apikey:<principal id>`). Rows written then no longer match: a retry of such a request within its 24 hours runs again.
 - **I4.** A request waits at most `keyWaitMs` (5 s) for another request with the same key. The timeout covers only the key row; the action runs under the session's own `lock_timeout`.
+- **I5.** A stored response was masked and reach-checked for the caller that ran the action, and a replay does neither again. `principal_fingerprint` records that caller's effective scopes (sorted), `driverProfileId` and, for a device, `truckId`. The response is replayed only to a caller that holds every recorded scope by that exact name and has the same `driverProfileId` and `truckId`, no link matching only no link. A row written before `truckId` was recorded counts as no truck. A caller that has gained scopes still gets it, as first recorded. A row with no fingerprint (written before the column, migration `0015`) is never replayed. On the account routes that judge their caller's authority now (section 1, U6), the caller's effective scopes are that cut-down set, judged before the key is read: a response recorded before the caller lost a scope is not replayed to it (422), and a caller that no longer holds the route's scope is refused (403) before any replay.
 
 Not implemented yet: pruning old keys (spec §14, the maintenance job). Rows stay until the same key is reused after 24 hours.
 
-## 8. Event journal
+## 7. Event journal
 
 `events` is append-only: triggers reject UPDATE, DELETE, and TRUNCATE (migrations 0006, 0007). An AFTER INSERT trigger sends `pg_notify('olliefms_events', id)`, which Postgres delivers at commit (migration 0004). `writeEvent` (`src/events/journal.ts`) is the only writer.
 
@@ -257,12 +276,13 @@ Invariants:
   - Before #15, a bigserial drawn at insert let two writers commit out of id order (F3).
   - Since #15, `writeEvent` takes `pg_advisory_xact_lock(EVENTS_WRITE_LOCK)` before the insert. Event-writing transactions therefore commit in id order.
   - Cost: event-writing transactions serialize from their first `writeEvent` until commit, so write the event last in an action. Throughput, the unenforced write-last rule, and a lock-free alternative are on #19.
-- **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, unlock, credential revoke, and API-key create and delete write no events.
+- **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, device enrol, unlock, rotate and revoke, credential revoke and the admin CLI write no events.
 - **E4.** An event's visibility is decided per entity kind (`registerEventVisibility`). An unregistered kind is visible to no one. Production registers none yet (tracked on #7).
+- **E5.** For an access token (either mode), `actor_id` is the principal id and `actor_kind` is its label for that request (`service` when `sub` equals the client id, otherwise `user`). For a device, `actor_kind` is `device` and `actor_id` its principal id (the device id); who sat in the truck is for the domain row that accepts the device's action to record. None of these sets `on_behalf_of_user_id`. Rows written by a legacy session (before #18) have `actor_kind = 'user'` and the principal id, as a token's do. `apikey` is a legacy `actor_kind`: rows written before API keys were removed keep it, with the key id in `actor_id` and the principal id in `on_behalf_of_user_id` (the column keeps its name within API major 1). Nothing writes that kind now, and those rows are served as written (E1). Neither id column has a foreign key. A built-in principal has its user's id, so older rows name the same principal.
 
-## 9. Events listener connection
+## 8. Events listener connection
 
-In memory, one per process (`src/events/listener.ts`). It holds a dedicated pool client running `LISTEN olliefms_events`.
+In memory, one per process (`src/events/listener.ts`). It holds a dedicated pool client listening on two channels, `olliefms_events` and `olliefms_notifications` (since B1), started by one query. One connection means one state below for both: a period without LISTEN is a gap on both channels, and `onGap()` reaches the subscribers of both buses.
 
 | State | Condition |
 | --- | --- |
@@ -285,11 +305,12 @@ Invariants:
 
 - **N1.** At most one active LISTEN client per listener. Stale error handlers from replaced clients are ignored.
 - **N2.** Since #15, every period without LISTEN ends with `onGap()`. The bus also signals a gap when it cannot load a notified row. Before #15 both cases dropped events silently (F4).
-- **N3.** The bus hands events to subscribers in id order. NOTIFYs arrive in commit order, E2 makes that id order, and the bus loads and delivers one notification at a time. A gap is queued behind loads already in flight, so it reaches subscribers before any later event. Before, each NOTIFY loaded its row concurrently, so a stream could write a later id first and resume past the earlier one (F8).
+  - Since B1, a period without LISTEN is a gap on both buses (events and notifications), but a row that fails to load is a gap only on its own bus: a failed notification load ends notification subscribers and no events stream, and the reverse.
+- **N3.** The bus hands events to subscribers in id order (and notifications likewise: one queue serves both channels, and section 17's lock makes notification commit order id order). NOTIFYs arrive in commit order, E2 makes that id order, and the bus loads and delivers one notification at a time. A gap is queued behind loads already in flight, so it reaches subscribers before any later event. Before, each NOTIFY loaded its row concurrently, so a stream could write a later id first and resume past the earlier one (F8).
 
-## 10. SSE stream
+## 9. SSE stream
 
-In memory, one per `GET /v1/events/stream` (`src/events/stream.ts`).
+In memory, one per `GET /v1/events/stream` (`src/events/stream.ts`) and one per `GET /v1/notifications/stream` (`src/notifications/routes.ts`). Since B1 both run the same lifecycle, `serveStream` (`src/events/sse.ts`); they differ only in the rows read after a cursor, which of them the caller may see, and the frame. Everything in this section holds for both. The notifications stream needs `notifications:read` instead of `events:read`, sees only the caller's own rows (live and replayed, section 17), and writes `event: notification` frames.
 
 Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, plus the `delivered` id set (capped at 1000) and the heartbeat timer.
 
@@ -301,15 +322,21 @@ Flags: `buffering`, `stop`, `bufferOverflow`, `sentVisible`, `closeAndResume`, p
 | Live | rows are written as the bus delivers them; a heartbeat re-checks the principal every 25 s |
 | Ended | unsubscribed, timer cleared; *terminal* |
 
+Opening a stream needs `events:read` (401 anonymous, 403 `insufficient_scope` without it, both before a stream is opened, with the challenges of section 13), as does `GET /v1/events`. The truck-device bundle holds no `events:read`, so a device gets 403. Events are filtered with the principal the stream opened with. Every caller is an access token or a device bearer (section 13), whose scopes cannot change, so the re-check reads none: a demotion reaches a stream when its token expires and the client reconnects with a new one (at most one access-token lifetime; disabling the principal ends it at the next heartbeat). Gained scopes are not picked up until the client reconnects.
+
+On an access token (either mode, section 13) the stream ends at the token's `exp`, with no leeway; on a device bearer (either mode) at its `expires_at`, the same way, and its heartbeat re-checks that the same credential row still resolves: not deleted (revoke, rotation, disable), not expired, the device not revoked, the principal active. A device's scopes never change, so they are not re-read. A request whose token is already at or past `exp`, accepted elsewhere only by the clock leeway, is answered 401 `invalid_token` (`token expired`) before a stream is opened, HEAD included. One timer runs at a time: the next heartbeat, or `exp` when that comes first, never a delay over 2³¹−1 ms; the next timer is armed before a check runs, so a slow check delays neither. The heartbeat re-checks only that the principal row is still the one the token mapped to, `active`, and not a device; the token's scopes cannot change, so they are not re-read. The between-page check of a replay also stops at `exp`, and a live event that arrives after `exp` is not written, so `Last-Event-ID` stays before it and a reconnect with a new token replays it.
+
 | From | Event | To |
 | --- | --- | --- |
 | (none) | request (not HEAD) | Subscribed → Replaying (when a cursor is given) or Draining |
+| (none) | request with an access token at or past `exp` | (none): 401 `invalid_token` |
 | Replaying | empty or short page | Draining (or Ended if the buffer overflowed) |
 | Replaying | full page that sent a visible id | Ended (client resumes from that id) |
 | Replaying | full page of hidden rows | Replaying (next page) |
 | Draining | buffer written | Live |
 | any | client abort | Ended |
-| any | heartbeat or between-page check: principal not live (session gone or expired, device revoked, key gone, user inactive) | Ended |
+| any | heartbeat or between-page check: principal not live (a token's principal row no longer the one it mapped to, or not active; a device's credential deleted or expired, device revoked, principal not active) | Ended |
+| any | an access token's `exp`, or a device bearer's `expires_at`, passes (its own timer, no leeway) | Ended |
 | any | bus gap (since #15) | Ended (client resumes with `Last-Event-ID`) |
 
 Invariants:
@@ -317,13 +344,14 @@ Invariants:
 - **T1.** No live frame is written after the buffer overflowed, so `Last-Event-ID` never moves past a row the stream dropped.
 - **T2.** Each event id is written at most once per stream.
 - **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. A stream opened without a cursor that has not written a frame gives its client nothing to resume from, so it still loses the gap's events (#19).
-- **T4.** A stream ends within one heartbeat of its principal losing access through a credential or user status. Losing a role is not rechecked (#7).
+- **T4.** A stream ends within one heartbeat of its principal losing access through its credential or its principal's status, and at its token's `exp` at the latest. A change of scopes is not seen before `exp` (since #18; a legacy session's stream used to end on one). No query is added per event.
+- **T5.** A stream opened with an access token or a device bearer never writes a frame after it expires.
 
 Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
 
-## 11. Boot
+## 10. Boot
 
-`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth → await LISTEN → build app → bind HTTP.
+`src/boot.ts`, `src/index.ts`. Order: migrate → seed `install_id` → create auth and, in built-in mode, check the authorization server's signing key, then create the first owner from `IDP_BOOTSTRAP_OWNER_*` when set and the IdP has no users at all, then apply `IDP_CLIENTS_FILE` when set (section 14), then with `IDP_DCR=on` narrow every dynamic client's scopes to the OpenID Connect scopes and `IDP_DCR_SCOPES` (section 14, Dynamic registration) → await LISTEN → build app → bind HTTP.
 
 | Step | Concurrency rule |
 | --- | --- |
@@ -335,10 +363,435 @@ Invariants:
 
 - **B1.** Migrations run one instance at a time.
 - **B2.** `install_id` is written once and never replaced.
+- **B3.** Boot never contacts the identity provider. In external mode its discovery document and keys are fetched when the first token arrives (section 13). In built-in mode boot reads (and on first boot creates) the authorization server's signing key, and fails when that key cannot sign as configured (section 14, K2), then creates the bootstrap owner (B6), then applies `IDP_CLIENTS_FILE`, failing when the file does not parse (section 14, Client).
+- **B5.** In built-in mode the module reads `IDP_LOGO_FILE` (a PNG, JPEG or WebP of at most 256 KiB, typed by its bytes) when it is created, and a bad file fails boot. Boot warns when `AUTH_LOCAL_SIGNIN=false` leaves an active owner with no passkey. The core (`limitWarnings`, after the module is loaded) warns when `TRUSTED_PROXIES` is empty in built-in mode or with `RATE_LIMIT=on`, when an entry has prefix 0, and says so when `RATE_LIMIT=off`. Config fails boot when `IDP_ISSUER`'s host is not `RP_ID` or a subdomain of it.
+- **B6.** In built-in mode with `IDP_BOOTSTRAP_OWNER_USERNAME` and `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` set (both or neither, else config fails), boot reads whether any user exists. With one, it logs that the settings are ignored and never opens the file. With none, it reads the file (at most 4 KiB, UTF-8, one trailing newline dropped) and checks the username and the password's length, failing boot on a problem with a message that names the setting and never the value; then, in one read-committed transaction under the owner lock, it reads again and creates the owner only if there is still no user, with an `admin_audit` row `bootstrap owner` (OS user `(server)`). Two instances booting together create one owner. It logs the owner's username and id and that the file should be deleted, never the password.
+- **B4.** In external mode with `OIDC_BOOTSTRAP_SUBJECT` set, boot reads whether a user or service principal exists after seeding `install_id`, and logs that the setting is ignored when one does. It is a read; it writes nothing and never logs the subject.
+
+Migration `0018` creates the `principal` table, copies every user into it (section 12), and then adds the key from `user.id` to `principal.id`. It locks `user` against writes from the copy until it commits, and changes no user, session, device or API key. A server or CLI from before it, run against the migrated database, can no longer create a user, and its `user disable` and `user enable` write the user's status only.
+
+Migration `0020` drops the `apikey` table, its rows and indexes. Every API key stops resolving, and there is no way back. It leaves `events` and `admin_audit` as they are (E5, A3). A server from before it, run against the migrated database, can no longer revoke a device or resolve an API key, so stop those first; an older CLI refuses to run (exit 5).
+
+Migration `0029` removes the legacy session bearer's data (#18). Under an exclusive lock on `session`, `oauth_access_token`, `oauth_refresh_token`, `auth_failure` and `auth_known_network`, it deletes the access tokens anchored to a legacy session or to a refresh token that is, then those refresh tokens (deleting the session alone would set their `session_id` to NULL, and a refresh with no session is allowed, so they would work again), then every session whose `kind` is not `idp`, then the `mail:` limiter rows (`mail:<e>`, `mail:<e> net:<n>`, `pace:mail:<e>`) and known networks. It drops `session.scopes` and its two checks, and constrains `kind` to `idp`. IdP sessions, their refresh tokens and consents, passwords, passkeys and the `name:` rows stay. Stop servers from before it first: a legacy session one writes afterwards fails the check. An open stream on a legacy session lives on the old server, so it ends when that server stops; the client reconnects with a token and `Last-Event-ID`. An `offline_access` grant made in a legacy session that was already signed out before the upgrade has `session_id` NULL and cannot be told from an orphaned IdP grant, so it survives: run `user sessions revoke` for affected users.
+
+Migration `0024` adds `session.kind` (section 2): every existing row becomes `legacy`, then the default is dropped, so a session written without a kind fails; two checks allow only `legacy` and `idp`, and never a narrowed `idp` session. A server from before it cannot write a session against the migrated database (its insert names no kind), so stop it first. An IdP browser session made by #14's test path (a legacy session under the IdP cookie) is no longer accepted at `/idp`: the browser signs in again.
+
+Migration `0025` adds `auth_known_network` (section 5) and makes `passkey.credential_id` unique: it first deletes every later row of a duplicated credential id, keeping the oldest (by `created_at`, a missing one counting as newest, then `id`). A legacy passkey registration of a credential id already registered, to anyone, is refused 400 `PASSKEY_ALREADY_REGISTERED` (the plugin's `afterVerification` check, or the index for a registration racing past it). Migration `0026` adds a trigger on `user` that deletes a user's `auth_known_network` rows when the username or email changes.
+
+Migration `0023` adds the authorization server's empty tables (section 14): `oauth_client`, `oauth_resource`, `oauth_client_resource`, `oauth_refresh_token`, `oauth_access_token`, `oauth_consent`, `oauth_client_assertion` and `jwks`. It changes no existing row.
+
+Migration `0021` removes device sessions. Under an exclusive lock on `device_sessions`, `session`, `passkey` and `auth_failure`, so a server still running cannot commit a device-bound row in between, it deletes every session a device session unlocked, every passkey one registered and every `dev:` limiter row, then drops `session.device_session_id`, `passkey.minted_by_device_session_id` and the `device_sessions` table. No credential a device session made survives it. Migration `0022` adds the empty `device` and `device_credential` tables. A server from before them, run against the migrated database, can no longer sign in or resolve a session (its queries name the dropped columns), so stop it first.
+
+The admin CLI does not boot: it seeds nothing and starts no listener. Before any command it compares the migration journal with `drizzle.__drizzle_migrations` (`src/cli/migrations.ts`) and exits 5 when a migration is pending, or when the database records one newer than the build. `--migrate` applies pending ones with `runMigrations`, under the same lock (B1).
 
 ---
 
-## 12. Findings
+## 11. Admin CLI, admin API and their audit
+
+`olliefms` (`src/cli/`) changes users and their credentials from the host. Whoever can run it is the actor: there is no sign-in. `admin_audit` (`src/db/schema/adminAudit.ts`) records each mutating command: command, target, the OS user the process ran as, `ok` or `refused`, and a detail object.
+
+The admin API's principal disable and enable routes (section 12) record to the same table, with `os_user` `(api)`, the caller's principal id in `actor_principal_id` (migration `0019`; NULL for the CLI and the server), and command `principal disable` or `principal enable`. So do the device routes (section 3): `device enrol`, `device rotate-secret` and `device revoke`, `target` the device id. The CLI's `device revoke` records `device revoke` with the OS user; `device list` records nothing.
+
+A command that changes a user locks the user row and then the principal row, both `for no key update`, and holds them to commit. Any transaction that writes both takes them in that order. `user disable` and `user enable` write both statuses in that transaction.
+
+The `principal` commands (section 12) take, in built-in mode, the owner lock, then the user rows of every built-in pair the change touches (the principal's own and, for a relink to the built-in issuer, the target's), in id order, then the principal rows, in id order. They read whether an active owner exists before and after the change and refuse (`last-owner`) a change that takes the last one away. In external mode they take no owner lock and have no such guard, because roles live at the provider; `disable`, `relink` and `unlink` warn instead. `principal disable` and `enable` share `setPrincipalStatus` with the API: they write the principal's status, never the user's, and sign a built-in account out (section 12). For a device's principal they lock the device row after the principal row, delete its credentials (section 4), and refuse (`device-revoked`) to enable a revoked device's. `relink` and `unlink` refuse (`device-principal`) a device principal. `principal relink --map` writes one row per principal, all in one transaction, or one `refused` row per principal after it rolled back. `previousStatus` in the audit detail is the account's status as the CLI shows it. A user with no builtin principal, which only a change made in the database can produce, is shown as not active, and `disable` and `enable` fail without changing anything.
+
+Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommitted → rolled back.
+
+| Command outcome | Row |
+| --- | --- |
+| Change made, or nothing needed changing (`create-owner --if-none`) | `ok`, in the same transaction as the change |
+| Refused, or the target not found | `refused` with `detail.refusal`, in its own transaction after the change rolled back |
+| Usage error, or any other failure | none, and nothing changed |
+| `idp key rotate` | `ok`, `target` the new key's id, `detail` the new `kid`, its `alg` and the retired kids, in the transaction that makes the key (section 14). Never key material |
+| `idp client add`, `remove`, `disable`, `enable`, `rotate-secret` | `ok`, `target` the client id, in the transaction of the change; `detail` the client id and, per command, its name, method, redirect URIs, scopes and first-party flag, or the refresh tokens and unspent codes (`codes`) removed, or `changed`. Never a secret or its hash. A client that was not found: `refused`, `target` null. `rotate-secret` of a public client: `refused` (`public-client`) |
+| `idp service-account create`, `disable`, `enable`, `rotate-secret`, `delete` (CLI, or `/v1/idp/clients` on a service account) | `ok`, `target` the client id, in the transaction of the change; `detail` per command: name, client id, principal id, scopes, `allowPrivileged`, `authMethod`, `descriptionSet`; or `changed` and `principalBefore` (the principal's status before); never the secret, its hash or the description. Not a service account: `refused`, `target` null (exit 3 `service-account-not-found`). A refused scope (`unavailable-scope`, `privileged-scope`), a caller that does not cover the account (HTTP, `insufficient_scope`), or a principal gone (`service-principal-missing`): `refused` |
+| `IDP_DCR=on` narrows dynamic clients at boot (section 14) | one `ok` row `idp dcr narrow`, OS user `(server)`, `target` null, `detail.clients` the number changed, only when any changed |
+| A dynamic client registers itself (section 14) | none: the `oauth_client` row (`kind`, `created_at`) is the record, and one log line |
+| `IDP_CLIENTS_FILE` applied at boot | one `ok` row per client created or changed, command `idp client seed`, OS user `(server)`, `target` the client id, `detail` the client id, its name, and `created` or the list of fields `changed` (`secret` among them when it changed). Nothing for a client already as the file says |
+| `create-owner`, any `user …` or `idp …` command while `OIDC_ISSUER` is set | none: exit 4 `managed_by_idp` before the arguments are checked or the database is opened |
+| Read command, `oidc verify` and `oidc check` included | none |
+| `IDP_BOOTSTRAP_OWNER_*` creates the first owner at boot (section 10, B6) | `ok`, command `bootstrap owner`, OS user `(server)`, `target` the new user id, `detail` the username, user id, roles and `created`, in the transaction that creates the owner. Nothing when users exist |
+| The server links a principal by verified email (section 12) | `ok`, command `provisioning link`, OS user `(server)`, in the transaction of the link |
+| API disable or enable done, a call that changes nothing included | `ok`, in the transaction of the change |
+| API disable or enable refused after `users:write` was checked: not found, a revoked device's principal, self, owner without `system:admin`, last owner, relinked meanwhile, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction after any change rolled back |
+| API device enrol, rotate or revoke done | `ok`, in the transaction of the change |
+| API device call refused after `devices:write` was checked: the caller is a device, an enroller missing a bundle scope, not found, revoked (rotate), or an `Idempotency-Key` mismatch or still in progress (revoke) | `refused`, `detail.refusal` the problem type, in its own transaction |
+| Admin API user change (`/v1/idp/users`) done | `ok`, command as the CLI's (`user add`, `user disable`, `user enable`, `user role set`, `user password set`, `user password reset-link`) or the API's own (`user scope set`, `user passkey enrol-link`), `os_user` `(api)`, the caller's principal, `credentialKind`, in the transaction of the change |
+| Admin API client change (`/v1/idp/clients`) done | `ok`, the CLI's `idp client …` command, `os_user` `(api)`, the caller's principal, `credentialKind` |
+| Admin API user or client change refused after its scope was checked: not found, dominance (`insufficient_scope`), self, last owner, taken, reserved or ungrantable, local sign-in off, account inactive, public client, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction |
+| A one-time link redeemed (section 16) | `ok`, command `user link redeem`, `os_user` `(server)`, `actor_principal_id` the user's own principal, `detail` the user, purpose, link id and what was signed out or the passkey id |
+| API response replayed under an `Idempotency-Key` | none |
+| API call refused earlier (no credential, no `users:write`, body over the limit), or any other failure | none, and nothing changed |
+| `GET /v1/principals` and `GET /v1/principals/{id}` | none |
+
+Invariants:
+
+- **A1.** Triggers refuse UPDATE, DELETE, and TRUNCATE from ordinary use (migration `0017`). The table owner (the role that ran the migrations) or a superuser can still disable or drop them, so the table is not tamper-proof.
+- **A2.** A change and its row commit together or not at all.
+- **A3.** `detail` holds only the fields listed per command in `src/cli/audit.ts`; an API row holds the principal id, `previousStatus`, the revocation counts (`revoked`: `sessions` and `refreshTokens` for a built-in account, and `consents` on a disable; `deviceCredentials` for a device), `refusal` and the kind of credential that acted (`credentialKind`: `user` for a session or `token`). A device row holds the device and truck ids, `changed`, `credentialsDeleted`, `refusal` and `credentialKind`; never a secret or a hash. Rows written before API keys were removed are unchanged: `credentialKind` may be `apikey`, with the key's id in `apiKeyId`, and revocation details may count API keys; rows written before device sessions were removed may count `deviceSessions` and `passkeys`. No password, hash, token or email address is recorded; a word containing `@` in free text such as `--reason` is replaced. Free text is otherwise stored as typed, up to 500 characters.
+- **A4.** `target` is the user id. For a user that was not found it is the typed reference only if that is a UUID, otherwise null, so a secret typed in the wrong place is not stored. A refused `create-owner` or `user add` records the requested username. For a `principal` command, an API call and `provisioning link`, `target` is the principal id (null for a refused `principal add`, and for an API call naming something that is not an id), and a subject that contains `@` is recorded as `[address]`.
+
+---
+
+## 12. Principal
+
+Explicit: `principal.status` (`src/db/schema/principal.ts`). One row per identity, keyed by `(issuer, subject)`. Code: `src/core/auth/directory.ts`.
+
+A built-in account's principal has `issuer = 'builtin'`, `subject` = the user id as text, and the user's id as its own id. `builtin` is a stored sentinel, not a URL: migration `0018` needed no configuration to write it, a change of public URL orphans nobody, and no OIDC `iss`, which is a URL, can collide with it. It is never sent to a client or printed. Other principals will have ids of their own, so code finds an account's principal by `(issuer, subject)` and never assumes the two ids are equal.
+
+A principal has two independent parts: its **status** and its **link**, the `(issuer, subject)` pair a credential is matched by.
+
+| Status | Condition |
+| --- | --- |
+| Active | `status = 'active'` |
+| Disabled | `status = 'disabled'` |
+
+| Link | Condition | Matches |
+| --- | --- | --- |
+| Built-in | `issuer = 'builtin'`, `subject` a user id | that user's sessions, in built-in mode |
+| Built-in service | `issuer = 'builtin'`, `subject` a client id (never a UUID), kind `service` | that service account's `client_credentials` tokens, in built-in mode |
+| Current | `issuer` = `OIDC_ISSUER` | that issuer's tokens with that `sub`, in external mode |
+| Orphaned | any other issuer URL, or `builtin` in external mode | nothing |
+| Unlinked | `issuer = 'unlinked'`, `subject` = the principal's id | nothing, and never linked by email |
+| Device | `issuer = 'device'`, `subject` the device id | that device's `olldv_` bearers (section 4), in either mode; no token; never linked, relinked or unlinked |
+
+The CLI shows the built-in issuer as its URL (`PUBLIC_BASE_URL` + `/idp`) and never prints `builtin`. `principal list --orphaned` lists every principal whose issuer is neither the configured one (stored form) nor `device`, so unlinked ones too.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | migration `0018`, user status `active` | Active, Built-in | one per existing user |
+| (none) | migration `0018`, any other user status | Disabled, Built-in | |
+| (none) | `createUserAccount` (CLI `create-owner`, `user add`) | Active, Built-in | in the transaction that creates the user |
+| (none) | `POST /v1/devices` (section 3) | Active, Device | kind `device`, in the transaction that creates the device |
+| (none) | `idp service-account create`, or `POST /v1/idp/clients` with `kind: "service"` (section 14) | Active, Built-in service | kind `service`, `subject` the client id, an id of its own, in the transaction that registers the client (`createServicePrincipal`) |
+| Built-in service | `idp service-account delete`, or `DELETE /v1/idp/clients/{id}` of a service account | Disabled, Unlinked | in the transaction that removes the client (`retireServicePrincipal`); its tokens resolve to nobody (401) and `principal enable` cannot revive them |
+| Device | device revoke (section 3) | Disabled | with `revoked_at` and the credentials deleted |
+| (none) | CLI `principal add --issuer I --subject S` | Active, the link named | refused (4) when the pair exists. Holds the bootstrap lock shared |
+| (none) | bootstrap: a verified token, `sub` = `OIDC_BOOTSTRAP_SUBJECT` exactly, [no user or service principal exists] | Active, Current | any mode, no scope needed. Count and insert under the exclusive bootstrap lock, in one transaction. Kind `service` when `sub` = client id, else `user` |
+| (none) | provisioning `create`, or `link-verified-email` with no match: a verified token with at least one catalog scope | Active, Current | `insert … on conflict (issuer, subject) do nothing`, then the row holding the pair is read back. Holds the bootstrap lock shared |
+| Built-in, Orphaned | provisioning `link-verified-email`: a person's token whose verified email equals this row's (section 12, R9), [exactly one such row] | Current, status unchanged | compare-and-set on the old pair; `issuer`, `subject` and the display fields replaced; one `provisioning link` audit row; no event. A lost race starts resolution over (at most 4 tries) |
+| any but Device | CLI `principal relink <principal> --issuer I --subject S`, or `--map FILE` | the link named | compare-and-set on the old pair; refused (4) when another principal holds the new pair. Keeps the id. Owner-guarded in built-in mode (section 11) |
+| any but Device | CLI `principal unlink` | Unlinked | `subject` becomes the principal's id. Owner-guarded in built-in mode |
+| any | CLI `user disable` | Disabled | with the user's status and the sign-out (section 1) |
+| any | CLI `user enable` | Active | with the user's status (section 1) |
+| any | CLI `principal disable`, or `POST /v1/principals/{id}/disable` [not the last active owner in built-in mode; over HTTP also not the caller's own, and an owner only with `system:admin`] | Disabled | the principal's status; the user's is not written. A built-in account's sessions, refresh tokens and consents (section 14), or a device's credentials, are removed, whether or not the status changed. Streams end at the next heartbeat |
+| any | CLI `principal enable`, or `POST /v1/principals/{id}/enable` [over HTTP an owner only with `system:admin`; a device's only while the device is not revoked, else 409 `device-revoked`; in built-in mode a built-in account's only while its user is active, else 409 `user-disabled` (CLI exit 4), since a token is judged by the principal alone and enabling it would bring back the user's unexpired tokens: `user enable` enables both] | Active | the principal's status. A built-in account that was disabled is signed out first, and a disabled device's credentials are deleted again; an active one keeps them. Nothing at an identity provider changes |
+| Active | `setStatus(id, 'disabled')` | Disabled | Nothing is deleted. Its credentials stop resolving at once. Not owner-guarded (section 1) |
+| Disabled | `setStatus(id, 'active')` | Active | Credentials that were not deleted or revoked work again, if the user is active too |
+
+There is no deleted state.
+
+**Changing the status** (`setPrincipalStatus`, `src/core/auth/principalStatus.ts`, for the CLI and the API) runs in one read committed transaction and locks, in this order: `OWNER_LOCK` (built-in mode), the user row of a built-in principal, the principal row, then a device principal's device row. An owner, for this, is a built-in principal whose user holds the `owner` role, active or not, read from the locked row; only built-in mode knows one. The owner lock and the owner and last-active-owner answers come from the built-in identity provider (`OwnerGuard`, `src/idp/ownerProtection.ts`); the user-row lock and the sign-out are the core's own (`src/core/auth/builtinAccount.ts`), so they happen in either mode. A principal relinked between the first read and its lock is not changed (409 `conflict`; the CLI asks to run it again).
+
+The API (`src/core/http/principals.ts`) needs `users:write` and a person or service (a device is 403 `forbidden` whatever it holds). In built-in mode the caller is first judged on its authority now (section 1, U6: 403 `principal_disabled` or `insufficient_scope`). It then answers in this order: 404 `not-found`; 409 `cannot_disable_self`; 403 `insufficient_scope` naming `system:admin` for an owner the caller may not change, or naming the first scope of a built-in account's entitlement (from its locked user row, `OwnerGuard.standing`) the caller does not cover (the dominance rule, section 1, U5); 409 `device-revoked`; 409 `last_owner`. With an external issuer there is neither owner guard nor dominance: the server cannot know who holds `system:admin` or what an external account holds. A change that changes nothing is 200. It accepts `Idempotency-Key` (section 6), matched on the path with the principal id in lower case, so a retry that changes the id's case replays. It writes no event.
+
+**Resolving an unmapped subject** (`Provisioner`, `src/core/auth/provisioning.ts`), external mode only, for a token that passed every verifier check, on a route that is declared and not public:
+
+1. Bootstrap, as above. When it does not apply (a user or service principal exists), go on.
+2. `off`: 403 `principal_not_provisioned`, nothing written.
+3. No catalog scope: 403 `principal_not_provisioned`, nothing written (bootstrap excepted).
+4. `link-verified-email`, a token whose `sub` is not its client id: the candidate address is the token's `email` when `email_verified === true`, else, with `OIDC_USERINFO=auto`, userinfo's on the same terms. userinfo unavailable (timeout, network, 5xx, here or at discovery): 503 `dependency_unavailable`, nothing written. userinfo answers 401 or 403: 403 `principal_not_provisioned` (a fixed detail saying the provider refused to describe the user), nothing written, so a better token can still link. No verified address from it otherwise (any other 4xx, a `sub` mismatch, another unusable answer, no endpoint): create. More than one linkable row: 403 `principal_ambiguous`, nothing written, principal ids logged. Exactly one: link.
+5. Otherwise create.
+
+Whatever row comes back then gets the same checks as a mapped one: a device row or a pair that is not `(OIDC_ISSUER, sub)` is 403 `principal_not_provisioned`, a disabled row 403 `principal_disabled`.
+
+Invariants:
+
+- **R1.** `(issuer, subject)` is unique. `kind` is `user`, `service` or `device`, and `status` is `active` or `disabled`, all held by constraints.
+- **R2.** Every user has a built-in principal. Migration `0018` and `createUserAccount`, the only paths that create a user, write it. The key from `user.id` to `principal.id` is deferred to commit, so a user without a principal of its id cannot be committed. A user whose `(builtin, id)` row is missing, which takes a change in the database, resolves to nobody.
+- **R3.** Principals are never deleted. No code deletes one, and the database refuses to delete one a user references.
+- **R4.** Email is never a key and is not unique. It is NULL, and unverified, unless it is a real address: a placeholder in the `.invalid` domain is never copied (`src/core/auth/email.ts`).
+- **R5.** The stored sentinel `builtin` is never emitted. `/v1/me` shows null for a built-in account's issuer (`shownIssuer`); the CLI, and the principal routes in built-in mode, show the built-in issuer's URL in its place.
+- **R6.** A principal has no roles. `kind`, and the `label` a resolved principal carries, are for audit and filtering and grant nothing.
+- **R7.** `display_name` (the username, else the name, else the id), `username`, `name` and `email` are copied when the account is created. For an issuer's principal, the label is `preferred_username`, else `name`, else `sub`, from the token's claims, else from userinfo, copied at creation and at link time only (a link with neither keeps the row's label). Nothing syncs them afterwards.
+- **R8.** Bootstrap creates a principal only while no principal of kind `user` or `service` exists, any issuer or status. It counts under the exclusive bootstrap lock; every other write that creates or links a principal while an issuer is trusted holds that lock shared, so the count cannot miss a row being written.
+- **R9.** A link needs a verified address on both sides: the token's (or userinfo's) `email_verified === true`, and the row's `email_verified = true`, `kind = 'user'`, its email equal after trimming and lowercasing ASCII letters on both sides (`translate`, never `lower()`, whose Unicode case mapping folds distinct addresses together; a candidate with any character outside printable ASCII never links; no other folding; `.invalid` never), and its issuer neither `OIDC_ISSUER`, `device` nor `unlinked`. A token whose `sub` equals its client id is never linked. Linking never changes `status`.
+- **R10.** Provisioning runs only after the token passed every check, only on a declared route that is not public, and never for a device. userinfo is called only by it, for a subject with no principal: never under `off`, never with `OIDC_USERINFO=off`, never for a client-credentials token, never for permissions (roles and scope in its answer are ignored), and with the token's own `sub` checked against its answer. One call runs at a time per subject and token (keyed by a hash of the token): one token's answer is never used for another. Its endpoint, from discovery, is kept for five minutes; a failed discovery, or an endpoint that may not be used, for 10 seconds. A refusal (401 or 403) matters only where linking needs the address; a lookup for display ignores it.
+- **R11.** Unlinked and device principals are never linked by provisioning, and device principals are never relinked or unlinked by the CLI. A revoked device's principal is never enabled.
+- **R12.** No built-in session, and no device credential, that exists when a disabled principal is enabled through `setPrincipalStatus` survives it. Passkeys do.
+
+`last_seen_at` is not written yet. The principal routes show it, so it is null for now; they show a built-in account's issuer as null in external mode.
+
+## 13. Credential resolution
+
+`resolvePrincipal` (`src/core/auth/principal.ts`) turns a request into one principal. Its `kind` is the credential presented; `principalId` is who it is, and is what events (section 7), idempotency keys (section 6), `/v1/me` and the driver profile lookup use. `userId` is the account, for the routes about that account; an access token and a device have none.
+
+In either mode, `Authorization: Bearer olldv_…` is a device's bearer and is resolved first, before the JWS branch: it is hashed, looked up with its device and principal (section 4), and becomes a `device` principal (`principalId` and `deviceId` the device's id, `truckId`, the stored scopes, the credential's id and `expiresAt`). Anything that does not resolve is 401 `invalid_token` (`error_description="invalid token"`) on a route that needs a caller; it never reaches an issuer's verifier. A device passes `requireScope` by its stored scopes, so every scope outside the truck bundle is 403 `insufficient_scope`; routes about accounts, credentials and principals refuse it with 403 `forbidden` whatever it holds. `/v1/me` answers it with kind `device`, issuer null, driver profile null, `truck: {id}` and `roster: []` (no roster exists yet).
+
+The server runs in exactly one mode, fixed at boot by `OIDC_ISSUER` (`src/config.ts`).
+
+### Built-in mode (`OIDC_ISSUER` unset)
+
+| Presented | Needs | Resolves to |
+| --- | --- | --- |
+| `Authorization: Bearer olldv_…` | a device (above) | |
+| `Authorization: Bearer <anything else>` | the built-in issuer's verifier (below) passes it, and the principal `(builtin, sub)` exists, is not a device and is active | `token` principal. Otherwise refused, as an external issuer's token is (section "External mode" below): 401 `invalid_token` with its fixed reason (a session token, an `olld_` value of the removed API keys, or anything that is not a JWS, is `malformed token`), 503 `dependency_unavailable` when no key set could be read, 403 `principal_not_provisioned` for a subject with no principal (nothing is ever provisioned), 403 `principal_disabled`. Public routes ignore a refusal |
+| a header that is not `Bearer <value>` | | refused: 401 `invalid_token` (`malformed token`) |
+| no `Authorization` header (a cookie is never read) | | `anonymous`: protected routes answer 401 `unauthenticated`, `WWW-Authenticate: Bearer resource_metadata="…"`, no `error` |
+| any error while resolving | | `anonymous` with a refusal: 500 |
+
+No session is a `/v1` credential (section 2, S7). Every method on `/v1/auth` and `/v1/auth/*`, in both modes, is answered 404 `not-found` naming the protected-resource metadata, before the body limits and the resolver (`src/core/http/retired.ts`): nothing is read, resolved, charged or provisioned. A public route, as in external mode, is not resolved at all.
+
+**The built-in issuer's verifier** is `IssuerVerifier` with: issuer `IDP_ISSUER` exactly; audience `API_RESOURCE`; any client; algorithms `RS256` and `ES256`; `typ: at+jwt` required; 60 s leeway; no extra scope claim. Its keys (`LocalJwks`, `src/core/auth/issuer.ts`) are the authorization server's published keys, read in process from its table through `BuiltinAccounts.issuer.loadKeys`, never fetched: read on first use and again after a minute, and again for a `kid` the set does not hold, at most every 5 s across all kids. A failed read keeps the last set; with none, 503. The `token` principal stores the `builtin` marker as its issuer (the stream re-check matches the row by it) and `/v1/me` shows `IDP_ISSUER` in its place. Its scopes are the token's, prefix-stripped and restricted to the catalog, exactly as for an external issuer: the account's roles add nothing.
+
+An **active account** is the user's `status = 'active'` and the status `active` on the principal found by `(builtin, user id)` (`src/idp/account.ts`). It guards the IdP sign-in page, every code and token the authorization server issues (section 14), and the caller of a write that administers accounts or creates something durable (section 1, U6). A token's request reads the principal's status alone (403 `principal_disabled`); so a built-in account's principal is never enabled while its user is not active (section 12, 409 `user-disabled`), and every disable writes the principal's status. Only a change made directly in the database can leave the user disabled under an active principal, and a token issued before it then works on data routes until it expires.
+
+### Challenges
+
+The problem-to-response mapper (`src/http/problems.ts`) is the one place `WWW-Authenticate` is made, from the problem type: `unauthenticated`, `invalid_token` and `insufficient_scope` get a `Bearer` challenge, and no other type does. In both modes it carries `resource_metadata="<API_RESOURCE>/.well-known/oauth-protected-resource"`, on every `/v1` route. That document names `OIDC_ISSUER`, or in built-in mode `IDP_ISSUER`, as the authorization server. Every value is a fixed string, a catalog scope name with the prefix, or built from `API_RESOURCE`, never from the request.
+
+A signed-in caller without a needed scope gets 403 `insufficient_scope` with `requiredScope` (and `alsoAccepted` where the route declares other scopes that admit it): the `requireScope` guard, action routes included, and the `users:read` and `users:write` checks on another user's resources. A wrong password or device secret is 401 `unauthorized`, with no challenge: it is not a bearer credential. An unusable `olldv_` bearer is. A refusal that no scope would lift is 403 `forbidden`.
+
+A CORS preflight (`CORS_ORIGINS` set) is answered before credential resolution, whatever its origin.
+
+### External mode (`OIDC_ISSUER` set)
+
+Only an access token from that one issuer, or a device's `olldv_` bearer (above), authenticates. better-auth is never loaded: no session or cookie is read, the credential and admin routes are not mounted (404, also for a declared path), and `/v1/auth` is 404 as in built-in mode. The device routes are mounted in both modes, and `auth.device-credentials` is listed in both.
+
+| Presented | Resolves to | A route that needs a caller answers |
+| --- | --- | --- |
+| no `Authorization` header (a cookie is ignored) | `anonymous` | 401 `unauthenticated`, `WWW-Authenticate: Bearer resource_metadata="…"`, no `error` |
+| `Bearer olldv_…` | a device (above), or `anonymous` with 401 `invalid_token` | |
+| a header that is not `Bearer <value>`, or a value the verifier refuses | `anonymous` with a refusal | 401 `invalid_token`, `WWW-Authenticate: Bearer error="invalid_token", error_description="<fixed reason>", resource_metadata="…"` |
+| a token judged while no usable key set exists | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After` |
+| a good token, no principal `(OIDC_ISSUER, sub)`, and provisioning (section 12) refuses or does not apply (an undeclared route), or that row is a device | `anonymous` with a refusal | 403 `principal_not_provisioned`, no challenge |
+| a good token, no principal, and its verified email matches more than one principal under `link-verified-email` | `anonymous` with a refusal | 403 `principal_ambiguous` |
+| a good token, no principal, linking needs userinfo and it answers 401 or 403 | `anonymous` with a refusal | 403 `principal_not_provisioned`, its `detail` saying the provider refused to describe the user, no challenge |
+| a good token, no principal, linking needs userinfo and it does not answer | `anonymous` with a refusal | 503 `dependency_unavailable` with `Retry-After: 10` |
+| a good token, principal `disabled` | `anonymous` with a refusal | 403 `principal_disabled` |
+| a good token, principal `active` | `token` principal | |
+| any error while resolving | `anonymous` with a refusal | 500 |
+
+A public route (declared `public`: `/v1/system/health`, `/v1/system/version`, `/openapi.json`, `/llms.txt`, `/.well-known/oauth-protected-resource`) is `anonymous` whatever was presented: its credential is not judged, so nothing is fetched, provisioned or refused. Another method on such a path is not public. The refusal never quotes the token.
+
+The `token` principal carries the principal id, the issuer and subject, the client id (`client_id`, else `azp`), the display name from the row, the token's effective scopes, and its `exp`. Its `label` is `service` when `sub` equals the client id, otherwise `user`, computed per request: the row's `kind` is not rewritten and `last_seen_at` is not written. There is no principal cache, so a disable is seen on the next request.
+
+**The verifier** (`IssuerVerifier`, `src/core/auth/issuer.ts`), in order: a bearer over 8 KiB; not three base64url parts; `iss` (read unverified) not exactly `OIDC_ISSUER`; `alg` outside `OIDC_ALGORITHMS`; no `kid` (string, at most 256 characters). None of these fetches anything. Then the key, the signature and the claims (`jose` `jwtVerify` with explicit algorithms, issuer, audiences, required `exp`, `sub`, `aud`, `iss`, and the clock tolerance for `exp` and `nbf`; an `iat` further ahead than the tolerance is refused too); `typ` (`id+jwt` and `logout+jwt` always refused; `at+jwt` required with `OIDC_REQUIRE_AT_JWT`); `sub` a non-empty string; the client (`client_id`, else `azp`; neither, or both differing, is refused); at least one well-formed scope claim (`scope` string, `scp` string or array of strings, or `OIDC_SCOPE_CLAIM` in either shape); the client allow-list. Effective scopes are the union of those claims, split on spaces, keeping only names with the prefix, stripped once, and only catalog names. Any unexpected error is a refusal.
+
+**Issuer keys** (`RemoteJwks`), per process, in memory:
+
+| State | Condition |
+| --- | --- |
+| Empty | nothing fetched yet (boot fetches nothing) |
+| Fresh | the set was fetched under 5 minutes ago |
+| Stale | 5 to 10 minutes old: a lookup starts a refetch, does not wait for it, and uses this set |
+| Expired | 10 minutes old or more: unusable |
+| Backing off | a fetch failed under 10 s ago: no new fetch is tried |
+
+| From | Event | To |
+| --- | --- | --- |
+| Empty, Expired | a token reaches the key lookup, not backing off | one fetch for everyone waiting (discovery first, unless `OIDC_JWKS_URI` is set or it was already found) |
+| Stale | a token reaches the key lookup, not backing off | the same one fetch, with nobody waiting on it for a `kid` the set holds |
+| (fetch) | succeeds with at least one usable key | Fresh |
+| (fetch) | fails: not 200, a redirect (never followed), over 10 s, over 256 KiB, not JSON, over 100 keys, no usable key, or discovery's `issuer` or `jwks_uri` wrong (a `jwks_uri` must be https when the issuer is) | Backing off; the last set stays until Expired; a discovered `jwks_uri` is forgotten |
+| Fresh, Stale | a `kid` the set does not hold | wait for the fetch already running, else one refetch, started at most once every 30 s across all kids; otherwise 401 |
+| any | a lookup finds no usable set | 503 `dependency_unavailable` |
+
+A usable key is RSA, EC or OKP, has a `kid`, has `use` absent or `sig`, and carries no private member. A token's key must match its `kid` and fit its `alg` (and the key's own `alg`, when it names one). Header `jwk`, `jku`, `x5u` and `x5c` are never used.
+
+## 14. Built-in authorization server
+
+Built-in mode only. `src/idp/authServer.ts`, `src/idp/grant.ts`, `src/idp/issuance.ts`, `src/idp/keys.ts`, `src/idp/oauthRoutes.ts`; tables in `src/db/schema/idp.ts` (migration `0023`). `@better-auth/oauth-provider` with better-auth's `jwt` plugin, pinned to the better-auth version, on a better-auth instance of its own (base path `/idp`, issuer `IDP_ISSUER`). Its sessions are the only sessions (section 2); the account store (`src/idp/accountStore.ts`) shares the user and account tables and is never mounted.
+
+### Endpoints
+
+| Path | State |
+| --- | --- |
+| `GET /idp/.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server/idp` | Open, public. One document from the plugin's metadata, reduced to an allow-list of members and with fixed values for what this server supports: `code` with S256 only, `query` mode, `client_secret_basic`, `client_secret_post` and `none`, the configured signing algorithm, prompts `none`, `login` and `consent`, no `claims`, `request` or `request_uri` parameter. Never introspection, `private_key_jwt`, DPoP or back-channel logout; `registration_endpoint` only with `IDP_DCR=on`. `grant_types_supported` names `client_credentials` only while an enabled service account exists, read per request |
+| `POST /idp/oauth2/register` | `IDP_DCR=on` only (else 404): dynamic registration (below). The register bucket first, then a 16 KiB body |
+| `GET /idp/jwks` | Open, public. The published keys (below), public members only, from an in-process cache of at most 5 s that never outlives a key's publication and is dropped when this process issues a token signed by a key it does not hold |
+| `GET /idp/oauth2/authorize`, `POST /idp/oauth2/token`, `GET`/`POST /idp/oauth2/userinfo`, `POST /idp/oauth2/revoke` | Open, forwarded to the plugin at exactly that path after the checks of the scope rule (below); no DPoP header is forwarded. `POST` bodies are capped at 64 KiB. Token responses are confirmed after the plugin writes (Revocation and issuance, below). Authorize first judges the browser's IdP session (IdP session, below): a session that is not an IdP session (none exists since migration `0029`) under the IdP cookie is a 400 page that clears the cookie; an expired one is forwarded as no session |
+| `GET`/`POST /idp/oauth2/end-session`, `POST /idp/oauth2/end-session/confirm` | Sign-out (below) |
+| `GET`/`POST /idp/sign-in`, `POST /idp/sign-in/passkey-options` | The sign-in page (password and passkey), `src/idp/pages.ts`. A POST needs `Origin` equal to the issuer's origin and the signed double-submit CSRF token; it calls the instance's own sign-in endpoints in process and answers 303 to where they say |
+| `GET`/`POST /idp/consent` | The consent page. It lists requested ∩ entitlement ∩ client and carries that list in the form. A POST needs `Origin` and a CSRF token bound to the session and the signed request; on Allow it assesses the rule again and passes the plugin `scope` = what the form carried ∩ the rule now (a tampered field only shrinks it; a field that leaves no API scope is `access_denied`), which the plugin stores in place of any earlier consent row's scopes and uses for the code. It calls the plugin's `/oauth2/consent` in process, then confirms (Revocation and issuance). A client whose request exceeds the user's entitlement is never fully consented to, so it is asked again at each authorization and `prompt=none` gets `consent_required` |
+| `GET /idp/denied` | The post-login page: a request signed by the plugin is answered `access_denied` at the client's registered redirect URI; anything else gets an error page |
+| `GET /idp/error` | The error page: a fixed list of codes with fixed text and a logged reference; nothing from the request is shown |
+| `GET /idp/assets/passkey.js`, `/idp/assets/idp.css`, `/idp/assets/logo` | The pages' one script, one stylesheet and the `IDP_LOGO_FILE` image (404 without one) |
+| `POST /oauth2/consent`, `/sign-in/password`, `/sign-in/passkey/options`, `/sign-in/passkey` (instance paths) | Enabled in better-auth, never mounted: only the pages call them, in process |
+| Every other path the instance registers (client and consent CRUD, introspection, registration, `/oauth2/continue`, the jwt plugin's `/token` and `/jwks`, better-auth's account routes) | Never mounted, and also in the instance's `disabledPaths` |
+
+Every page: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self' <the validated redirect or post-logout origin>; base-uri 'none'; frame-ancestors 'none'`, `Cache-Control: no-store`, `nosniff`, and `Referrer-Policy: same-origin` on a page with a form. No inline script, style or handler; all markup through one escaping `html` tag.
+
+CORS (`CORS_ORIGINS`, no credentials) covers `/idp/.well-known/*`, `/idp/jwks`, token, revocation, userinfo and `/.well-known/*`; never authorize, consent or end-session, which are page navigations. None of these paths is under `/v1`: no credential resolution or credential guard runs there. better-auth's origin check applies to a `POST` that carries a cookie.
+
+### Scope rule
+
+Every authorization code and access token carries requested ∩ the user's entitlement now (section 1) ∩ the client's allowed scopes, with the prefix, and the OpenID Connect scopes requested (`openid`, `profile`, `email`, `offline_access`). `src/idp/grant.ts`.
+
+| Where | What |
+| --- | --- |
+| Authorize route | For an enabled client and a redirect URI it registered: `resource` must be exactly `API_RESOURCE` (else `invalid_target` to the client); scopes the client may not ask for, or the server does not offer, are dropped; none left of the API's is `access_denied`. `claims` and `dpop_jkt` are dropped. A repeated parameter (other than `resource`) is a page |
+| `postLogin.shouldRedirect` | Before consent and before any code: an account that is not active, a session that is missing, expired, past its absolute lifetime or not an IdP session, or a request the entitlement covers no API scope of, goes to `/idp/denied` |
+| `verification.create.before` | Every code the plugin stores, whatever path minted it (consent skipped, consent given, post-login dispatch): its stored scope is rewritten to the rule, or no code is stored (the plugin answers the client `server_error`): account, session and client as above, exactly `API_RESOURCE`, and the plugin's stored shape (any other shape is refused) |
+| Token route | Without consuming anything: a code whose account or session is no longer usable is `invalid_grant`; a refresh is narrowed to the entitlement and client now (`scope` rewritten), and is `invalid_grant` when the account is not active, the client is gone or disabled, its session (if it still exists) is not an IdP session, or no API scope is left. `client_credentials` must name exactly `API_RESOURCE`, and its token is withheld (400 `unauthorized_client`) unless the principal `(builtin, client id)` is a service principal and active. A response whose `access_token` is not a JWS is withheld (500). Any 200 records the client's `last_used_at`, at most once a minute |
+| `customAccessTokenClaims` | Every access token: scopes within the rule for an active account (a client-credentials token: catalog scopes only, no OpenID Connect scope), exactly `API_RESOURCE`, else `invalid_grant`. Adds `scp` (the scopes) and `nbf` |
+
+Invariants:
+
+- **G1.** No access token holds a scope the account's entitlement does not cover at the moment it is minted, or one its client may not ask for. A refresh carries the scopes still covered, so a demotion reaches the next token, within `IDP_ACCESS_TOKEN_TTL`.
+- **G2.** No code or token is minted for a session that is not an IdP session (`kind = 'idp'`, never narrowed), for an expired or missing session (a code), or for an account that is not active.
+- **G3.** Every access token is a JWT with `typ: at+jwt` and `aud` containing `API_RESOURCE`. `generateOpaqueAccessToken` throws.
+- **G4.** No token, ID token, userinfo answer, discovery document or CLI output carries a placeholder address. ID tokens carry `name` and `preferred_username` with `profile`, and `email` with `email_verified` only for a real address with `email`; userinfo's placeholder `email` is removed by the route. No `roles` claim.
+- **G5.** userinfo answers only for an active account (else 401).
+
+### Signing key
+
+Explicit: `jwks.expires_at`, with the grace period G = max(`IDP_ACCESS_TOKEN_TTL`, ID-token lifetime 900 s) + 60 s.
+
+| State | Condition | Signs | Published, and trusted by the core |
+| --- | --- | --- | --- |
+| Signing | `expires_at` null or in the future, the newest such key | yes | yes |
+| Retired | `expires_at` ≤ now < `expires_at` + G | no | yes |
+| Gone | now ≥ `expires_at` + G | no | no (the row is kept) |
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | first boot in built-in mode, or the plugin signs with no live key | Signing, made for `IDP_SIGNING_ALG` |
+| Signing | `olliefms idp key rotate` | Retired, in the transaction that inserts the new Signing key for `IDP_SIGNING_ALG` and writes the `admin_audit` row (`kid`, `alg`, the retired kids) |
+| Retired | G passes | Gone |
+
+Invariants:
+
+- **K1.** A key's `alg` is `RS256` or `ES256` (a table check); the plugin's own default (EdDSA) cannot be stored.
+- **K2.** Boot fails while the key the plugin would sign with has another `alg` than `IDP_SIGNING_ALG`, or cannot be decrypted with `AUTH_SECRET` (the private key is encrypted with it). `idp key rotate` makes a key that can; nothing is rotated automatically.
+- **K3.** A token verifies only while its `kid` is published. The JWKS endpoint and the core's verifier read the same rows with the same rule; a running server sees a rotation made elsewhere within a minute, or at once on the first token naming the new `kid` (5 s throttle). The JWKS endpoint serves a key set at most 5 s old, never past a retired key's grace, and re-reads at once after this process issues a token whose `kid` it lacks, so a client handed a token can fetch its key.
+
+### Client
+
+Explicit: `oauth_client.disabled`. States Enabled and Disabled. Code: `src/idp/clients.ts`, `src/idp/clientsFile.ts`, `src/idp/cli/idp.ts`.
+
+`oauth_client.kind` (migration `0028`) never changes: `interactive` (registered by an admin for the code flow), `service` (a service account, below), or `dynamic` (a public client that registered itself, below). Checks hold that exactly a `service` client has the `client_credentials` grant, that it is confidential (`client_secret_basic` or `client_secret_post`), and that a `dynamic` client is public (`none`) and never skips consent. `last_used_at` is set when a token is issued to the client, by any grant, at most once a minute; a failure to write it is logged and never fails the issuance.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | `olliefms idp client add` | Enabled | the client and its link to `API_RESOURCE`; a confidential client's secret printed once, its SHA-256 stored; audited |
+| (none) | `IDP_CLIENTS_FILE` names a missing client (boot) | Enabled | as above, the secret read from its own file; `idp client seed` audit row |
+| Enabled, Disabled | `IDP_CLIENTS_FILE` states other values (boot) | same | name, redirect URIs, auth method, scopes, first-party flag and secret brought to the file's; the disabled flag kept; audit row naming the fields. A change of auth method or redirect URIs also deletes its refresh tokens, consents and unspent codes (`dropped` in the audit row); a new secret alone keeps them |
+| Enabled | `idp client disable` | Disabled | refused at authorize and token; its refresh tokens and unspent codes deleted (`codes` in the audit row); consents kept |
+| Disabled | `idp client enable` | Enabled | its unspent codes deleted again, so a code minted while the disable committed is never spent after the enable; nothing restored; consents kept |
+| any | `idp client rotate-secret` [confidential] | same | the new secret's hash replaces the old; the old secret is refused at once; grants stay |
+| any | `idp client remove` | (none) | the client with its refresh tokens, access-token rows, unspent codes, consents and resource link |
+| any | `idp client remove`, `disable`, `enable` or `rotate-secret` naming a service account | same | refused (exit 4, `service-account`; over HTTP the service-account routes apply): its principal changes with it |
+| any | `IDP_CLIENTS_FILE` names a `service` or `dynamic` client | same | boot fails and the file changes nothing |
+
+Every interactive or dynamic client uses the code grant with PKCE (`requirePKCE` stored true), may refresh with `offline_access`, has no client-credentials scopes, may end sessions it started, and authenticates at the token endpoint by exactly its registered method (another is `invalid_client` and consumes nothing). Redirect URIs match exactly, except that a native client's http loopback redirect may change its port. An access token already issued to a disabled or removed client runs out.
+
+### Service account
+
+`oauth_client` rows with `kind = 'service'` and their principal `(builtin, client id)` (section 12). Code: `src/idp/serviceAccounts.ts`, `src/idp/cli/serviceAccount.ts`, `src/idp/admin/clients.ts`. The client's status and the principal's are separate states; the commands move them together. Every change takes `OWNER_LOCK`, then the client row, then the principal row.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | `idp service-account create`, or `POST /v1/idp/clients` `kind: "service"` [catalog scopes, not backlog or retired; `system:admin` and `users:write` only with `--allow-privileged`; over HTTP the caller covers each scope but a service-account-only one] | client Enabled, principal Active | in one transaction; the secret shown once, its SHA-256 stored |
+| any | `disable` | client Disabled, principal Disabled | new tokens `invalid_client`; tokens already issued 403 `principal_disabled`; streams end at the next heartbeat |
+| any | `enable` | client Enabled, principal Active | whatever the principal's status was (`principalBefore` in the audit row) |
+| any | `rotate-secret` | same | the old secret refused at once; tokens already issued run out |
+| any | `delete` | (none); principal Disabled, Unlinked | the client removed; tokens already issued 403 `principal_not_provisioned`; a client whose principal is already gone is removed all the same |
+| client Enabled, principal Active | `principal disable` (section 12) | principal Disabled | new tokens withheld (`unauthorized_client`), old ones refused |
+| any | `disable`, `enable` with the principal unlinked or missing | same | refused (`service-principal-missing`) |
+| principal Disabled, client Disabled or gone | `principal enable` (CLI or HTTP) | same | refused (exit 4 or 409 `service-client-disabled`): `service-account enable` enables both |
+| any | over HTTP, `disable` or `delete` by the service account itself | same | refused 409 `cannot_disable_self` |
+
+A principal status change on a service principal judges its caller against the client's registered scopes, except service-account-only ones (no person holds them). A service account's scopes are never `backlog`, `retired` or `heldByNone`. Over HTTP a first-party interactive client needs a caller covering every scope it may ask for (all a person can hold when unlisted). `last_used_at` is written with `FOR UPDATE SKIP LOCKED`, never waiting on a row lock. A service principal is entitled (`BuiltinAccounts.entitlement`) to its client's registered scopes while the client is an enabled service account and the principal is active; otherwise to nothing (403 `principal_disabled` on an admin write).
+
+### Dynamic registration
+
+`oauth_client` rows with `kind = 'dynamic'`, written by `POST /idp/oauth2/register` with `IDP_DCR=on` (`src/idp/dcr.ts`). Code: `src/idp/dcr.ts`, `src/core/http/limiter.ts`.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | a registration [the register bucket has a token for the client network; body ≤ 16 KiB of valid metadata; a name not this server's or an admin's client's; fewer than 30 dynamic clients made in the last hour (else 429, `Retry-After: 3600`); fewer than 1000 dynamic clients (else 503)] | Enabled | public, PKCE, never first-party, scopes within the OpenID Connect scopes and `IDP_DCR_SCOPES`, linked to `API_RESOURCE`. Counted and written under `DCR_LOCK` in one read-committed transaction |
+| Enabled, Disabled | a registration, while `last_used_at` is null and `created_at` is over 7 days ago, or `last_used_at` is over 90 days ago | (none) | up to 50 a registration, in that transaction, before the counts; its refresh tokens, consents and resource link go with it |
+| Enabled, Disabled | a registration at the live cap, while `last_used_at` is null and `created_at` is over 24 hours ago | (none) | up to 50, then the cap is counted again; an anonymous registrant cannot keep it full with never-used clients |
+| any | boot with `IDP_DCR=on` | same | `scopes` narrowed to what is allowed now; one `idp dcr narrow` audit row when any changed |
+| any | `idp client disable`, `enable`, `remove` (CLI or HTTP) | as for any client | the admin's cleanup |
+
+Every redirect and post-logout URI of a dynamic client is on one host and port (the loopback names, any port, are one); the sign-in page's continuation is gated like authorize; authorize refuses, with a page, a dynamic row that is not. Until the signed-in user has a consent row for a dynamic client, authorize, the denied page and end-session never send the browser to its addresses: errors (`prompt=none` included) are our error page, and end-session goes to its post-logout address only with its ID token as the hint. A dynamic client's URIs are never updated. Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket; `RATE_LIMIT=off` removes it and leaves the database caps.
+
+### Refresh family
+
+Implicit: `oauth_refresh_token` rows of one (client, user) grant. A refresh token is issued only with `offline_access`, is stored as its SHA-256, and is not bound to the IdP session (signing out at the IdP does not revoke it).
+
+| State | Condition |
+| --- | --- |
+| Live | `revoked` and `rotated_at` null, `expires_at` in the future (30 days from issue) |
+| Rotated | `rotated_at` set: it was used once |
+| Revoked | `revoked` set |
+| Expired | `expires_at` passed |
+| Deleted | no row |
+
+| From | Event | To |
+| --- | --- | --- |
+| Live | used at the token endpoint by its client, authenticated by its registered method, [the scope rule leaves an API scope] | Rotated, and a new Live token in its place with the scopes still covered |
+| Live | used while the account is not active, the client is disabled, or nothing of the API is covered | unchanged; `invalid_grant` |
+| Rotated | used again | every token of that client and user deleted (replay) |
+| Live | RFC 7009 revocation by its client | Revoked |
+| any | the client's authentication method or redirect URIs changed by `IDP_CLIENTS_FILE` | Deleted, with the client's consents and unspent codes, in the seed's transaction |
+| Live | time | Expired |
+| any | the user's sign-out everywhere (`user disable`, `enable`, `password set`, `passkey reset`, `sessions revoke`, principal disable), client disable or remove | Deleted, in the transaction of the change |
+
+A refused client authentication (`invalid_client`) consumes nothing. Two concurrent uses of one Live token: the plugin rotates it with a compare-and-set on `revoked`, so one wins and the other gets `invalid_grant`. After a replay the family is deleted in two statements, not atomically (the plugin's own note); a token rotated in between still meets the scope rule at its next use. Consents (`oauth_consent`) are deleted on a disable of the user or principal, with their client, and by a seed change of its method or redirect URIs; a client's disable and enable keep them.
+
+### Revocation and issuance
+
+The plugin writes on its own connection, a statement at a time: a refresh marks the old row rotated and then inserts the new one; a code exchange inserts a refresh token for the code's session; a consent is stored before its code. A revocation committing between two of those statements would not see the row still to come. So (`src/idp/issuance.ts`):
+
+| Side | What it holds |
+| --- | --- |
+| `revokeUserCredentials` (every user sign-out-everywhere above) | an update lock on the `user` row from before its first delete until commit; deletes sessions first, then access-token rows, refresh tokens, consents (on a disable) |
+| A change that ends a client's grants (disable, remove, a seed change of auth method or redirect URIs) | an update lock on the `oauth_client` row until commit; every client change moves `updated_at` |
+| Token route, after a 200 for `authorization_code` or `refresh_token` | a transaction that share-locks the user row and then the client row, and confirms: the refresh token presented still exists (refresh) or the code's session still exists (code), the account is active, the client exists, is enabled and has the `updated_at` read before the plugin ran. Otherwise the refresh token just issued (and access-token rows on it) is deleted and the response is `invalid_grant` |
+| Consent page, after the plugin answers | share-locks the user row; an account that is not active loses every consent, and the answer is an `access_denied` page |
+
+- **R1.** No refresh token, and no consent of a disabled account, outlives the revocation or client change meant to end it, whatever the interleaving: the confirmation runs wholly before the change (whose deletes then see the new row) or wholly after it (and finds what the grant stood on gone). A code exchange inserting for a session already being deleted waits for the revocation and fails its foreign key.
+- **R2.** An access token or ID token minted in that window is withheld with the response. One handed out before the revocation began runs out (at most `IDP_ACCESS_TOKEN_TTL`), unless the principal is disabled.
+
+### IdP session
+
+A `session` row with `kind = 'idp'` (section 2), made only by the sign-in page through the instance's sign-in endpoints (`src/idp/signInPlugin.ts`), carried in the IdP cookie: `__Host-olliefms-idp.session_token` on HTTPS (`Secure`, `Path=/`, no `Domain`, `HttpOnly`, `SameSite=Lax`), `olliefms-idp.session_token` on plain http. The cookie's `Max-Age` is the 90-day cap from sign-in, so it outlives the row's idle extensions; the row enforces 30 days idle and 90 absolute. A username typed at the page is lowercased before the limiter key and the lookup. better-auth's own refresh and cookie cache are off on this instance; `src/idp/idpSession.ts` judges and extends it.
+
+| State | Condition |
+| --- | --- |
+| Live | `kind = 'idp'`, `expires_at` > now, `created_at` > now − 90 days, account active |
+| Inactive | Live but the user or principal is not active (authorize forwards it, and the post-login check denies; the consent page refuses it; sign-out is allowed) |
+| Expired | `expires_at` ≤ now (30 days idle) or `created_at` ≤ now − 90 days |
+| Deleted | no row |
+
+| From | Event | Guard | To |
+| --- | --- | --- | --- |
+| (none) | password sign-in on the page | Origin, CSRF, `AUTH_LOCAL_SIGNIN`, the limiter admits, password ok, account active | Live; cookie set, the old cookie (if any) replaced, its session untouched |
+| (none) | passkey sign-in on the page | Origin, CSRF, a challenge this server made and nobody answered (5 minutes, single use), the issuer's origin, `RP_ID`'s hash, user verification, a counter that does not go back (compare-and-set), account active | Live |
+| Live | resolved (authorize, the pages) a day or more after it was last extended | | Live, `expires_at` = min(now + 30 days, `created_at` + 90 days) |
+| Expired | resolved | | Deleted (the browser is asked to sign in again) |
+| Live | sign-out (below) | the browser's own cookie names it | Deleted, cookie cleared |
+| any | every sign-out-everywhere of section 2 | | Deleted |
+
+- **I1.** Every path that stands on an IdP session (authorize, post-login, code narrowing, the code exchange, refresh narrowing, consent, sign-out) refuses a session whose `kind` is not `idp`.
+- **I2.** No IdP session lives past 90 days from its sign-in, however often it is used.
+- **I3.** A sign-in never adopts a session cookie the browser already carried (no fixation): it always makes a new session, and leaves the old one as it was.
+
+### Sign-out
+
+RP-initiated logout (`src/idp/pages.ts`). Nothing is ended without the browser's own IdP session.
+
+| Request | Answer |
+| --- | --- |
+| An `id_token_hint` that is not this issuer's ID token by signature, issuer and a single audience (an access token, tampered, another issuer), or a `client_id` that is not its audience | 400 page, nothing ended |
+| A valid hint, unexpired, naming (`sid`, `sub`) the session the browser's own cookie carries | forwarded to the plugin, which ends that session; 303 to a registered `post_logout_redirect_uri` (with `state`), else a signed-out page |
+| A valid hint that has expired, naming the browser's own session | the confirmation page (OpenID RP-Initiated Logout §4 accepts an expired hint) |
+| A valid hint, expired or not, with no IdP cookie, or naming another session than the cookie's | 400 page, nothing ended |
+| No hint, with an IdP session | the confirmation page |
+| No hint, no IdP session | 303 to a registered `post_logout_redirect_uri` of an enabled client allowed to end sessions, else a signed-out page; nothing to end |
+| A session that is not an IdP session under the IdP cookie (none exists since migration `0029`) | 400 page, cookie cleared, nothing ended |
+
+The confirmation page is ours; the plugin records what is being confirmed (the session, client and address) in its own signed cookie that lives 5 minutes. `POST /idp/oauth2/end-session/confirm` needs `Origin` and a CSRF token bound to the session; it is then forwarded, and the plugin ends the session only if it is the one its cookie recorded and the one the browser's cookie carries.
+
+- **O1.** A sign-out ends at most the session the request's own IdP cookie carries, and only for an unexpired hint naming it or after that browser confirms.
+
+---
+
+## 15. Findings
 
 Each finding was confirmed by a test that failed before its fix and passes after: F1–F8 on c4cc30c, F9 on #14's first version. Ranked by impact once Phase 1b registers actions; current production reachability is given separately.
 
@@ -364,20 +817,61 @@ Each finding was confirmed by a test that failed before its fix and passes after
 | F4 | `src/events/listener.ts` reconnect path; `src/events/bus.ts` `catch` that only logs | same file: "ends an open stream once the listener is back…" (stream stayed open, event never delivered) |
 | F5 | `src/db/migrate.ts`; drizzle `PgDialect.migrate` takes no lock | `test/integration/boot.concurrent.test.ts`: "both finish migrating an empty database" (one rejected) |
 | F6 | `src/boot.ts`: `if (!getSetting) setSetting` with an upserting `setSetting` | same file: "never replaces an install_id once one is stored" (7 distinct ids from 16 seeders) |
-| F7 | `src/auth/signIn.ts` `signInHandler`: `createSession` then `update(session).set({ roles })`; the same in `createSessionIssuer` | `test/integration/auth.signin-roles-atomic.test.ts` (a `roles: null` row remained) |
+| F7 | `src/idp/signIn.ts` `signInHandler`: `createSession` then `update(session).set({ roles })`; the same in `createSessionIssuer` | `test/integration/auth.signin-roles-atomic.test.ts` (a `roles: null` row remained); since the move to scopes, `test/integration/auth.signin-scopes-atomic.test.ts` |
 | F8 | `src/events/bus.ts`: each NOTIFY's `findFirst` runs concurrently | `test/integration/events.delivery-gaps.test.ts`: "does not deliver a later event while an earlier one is still loading" (got `[4, 3]`) and "reports a failed load before delivering anything after it" (later event delivered, no gap first) |
 | F9 | `src/http/idempotency.ts` after #14: the key insert waits on the other transaction with no `lock_timeout` | `test/integration/idempotency.atomic.test.ts`: "answers 409 when the first request outlasts the key wait…" |
 
 ### Checked and not defects
 
-- **Unlock with a correct PIN clears a lock set by a concurrent wrong PIN.** Both attempts were admitted before the lock existed, and the limiter allows only one charge per wait window, so this needs the two charges in separate windows. That is the intended outcome of a correct PIN (D3).
-- **Deleting an already revoked device answers 204.** It re-runs an idempotent cascade. The credential list hides revoked devices.
-- **A device's `passkey_id` can point to a deleted passkey.** Nothing reads it for authorization; unlock takes only a PIN.
+- **Revoking an already revoked device answers 200.** It keeps `revoked_at` and deletes any credential again.
 - **Concurrent stale idempotency reclaims.** Before #14, a conditional UPDATE on `created_at` let only one reclaim win. Since #14, the row lock does the same.
 
 ### Known and tracked elsewhere
 
-- ADV-5: API-key roles are not bounded by the minter (#13).
-- ADV-10: the sign-in limiter can lock a user out of their account; role removal is not rechecked on open streams; the live write queue is unbounded for a slow reader; event visibility is not registered in production (all on #7).
-- SSE heartbeat overlap, hidden-page cap, and the `referenceId::uuid` cast (#12).
+- ADV-10: the sign-in limiter can lock a user out of their account; the live write queue is unbounded for a slow reader; event visibility is not registered in production (all on #7).
+- SSE heartbeat overlap and hidden-page cap (#12).
 - The global events write lock (throughput, the unenforced write-last rule) and streams with no cursor across a gap (#19).
+
+---
+
+## 16. Account link
+
+Explicit: `account_link` rows (`src/db/schema/auth.ts`, migration `0027`; `src/idp/links.ts`, pages in `src/idp/linkPages.ts`). At most one per user and purpose (`password-reset`, `passkey-enrol`). The token is 32 random bytes, shown once in the URL's fragment; only its SHA-256 is stored.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (none) | CLI `user password reset-link`, `user passkey reset --link`, or `POST /v1/idp/users/{id}/links` [account active; a reset needs `AUTH_LOCAL_SIGNIN`; over HTTP the dominance rule] | Live | upserted on (user, purpose) under the user's row lock; audited with the link id, purpose and expiry, never the token or URL. `passkey reset --link` and `resetPasskeys` delete the passkeys and sign out first |
+| Live | another link of the same purpose issued | (none), and a new Live row | the old token stops working |
+| Live | `POST /idp/account/reset` [Origin, CSRF, form shape, unexpired, account active, passwords match and in bounds] | (none) | in one read-committed transaction: user row locked, link deleted, password written, `revokeUserCredentials` (sessions, refresh tokens, known networks and the user's other link; consents stay), limiter rows cleared, `user link redeem` audit row (`(server)`, the user's principal). No session is made |
+| Live | `POST /idp/account/enrol` [Origin, CSRF, form shape, a challenge from `/idp/account/enrol/options` for this link, unexpired, account active, the issuer's origin, user verification, a credential id not registered] | (none) | the challenge is spent first in its own statement; then user row locked, link deleted, passkey inserted as the passkey plugin writes it, audit row. Nobody is signed out |
+| Live | expiry | (Live row, unusable) | refused as any bad link; pruned (32 at a time) when a link is issued |
+| Live | any sign-out everywhere: `user disable`, `enable` of a disabled user, `password set`, `passkey reset`, `sessions revoke`, principal disable, the API's equivalents, a reset redemption | (none) | deleted in that transaction |
+| Live | user deleted | (none) | cascade |
+
+- **AL1.** A link is redeemed at most once: the redeeming transaction deletes it (`delete … returning`) after locking the user row, so two redemptions racing see one row.
+- **AL2.** Unknown, expired, used, replaced, other-purpose and inactive-account links all answer the same page (`link_invalid`) and write no audit row; a refused verification or a duplicate credential keeps the link.
+- **AL3.** An enrolment challenge lives 5 minutes, is stored by its hash under `idp-passkey-enrol:`, names the link it was made for, and is answered once.
+- **AL4.** A redemption re-checks, under the user row's lock, that the account is still active, so one disabled after the link was looked up is refused and keeps its link. An enrolment stores only a credential whose verified id equals the answer's `id` and is at most 1366 base64url characters, with only the known transports.
+- **AL5.** Naming the account (`POST /idp/account/reset/account`, the enrolment options) spends nothing and answers every token that is not a live link for an active account alike. The pages' script uses the fragment's token, else the one a redrawn page carries, so a page drawn again after a mistake can be submitted again. A token can stay in the browser's history until the link is spent or expires.
+
+## 17. Notification
+
+Since B1 (migration 0030). One `notification` row per recipient (`recipient_principal_id`, a foreign key to `principal.id`, never `user.id`). `type` is free text with no CHECK: which events notify whom (the catalog, recipients and delivery preferences) is open (plan §10 question 18) and is not defined here. Production has no producer yet. An AFTER INSERT trigger sends `pg_notify('olliefms_notifications', id)`, delivered at commit.
+
+Per row: Uncommitted → Unread (committed, `read_at` null) → Read (`read_at` set; *terminal*), or Uncommitted → rolled back (the id becomes a permanent gap, and nothing is delivered).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `createNotification(tx, …)` in the causing write's transaction | Uncommitted |
+| Uncommitted | that transaction commits | Unread (delivered on the recipient's streams) |
+| Uncommitted | that transaction rolls back | (none) |
+| Unread | `POST /v1/notifications/{id}/read` by the recipient | Read |
+| Read | the same request again | Read (nothing is written; `read_at` keeps its first value) |
+
+Invariants:
+
+- **O1.** A notification exists only if its causing write committed. `createNotification` refuses to run outside a transaction.
+- **O2.** Ids become visible in increasing order, as events do (E2): `createNotification` takes `EVENTS_WRITE_LOCK` before its insert, held until commit, so call it last, just before `writeEvent` (the lock is reentrant within the transaction).
+- **O3.** A principal reaches only its own notifications, on every path: the list, mark-read (another's is 404), the stream's live frames and its `Last-Event-ID` replay (`src/policy/notifications.ts`). There is no scope for any particular notification, and the truck-device bundle holds no `notifications:*`, so a device is refused by the routes' scope gate.
+- **O4.** Marking read writes no event and is the only change a row sees. Rows are not deleted. Mark-read refuses `Idempotency-Key` (400): it is idempotent by itself and records nothing for a replay.
+- **O5.** Ids come from one sequence shared by every recipient, as event ids do. A recipient can count other principals' notifications from the gaps between its own ids; the ids reveal nothing else about them.

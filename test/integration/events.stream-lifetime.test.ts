@@ -1,16 +1,20 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  apikey as apikeyTable,
-  deviceSessions,
-  events,
-  session as sessionTable,
-  user as userTable,
-} from "../../src/db/schema/index.js";
+import { buildApp } from "../../src/app.js";
+import { TRUCK_DEVICE_SCOPES } from "../../src/core/auth/deviceScopes.js";
+import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
+import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
+import { streamPrincipalLive, tokenPrincipalLive } from "../../src/core/auth/principal.js";
+import type { Scope } from "../../src/core/auth/scopes.js";
+import { SCOPE } from "../../src/core/auth/scopes.js";
+import { device as deviceTable, events, user as userTable } from "../../src/db/schema/index.js";
 import { writeEvent } from "../../src/events/journal.js";
 import { registerEventVisibility } from "../../src/events/policy.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { cli } from "../helpers/cli.js";
+import { enrol, seedCredential, seedDevice, unlock } from "../helpers/devices.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 const PASSWORD = "correct horse battery";
 const HEARTBEAT_MS = 300;
@@ -30,8 +34,8 @@ let t: TestApp;
 
 beforeAll(async () => {
   t = await testApp({}, { sseHeartbeatMs: HEARTBEAT_MS });
-  registerEventVisibility("replaygap", (p) => p.kind !== "anonymous" && p.kind !== "device");
-  registerEventVisibility("replaylive", (p) => p.kind !== "anonymous" && p.kind !== "device");
+  registerEventVisibility("replaygap", (p) => p.kind !== "anonymous");
+  registerEventVisibility("replaylive", (p) => p.kind !== "anonymous");
   // Rows 101–600 are hidden. 601 and above are visible. Nothing is visible by
   // default; this registration is the test's rule only.
   registerEventVisibility("replayhidden", (_p, e) => Number(e.entityId) >= 601);
@@ -43,12 +47,39 @@ afterAll(async () => {
 
 async function user(username: string) {
   const row = await createUser(t, { username, password: PASSWORD, roles: ["owner"] });
-  const signed = await signInAs(t, username, PASSWORD);
-  return { id: row.id, ...signed };
+  const signed = await accessTokenFor(t, username);
+  return { id: row.id, username, ...signed };
+}
+
+type StreamDevice = { id: string; headers: Record<string, string>; owner: Record<string, string> };
+let devices = 0;
+
+// A device that may open the events stream. The truck bundle holds no
+// events:read, so the row is written with it added; it unlocks like any other.
+async function streamDevice(username: string): Promise<StreamDevice> {
+  const owner = await user(username);
+  const seeded = await seedDevice(t.db, {
+    enrolledBy: owner.id,
+    scopes: [...TRUCK_DEVICE_SCOPES, SCOPE.eventsRead],
+  });
+  const { headers } = await unlock(t.app, seeded.id, seeded.secret);
+  return { id: seeded.id, headers, owner: owner.headers };
 }
 
 function me(headers: Record<string, string>) {
   return t.app.request("/v1/me", { headers });
+}
+
+// Disables a built-in account as `user disable` does: the user and its principal.
+async function userDisable(username: string) {
+  expect((await cli(t, ["user", "disable", username])).code).toBe(0);
+}
+
+// The principal a built-in account's tokens resolve to.
+async function principalOf(userId: string) {
+  const row = await findPrincipalBySubject(t.db, BUILTIN_ISSUER, userId);
+  if (!row) throw new Error("no principal");
+  return row.id;
 }
 
 async function expectClosedWithin(res: Response, startedAt: number) {
@@ -158,106 +189,240 @@ async function collectUntil(res: Response, deadlineMs: number, stop?: (ids: numb
 }
 
 describe("SSE streams end when the principal is revoked", () => {
-  it("closes the stream within one heartbeat after the session is revoked", async () => {
-    const owner = await user("sse.session");
+  it("closes the stream within one heartbeat after the principal is disabled", async () => {
+    const owner = await user("sse.principal");
     const baseline = t.eventBus.subscriberCount();
     const res = await openStream(owner.headers);
     await new Promise((resolve) => setImmediate(resolve));
     expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
-    await t.db.delete(sessionTable).where(eq(sessionTable.token, owner.token));
+    await setStatus(t.db, await principalOf(owner.id), "disabled");
     const started = Date.now();
     await expectClosedWithin(res, started);
     expect(t.eventBus.subscriberCount()).toBe(baseline);
-    expect((await me(owner.headers)).status).toBe(401);
-    expect((await t.app.request("/v1/events/stream", { headers: owner.headers })).status).toBe(401);
+    expect((await me(owner.headers)).status).toBe(403);
+    expect((await t.app.request("/v1/events/stream", { headers: owner.headers })).status).toBe(403);
   });
 
-  it("closes the stream within one heartbeat after the device is revoked", async () => {
-    const owner = await user("sse.device");
-    const enrol = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { ...owner.headers, "content-type": "application/json" },
-      body: JSON.stringify({ deviceName: "tablet", platform: "ios", pin: "4821" }),
+  it("re-checks a token as not live from its exp, with no leeway", async () => {
+    const owner = await user("sse.token.recheck");
+    const live = {
+      kind: "token" as const,
+      principalId: await principalOf(owner.id),
+      label: "user" as const,
+      issuer: BUILTIN_ISSUER,
+      subject: owner.id,
+      clientId: "client",
+      displayName: owner.username,
+      scopes: [SCOPE.eventsRead],
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    expect(await streamPrincipalLive(t, live)).toBe(true);
+    const at = live.expiresAt.getTime();
+    expect(await tokenPrincipalLive(t.db, live, at - 1)).toBe(true);
+    expect(await tokenPrincipalLive(t.db, live, at)).toBe(false);
+    expect(await streamPrincipalLive(t, { ...live, expiresAt: new Date(Date.now() - 1) })).toBe(false);
+  });
+
+  it("ends a token's stream at its exp, with no leeway", async () => {
+    const owner = await user("sse.token.expiry");
+    const principalId = await principalOf(owner.id);
+    const expiresAt = new Date(Date.now() + 2 * HEARTBEAT_MS + 150);
+    // The same app over the same database, with a verifier that accepts one
+    // bearer as the owner's token expiring soon.
+    const verifier = {
+      issuer: "http://localhost:3000/idp",
+      verify: async (bearer: string) =>
+        bearer === "short"
+          ? {
+              ok: true,
+              token: {
+                issuer: "http://localhost:3000/idp",
+                subject: owner.id,
+                clientId: "client",
+                scopes: [SCOPE.eventsRead],
+                expiresAt,
+                profile: { email: null, emailVerified: null, preferredUsername: null, name: null },
+              },
+            }
+          : { ok: false, error: "invalid_token", reason: "malformed token" },
+    } as unknown as IssuerVerifier;
+    const builtin = (await import("../../src/idp/index.js")).createBuiltinAccounts({
+      db: t.db,
+      config: t.config,
+      ...(t.authServer ? { authServer: t.authServer } : {}),
     });
-    expect(enrol.status).toBe(201);
-    const device = (await enrol.json()) as { deviceSessionId: string; deviceSecret: string };
-    const unlock = await t.app.request("/v1/auth/unlock", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        deviceSessionId: device.deviceSessionId,
-        deviceSecret: device.deviceSecret,
-        pin: "4821",
-      }),
+    const app = buildApp({
+      db: t.db,
+      builtin,
+      config: t.config,
+      version: "test",
+      driverProfileIdFor: async () => null,
+      eventBus: t.eventBus,
+      notificationBus: t.notificationBus,
+      sseHeartbeatMs: HEARTBEAT_MS,
+      issuerVerifier: verifier,
     });
-    expect(unlock.status).toBe(200);
-    const token = ((await unlock.json()) as { token: string }).token;
-    const deviceHeaders = { authorization: `Bearer ${token}` };
+    const headers = { authorization: "Bearer short" };
+    expect(((await (await app.request("/v1/me", { headers })).json()) as { id: string }).id).toBe(
+      principalId,
+    );
     const baseline = t.eventBus.subscriberCount();
-    const res = await openStream(deviceHeaders);
+    const res = await app.request("/v1/events/stream", { headers });
+    expect(res.status).toBe(200);
+    const body = await collectUntil(res, expiresAt.getTime() - Date.now() + CLOSE_BUDGET_MS);
+    expect(body.ended).toBe(true);
+    expect(Date.now()).toBeGreaterThanOrEqual(expiresAt.getTime());
+    expect(Date.now()).toBeLessThanOrEqual(expiresAt.getTime() + CLOSE_BUDGET_MS);
+    expect(t.eventBus.subscriberCount()).toBe(baseline);
+    expect((await app.request("/v1/events/stream", { headers })).status).toBe(401);
+  });
+
+  it.each([
+    [
+      "the device is revoked, its credential row still there",
+      async (d: StreamDevice) => {
+        await t.db.update(deviceTable).set({ revokedAt: new Date() }).where(eq(deviceTable.id, d.id));
+      },
+    ],
+    [
+      "the device is revoked through the API",
+      async (d: StreamDevice) => {
+        const res = await t.app.request(`/v1/devices/${d.id}/revoke`, { method: "POST", headers: d.owner });
+        expect(res.status).toBe(200);
+      },
+    ],
+    [
+      "its secret is rotated",
+      async (d: StreamDevice) => {
+        const res = await t.app.request(`/v1/devices/${d.id}/rotate-secret`, {
+          method: "POST",
+          headers: d.owner,
+        });
+        expect(res.status).toBe(200);
+      },
+    ],
+    [
+      "its principal is disabled, its credential row still there",
+      async (d: StreamDevice) => {
+        await setStatus(t.db, d.id, "disabled");
+      },
+    ],
+    [
+      "its principal is disabled through the API",
+      async (d: StreamDevice) => {
+        const res = await t.app.request(`/v1/principals/${d.id}/disable`, {
+          method: "POST",
+          headers: d.owner,
+        });
+        expect(res.status).toBe(200);
+      },
+    ],
+  ])("closes a device's stream within one heartbeat after %s", async (_name, revoke) => {
+    const d = await streamDevice(`sse.device.${++devices}`);
+    const baseline = t.eventBus.subscriberCount();
+    const res = await openStream(d.headers);
     await new Promise((resolve) => setImmediate(resolve));
     expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
-    // The session row stays. Revoke-by-delete would miss the device branch of
-    // streamPrincipalLive and close on a missing session instead.
-    await t.db
-      .update(deviceSessions)
-      .set({ revokedAt: new Date() })
-      .where(eq(deviceSessions.id, device.deviceSessionId));
-    const [sessionRow] = await t.db
-      .select({ id: sessionTable.id })
-      .from(sessionTable)
-      .where(eq(sessionTable.token, token));
-    expect(sessionRow).toBeDefined();
+    await revoke(d);
     const started = Date.now();
     await expectClosedWithin(res, started);
     expect(t.eventBus.subscriberCount()).toBe(baseline);
-    expect((await me(deviceHeaders)).status).toBe(401);
-    expect((await t.app.request("/v1/events/stream", { headers: deviceHeaders })).status).toBe(401);
+    expect((await me(d.headers)).status).toBe(401);
+    expect((await t.app.request("/v1/events/stream", { headers: d.headers })).status).toBe(401);
   });
 
-  it("closes the stream within one heartbeat after the api key is deleted", async () => {
-    const owner = await user("sse.apikey");
-    const created = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
-      method: "POST",
-      headers: { ...owner.headers, "content-type": "application/json" },
-      body: JSON.stringify({ name: "stream-key" }),
-    });
-    expect(created.status).toBe(201);
-    const key = (await created.json()) as { id: string; key: string };
-    const keyHeaders = { authorization: `Bearer ${key.key}` };
+  it("ends a device's stream at its credential's expiry, with no leeway", async () => {
+    const d = await streamDevice("sse.device.expiry");
+    const expiresAt = new Date(Date.now() + 2 * HEARTBEAT_MS + 150);
+    const short = await seedCredential(t.db, d.id, expiresAt);
     const baseline = t.eventBus.subscriberCount();
-    const res = await openStream(keyHeaders);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
-    const del = await t.app.request(`/v1/users/${owner.id}/api-keys/${key.id}`, {
-      method: "DELETE",
-      headers: owner.headers,
-    });
-    expect(del.status).toBe(204);
-    const [gone] = await t.db
-      .select({ id: apikeyTable.id })
-      .from(apikeyTable)
-      .where(eq(apikeyTable.id, key.id));
-    expect(gone).toBeUndefined();
-    const started = Date.now();
-    await expectClosedWithin(res, started);
+    const res = await openStream(short.headers);
+    const body = await collectUntil(res, expiresAt.getTime() - Date.now() + CLOSE_BUDGET_MS);
+    expect(body.ended).toBe(true);
+    expect(Date.now()).toBeGreaterThanOrEqual(expiresAt.getTime());
+    expect(Date.now()).toBeLessThanOrEqual(expiresAt.getTime() + CLOSE_BUDGET_MS);
     expect(t.eventBus.subscriberCount()).toBe(baseline);
-    expect((await me(keyHeaders)).status).toBe(401);
-    expect((await t.app.request("/v1/events/stream", { headers: keyHeaders })).status).toBe(401);
+    expect((await me(short.headers)).status).toBe(401);
+    // The device's other credential is another credential.
+    expect((await me(d.headers)).status).toBe(200);
   });
 
-  it("closes the stream within one heartbeat after the user is disabled", async () => {
+  it("refuses the truck bundle the events stream: it holds no events:read", async () => {
+    const owner = await user("sse.device.bundle");
+    const { device, secret } = await enrol(t.app, owner.headers);
+    const { headers } = await unlock(t.app, device.id, secret);
+    const res = await t.app.request("/v1/events/stream", { headers });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { requiredScope: string }).requiredScope).toBe("olliefms:events:read");
+  });
+
+  it("closes a narrowed token's stream within one heartbeat after `user disable`", async () => {
     const owner = await user("sse.disabled");
+    const narrowed = await accessTokenFor(t, "sse.disabled", [SCOPE.eventsRead]);
     const baseline = t.eventBus.subscriberCount();
-    const res = await openStream(owner.headers);
+    const streams = [await openStream(owner.headers), await openStream(narrowed.headers)];
     await new Promise((resolve) => setImmediate(resolve));
-    expect(t.eventBus.subscriberCount()).toBe(baseline + 1);
-    await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, owner.id));
+    expect(t.eventBus.subscriberCount()).toBe(baseline + 2);
+    await userDisable("sse.disabled");
     const started = Date.now();
-    await expectClosedWithin(res, started);
+    for (const res of streams) await expectClosedWithin(res, started);
     expect(t.eventBus.subscriberCount()).toBe(baseline);
-    expect((await me(owner.headers)).status).toBe(401);
-    expect((await t.app.request("/v1/events/stream", { headers: owner.headers })).status).toBe(401);
+    for (const headers of [owner.headers, narrowed.headers]) {
+      expect((await me(headers)).status).toBe(403);
+      expect((await t.app.request("/v1/events/stream", { headers })).status).toBe(403);
+    }
+  });
+});
+
+// Long enough for two heartbeats, so a re-check has certainly run.
+const OPEN_FOR_MS = HEARTBEAT_MS * 2 + 100;
+
+// A token's scopes come from the token, which cannot change: a demotion reaches
+// a stream when its token expires and the client gets a new one, at most one
+// access-token lifetime later (the accepted gap, plan §2.1, §4.4). Disabling
+// the account is the immediate cut-off.
+describe("SSE streams and a change of scopes", () => {
+  type Roles = Parameters<typeof createUser>[1]["roles"];
+
+  async function account(username: string, roles: Roles, extraScopes: Scope[] = [], asked?: Scope[]) {
+    const row = await createUser(t, { username, password: PASSWORD, roles, extraScopes });
+    const signed = await accessTokenFor(t, username, asked);
+    return { id: row.id, headers: signed.headers };
+  }
+
+  const change = (id: string, values: { roles?: string[]; extraScopes?: string[] }) =>
+    t.db.update(userTable).set(values).where(eq(userTable.id, id));
+
+  async function expectStaysOpenAfter(headers: Record<string, string>, act: () => Promise<unknown>) {
+    const baseline = t.eventBus.subscriberCount();
+    const res = await openStream(headers);
+    await new Promise((resolve) => setImmediate(resolve));
+    await act();
+    const body = await collectUntil(res, OPEN_FOR_MS);
+    expect(body.ended).toBe(false);
+    expect(body.text).toContain(": keepalive");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(t.eventBus.subscriberCount()).toBe(baseline);
+  }
+
+  it("does not end on a role demotion before the token expires", async () => {
+    const user = await account("sse.demoted", ["owner"]);
+    await expectStaysOpenAfter(user.headers, () => change(user.id, { roles: ["dispatcher"] }));
+    // A new token carries the demotion.
+    const fresh = await accessTokenFor(t, "sse.demoted", [SCOPE.usersRead, SCOPE.eventsRead]);
+    expect(((await (await me(fresh.headers)).json()) as { scopes: string[] }).scopes).toEqual([
+      "olliefms:events:read",
+    ]);
+  });
+
+  it("does not end when an extra scope it opened with is removed", async () => {
+    const user = await account("sse.extra", ["dispatcher"], ["users:read"]);
+    await expectStaysOpenAfter(user.headers, () => change(user.id, { extraScopes: [] }));
+  });
+
+  it("keeps a stream open while every scope is still held, through a role change", async () => {
+    const user = await account("sse.kept", ["dispatcher"]);
+    await expectStaysOpenAfter(user.headers, () => change(user.id, { roles: ["dispatcher", "driver"] }));
   });
 });
 
@@ -478,69 +643,38 @@ async function expectRevokeDuringReplay(
 }
 
 describe("SSE replay stops when the principal is revoked", () => {
-  it("ends within one heartbeat when the session is revoked during replay, with no error frame, before the full page is sent", async () => {
-    const owner = await user("sse.replay.session");
-    await expectRevokeDuringReplay(owner.headers, "sse.replay.session", async () => {
-      await t.db.delete(sessionTable).where(eq(sessionTable.token, owner.token));
+  it("ends within one heartbeat when the principal is disabled during replay, with no error frame, before the full page is sent", async () => {
+    const owner = await user("sse.replay.principal");
+    const principalId = await principalOf(owner.id);
+    await expectRevokeDuringReplay(owner.headers, "sse.replay.principal", async () => {
+      await setStatus(t.db, principalId, "disabled");
     });
   });
 
   it("ends within one heartbeat when the device is revoked during replay, with no error frame, before the full page is sent", async () => {
-    const owner = await user("sse.replay.device");
-    const enrol = await t.app.request("/v1/auth/device-sessions", {
-      method: "POST",
-      headers: { ...owner.headers, "content-type": "application/json" },
-      body: JSON.stringify({ deviceName: "tablet", platform: "ios", pin: "4821" }),
-    });
-    expect(enrol.status).toBe(201);
-    const device = (await enrol.json()) as { deviceSessionId: string; deviceSecret: string };
-    const unlock = await t.app.request("/v1/auth/unlock", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        deviceSessionId: device.deviceSessionId,
-        deviceSecret: device.deviceSecret,
-        pin: "4821",
-      }),
-    });
-    expect(unlock.status).toBe(200);
-    const token = ((await unlock.json()) as { token: string }).token;
-    await expectRevokeDuringReplay({ authorization: `Bearer ${token}` }, "sse.replay.device", async () => {
-      await t.db
-        .update(deviceSessions)
-        .set({ revokedAt: new Date() })
-        .where(eq(deviceSessions.id, device.deviceSessionId));
-      const [sessionRow] = await t.db
-        .select({ id: sessionTable.id })
-        .from(sessionTable)
-        .where(eq(sessionTable.token, token));
-      expect(sessionRow).toBeDefined();
+    const d = await streamDevice("sse.replay.device");
+    await expectRevokeDuringReplay(d.headers, "sse.replay.device", async () => {
+      // The credential row stays, so this is the device branch of the re-check.
+      await t.db.update(deviceTable).set({ revokedAt: new Date() }).where(eq(deviceTable.id, d.id));
     });
   });
 
-  it("ends within one heartbeat when the api key is deleted during replay, with no error frame, before the full page is sent", async () => {
-    const owner = await user("sse.replay.apikey");
-    const created = await t.app.request(`/v1/users/${owner.id}/api-keys`, {
-      method: "POST",
-      headers: { ...owner.headers, "content-type": "application/json" },
-      body: JSON.stringify({ name: "replay-key" }),
-    });
-    expect(created.status).toBe(201);
-    const key = (await created.json()) as { id: string; key: string };
-    await expectRevokeDuringReplay({ authorization: `Bearer ${key.key}` }, "sse.replay.apikey", async () => {
-      const del = await t.app.request(`/v1/users/${owner.id}/api-keys/${key.id}`, {
-        method: "DELETE",
-        headers: owner.headers,
+  it("ends within one heartbeat when the device's secret is rotated during replay, with no error frame, before the full page is sent", async () => {
+    const d = await streamDevice("sse.replay.rotated");
+    await expectRevokeDuringReplay(d.headers, "sse.replay.rotated", async () => {
+      const res = await t.app.request(`/v1/devices/${d.id}/rotate-secret`, {
+        method: "POST",
+        headers: d.owner,
       });
-      expect(del.status).toBe(204);
+      expect(res.status).toBe(200);
     });
   });
 
   it("ends within one heartbeat when the user is disabled during replay, with no error frame, before the full page is sent", async () => {
     const owner = await user("sse.replay.disabled");
-    await expectRevokeDuringReplay(owner.headers, "sse.replay.disabled", async () => {
-      await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.id, owner.id));
-    });
+    await expectRevokeDuringReplay(owner.headers, "sse.replay.disabled", () =>
+      userDisable("sse.replay.disabled"),
+    );
   });
 });
 

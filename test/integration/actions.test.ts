@@ -1,13 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resetRegistry } from "../../src/actions/registry.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 import { registerWidgetActions, seedWidget } from "../helpers/widgets.js";
 
 let t: TestApp;
 let ownerH: Record<string, string>;
 let driverH: Record<string, string>;
 let scopedDriverH: Record<string, string>;
+let driverWithPoke: string;
 beforeAll(async () => {
   resetRegistry();
   registerWidgetActions();
@@ -22,15 +24,17 @@ beforeAll(async () => {
     password: "correct horse battery",
     roles: ["driver"],
   });
-  await createUser(t, {
-    username: "diego.driver",
-    password: "correct horse battery",
-    roles: ["driver"],
-    extraScopes: ["widgets:write"],
-  });
-  ownerH = (await signInAs(t, "olivia.owner", "correct horse battery")).headers;
-  driverH = (await signInAs(t, "dan.driver", "correct horse battery")).headers;
-  scopedDriverH = (await signInAs(t, "diego.driver", "correct horse battery")).headers;
+  driverWithPoke = (
+    await createUser(t, {
+      username: "diego.driver",
+      password: "correct horse battery",
+      roles: ["driver"],
+      extraScopes: ["maintenance:delete"],
+    })
+  ).id;
+  ownerH = (await accessTokenFor(t, "olivia.owner")).headers;
+  driverH = (await accessTokenFor(t, "dan.driver")).headers;
+  scopedDriverH = (await accessTokenFor(t, "diego.driver")).headers;
   seedWidget("w1", o.id);
   seedWidget("w2", d.id);
 });
@@ -72,6 +76,12 @@ describe("actions", () => {
     expect(res.status).toBe(404);
     expect(res.headers.get("content-type")).toBe("application/problem+json");
     expect(await res.json()).toMatchObject({ type: "https://olliefms.org/problems/not-found" });
+  });
+  it("presents a driver the base fields only", async () => {
+    seedWidget("w3", driverWithPoke);
+    const res = await post("/v1/widgets/w3/poke", scopedDriverH, { times: 1 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id: "w3", pokes: 1 });
   });
   it("returns 403 with the deny reason when a driver pokes someone else's widget", async () => {
     const res = await post("/v1/widgets/w1/poke", scopedDriverH, { times: 1 });

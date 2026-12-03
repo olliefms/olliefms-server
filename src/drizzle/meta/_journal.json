@@ -99,6 +99,125 @@
       "when": 1791387762961,
       "tag": "0013_black_william_stryker",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796078823183,
+      "tag": "0014_session_scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796080052204,
+      "tag": "0015_principal_fingerprint",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796083958060,
+      "tag": "0016_admin_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796083958833,
+      "tag": "0017_admin_audit_append_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796090778937,
+      "tag": "0018_principals",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796104083241,
+      "tag": "0019_admin_audit_actor",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796106630677,
+      "tag": "0020_remove_api_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796108932958,
+      "tag": "0021_remove_device_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796108933787,
+      "tag": "0022_device_credentials",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796116612117,
+      "tag": "0023_idp_authorization_server",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796125756329,
+      "tag": "0024_session_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796132560607,
+      "tag": "0025_known_networks_unique_passkeys",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796136228166,
+      "tag": "0026_known_network_identifier_change",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796139412812,
+      "tag": "0027_account_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796149271921,
+      "tag": "0028_oauth_client_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796163117387,
+      "tag": "0029_remove_legacy_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796173521070,
+      "tag": "0030_notifications",
+      "breakpoints": true
     }
   ]
 }

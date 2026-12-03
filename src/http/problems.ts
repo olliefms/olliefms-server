@@ -1,8 +1,44 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ZodIssue } from "zod";
+import type { InvalidTokenReason } from "../core/auth/issuer.js";
+import { toWire } from "../core/auth/prefix.js";
+import type { Scope } from "../core/auth/scopes.js";
+import { bearerChallenge } from "./challenges.js";
 
 const BASE = "https://olliefms.org/problems/";
+
+// Slugs are kebab-case, except the identity-provider and RFC 6750 problem types
+// (invalid_token, insufficient_scope, dependency_unavailable,
+// principal_not_provisioned, principal_disabled, principal_ambiguous) and the
+// principal admin refusals (cannot_disable_self, last_owner). Those are
+// snake_case: they are the error contract, and the RFC 6750 codes also appear in
+// WWW-Authenticate.
+
+// resourceMetadata is the URL of the protected-resource document, set by the
+// credential resolver while that document is served.
+type ChallengeEnv = { Variables: { resourceMetadata?: string } };
+
+// The one place a WWW-Authenticate header is made, chosen by problem type. A
+// type not listed here has no challenge.
+function challengeFor(problem: Problem, resourceMetadata: string | undefined): string | null {
+  const metadata = ["resource_metadata", resourceMetadata] as const;
+  switch (problem.slug) {
+    // No error parameter: nothing usable was presented (RFC 6750 §3.1).
+    case "unauthenticated":
+      return bearerChallenge([metadata]);
+    case "invalid_token":
+      return bearerChallenge([["error", problem.slug], ["error_description", problem.detail], metadata]);
+    case "insufficient_scope":
+      return bearerChallenge([
+        ["error", problem.slug],
+        ["scope", String(problem.extra.requiredScope)],
+        metadata,
+      ]);
+    default:
+      return null;
+  }
+}
 
 export class Problem extends Error {
   constructor(
@@ -11,6 +47,9 @@ export class Problem extends Error {
     public readonly title: string,
     public readonly detail?: string,
     public readonly extra: Record<string, unknown> = {},
+    // Response headers that go with this problem, such as Retry-After.
+    // WWW-Authenticate is not one: respond adds it.
+    public readonly headers: Record<string, string> = {},
   ) {
     super(detail ?? title);
   }
@@ -26,20 +65,123 @@ export class Problem extends Error {
       ...this.extra,
     };
   }
+  // The problem as a response outside a handler, for a problem type that has
+  // no challenge (the per-network limiter's refusal, before any resolver).
+  toResponse(): Response {
+    if (challengeFor(this, undefined) !== null) throw new Error(`${this.slug} needs respond(c)`);
+    return new Response(JSON.stringify(this.toBody()), {
+      status: this.status,
+      headers: { ...this.headers, "content-type": "application/problem+json" },
+    });
+  }
   respond(c: Context) {
+    const challenge = challengeFor(this, (c as Context<ChallengeEnv>).get("resourceMetadata"));
     return c.body(JSON.stringify(this.toBody()), this.status as 400, {
+      ...this.headers,
+      ...(challenge ? { "www-authenticate": challenge } : {}),
       "content-type": "application/problem+json",
     });
   }
 }
 
 export const notFound = (detail?: string) => new Problem(404, "not-found", "Not Found", detail);
-export const unauthorized = (detail?: string) => new Problem(401, "unauthorized", "Unauthorized", detail);
+// No credential, or none this server can use, on a route that needs a caller.
+export const unauthenticated = (detail?: string) =>
+  new Problem(401, "unauthenticated", "Unauthenticated", detail);
+// A password or device secret that is wrong, on a route that takes one in its
+// body. Not a bearer credential, so it has a type of its own and no challenge.
+export const credentialsRejected = (detail: string) =>
+  new Problem(401, "unauthorized", "Unauthorized", detail);
 export const forbidden = (detail?: string) => new Problem(403, "forbidden", "Forbidden", detail);
+// A presented access token that is not good. description is one of the
+// verifier's fixed strings and never quotes the token. RFC 6750 §3.1.
+export const invalidToken = (description: InvalidTokenReason) =>
+  new Problem(401, "invalid_token", "Invalid Token", description);
+// A good credential without a scope the request needs. alsoAccepted is the
+// route's own list of other scopes that would do, never worked out from names.
+export const insufficientScope = (required: Scope, prefix: string, alsoAccepted: readonly Scope[] = []) => {
+  const requiredScope = toWire(required, prefix);
+  return new Problem(403, "insufficient_scope", "Forbidden", `Requires scope ${requiredScope}`, {
+    requiredScope,
+    ...(alsoAccepted.length > 0 ? { alsoAccepted: alsoAccepted.map((s) => toWire(s, prefix)) } : {}),
+  });
+};
+// The issuer's keys could not be had, so a token could not be judged. Clients
+// keep their tokens and retry.
+export const dependencyUnavailable = (retryAfterSeconds: number) =>
+  new Problem(
+    503,
+    "dependency_unavailable",
+    "Service Unavailable",
+    "The identity provider's signing keys are unavailable",
+    {},
+    { "retry-after": String(retryAfterSeconds) },
+  );
+// A good token for an identity with no principal here.
+export const principalNotProvisioned = () =>
+  new Problem(403, "principal_not_provisioned", "Forbidden", "No principal is registered for this identity");
+// A good token for an identity with no principal here, which linking by
+// verified email could not judge: the provider's userinfo endpoint answered 401
+// or 403. Nothing was written.
+export const userinfoRefused = () =>
+  new Problem(
+    403,
+    "principal_not_provisioned",
+    "Forbidden",
+    "No principal is registered for this identity, and the identity provider refused to describe the user " +
+      "with this token",
+  );
+// The identity provider's userinfo endpoint did not answer, and linking a new
+// subject by verified email needed it. Nothing was written.
+export const USERINFO_RETRY_AFTER_SECONDS = 10;
+export const userinfoUnavailable = () =>
+  new Problem(
+    503,
+    "dependency_unavailable",
+    "Service Unavailable",
+    "The identity provider's userinfo endpoint is unavailable",
+    {},
+    { "retry-after": String(USERINFO_RETRY_AFTER_SECONDS) },
+  );
+// A good token for a new identity whose verified email matches more than one
+// principal here, so none was linked. An operator links it with the CLI.
+export const principalAmbiguous = () =>
+  new Problem(
+    403,
+    "principal_ambiguous",
+    "Forbidden",
+    "More than one principal matches this identity's verified email; an administrator must link it",
+  );
+// A good token for a principal that is disabled here.
+export const principalDisabled = () =>
+  new Problem(403, "principal_disabled", "Forbidden", "This principal is disabled");
+export const cannotDisableSelf = () =>
+  new Problem(409, "cannot_disable_self", "Conflict", "A principal cannot disable itself");
+export const lastOwner = () =>
+  new Problem(
+    409,
+    "last_owner",
+    "Conflict",
+    "That would disable the last active owner. First give another user the owner role with the " +
+      "olliefms CLI on the server host: `olliefms user role add <user> owner`",
+  );
+// A revoked device stays revoked: its secret cannot be rotated and its
+// principal cannot be enabled. Enrol a new device instead.
+export const deviceRevoked = () =>
+  new Problem(409, "device-revoked", "Conflict", "The device is revoked; enrol a new one");
+export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);
-export const tooManyRequests = (detail?: string) =>
-  new Problem(429, "too-many-requests", "Too Many Requests", detail);
+// With Retry-After when the wait is known (the per-network limiter's refusal).
+export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
+  new Problem(
+    429,
+    "too-many-requests",
+    "Too Many Requests",
+    detail,
+    {},
+    retryAfterSeconds === undefined ? {} : { "retry-after": String(retryAfterSeconds) },
+  );
 export const idempotencyMismatch = (detail?: string) =>
   new Problem(
     422,

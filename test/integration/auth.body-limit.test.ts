@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AUTHENTICATED_BODY_MAX, UNAUTHENTICATED_AUTH_BODY_MAX } from "../../src/app.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
-import { createUser, signInAs } from "../helpers/fixtures.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
 
 let t: TestApp;
 let userId: string;
@@ -11,7 +12,7 @@ beforeAll(async () => {
   userId = (
     await createUser(t, { username: "r10.body", password: "correct horse battery", roles: ["driver"] })
   ).id;
-  headers = (await signInAs(t, "r10.body", "correct horse battery")).headers;
+  headers = (await accessTokenFor(t, "r10.body")).headers;
 });
 afterAll(async () => {
   await t.stop();
@@ -27,15 +28,11 @@ function post(path: string, body: BodyInit, ip = "198.51.100.20") {
   );
 }
 
+// Device unlock is the one route that reads a body with no credential. The
+// retired /v1/auth paths read none at all (legacy-removed.test.ts).
 describe("unauthenticated auth body limit", () => {
   it("rejects an oversized body on the auth routes that read it", async () => {
-    const paths = [
-      "/v1/auth/sign-in",
-      "/v1/auth/sign-in/username",
-      "/v1/auth/sign-in/email",
-      "/v1/auth/unlock",
-      "/v1/auth/passkey/verify-authentication",
-    ];
+    const paths = ["/v1/devices/00000000-0000-7000-8000-000000000001/unlock"];
     for (const path of paths) {
       const res = await post(path, oversized);
       expect(res.status, path).toBe(413);
@@ -55,7 +52,7 @@ describe("unauthenticated auth body limit", () => {
       },
     });
     const res = await t.app.request(
-      "/v1/auth/sign-in/username",
+      "/v1/devices/00000000-0000-7000-8000-000000000001/unlock",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -67,20 +64,20 @@ describe("unauthenticated auth body limit", () => {
     expect(res.status).toBe(413);
   });
 
-  it("still accepts a normal sign-in body and caps authenticated routes at 1 MiB", async () => {
-    const signIn = await post(
-      "/v1/auth/sign-in",
-      JSON.stringify({ username: "r10.body", password: "nope" }),
+  it("still accepts a normal unlock body and caps authenticated routes at 1 MiB", async () => {
+    const unlock = await post(
+      "/v1/devices/00000000-0000-7000-8000-000000000001/unlock",
+      JSON.stringify({ secret: "0".repeat(43) }),
       "198.51.100.22",
     );
-    expect(signIn.status).toBe(401);
-    const under = await t.app.request(`/v1/users/${userId}/api-keys`, {
+    expect(unlock.status).toBe(401);
+    const under = await t.app.request(`/v1/principals/${userId}/disable`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: oversized,
     });
     expect(under.status).not.toBe(413);
-    const over = await t.app.request(`/v1/users/${userId}/api-keys`, {
+    const over = await t.app.request(`/v1/principals/${userId}/disable`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: "x".repeat(AUTHENTICATED_BODY_MAX + 1),

@@ -8,7 +8,6 @@ const base = {
   AUTH_SECRET: "x".repeat(32),
   PUBLIC_BASE_URL: "https://fleet.example.com",
   RP_ID: "fleet.example.com",
-  RP_ORIGIN: "https://fleet.example.com",
 };
 
 describe("loadConfig", () => {
@@ -16,7 +15,28 @@ describe("loadConfig", () => {
     const c = loadConfig(base);
     expect(c.port).toBe(3000);
     expect(c.authLocalSignIn).toBe(true);
+    expect(c.scopePrefix).toBe("olliefms:");
   });
+  it("needs no RP_ORIGIN, and ignores one still set", () => {
+    const without = loadConfig(base);
+    const withIt = loadConfig({ ...base, RP_ORIGIN: "https://fleet.example.com" });
+    expect(withIt).toEqual(without);
+    expect(without).not.toHaveProperty("rpOrigin");
+  });
+  it("loads an empty scope prefix and a custom one", () => {
+    expect(loadConfig({ ...base, OIDC_SCOPE_PREFIX: "" }).scopePrefix).toBe("");
+    expect(loadConfig({ ...base, OIDC_SCOPE_PREFIX: "fleet.example-1_a:" }).scopePrefix).toBe(
+      "fleet.example-1_a:",
+    );
+  });
+  it.each(["olliefms", "Olliefms:", "*:", "a b:", ":", "-a:", "a::", " "])(
+    "rejects the scope prefix %j",
+    (prefix) => {
+      expect(() => loadConfig({ ...base, OIDC_SCOPE_PREFIX: prefix })).toThrow(
+        /^Invalid configuration: OIDC_SCOPE_PREFIX: /,
+      );
+    },
+  );
   it("rejects a short AUTH_SECRET", () => {
     expect(() => loadConfig({ ...base, AUTH_SECRET: "short" })).toThrow(/AUTH_SECRET/);
   });
@@ -28,11 +48,56 @@ describe("loadConfig", () => {
   it("boots from the shipped .env.example only once AUTH_SECRET is set", () => {
     const example = parseEnv(readFileSync(new URL("../../.env.example", import.meta.url), "utf8"));
     expect(() => loadConfig(example)).toThrow(/AUTH_SECRET/);
-    expect(() => loadConfig({ ...example, AUTH_SECRET: "x".repeat(32) })).not.toThrow();
+    expect(loadConfig({ ...example, AUTH_SECRET: "x".repeat(32) }).scopePrefix).toBe("olliefms:");
+  });
+  it("reads TRUSTED_PROXIES as a list of addresses and CIDR blocks", () => {
+    expect(loadConfig(base).trustedProxies).toEqual([]);
+    expect(
+      loadConfig({ ...base, TRUSTED_PROXIES: "127.0.0.1/32, ::1/128,10.0.0.0/8,192.0.2.7" }).trustedProxies,
+    ).toEqual(["127.0.0.1/32", "::1/128", "10.0.0.0/8", "192.0.2.7"]);
+    for (const bad of ["10.0.0.0/33", "::1/129", "fleet.example.com", "10.0.0.0/x", "*"]) {
+      expect(() => loadConfig({ ...base, TRUSTED_PROXIES: bad })).toThrow(
+        /^Invalid configuration: TRUSTED_PROXIES: /,
+      );
+    }
   });
   it("strips a trailing slash from PUBLIC_BASE_URL", () => {
-    expect(loadConfig({ ...base, PUBLIC_BASE_URL: "https://x.example/" }).publicBaseUrl).toBe(
-      "https://x.example",
-    );
+    expect(
+      loadConfig({ ...base, RP_ID: "x.example", PUBLIC_BASE_URL: "https://x.example/" }).publicBaseUrl,
+    ).toBe("https://x.example");
+  });
+  it("gives a device credential 60 minutes unless DEVICE_CREDENTIAL_MINUTES says otherwise", () => {
+    expect(loadConfig(base).deviceCredentialMinutes).toBe(60);
+    expect(loadConfig({ ...base, DEVICE_CREDENTIAL_MINUTES: "1" }).deviceCredentialMinutes).toBe(1);
+    expect(loadConfig({ ...base, DEVICE_CREDENTIAL_MINUTES: "1440" }).deviceCredentialMinutes).toBe(1440);
+  });
+  it.each(["0", "1441", "-5", "1.5", "60m", "abc", " 60", "1e2"])(
+    "rejects DEVICE_CREDENTIAL_MINUTES %j at boot",
+    (value) => {
+      expect(() => loadConfig({ ...base, DEVICE_CREDENTIAL_MINUTES: value })).toThrow(
+        /^Invalid configuration: DEVICE_CREDENTIAL_MINUTES: /,
+      );
+    },
+  );
+
+  // RATE_LIMIT: exactly on or off, in both modes; unset or empty is on.
+  const externalBase = { ...base, OIDC_ISSUER: "https://issuer.example.com" };
+  describe.each([
+    ["built-in", base],
+    ["external", externalBase],
+  ])("RATE_LIMIT in %s mode", (_mode, env) => {
+    it("is on when unset or empty", () => {
+      expect(loadConfig(env).rateLimit).toBe("on");
+      expect(loadConfig({ ...env, RATE_LIMIT: "" }).rateLimit).toBe("on");
+    });
+    it("reads on and off", () => {
+      expect(loadConfig({ ...env, RATE_LIMIT: "on" }).rateLimit).toBe("on");
+      expect(loadConfig({ ...env, RATE_LIMIT: "off" }).rateLimit).toBe("off");
+    });
+    it.each(["OFF", "On", "false", "0", "true", "1", " off", "no"])("rejects %j at boot", (value) => {
+      expect(() => loadConfig({ ...env, RATE_LIMIT: value })).toThrow(
+        /^Invalid configuration: RATE_LIMIT: must be on or off$/,
+      );
+    });
   });
 });

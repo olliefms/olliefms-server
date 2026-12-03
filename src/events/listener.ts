@@ -1,17 +1,29 @@
 import type pg from "pg";
 
-const CHANNEL = "olliefms_events";
+export const EVENTS_CHANNEL = "olliefms_events";
+export const NOTIFICATIONS_CHANNEL = "olliefms_notifications";
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
 
+type OnId = (id: number) => unknown;
+
+// One connection listens on every channel given: a function alone is the
+// events channel's handler. NOTIFYs on all of them arrive in commit order.
 // onGap runs when LISTEN comes back after it was down: after a dropped
 // connection, or after a first connect that failed. NOTIFYs sent while it was
-// down are gone, so subscribers must resume from the events table.
+// down are gone, on every channel, so subscribers must resume from the tables.
 export async function startListener(
   pool: pg.Pool,
-  onEventId: (id: number) => unknown,
+  handlers: OnId | Record<string, OnId>,
   onGap: () => void = () => {},
 ) {
+  const byChannel: Record<string, OnId> =
+    typeof handlers === "function" ? { [EVENTS_CHANNEL]: handlers } : handlers;
+  const channels = Object.keys(byChannel);
+  if (channels.length === 0) throw new Error("events listener needs a channel");
+  // One query, so the session's LISTENs start together.
+  const listen = channels.map((channel) => `LISTEN ${channel}`).join("; ");
+  const unlisten = channels.map((channel) => `UNLISTEN ${channel}`).join("; ");
   let stopped = false;
   let missedNotifications = false;
   let client: pg.PoolClient | undefined;
@@ -53,7 +65,7 @@ export async function startListener(
       return;
     }
     try {
-      await c.query(`LISTEN ${CHANNEL}`);
+      await c.query(listen);
     } catch (err) {
       console.error("events listener failed to LISTEN", err);
       missedNotifications = true;
@@ -62,18 +74,19 @@ export async function startListener(
       return;
     }
     if (stopped) {
-      await c.query(`UNLISTEN ${CHANNEL}`).catch(() => {});
+      await c.query(unlisten).catch(() => {});
       c.release();
       return;
     }
 
     const notificationHandler = (msg: pg.Notification) => {
-      if (msg.channel !== CHANNEL || !msg.payload) return;
+      const onId = Object.hasOwn(byChannel, msg.channel) ? byChannel[msg.channel] : undefined;
+      if (!onId || !msg.payload) return;
       // The callback is async. A rejection here used to be unhandled, and Node
       // exits on that. The client resumes from Last-Event-ID.
       // then() catches a sync throw as well as a rejected promise.
       void Promise.resolve()
-        .then(() => onEventId(Number(msg.payload)))
+        .then(() => onId(Number(msg.payload)))
         .catch((err: unknown) => {
           console.error("events listener failed to handle notification", err);
         });
@@ -116,7 +129,7 @@ export async function startListener(
       if (c) {
         c.removeAllListeners("notification");
         c.removeAllListeners("error");
-        await c.query(`UNLISTEN ${CHANNEL}`).catch(() => {});
+        await c.query(unlisten).catch(() => {});
         c.release();
       }
     },

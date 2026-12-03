@@ -4,6 +4,9 @@
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
+  "bin": {
+    "olliefms": "dist/cli/index.js"
+  },
   "engines": {
     "node": ">=24"
   },
@@ -13,22 +16,27 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:matrix": "AUTH_MATRIX_IDPS=${AUTH_MATRIX_IDPS:-all} vitest run test/auth-matrix/idps",
+    "test:matrix:pull": "tsx scripts/pull-matrix-images.ts",
     "lint": "biome check .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "db:generate": "drizzle-kit generate",
-    "openapi": "tsx scripts/emit-openapi.ts && biome format --write openapi.json"
+    "openapi": "tsx scripts/emit-openapi.ts && biome format --write openapi.json",
+    "scopes": "tsx scripts/emit-scopes.ts"
   },
   "dependencies": {
-    "@better-auth/api-key": "^1.7.20",
-    "@better-auth/core": "^1.7.20",
-    "@better-auth/passkey": "^1.7.20",
-    "@hono/node-server": "^1.14",
+    "@better-auth/core": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "@better-auth/utils": "0.5.1",
+    "@better-fetch/fetch": "1.3.3",
+    "@hono/node-server": "^1.19.19",
     "@hono/zod-openapi": "^1.6.3",
-    "bcryptjs": "^3.0",
-    "better-auth": "^1.7.20",
-    "better-call": "1.4.5",
+    "@simplewebauthn/server": "13.3.3",
+    "better-auth": "1.7.29",
+    "better-call": "1.4.6",
     "drizzle-orm": "^0.45",
     "hono": "^4.13.11",
+    "jose": "^6.2.17",
     "pg": "^8.16",
     "zod": "^4.6.7"
   },
@@ -36,8 +44,10 @@
     "@biomejs/biome": "^2.0",
     "@testcontainers/postgresql": "^11.0",
     "@types/node": "^24",
+    "@types/oidc-provider": "9.15.0",
     "@types/pg": "^8.15",
     "drizzle-kit": "^0.31",
+    "oidc-provider": "9.15.0",
     "testcontainers": "^11.0",
     "tsx": "^4.20",
     "typescript": "^5.9",

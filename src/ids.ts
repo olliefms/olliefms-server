@@ -6,6 +6,10 @@ export function canonicalUserId(id: string): string {
   return id.toLowerCase();
 }
 
+// The hyphenated form of a uuid, in either case. What a uuid column accepts
+// without a database error.
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function uuidv7(now = Date.now()): string {
   const b = randomBytes(16);
   b.writeUIntBE(now, 0, 6);

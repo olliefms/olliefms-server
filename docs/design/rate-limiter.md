@@ -43,7 +43,8 @@ exactly as it matches the handler, HEAD through GET.
   shipped compose file never produces it for a remote client: it trusts loopback and its
   gateway, and Caddy replaces `X-Forwarded-For`. Its cost: a deployment that misconfigures
   `TRUSTED_PROXIES` gets one instance-wide bucket per class, which any stranger can empty
-  (20 sign-ins or 30 unlocks a minute, passkeys included). `RATE_LIMIT=off` or correct
+  (sign-in: a burst of 10 then 20 a minute; unlock: a burst of 30 then 60 a minute;
+  passkeys included). `RATE_LIMIT=off` or correct
   `TRUSTED_PROXIES` is the fix.
 - Over-broad trust is worse: a trusted peer the attacker can reach lets them name any
   address per request, which bypasses the limits with fresh buckets and lets them drain a
@@ -106,10 +107,30 @@ not guessing.
   visits cannot spend that user's network budget with cross-site form posts; a forged
   `Origin` outside a browser is charged. Registration spends only for a JSON body, which
   the route refuses otherwise.
-- Every other request spends: token and revoke (their handlers refuse no foreign origin,
-  so an exemption would be a bypass), the GET pages and unlock. Accepted: a hostile page
-  can spend a visitor's network budget for the GET pages and the token endpoint with
-  `<img>` or simple form requests; the cost is a short 429, at most about a minute.
+- Token, revoke and unlock answer server and device clients (which send no `Origin`), the
+  issuer's own origin and the browser origins `CORS_ORIGINS` lists. Their handlers refuse
+  any other `Origin` (`"null"` included) before any work: token and revoke with OAuth
+  `invalid_request`, unlock with 403 `forbidden` (also with `RATE_LIMIT=off`), and such a
+  request spends nothing in any class. A browser always sends `Origin` on a cross-site
+  POST, `no-cors` fetches and forms included, so a hostile page cannot spend its
+  visitors' `token`, `token-failure` or `unlock` budget.
+- The authorize pages (GET authorize, sign-in and consent) refuse, with the `forbidden`
+  page and before any work, a request another site's page made without navigating to it:
+  `Sec-Fetch-Site: cross-site` with a `Sec-Fetch-Mode` other than `navigate` or a
+  `Sec-Fetch-Dest` other than `document` (an image, script, fetch or frame); it spends
+  nothing. Framing loses nothing: the pages forbid it, and the SameSite=Lax IdP cookie is
+  never sent to a cross-site frame. A top-level navigation from another site (a client's
+  redirect) spends as usual, and so does a request from a browser that sends no Fetch
+  Metadata.
+- Every other request spends. What remains, and is accepted: a hostile page can still
+  spend `authorize` tokens by navigating its visitor's top-level window (each navigation
+  leaves the page, so it cannot loop), and an old browser without Fetch Metadata can be
+  made to spend them with images. A sender on the network itself, or one stuck client
+  there, can keep any class of its own network empty for as long as it keeps sending:
+  one request per refill interval (one second for `token`, `authorize` and `unlock`,
+  three for `token-failure` and `sign-in`) holds a drained bucket at empty. That is the
+  price of keying by network; a fleet's devices must back off on errors, and an operator
+  finds the sender from the first-refusal log line.
 - Token-failure: before a token or revoke request, `peek` the network's failure bucket
   (spending nothing); when it is empty, refuse. After the answer, charge one failure token
   when the answer is a 400 or 401 JSON body with `invalid_client` or `invalid_grant`
@@ -118,8 +139,9 @@ not guessing.
   `invalid_target`, `unauthorized_client`, 5xx, and the limiter's own 429. A request spends
   at most one token in its class and one in `token-failure`; a refused one spends nothing
   more. Concurrent in-flight failures can slip past the check before any is charged; they
-  are still bounded by `token`'s burst. The bucket never goes below empty, so an honest
-  client never waits longer after a race.
+  are still bounded by `token`'s bucket, so under concurrency the effective failure rate
+  is the `token` rate (60 a minute, burst 20), not `token-failure`'s. The bucket never
+  goes below empty, so an honest client never waits longer after a race.
 
 ## Responses
 Always 429, `Retry-After` (whole seconds, at least 1) and `Cache-Control: no-store`, set

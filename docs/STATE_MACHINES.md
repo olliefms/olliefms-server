@@ -211,7 +211,7 @@ Invariants:
 - **R2.** A per-network 429 changes no database row: it comes before the handler, so no `auth_failure`, pace or `auth_known_network` row is created, charged, reset or undone, and no device credential is issued.
 - **R3.** `RATE_LIMIT=off` mounts nothing.
 - **R4.** At most 50 000 buckets across every class; `peek` makes no bucket and does not move the eviction order.
-- **R5.** Every request with no usable client network (no socket, loopback) shares one bucket per class. A page post whose Origin is not the issuer's spends nothing.
+- **R5.** Every request with no usable client network (no socket, loopback) shares one bucket per class. A page post whose Origin is not the issuer's spends nothing; a token, revoke or unlock request with an Origin that is neither the server's nor listed in `CORS_ORIGINS` is refused by its handler before any work and spends nothing; an authorize page request that is another site's subresource or frame (Fetch Metadata) is refused with the forbidden page and spends nothing.
 
 ## 6. Idempotency key
 

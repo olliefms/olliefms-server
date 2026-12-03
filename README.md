@@ -343,7 +343,12 @@ The device unlocks with its secret and sends `Authorization: Bearer olldv_…`,
 unlocking again before the bearer expires. Unlock is limited per client
 network (60 a minute, burst 30, before the body is read): a refused unlock is
 429 `too-many-requests` with `Retry-After`, which a device must honour, so a
-yard of trucks powering on together spreads out over about a minute. An unknown device, a wrong secret,
+yard of trucks powering on together spreads out over about a minute. A device
+must back off on 401 as well (an exponential wait, not a tight retry): the
+allowance is the whole client network's, so one device retrying hard empties
+it for every truck behind the same yard address. An unlock with a browser
+`Origin` that is neither this server's nor listed in `CORS_ORIGINS` is 403
+`forbidden`; a device sends none. An unknown device, a wrong secret,
 a revoked device and a disabled one all get the same 401 `unauthorized`. A
 bearer that stops working is 401 `invalid_token`. To cut a device off, revoke
 it, or disable its principal (`POST /v1/principals/{id}/disable` or
@@ -997,7 +1002,11 @@ A refused request gets 429 with `Retry-After` and changes nothing: the token
 endpoints answer `{"error":"temporarily_unavailable"}`, the browser pages a
 "Too many requests came from your network" page (never a redirect), the page
 scripts' calls `{"error":"rate_limited"}`, and device unlock problem+json
-`too-many-requests`. Token and revoke also refuse a network whose recent
+`too-many-requests`. Token, revoke and unlock refuse, before any work and without charging, a
+browser `Origin` that is neither this server's nor in `CORS_ORIGINS`, and the
+authorize pages refuse another site's images, fetches and frames, so a hostile
+page cannot spend its visitors' allowance. Anyone on a network can still keep
+that network's own allowance spent while they keep sending. Token and revoke also refuse a network whose recent
 `invalid_client` and `invalid_grant` answers used up their own bucket (20 a
 minute, burst 10). Each class's first refusal is logged once per process.
 Clients should cache access tokens until `exp` (a token per API call reaches
@@ -1010,8 +1019,8 @@ The limits are only as good as `TRUSTED_PROXIES`:
   only callers on the host itself. A deployment that misconfigures
   `TRUSTED_PROXIES` (a proxy on loopback with it empty, or a proxy on a
   private address that is not listed) gets one instance-wide bucket per class,
-  which any stranger can empty: 20 sign-ins or 30 unlocks a minute, for
-  everyone, passkeys included. Boot warns when `TRUSTED_PROXIES` is empty, and
+  which any stranger can empty (sign-in: a burst of 10 then 20 a minute;
+  unlock: a burst of 30 then 60 a minute), for everyone, passkeys included. Boot warns when `TRUSTED_PROXIES` is empty, and
   the server warns once when an untrusted loopback or private peer sends
   `X-Forwarded-For`.
 - Never trust a range untrusted clients connect from: a trusted peer can name

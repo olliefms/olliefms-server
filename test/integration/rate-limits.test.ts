@@ -158,7 +158,13 @@ describe("Origin", () => {
     for (const app of [t.app, off]) {
       const d = await device();
       const address = freshPeer();
-      for (const origin of ["https://evil.example.com", "null"]) {
+      for (const origin of [
+        "https://evil.example.com",
+        "http://evil.example.com",
+        "null",
+        "capacitor://a, https://evil.example.com",
+        "not an origin",
+      ]) {
         const res = await unlockRequest(app, d.id, { secret: d.secret }, { origin }, from(address));
         expect(res.status).toBe(403);
         expect(((await res.json()) as { type: string }).type).toBe(`${PROBLEM}forbidden`);
@@ -182,7 +188,14 @@ describe("Origin", () => {
 
   it("serves no Origin, this server's and a listed one", async () => {
     const d = await device();
-    for (const origin of [undefined, "http://localhost:3000", LISTED]) {
+    for (const origin of [
+      undefined,
+      "http://localhost:3000",
+      LISTED,
+      "capacitor://localhost",
+      "ionic://localhost",
+      "tauri://localhost",
+    ]) {
       const headers: Record<string, string> = origin ? { origin } : {};
       expect(
         (await unlockRequest(t.app, d.id, { secret: d.secret }, headers, from(freshPeer()))).status,

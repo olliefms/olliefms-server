@@ -89,6 +89,12 @@ describe("limited routes", () => {
         // Server and device clients send no Origin; a listed browser client may call them.
         expect(spends(post(null)), route.path).toBe(true);
         expect(spends(post("https://app.example.com")), route.path).toBe(true);
+        for (const app of ["capacitor://localhost", "ionic://localhost", "tauri://localhost"]) {
+          expect(spends(post(app)), `${route.path} ${app}`).toBe(true);
+        }
+        for (const bad of ["http://evil.example.com", "capacitor://a, https://evil.example.com", "garbage"]) {
+          expect(spends(post(bad)), `${route.path} ${bad}`).toBe(false);
+        }
       } else {
         // A page post must come from the page.
         expect(spends(post(null)), route.path).toBe(false);
@@ -117,6 +123,8 @@ describe("limited routes", () => {
         spends(get({ ...cross, "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" })),
         route.path,
       ).toBe(false);
+      expect(spends(get({ "sec-purpose": "prefetch" })), route.path).toBe(false);
+      expect(spends(get({ "sec-purpose": "prefetch;prerender" })), route.path).toBe(false);
     }
   });
 

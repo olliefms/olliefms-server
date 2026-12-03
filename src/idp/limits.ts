@@ -2,7 +2,7 @@ import type { Config } from "../config.js";
 import type { LimitedRoute } from "../core/auth/public.js";
 import { foreignOrigin } from "../http/cors.js";
 import { CONSENT_PAGE, LOGIN_PAGE } from "./authServer.js";
-import { crossSiteSubresource, originAllowed } from "./csrf.js";
+import { originAllowed, unwantedPageFetch } from "./csrf.js";
 import { REGISTER_PATH } from "./dcr.js";
 import { errorPage } from "./errors.js";
 import type { Branding } from "./html.js";
@@ -63,7 +63,7 @@ export function idpLimitedRoutes(config: Config, branding: Branding): LimitedRou
   const browserOrigins = [issuerOrigin, ...config.corsOrigins];
   const notForeign = (req: Request) => !foreignOrigin(req.headers, browserOrigins);
   // The authorize pages: never a cross-site image, fetch or frame.
-  const navigable = (req: Request) => !crossSiteSubresource(req.headers);
+  const navigable = (req: Request) => !unwantedPageFetch(req.headers);
   const routes: LimitedRoute[] = [
     { method: "POST", path: TOKEN_PATH, limitClass: "token", spends: notForeign, failure },
     { method: "POST", path: REVOKE_PATH, limitClass: "token", spends: notForeign, failure },

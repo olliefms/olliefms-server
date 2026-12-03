@@ -252,8 +252,8 @@ const unlockRoute = classifyRoute(
         "Unknown device, wrong secret, or the device is revoked or disabled (unauthorized)",
       ),
       403: problemResponse(
-        "An Origin that is neither this server's nor listed in CORS_ORIGINS: a page on another site (forbidden). " +
-          "A device sends no Origin.",
+        "An Origin a page on another site could send: an http or https origin neither this server's nor listed " +
+          "in CORS_ORIGINS, null, or a malformed one (forbidden). A device sends none; an app scheme is allowed.",
       ),
       413: payloadTooLargeResponse("64 KiB"),
       429: {

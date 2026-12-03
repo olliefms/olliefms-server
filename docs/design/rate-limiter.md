@@ -107,19 +107,30 @@ not guessing.
   visits cannot spend that user's network budget with cross-site form posts; a forged
   `Origin` outside a browser is charged. Registration spends only for a JSON body, which
   the route refuses otherwise.
-- Token, revoke and unlock answer server and device clients (which send no `Origin`), the
-  issuer's own origin and the browser origins `CORS_ORIGINS` lists. Their handlers refuse
-  any other `Origin` (`"null"` included) before any work: token and revoke with OAuth
-  `invalid_request`, unlock with 403 `forbidden` (also with `RATE_LIMIT=off`), and such a
-  request spends nothing in any class. A browser always sends `Origin` on a cross-site
+- Token, revoke and unlock refuse, in their handlers and before any work, an `Origin` a
+  hostile browser page could send: an http or https origin that is neither the issuer's
+  (or the server's) nor listed in `CORS_ORIGINS`, or `null` (sandboxed frames, data: and
+  file: pages), and also a repeated, comma-joined or unparsable value (`foreignOrigin` in
+  `src/http/cors.ts`). Token and revoke answer OAuth `invalid_request`, unlock 403
+  `forbidden` (also with `RATE_LIMIT=off`), and such a request spends nothing in any class.
+  Allowed, and charged as usual: no `Origin` (server and device clients), and any other
+  well-formed scheme origin, which is a hybrid app's webview (`capacitor://localhost`,
+  `ionic://localhost`, `tauri://localhost`): no web page can send it and no `CORS_ORIGINS`
+  can list it. A non-browser attacker can omit `Origin` anyway, so the rule is about pages.
+  A webview loading the app from local files sends `null` and is refused: serve the app
+  from an https origin listed in `CORS_ORIGINS`, or from an app scheme. A browser always sends `Origin` on a cross-site
   POST, `no-cors` fetches and forms included, so a hostile page cannot spend its
   visitors' `token`, `token-failure` or `unlock` budget.
 - The authorize pages (GET authorize, sign-in and consent) refuse, with the `forbidden`
   page and before any work, a request another site's page made without navigating to it:
   `Sec-Fetch-Site: cross-site` with a `Sec-Fetch-Mode` other than `navigate` or a
-  `Sec-Fetch-Dest` other than `document` (an image, script, fetch or frame); it spends
-  nothing. Framing loses nothing: the pages forbid it, and the SameSite=Lax IdP cookie is
-  never sent to a cross-site frame. A top-level navigation from another site (a client's
+  `Sec-Fetch-Dest` other than `document` (an image, script, fetch or frame), and any
+  request with `Sec-Purpose: prefetch` or `prerender` from anywhere, so speculation rules
+  cannot drain the bucket (`unwantedPageFetch` in `src/idp/csrf.ts`); it spends nothing.
+  Framing loses nothing that worked: the pages forbid it, and the SameSite=Lax IdP cookie
+  is never sent to a cross-site frame, so a hidden iframe doing silent renewal
+  (`prompt=none`) never had a session; it now gets the forbidden page instead of
+  `login_required`. A top-level navigation from another site (a client's
   redirect) spends as usual, and so does a request from a browser that sends no Fetch
   Metadata.
 - Every other request spends. What remains, and is accepted: a hostile page can still

@@ -124,8 +124,9 @@ lockout. It returns `{token, expiresAt}`; send `Authorization: Bearer olldv_…`
 (60 minutes unless the operator changed it). Unlock is limited per client network: a 429 `too-many-requests`
 carries `Retry-After`, which a device must honour before trying again. Back off on 401 too (exponentially, never a
 tight retry): the allowance is the whole client network's, so one device retrying hard locks out every truck
-behind the same yard address. A browser Origin other than this server's or a listed one is 403 `forbidden`; a
-device sends none. The token endpoint likewise refuses such an Origin with `invalid_request`. An unknown device, a wrong secret, a revoked device and a disabled
+behind the same yard address. An http or https Origin other than this server's or a listed one, `null`, or a malformed
+Origin is 403 `forbidden`; a device sends none, and a hybrid app's own scheme (capacitor://localhost and the like) is
+allowed. The token endpoint likewise refuses such an Origin with `invalid_request`. An unknown device, a wrong secret, a revoked device and a disabled
 one all get the same 401 `unauthorized`. A bearer that no longer works is 401 `invalid_token`: revoking the
 device, rotating its secret or disabling its principal ends every bearer at once, and any stream it opened within
 a heartbeat. A device holds only `:self` scopes and `me:read`, so other routes answer it 403.

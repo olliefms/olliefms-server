@@ -346,9 +346,15 @@ network (60 a minute, burst 30, before the body is read): a refused unlock is
 yard of trucks powering on together spreads out over about a minute. A device
 must back off on 401 as well (an exponential wait, not a tight retry): the
 allowance is the whole client network's, so one device retrying hard empties
-it for every truck behind the same yard address. An unlock with a browser
-`Origin` that is neither this server's nor listed in `CORS_ORIGINS` is 403
-`forbidden`; a device sends none. An unknown device, a wrong secret,
+it for every truck behind the same yard address. An unlock whose `Origin` a
+web page on another site could send (an http or https origin that is neither
+this server's nor listed in `CORS_ORIGINS`, `null`, or a repeated or malformed
+value) is 403 `forbidden`, and the token and revoke endpoints refuse the same
+with `invalid_request`. A device sends no `Origin`, and a hybrid app's webview
+sends its own scheme (`capacitor://localhost`, `ionic://localhost`,
+`tauri://localhost`), which is allowed. A webview that loads the app from local
+files sends `null` and is refused: serve the app from an https origin listed in
+`CORS_ORIGINS`, or from an app scheme. An unknown device, a wrong secret,
 a revoked device and a disabled one all get the same 401 `unauthorized`. A
 bearer that stops working is 401 `invalid_token`. To cut a device off, revoke
 it, or disable its principal (`POST /v1/principals/{id}/disable` or
@@ -1004,8 +1010,11 @@ endpoints answer `{"error":"temporarily_unavailable"}`, the browser pages a
 scripts' calls `{"error":"rate_limited"}`, and device unlock problem+json
 `too-many-requests`. Token, revoke and unlock refuse, before any work and without charging, a
 browser `Origin` that is neither this server's nor in `CORS_ORIGINS`, and the
-authorize pages refuse another site's images, fetches and frames, so a hostile
-page cannot spend its visitors' allowance. Anyone on a network can still keep
+authorize pages refuse another site's images, fetches and frames and any
+prefetch or prerender (`Sec-Purpose`), so a hostile page cannot spend its
+visitors' allowance. A hidden cross-site iframe doing silent renewal
+(`prompt=none`) gets the forbidden page rather than `login_required`; it never
+had a session there, since the IdP cookie is SameSite=Lax. Anyone on a network can still keep
 that network's own allowance spent while they keep sending. Token and revoke also refuse a network whose recent
 `invalid_client` and `invalid_grant` answers used up their own bucket (20 a
 minute, burst 10). Each class's first refusal is logged once per process.

@@ -5051,7 +5051,7 @@
             }
           },
           "403": {
-            "description": "An Origin that is neither this server's nor listed in CORS_ORIGINS: a page on another site (forbidden). A device sends no Origin.",
+            "description": "An Origin a page on another site could send: an http or https origin neither this server's nor listed in CORS_ORIGINS, null, or a malformed one (forbidden). A device sends none; an app scheme is allowed.",
             "content": {
               "application/problem+json": {
                 "schema": {

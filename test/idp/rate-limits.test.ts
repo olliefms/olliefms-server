@@ -25,6 +25,17 @@ const PASSWORD = "correct horse battery";
 const RATE_LIMITED_TEXT = "Too many requests came from your network. Wait a minute and try again.";
 const EVIL = "https://evil.example.com";
 const LISTED = "https://app.example.com";
+// Hybrid apps' webviews: an Origin no CORS_ORIGINS can list, and no browser page can send.
+const APP_ORIGINS = ["capacitor://localhost", "ionic://localhost", "tauri://localhost"];
+// What a hostile page can send, and malformed or repeated values.
+const FOREIGN_ORIGINS = [
+  EVIL,
+  "http://evil.example.com",
+  "null",
+  "capacitor://a, https://evil.example.com",
+  "not an origin",
+  "https://app.example.com/path",
+];
 // A hostile page's image, script or no-cors fetch, and its iframe.
 const CROSS_SITE_SUBRESOURCE = {
   "sec-fetch-site": "cross-site",
@@ -272,7 +283,7 @@ describe("spending", () => {
     "%s: a foreign Origin is refused before any work and spends nothing",
     async (path) => {
       const a = freshPeer();
-      for (const origin of [EVIL, "null", EVIL]) {
+      for (const origin of FOREIGN_ORIGINS) {
         const res = await send(path, a, tokenPost(badCode(), origin));
         expect(res.status).toBe(400);
         expect(await res.json()).toEqual({
@@ -287,11 +298,11 @@ describe("spending", () => {
 
   it("the token endpoint still serves no Origin, the issuer's and a listed one, and they spend", async () => {
     const a = freshPeer();
-    for (const origin of [undefined, ORIGIN, LISTED]) {
+    for (const origin of [undefined, ORIGIN, LISTED, ...APP_ORIGINS]) {
       const res = await send("/idp/oauth2/token", a, tokenPost(await goodCode(), origin));
       expect(res.status, String(origin)).toBe(200);
     }
-    expect(remaining("token", a)).toBe(LIMITS.token.burst - 3);
+    expect(remaining("token", a)).toBe(LIMITS.token.burst - 3 - APP_ORIGINS.length);
   });
 
   it.each([
@@ -304,6 +315,10 @@ describe("spending", () => {
       CROSS_SITE_SUBRESOURCE,
       CROSS_SITE_FRAME,
       { ...CROSS_SITE_SUBRESOURCE, "sec-fetch-mode": "cors" },
+      // Speculative loads, whatever site they come from.
+      { "sec-purpose": "prefetch" },
+      { "sec-purpose": "prefetch;prerender" },
+      { ...CROSS_SITE_NAVIGATION, "sec-purpose": "prefetch" },
     ]) {
       const res = await send(path, a, { headers });
       expect(res.status).toBe(403);

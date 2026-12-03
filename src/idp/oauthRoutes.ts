@@ -18,7 +18,7 @@ import { session as sessionTable, verification } from "../db/schema/auth.js";
 import { oauthClient, oauthConsent, oauthRefreshToken } from "../db/schema/idp.js";
 import { foreignOrigin } from "../http/cors.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
-import { crossSiteSubresource } from "./csrf.js";
+import { unwantedPageFetch } from "./csrf.js";
 import { oneHost } from "./dcr.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { AuthorizationCodeValue, assessUserGrant, isOidcScope, splitScope } from "./grant.js";
@@ -472,8 +472,8 @@ export function mountAuthorizationServer(
   // The same list the plugin is given (src/idp/authServer.ts).
   const offered = new Set<string>([...OIDC_SCOPES, ...supportedScopeNames(prefix)]);
   app.get(AUTHORIZE_PATH, async (c) => {
-    if (crossSiteSubresource(c.req.raw.headers)) {
-      return errorPage(branding, "forbidden", { detail: "authorize: cross-site subresource" });
+    if (unwantedPageFetch(c.req.raw.headers)) {
+      return errorPage(branding, "forbidden", { detail: "authorize: not a navigation" });
     }
     const url = new URL(c.req.url);
     const params = url.searchParams;

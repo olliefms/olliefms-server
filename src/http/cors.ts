@@ -46,12 +46,23 @@ export function corsFor(origins: readonly string[], exposeHeaders: readonly stri
   });
 }
 
-// A request whose Origin is present but neither one of the allowed origins:
-// a browser page on another site, which a server or device client never is
-// (they send no Origin). "null" is foreign. Routes a hostile page could make
-// a visitor's browser post to refuse it before any work, and the per-network
-// limiter charges nothing for it (docs/design/rate-limiter.md).
+// A request whose Origin a hostile browser page could have sent: an http or
+// https origin that is not one of the allowed origins, or "null" (a sandboxed
+// frame, a data: or file: page). A repeated, comma-joined or unparsable Origin
+// is refused too. Server and device clients send no Origin, and a hybrid
+// app's webview sends its own scheme (capacitor://localhost, ionic://localhost,
+// tauri://localhost), which no web page can send and no CORS_ORIGINS can
+// list: both are not foreign. A non-browser attacker can omit Origin anyway,
+// so this is about pages, not authentication. Routes a hostile page could make
+// a visitor's browser post to refuse a foreign Origin before any work, and the
+// per-network limiter charges nothing for it (docs/design/rate-limiter.md).
+const APP_SCHEME_ORIGIN = /^([a-z][a-z0-9+.-]*):\/\/[a-z0-9.-]+(:\d{1,5})?$/i;
+
 export function foreignOrigin(headers: Headers, allowed: readonly string[]): boolean {
   const origin = headers.get("origin");
-  return origin !== null && !allowed.includes(origin);
+  if (origin === null) return false;
+  const scheme = APP_SCHEME_ORIGIN.exec(origin)?.[1]?.toLowerCase();
+  if (scheme === undefined) return true;
+  if (scheme !== "http" && scheme !== "https") return false;
+  return !allowed.includes(origin);
 }

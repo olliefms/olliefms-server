@@ -512,6 +512,16 @@ function trustedProxies(value: string | undefined): string[] {
   return entries;
 }
 
+// RATE_LIMIT: the per-network limiter (src/core/http/limiter.ts), exactly on
+// or off; unset or empty is on. Off mounts no class at all. It never touches
+// the sign-in limiter, the dynamic registration database caps or the body
+// limits.
+function rateLimit(value: string | undefined): "on" | "off" {
+  if (!isSet(value)) return "on";
+  if (value !== "on" && value !== "off") return fail("RATE_LIMIT", "must be on or off");
+  return value;
+}
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -553,5 +563,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     // The proxies whose X-Forwarded-For is believed (src/core/http/clientAddress.ts).
     // Empty: the socket peer is the client.
     trustedProxies: trustedProxies(env.TRUSTED_PROXIES),
+    // Both modes. In external mode it governs device unlock alone.
+    rateLimit: rateLimit(env.RATE_LIMIT),
   };
 }

@@ -441,6 +441,7 @@ describe("passwords", () => {
       PUBLIC_BASE_URL: "http://localhost:3000",
       RP_ID: "localhost",
       AUTH_LOCAL_SIGNIN: "false",
+      RATE_LIMIT: "off",
     });
     const builtin = createBuiltinAccounts({ db: t.db, config, authServer: createAuthServer(t.db, config) });
     const app = buildApp({

@@ -22,7 +22,7 @@ const ENV = {
 function externalStub() {
   return buildApp({
     db: null as never,
-    config: loadConfig({ ...ENV, OIDC_ISSUER: "https://id.example.com" }),
+    config: loadConfig({ ...ENV, OIDC_ISSUER: "https://id.example.com", RATE_LIMIT: "off" }),
     version: "test",
     eventBus: { subscribe: () => () => {} } as never,
     notificationBus: { subscribe: () => () => {} } as never,

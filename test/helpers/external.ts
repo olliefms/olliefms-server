@@ -20,6 +20,7 @@ export function externalApp(
     PUBLIC_BASE_URL: EXTERNAL_RESOURCE,
     RP_ID: "localhost",
     OIDC_ISSUER: issuer,
+    RATE_LIMIT: "off",
     ...env,
   });
   return buildApp({

@@ -32,7 +32,7 @@ const ENV = {
   PUBLIC_BASE_URL: "https://fleet.example.com",
   RP_ID: "fleet.example.com",
 };
-const external = loadConfig({ ...ENV, OIDC_ISSUER: ISSUER });
+const external = loadConfig({ ...ENV, OIDC_ISSUER: ISSUER, RATE_LIMIT: "off" });
 
 // No database: nothing below reaches one.
 const app = () =>

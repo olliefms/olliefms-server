@@ -388,9 +388,11 @@ created becomes the default, which new drivers and assets will get when none
 is named. The default can be moved to another terminal but never cleared or
 archived. A terminal's time zone sets its drivers' pay periods. Put the
 terminal at its yard's facility and it takes the facility's time zone, and
-follows it when the facility's changes, so set the time zone on the facility.
+follows it when the facility's changes, so set the time zone on the facility,
+or let it come from the facility's coordinates once its address is geocoded.
 
-Nothing geocodes an address yet: coordinates are entered by hand. A facility
+A facility's address is geocoded in the background (see Background jobs and
+geocoding below); coordinates can also be entered by hand. A facility
 that a terminal uses cannot be deleted, or archived while that terminal is
 active; archive facilities rather than deleting them once loads exist.
 
@@ -1026,6 +1028,28 @@ Windows will not show the proxy the real client address.
 API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
+
+### Background jobs and geocoding
+
+Work that must survive a restart or wait on another service runs as a job: a
+row in the `job` table, claimed by a runner with a lease and `SKIP LOCKED`, so
+every instance can run one side by side. `JOBS=off` stops an instance's runner;
+the jobs wait for one that runs. A job a service refused (down, busy) is
+retried with exponential backoff; one given up on stays in the table as
+`failed`, with its last error.
+
+The first job is facility geocoding. A facility without coordinates is looked
+up with the US Census Bureau geocoder (US addresses, no key) and then
+OpenStreetMap Nominatim, and its time zone follows from the coordinates unless
+one was set by hand. Nothing leaves the server but the address's street, city,
+state, postal code and country. The public Nominatim allows one request a
+second and asks for a way to reach busy clients: set `GEOCODING_CONTACT` to an
+email address, or `NOMINATIM_URL` to your own instance. `GEOCODING=off` turns
+geocoding off; facilities without coordinates then stay `pending`.
+
+Settings, egress, several instances, the upgrade to migration 0032, and how to
+look at jobs and fix a facility that did not geocode:
+[docs/operations/jobs-and-geocoding.md](docs/operations/jobs-and-geocoding.md).
 
 ### Per-network limits
 

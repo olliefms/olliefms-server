@@ -414,9 +414,17 @@
           "lng": {
             "type": ["number", "null"]
           },
+          "geocode": {
+            "$ref": "#/components/schemas/FacilityGeocode"
+          },
           "timezone": {
             "type": ["string", "null"],
             "description": "An IANA time zone name"
+          },
+          "timezoneSource": {
+            "type": ["string", "null"],
+            "enum": ["manual", "coordinates", null],
+            "description": "manual: set by hand, and kept. coordinates: looked up from lat and lng, and again whenever they change. Null exactly when timezone is."
           },
           "notes": {
             "type": ["string", "null"]
@@ -476,7 +484,9 @@
           "address",
           "lat",
           "lng",
+          "geocode",
           "timezone",
+          "timezoneSource",
           "notes",
           "tags",
           "contacts",
@@ -511,6 +521,30 @@
         },
         "required": ["line1", "line2", "city", "state", "postalCode", "country"]
       },
+      "FacilityGeocode": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["pending", "geocoded", "manual", "not_found", "failed"],
+            "description": "pending: a geocode is queued; geocoded: the geocoder set lat and lng; manual: they were set by hand; not_found: no geocoder matched the address; failed: the geocoders could not be reached and it gave up. lat and lng are set exactly when it is geocoded or manual."
+          },
+          "source": {
+            "type": ["string", "null"],
+            "enum": ["census", "nominatim", null],
+            "description": "Geocoded only"
+          },
+          "matchedAddress": {
+            "type": ["string", "null"],
+            "description": "Geocoded only: the address as the geocoder matched it"
+          },
+          "geocodedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        },
+        "required": ["status", "source", "matchedAddress", "geocodedAt"]
+      },
       "FacilityCreate": {
         "type": "object",
         "properties": {
@@ -535,7 +569,7 @@
           "timezone": {
             "type": ["string", "null"],
             "maxLength": 64,
-            "description": "An IANA time zone name, such as America/Chicago",
+            "description": "Set by hand. Left out or null: looked up from the coordinates once there are any",
             "example": "America/Chicago"
           },
           "notes": {
@@ -644,14 +678,15 @@
                 "$ref": "#/components/schemas/FacilityAddressInput"
               },
               {
-                "description": "Replaces the whole address. A changed address without lat and lng clears the coordinates."
+                "description": "Replaces the whole address. A changed address without lat and lng clears the coordinates and queues a geocode."
               }
             ]
           },
           "lat": {
             "type": ["number", "null"],
             "minimum": -90,
-            "maximum": 90
+            "maximum": 90,
+            "description": "With lng, set by hand. null for both clears them and queues a geocode"
           },
           "lng": {
             "type": ["number", "null"],
@@ -661,7 +696,7 @@
           "timezone": {
             "type": ["string", "null"],
             "maxLength": 64,
-            "description": "An IANA time zone name, such as America/Chicago",
+            "description": "Set by hand. null goes back to the zone at the coordinates",
             "example": "America/Chicago"
           },
           "notes": {
@@ -8474,7 +8509,7 @@
         "tags": ["facilities"],
         "operationId": "facilities.create",
         "summary": "Create a facility",
-        "description": "Coordinates are optional and set by hand; nothing geocodes the address yet. Accepts Idempotency-Key.",
+        "description": "Coordinates given are kept as set by hand. Without them the facility answers with geocode.status pending, and the address is geocoded in the background (Census, then Nominatim); a facility.updated event follows with the result. Without a time zone, it is looked up from the coordinates. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -9277,6 +9312,222 @@
           }
         ],
         "x-required-scopes": ["olliefms:facilities:delete"]
+      }
+    },
+    "/v1/facilities/{id}/geocode": {
+      "post": {
+        "tags": ["facilities"],
+        "operationId": "facilities.geocode",
+        "summary": "Geocode a facility's address again",
+        "description": "Forgets the coordinates, whether geocoded or set by hand, and queues a geocode of the address: for an address no geocoder matched (not_found), one whose geocoding gave up (failed), or one placed wrong. A time zone set by hand stays. Answers with the facility, geocode.status pending; a facility.updated event follows with the result. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The facility, waiting to be geocoded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Facility"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such facility (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:facilities:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:facilities:write"]
       }
     }
   },

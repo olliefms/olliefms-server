@@ -225,6 +225,13 @@
       "when": 1796311229796,
       "tag": "0031_terminals_facilities",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796312597287,
+      "tag": "0032_facility_geocoding",
+      "breakpoints": true
     }
   ]
 }

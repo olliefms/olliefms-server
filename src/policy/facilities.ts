@@ -1,7 +1,7 @@
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
-import type { FacilityContact, facility } from "../db/schema/index.js";
+import type { FacilityContact, facility, GeocodeStatus } from "../db/schema/index.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { fields, internal, present } from "./present.js";
 
@@ -21,13 +21,22 @@ export type FacilityAddress = {
   country: string;
 };
 
+export type FacilityGeocode = {
+  status: GeocodeStatus;
+  source: "census" | "nominatim" | null;
+  matchedAddress: string | null;
+  geocodedAt: string | null;
+};
+
 export type FacilityView = {
   id: string;
   name: string;
   address: FacilityAddress;
   lat: number | null;
   lng: number | null;
+  geocode: FacilityGeocode;
   timezone: string | null;
+  timezoneSource: "manual" | "coordinates" | null;
   notes: string | null;
   tags: string[];
   contacts: FacilityContact[];
@@ -44,7 +53,9 @@ const SHOWN = fields<FacilityView>()(
   "address",
   "lat",
   "lng",
+  "geocode",
   "timezone",
+  "timezoneSource",
   "notes",
   "tags",
   "contacts",
@@ -78,7 +89,14 @@ function viewOf(row: FacilityRow): FacilityView {
     },
     lat: row.lat,
     lng: row.lng,
+    geocode: {
+      status: row.geocodeStatus,
+      source: row.geocodeSource,
+      matchedAddress: row.geocodedAddress,
+      geocodedAt: row.geocodedAt?.toISOString() ?? null,
+    },
     timezone: row.timezone,
+    timezoneSource: row.timezoneSource,
     notes: row.notes,
     tags: row.tags,
     contacts: row.contacts,

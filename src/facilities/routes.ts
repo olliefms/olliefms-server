@@ -14,11 +14,20 @@ import { notFound } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadFacility, presentFacility } from "../policy/facilities.js";
-import { createFacility, deleteFacility, findFacility, listFacilities, updateFacility } from "./store.js";
+import {
+  createFacility,
+  deleteFacility,
+  findFacility,
+  listFacilities,
+  regeocodeFacility,
+  updateFacility,
+} from "./store.js";
 
-// Facilities over HTTP: list, read, create, update and delete. Coordinates are
-// set by hand for now; geocoding an address comes later. A facility no longer
-// used is archived; delete is for one created by mistake.
+// Facilities over HTTP: list, read, create, update, delete, and geocode again.
+// A facility created or moved without coordinates is geocoded in the
+// background (src/facilities/geocode.ts); coordinates given are kept as set by
+// hand. A facility no longer used is archived; delete is for one created by
+// mistake.
 
 const Contact = z
   .object({
@@ -81,7 +90,31 @@ const Facility = z
     address: Address,
     lat: z.number().nullable(),
     lng: z.number().nullable(),
+    geocode: z
+      .object({
+        status: z.enum(["pending", "geocoded", "manual", "not_found", "failed"]).openapi({
+          description:
+            "pending: a geocode is queued; geocoded: the geocoder set lat and lng; manual: they were set by " +
+            "hand; not_found: no geocoder matched the address; failed: the geocoders could not be reached " +
+            "and it gave up. lat and lng are set exactly when it is geocoded or manual.",
+        }),
+        source: z.enum(["census", "nominatim"]).nullable().openapi({ description: "Geocoded only" }),
+        matchedAddress: z
+          .string()
+          .nullable()
+          .openapi({ description: "Geocoded only: the address as the geocoder matched it" }),
+        geocodedAt: z.string().datetime().nullable(),
+      })
+      .openapi("FacilityGeocode"),
     timezone: z.string().nullable().openapi({ description: "An IANA time zone name" }),
+    timezoneSource: z
+      .enum(["manual", "coordinates"])
+      .nullable()
+      .openapi({
+        description:
+          "manual: set by hand, and kept. coordinates: looked up from lat and lng, and again whenever they " +
+          "change. Null exactly when timezone is.",
+      }),
     notes: z.string().nullable(),
     tags: z.array(z.string()),
     contacts: z.array(
@@ -121,7 +154,9 @@ const CreateBody = z
     address: AddressInput,
     lat: lat.optional(),
     lng: lng.optional(),
-    timezone: timeZone.nullable().optional(),
+    timezone: timeZone.nullable().optional().openapi({
+      description: "Set by hand. Left out or null: looked up from the coordinates once there are any",
+    }),
     notes: notes.optional(),
     tags: tags.optional(),
     contacts: contacts.optional(),
@@ -135,11 +170,16 @@ const PatchBody = z
     name: singleLine(200).optional(),
     address: AddressInput.optional().openapi({
       description:
-        "Replaces the whole address. A changed address without lat and lng clears the coordinates.",
+        "Replaces the whole address. A changed address without lat and lng clears the coordinates and " +
+        "queues a geocode.",
     }),
-    lat: lat.nullable().optional(),
+    lat: lat.nullable().optional().openapi({
+      description: "With lng, set by hand. null for both clears them and queues a geocode",
+    }),
     lng: lng.nullable().optional(),
-    timezone: timeZone.nullable().optional(),
+    timezone: timeZone.nullable().optional().openapi({
+      description: "Set by hand. null goes back to the zone at the coordinates",
+    }),
     notes: notes.optional(),
     tags: tags.optional().openapi({ description: "Replaces the list" }),
     contacts: contacts.optional().openapi({ description: "Replaces the list" }),
@@ -223,7 +263,11 @@ const createFacilityRoute = classifyRoute(
     tags: ["facilities"],
     operationId: "facilities.create",
     summary: "Create a facility",
-    description: `Coordinates are optional and set by hand; nothing geocodes the address yet. ${IDEMPOTENT}`,
+    description:
+      "Coordinates given are kept as set by hand. Without them the facility answers with geocode.status " +
+      "pending, and the address is geocoded in the background (Census, then Nominatim); a " +
+      "facility.updated event follows with the result. Without a time zone, it is looked up from the " +
+      `coordinates. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.facilitiesWrite)],
     request: { body: { content: { "application/json": { schema: CreateBody } }, required: true } },
     responses: {
@@ -288,6 +332,33 @@ const deleteRoute = classifyRoute(
     },
   }),
   remove,
+);
+
+const geocodeRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/facilities/{id}/geocode",
+    tags: ["facilities"],
+    operationId: "facilities.geocode",
+    summary: "Geocode a facility's address again",
+    description:
+      "Forgets the coordinates, whether geocoded or set by hand, and queues a geocode of the address: " +
+      "for an address no geocoder matched (not_found), one whose geocoding gave up (failed), or one placed " +
+      "wrong. A time zone set by hand stays. Answers with the facility, geocode.status pending; a " +
+      `facility.updated event follows with the result. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.facilitiesWrite)],
+    request: { params: FacilityId },
+    responses: {
+      202: {
+        description: "The facility, waiting to be geocoded",
+        content: { "application/json": { schema: Facility } },
+      },
+      404: missing,
+      409: problemResponse("idempotency-in-progress"),
+      ...keyResponses,
+    },
+  }),
+  write,
 );
 
 const noSuchFacility = () => notFound("Facility not found");
@@ -358,6 +429,7 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       authority.config,
       authority.current,
     );
+    deps.jobs?.wake();
     return c.json(body as FacilityBody, status as 201);
   });
 
@@ -383,7 +455,27 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       authority.config,
       authority.current,
     );
+    deps.jobs?.wake();
     return c.json(body as FacilityBody, status as 200);
+  });
+
+  app.openapi(geocodeRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const { status, body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "POST",
+      id === null ? c.req.path : `/v1/facilities/${id}/geocode`,
+      async (tx, current) => {
+        const row = id === null ? undefined : await regeocodeFacility(tx, current, id);
+        if (!row) throw noSuchFacility();
+        return { status: 202, body: presentFacility(current, row) };
+      },
+    );
+    deps.jobs?.wake();
+    return c.json(body as FacilityBody, status as 202);
   });
 
   app.openapi(deleteRoute, async (c) => {

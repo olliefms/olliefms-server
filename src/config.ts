@@ -522,6 +522,47 @@ function rateLimit(value: string | undefined): "on" | "off" {
   return value;
 }
 
+function onOff(name: string, value: string | undefined): boolean {
+  if (!isSet(value)) return true;
+  if (value !== "on" && value !== "off") return fail(name, "must be on or off");
+  return value === "on";
+}
+
+function serviceUrl(name: string, value: string | undefined, fallback: string): string {
+  if (!isSet(value)) return fallback;
+  let url: URL;
+  try {
+    url = new URL(value as string);
+  } catch {
+    return fail(name, "must be an http or https URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") fail(name, "must be an http or https URL");
+  if (url.username || url.password || url.search || url.hash) {
+    fail(name, "must have no credentials, query or fragment");
+  }
+  return url.toString().replace(/\/+$/, "");
+}
+
+export const DEFAULT_CENSUS_GEOCODER_URL = "https://geocoding.geo.census.gov";
+export const DEFAULT_NOMINATIM_URL = "https://nominatim.openstreetmap.org";
+
+// Facility geocoding (src/facilities/geocode.ts). Null with GEOCODING=off: no
+// geocoder runs, and facilities without coordinates stay pending until it is
+// on again. GEOCODING_CONTACT is an email address sent to Nominatim, whose
+// usage policy asks for a way to reach the operator of a busy client.
+function geocodingConfig(env: NodeJS.ProcessEnv) {
+  if (!onOff("GEOCODING", env.GEOCODING)) return null;
+  const contact = isSet(env.GEOCODING_CONTACT) ? (env.GEOCODING_CONTACT as string).trim() : null;
+  if (contact !== null && !/^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u.test(contact)) {
+    fail("GEOCODING_CONTACT", "must be an email address");
+  }
+  return {
+    censusUrl: serviceUrl("CENSUS_GEOCODER_URL", env.CENSUS_GEOCODER_URL, DEFAULT_CENSUS_GEOCODER_URL),
+    nominatimUrl: serviceUrl("NOMINATIM_URL", env.NOMINATIM_URL, DEFAULT_NOMINATIM_URL),
+    contact,
+  };
+}
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -565,5 +606,9 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     trustedProxies: trustedProxies(env.TRUSTED_PROXIES),
     // Both modes. In external mode it governs device unlock alone.
     rateLimit: rateLimit(env.RATE_LIMIT),
+    // The background job runner (src/jobs/runner.ts). JOBS=off leaves this
+    // instance's runner stopped: jobs wait for an instance that runs one.
+    jobs: onOff("JOBS", env.JOBS),
+    geocoding: geocodingConfig(env),
   };
 }

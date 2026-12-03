@@ -62,8 +62,8 @@ describe("scope catalog", () => {
     const expected: Array<[RegExp, string | undefined]> = [
       [/^system:admin$/, undefined],
       [/^users:/, undefined],
-      [/^me:read$/, "R25"],
-      [/^me:write$/, "R25"],
+      [/^me:read$/, undefined],
+      [/^me:write$/, undefined],
       [/^notifications:/, undefined],
       [/^devices:/, undefined],
       [/^events:read$/, undefined],

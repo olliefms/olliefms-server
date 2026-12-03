@@ -1,5 +1,5 @@
 {
-  "id": "c2a63bd8-3246-4696-a35b-d663039e5189",
+  "id": "bc3a3a19-c1a8-452f-88bb-92d3fbe8c06a",
   "prevId": "01ab6519-85c4-4d87-b4a2-07bc86335d29",
   "version": "7",
   "dialect": "postgresql",
@@ -68,6 +68,759 @@
         "admin_audit_result": {
           "name": "admin_audit_result",
           "value": "\"admin_audit\".\"result\" IN ('ok', 'refused')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.trailer": {
+      "name": "trailer",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "unit_number": {
+          "name": "unit_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "terminal_id": {
+          "name": "terminal_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "year": {
+          "name": "year",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "make": {
+          "name": "make",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "vin": {
+          "name": "vin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plate": {
+          "name": "plate",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plate_state": {
+          "name": "plate_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "out_of_service_at": {
+          "name": "out_of_service_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "out_of_service_reason": {
+          "name": "out_of_service_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "length_feet": {
+          "name": "length_feet",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ownership": {
+          "name": "ownership",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'fleet'"
+        },
+        "owner_name": {
+          "name": "owner_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "trailer_unit_number_active": {
+          "name": "trailer_unit_number_active",
+          "columns": [
+            {
+              "expression": "lower(\"unit_number\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"trailer\".\"archived_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "trailer_terminal_idx": {
+          "name": "trailer_terminal_idx",
+          "columns": [
+            {
+              "expression": "terminal_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "trailer_terminal_id_terminal_id_fk": {
+          "name": "trailer_terminal_id_terminal_id_fk",
+          "tableFrom": "trailer",
+          "tableTo": "terminal",
+          "columnsFrom": [
+            "terminal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "trailer_created_by_principal_id_fk": {
+          "name": "trailer_created_by_principal_id_fk",
+          "tableFrom": "trailer",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "trailer_year_range": {
+          "name": "trailer_year_range",
+          "value": "\"trailer\".\"year\" between 1900 and 2100"
+        },
+        "trailer_length_range": {
+          "name": "trailer_length_range",
+          "value": "\"trailer\".\"length_feet\" > 0 and \"trailer\".\"length_feet\" <= 100"
+        },
+        "trailer_type_known": {
+          "name": "trailer_type_known",
+          "value": "\"trailer\".\"type\" in ('dry_van', 'reefer', 'flatbed', 'step_deck', 'double_drop', 'conestoga', 'tanker', 'hopper', 'dump', 'container_chassis', 'car_hauler', 'other')"
+        },
+        "trailer_ownership_known": {
+          "name": "trailer_ownership_known",
+          "value": "\"trailer\".\"ownership\" in ('fleet', 'carrier', 'customer', 'other')"
+        },
+        "trailer_out_of_service_reason": {
+          "name": "trailer_out_of_service_reason",
+          "value": "\"trailer\".\"out_of_service_reason\" is null or \"trailer\".\"out_of_service_at\" is not null"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.trailer_hitch": {
+      "name": "trailer_hitch",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "trailer_id": {
+          "name": "trailer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "truck_id": {
+          "name": "truck_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hooked_at": {
+          "name": "hooked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "hooked_by": {
+          "name": "hooked_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dropped_at": {
+          "name": "dropped_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dropped_by": {
+          "name": "dropped_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "trailer_hitch_trailer_current": {
+          "name": "trailer_hitch_trailer_current",
+          "columns": [
+            {
+              "expression": "trailer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"trailer_hitch\".\"dropped_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "trailer_hitch_truck_idx": {
+          "name": "trailer_hitch_truck_idx",
+          "columns": [
+            {
+              "expression": "truck_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "hooked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "trailer_hitch_trailer_idx": {
+          "name": "trailer_hitch_trailer_idx",
+          "columns": [
+            {
+              "expression": "trailer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "hooked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "trailer_hitch_trailer_id_trailer_id_fk": {
+          "name": "trailer_hitch_trailer_id_trailer_id_fk",
+          "tableFrom": "trailer_hitch",
+          "tableTo": "trailer",
+          "columnsFrom": [
+            "trailer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "trailer_hitch_truck_id_truck_id_fk": {
+          "name": "trailer_hitch_truck_id_truck_id_fk",
+          "tableFrom": "trailer_hitch",
+          "tableTo": "truck",
+          "columnsFrom": [
+            "truck_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "trailer_hitch_hooked_by_principal_id_fk": {
+          "name": "trailer_hitch_hooked_by_principal_id_fk",
+          "tableFrom": "trailer_hitch",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "hooked_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "trailer_hitch_dropped_by_principal_id_fk": {
+          "name": "trailer_hitch_dropped_by_principal_id_fk",
+          "tableFrom": "trailer_hitch",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "dropped_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "trailer_hitch_position": {
+          "name": "trailer_hitch_position",
+          "value": "\"trailer_hitch\".\"position\" >= 0"
+        },
+        "trailer_hitch_order": {
+          "name": "trailer_hitch_order",
+          "value": "\"trailer_hitch\".\"dropped_at\" is null or \"trailer_hitch\".\"dropped_at\" >= \"trailer_hitch\".\"hooked_at\""
+        },
+        "trailer_hitch_dropped_by": {
+          "name": "trailer_hitch_dropped_by",
+          "value": "(\"trailer_hitch\".\"dropped_at\" is null) = (\"trailer_hitch\".\"dropped_by\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.truck": {
+      "name": "truck",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "unit_number": {
+          "name": "unit_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "terminal_id": {
+          "name": "terminal_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "year": {
+          "name": "year",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "make": {
+          "name": "make",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "vin": {
+          "name": "vin",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plate": {
+          "name": "plate",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plate_state": {
+          "name": "plate_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "out_of_service_at": {
+          "name": "out_of_service_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "out_of_service_reason": {
+          "name": "out_of_service_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "truck_unit_number_active": {
+          "name": "truck_unit_number_active",
+          "columns": [
+            {
+              "expression": "lower(\"unit_number\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"truck\".\"archived_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "truck_terminal_idx": {
+          "name": "truck_terminal_idx",
+          "columns": [
+            {
+              "expression": "terminal_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "truck_terminal_id_terminal_id_fk": {
+          "name": "truck_terminal_id_terminal_id_fk",
+          "tableFrom": "truck",
+          "tableTo": "terminal",
+          "columnsFrom": [
+            "terminal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "truck_created_by_principal_id_fk": {
+          "name": "truck_created_by_principal_id_fk",
+          "tableFrom": "truck",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "truck_year_range": {
+          "name": "truck_year_range",
+          "value": "\"truck\".\"year\" between 1900 and 2100"
+        },
+        "truck_out_of_service_reason": {
+          "name": "truck_out_of_service_reason",
+          "value": "\"truck\".\"out_of_service_reason\" is null or \"truck\".\"out_of_service_at\" is not null"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.truck_seat": {
+      "name": "truck_seat",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "truck_id": {
+          "name": "truck_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seated_at": {
+          "name": "seated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "seated_by": {
+          "name": "seated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unseated_at": {
+          "name": "unseated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "unseated_by": {
+          "name": "unseated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "truck_seat_driver_current": {
+          "name": "truck_seat_driver_current",
+          "columns": [
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"truck_seat\".\"unseated_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "truck_seat_truck_idx": {
+          "name": "truck_seat_truck_idx",
+          "columns": [
+            {
+              "expression": "truck_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "truck_seat_driver_idx": {
+          "name": "truck_seat_driver_idx",
+          "columns": [
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "truck_seat_truck_id_truck_id_fk": {
+          "name": "truck_seat_truck_id_truck_id_fk",
+          "tableFrom": "truck_seat",
+          "tableTo": "truck",
+          "columnsFrom": [
+            "truck_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "truck_seat_driver_id_driver_id_fk": {
+          "name": "truck_seat_driver_id_driver_id_fk",
+          "tableFrom": "truck_seat",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "truck_seat_seated_by_principal_id_fk": {
+          "name": "truck_seat_seated_by_principal_id_fk",
+          "tableFrom": "truck_seat",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "seated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "truck_seat_unseated_by_principal_id_fk": {
+          "name": "truck_seat_unseated_by_principal_id_fk",
+          "tableFrom": "truck_seat",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "unseated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "truck_seat_order": {
+          "name": "truck_seat_order",
+          "value": "\"truck_seat\".\"unseated_at\" is null or \"truck_seat\".\"unseated_at\" >= \"truck_seat\".\"seated_at\""
+        },
+        "truck_seat_unseated_by": {
+          "name": "truck_seat_unseated_by",
+          "value": "(\"truck_seat\".\"unseated_at\" is null) = (\"truck_seat\".\"unseated_by\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -1073,6 +1826,291 @@
       },
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.driver": {
+      "name": "driver",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "principal_id": {
+          "name": "principal_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "terminal_id": {
+          "name": "terminal_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "license_number": {
+          "name": "license_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "license_state": {
+          "name": "license_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "license_expires_on": {
+          "name": "license_expires_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cdl_class": {
+          "name": "cdl_class",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cdl_endorsements": {
+          "name": "cdl_endorsements",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "medical_card_expires_on": {
+          "name": "medical_card_expires_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hired_on": {
+          "name": "hired_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "date_of_birth": {
+          "name": "date_of_birth",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "has_pet": {
+          "name": "has_pet",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "smokes": {
+          "name": "smokes",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "declared_at": {
+          "name": "declared_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "declared_by": {
+          "name": "declared_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "loaded_rate_per_mile": {
+          "name": "loaded_rate_per_mile",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deadhead_rate_per_mile": {
+          "name": "deadhead_rate_per_mile",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "extra_stop_fee": {
+          "name": "extra_stop_fee",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "detention_rate_per_hour": {
+          "name": "detention_rate_per_hour",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "free_dwell_minutes": {
+          "name": "free_dwell_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "driver_principal_unique": {
+          "name": "driver_principal_unique",
+          "columns": [
+            {
+              "expression": "principal_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "driver_terminal_idx": {
+          "name": "driver_terminal_idx",
+          "columns": [
+            {
+              "expression": "terminal_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "driver_principal_id_principal_id_fk": {
+          "name": "driver_principal_id_principal_id_fk",
+          "tableFrom": "driver",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "principal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_terminal_id_terminal_id_fk": {
+          "name": "driver_terminal_id_terminal_id_fk",
+          "tableFrom": "driver",
+          "tableTo": "terminal",
+          "columnsFrom": [
+            "terminal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_declared_by_principal_id_fk": {
+          "name": "driver_declared_by_principal_id_fk",
+          "tableFrom": "driver",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "declared_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "driver_created_by_principal_id_fk": {
+          "name": "driver_created_by_principal_id_fk",
+          "tableFrom": "driver",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "driver_cdl_class": {
+          "name": "driver_cdl_class",
+          "value": "\"driver\".\"cdl_class\" in ('A', 'B', 'C')"
+        },
+        "driver_cdl_endorsements": {
+          "name": "driver_cdl_endorsements",
+          "value": "\"driver\".\"cdl_endorsements\" <@ array['H', 'N', 'P', 'S', 'T', 'X']::text[]"
+        },
+        "driver_declared_by": {
+          "name": "driver_declared_by",
+          "value": "(\"driver\".\"declared_at\" is null) = (\"driver\".\"declared_by\" is null)"
+        },
+        "driver_free_dwell_range": {
+          "name": "driver_free_dwell_range",
+          "value": "\"driver\".\"free_dwell_minutes\" between 0 and 10080"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.events": {
@@ -3373,964 +4411,6 @@
         "terminal_free_dwell_range": {
           "name": "terminal_free_dwell_range",
           "value": "\"terminal\".\"free_dwell_minutes\" between 0 and 10080"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.trailer": {
-      "name": "trailer",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "unit_number": {
-          "name": "unit_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "terminal_id": {
-          "name": "terminal_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "year": {
-          "name": "year",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "make": {
-          "name": "make",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "vin": {
-          "name": "vin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "plate": {
-          "name": "plate",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "plate_state": {
-          "name": "plate_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "out_of_service_at": {
-          "name": "out_of_service_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "out_of_service_reason": {
-          "name": "out_of_service_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "type": {
-          "name": "type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "length_feet": {
-          "name": "length_feet",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ownership": {
-          "name": "ownership",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'fleet'"
-        },
-        "owner_name": {
-          "name": "owner_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "trailer_unit_number_active": {
-          "name": "trailer_unit_number_active",
-          "columns": [
-            {
-              "expression": "lower(\"unit_number\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"trailer\".\"archived_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "trailer_terminal_idx": {
-          "name": "trailer_terminal_idx",
-          "columns": [
-            {
-              "expression": "terminal_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "trailer_terminal_id_terminal_id_fk": {
-          "name": "trailer_terminal_id_terminal_id_fk",
-          "tableFrom": "trailer",
-          "tableTo": "terminal",
-          "columnsFrom": [
-            "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "trailer_created_by_principal_id_fk": {
-          "name": "trailer_created_by_principal_id_fk",
-          "tableFrom": "trailer",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "trailer_year_range": {
-          "name": "trailer_year_range",
-          "value": "\"trailer\".\"year\" between 1900 and 2100"
-        },
-        "trailer_length_range": {
-          "name": "trailer_length_range",
-          "value": "\"trailer\".\"length_feet\" > 0 and \"trailer\".\"length_feet\" <= 100"
-        },
-        "trailer_type_known": {
-          "name": "trailer_type_known",
-          "value": "\"trailer\".\"type\" in ('dry_van', 'reefer', 'flatbed', 'step_deck', 'double_drop', 'conestoga', 'tanker', 'hopper', 'dump', 'container_chassis', 'car_hauler', 'other')"
-        },
-        "trailer_ownership_known": {
-          "name": "trailer_ownership_known",
-          "value": "\"trailer\".\"ownership\" in ('fleet', 'carrier', 'customer', 'other')"
-        },
-        "trailer_out_of_service_reason": {
-          "name": "trailer_out_of_service_reason",
-          "value": "\"trailer\".\"out_of_service_reason\" is null or \"trailer\".\"out_of_service_at\" is not null"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.trailer_hitch": {
-      "name": "trailer_hitch",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "trailer_id": {
-          "name": "trailer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "hooked_at": {
-          "name": "hooked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "hooked_by": {
-          "name": "hooked_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "dropped_at": {
-          "name": "dropped_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "dropped_by": {
-          "name": "dropped_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "trailer_hitch_trailer_current": {
-          "name": "trailer_hitch_trailer_current",
-          "columns": [
-            {
-              "expression": "trailer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"trailer_hitch\".\"dropped_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "trailer_hitch_truck_idx": {
-          "name": "trailer_hitch_truck_idx",
-          "columns": [
-            {
-              "expression": "truck_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "hooked_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "trailer_hitch_trailer_idx": {
-          "name": "trailer_hitch_trailer_idx",
-          "columns": [
-            {
-              "expression": "trailer_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "hooked_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "trailer_hitch_trailer_id_trailer_id_fk": {
-          "name": "trailer_hitch_trailer_id_trailer_id_fk",
-          "tableFrom": "trailer_hitch",
-          "tableTo": "trailer",
-          "columnsFrom": [
-            "trailer_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "trailer_hitch_truck_id_truck_id_fk": {
-          "name": "trailer_hitch_truck_id_truck_id_fk",
-          "tableFrom": "trailer_hitch",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "trailer_hitch_hooked_by_principal_id_fk": {
-          "name": "trailer_hitch_hooked_by_principal_id_fk",
-          "tableFrom": "trailer_hitch",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "hooked_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "trailer_hitch_dropped_by_principal_id_fk": {
-          "name": "trailer_hitch_dropped_by_principal_id_fk",
-          "tableFrom": "trailer_hitch",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "dropped_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "trailer_hitch_position": {
-          "name": "trailer_hitch_position",
-          "value": "\"trailer_hitch\".\"position\" >= 0"
-        },
-        "trailer_hitch_order": {
-          "name": "trailer_hitch_order",
-          "value": "\"trailer_hitch\".\"dropped_at\" is null or \"trailer_hitch\".\"dropped_at\" >= \"trailer_hitch\".\"hooked_at\""
-        },
-        "trailer_hitch_dropped_by": {
-          "name": "trailer_hitch_dropped_by",
-          "value": "(\"trailer_hitch\".\"dropped_at\" is null) = (\"trailer_hitch\".\"dropped_by\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.truck": {
-      "name": "truck",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "unit_number": {
-          "name": "unit_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "terminal_id": {
-          "name": "terminal_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "year": {
-          "name": "year",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "make": {
-          "name": "make",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "vin": {
-          "name": "vin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "plate": {
-          "name": "plate",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "plate_state": {
-          "name": "plate_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "out_of_service_at": {
-          "name": "out_of_service_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "out_of_service_reason": {
-          "name": "out_of_service_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "truck_unit_number_active": {
-          "name": "truck_unit_number_active",
-          "columns": [
-            {
-              "expression": "lower(\"unit_number\")",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"truck\".\"archived_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "truck_terminal_idx": {
-          "name": "truck_terminal_idx",
-          "columns": [
-            {
-              "expression": "terminal_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "truck_terminal_id_terminal_id_fk": {
-          "name": "truck_terminal_id_terminal_id_fk",
-          "tableFrom": "truck",
-          "tableTo": "terminal",
-          "columnsFrom": [
-            "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "truck_created_by_principal_id_fk": {
-          "name": "truck_created_by_principal_id_fk",
-          "tableFrom": "truck",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "truck_year_range": {
-          "name": "truck_year_range",
-          "value": "\"truck\".\"year\" between 1900 and 2100"
-        },
-        "truck_out_of_service_reason": {
-          "name": "truck_out_of_service_reason",
-          "value": "\"truck\".\"out_of_service_reason\" is null or \"truck\".\"out_of_service_at\" is not null"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.truck_seat": {
-      "name": "truck_seat",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "truck_id": {
-          "name": "truck_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "driver_id": {
-          "name": "driver_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "seated_at": {
-          "name": "seated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "seated_by": {
-          "name": "seated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "unseated_at": {
-          "name": "unseated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "unseated_by": {
-          "name": "unseated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "truck_seat_driver_current": {
-          "name": "truck_seat_driver_current",
-          "columns": [
-            {
-              "expression": "driver_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"truck_seat\".\"unseated_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "truck_seat_truck_idx": {
-          "name": "truck_seat_truck_idx",
-          "columns": [
-            {
-              "expression": "truck_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "seated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "truck_seat_driver_idx": {
-          "name": "truck_seat_driver_idx",
-          "columns": [
-            {
-              "expression": "driver_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "seated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "truck_seat_truck_id_truck_id_fk": {
-          "name": "truck_seat_truck_id_truck_id_fk",
-          "tableFrom": "truck_seat",
-          "tableTo": "truck",
-          "columnsFrom": [
-            "truck_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "truck_seat_driver_id_driver_id_fk": {
-          "name": "truck_seat_driver_id_driver_id_fk",
-          "tableFrom": "truck_seat",
-          "tableTo": "driver",
-          "columnsFrom": [
-            "driver_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "truck_seat_seated_by_principal_id_fk": {
-          "name": "truck_seat_seated_by_principal_id_fk",
-          "tableFrom": "truck_seat",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "seated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "truck_seat_unseated_by_principal_id_fk": {
-          "name": "truck_seat_unseated_by_principal_id_fk",
-          "tableFrom": "truck_seat",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "unseated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "truck_seat_order": {
-          "name": "truck_seat_order",
-          "value": "\"truck_seat\".\"unseated_at\" is null or \"truck_seat\".\"unseated_at\" >= \"truck_seat\".\"seated_at\""
-        },
-        "truck_seat_unseated_by": {
-          "name": "truck_seat_unseated_by",
-          "value": "(\"truck_seat\".\"unseated_at\" is null) = (\"truck_seat\".\"unseated_by\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.driver": {
-      "name": "driver",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "principal_id": {
-          "name": "principal_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "terminal_id": {
-          "name": "terminal_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "phone": {
-          "name": "phone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "license_number": {
-          "name": "license_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "license_state": {
-          "name": "license_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "license_expires_on": {
-          "name": "license_expires_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "loaded_rate_per_mile": {
-          "name": "loaded_rate_per_mile",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deadhead_rate_per_mile": {
-          "name": "deadhead_rate_per_mile",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "extra_stop_fee": {
-          "name": "extra_stop_fee",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "detention_rate_per_hour": {
-          "name": "detention_rate_per_hour",
-          "type": "numeric(8, 4)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "free_dwell_minutes": {
-          "name": "free_dwell_minutes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "driver_principal_unique": {
-          "name": "driver_principal_unique",
-          "columns": [
-            {
-              "expression": "principal_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "driver_terminal_idx": {
-          "name": "driver_terminal_idx",
-          "columns": [
-            {
-              "expression": "terminal_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "driver_principal_id_principal_id_fk": {
-          "name": "driver_principal_id_principal_id_fk",
-          "tableFrom": "driver",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "principal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "driver_terminal_id_terminal_id_fk": {
-          "name": "driver_terminal_id_terminal_id_fk",
-          "tableFrom": "driver",
-          "tableTo": "terminal",
-          "columnsFrom": [
-            "terminal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "driver_created_by_principal_id_fk": {
-          "name": "driver_created_by_principal_id_fk",
-          "tableFrom": "driver",
-          "tableTo": "principal",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "driver_free_dwell_range": {
-          "name": "driver_free_dwell_range",
-          "value": "\"driver\".\"free_dwell_minutes\" between 0 and 10080"
         }
       },
       "isRLSEnabled": false

@@ -418,6 +418,7 @@ by role:
 | Create and change them, seat drivers, hook trailers | yes | yes | yes | no |
 | Delete them (only before they have any history) | yes | yes | no | no |
 | See and set pay rates (drivers' and terminals') | yes | yes | no | no |
+| See their own driver profile, change its driver-editable fields | - | - | - | yes |
 
 A truck seats one driver or a team of two (`PUT /v1/trucks/{id}/roster`) and
 pulls up to three trailers (`PUT /v1/trucks/{id}/trailers`). Every change is
@@ -429,6 +430,16 @@ Pay rates (per loaded and empty mile, extra stop, detention per hour, free
 dwell minutes) are set on each terminal as defaults, and on a driver only
 where that driver is paid differently. They are hidden from anyone without
 `pay:read` (dispatchers and drivers), and only `pay:write` sets them.
+
+A driver profile holds contact and licence details, CDL class and
+endorsements, medical card expiry, hire date and date of birth, and two things
+the driver declares: whether they travel with a pet and whether they smoke.
+The driver, signed in with their own account, may change only the
+driver-editable fields (phone, email, pet, smoking) through
+`PATCH /v1/me/driver`; everything else is the fleet's. `GET /v1/me/driver`
+shows the driver their profile and lists the fields they may edit in
+`editableFields`, so an app can tell which to offer. The list is one constant
+in the code (`src/drivers/editable.ts`) and is not a setting.
 
 Archive drivers and equipment you no longer use; delete is only for a record
 created by mistake that has no history. Writes are checked against the

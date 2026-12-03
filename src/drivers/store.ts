@@ -25,7 +25,14 @@ export type DriverInput = {
   licenseNumber?: string | null | undefined;
   licenseState?: string | null | undefined;
   licenseExpiresOn?: string | null | undefined;
+  cdlClass?: string | null | undefined;
+  cdlEndorsements?: string[] | undefined;
+  medicalCardExpiresOn?: string | null | undefined;
+  hiredOn?: string | null | undefined;
+  dateOfBirth?: string | null | undefined;
   notes?: string | null | undefined;
+  hasPet?: boolean | null | undefined;
+  smokes?: boolean | null | undefined;
   payRates?: PayRatesPatch | undefined;
 };
 
@@ -40,8 +47,13 @@ const PLAIN = [
   "licenseNumber",
   "licenseState",
   "licenseExpiresOn",
+  "cdlClass",
+  "medicalCardExpiresOn",
+  "hiredOn",
+  "dateOfBirth",
   "notes",
 ] as const;
+const DECLARED = ["hasPet", "smokes"] as const;
 
 // A principal a driver may be linked to: an active or disabled user (never a
 // device or service account) that no other driver is linked to.
@@ -81,7 +93,27 @@ export async function currentTruckOf(tx: Pick<Tx, "select">, driverId: string): 
   return seat?.truckId ?? null;
 }
 
-export async function createDriver(tx: Tx, actor: SignedIn, input: DriverInput): Promise<DriverWithSeat> {
+// The declaration columns a write sets: hasPet and smokes as given, and when
+// either changes, when and by whom.
+function declarations(before: DriverRow | null, input: DriverPatch, actor: SignedIn, now: Date) {
+  const out: Partial<DriverRow> = {};
+  for (const key of DECLARED) {
+    const value = input[key];
+    if (value !== undefined && value !== (before ? before[key] : null)) out[key] = value;
+  }
+  if (Object.keys(out).length) {
+    out.declaredAt = now;
+    out.declaredBy = actor.principalId;
+  }
+  return out;
+}
+
+export async function createDriver(
+  tx: Tx,
+  actor: SignedIn,
+  input: DriverInput,
+  now = new Date(),
+): Promise<DriverWithSeat> {
   await lockFleet(tx);
   if (input.principalId) await assertLinkable(tx, input.principalId);
   const terminalId =
@@ -101,7 +133,13 @@ export async function createDriver(tx: Tx, actor: SignedIn, input: DriverInput):
         licenseNumber: input.licenseNumber ?? null,
         licenseState: input.licenseState ?? null,
         licenseExpiresOn: input.licenseExpiresOn ?? null,
+        cdlClass: input.cdlClass ?? null,
+        cdlEndorsements: input.cdlEndorsements ?? [],
+        medicalCardExpiresOn: input.medicalCardExpiresOn ?? null,
+        hiredOn: input.hiredOn ?? null,
+        dateOfBirth: input.dateOfBirth ?? null,
         notes: input.notes ?? null,
+        ...declarations(null, input, actor, now),
         ...rates,
         createdBy: actor.principalId,
       })
@@ -130,6 +168,9 @@ export async function updateDriver(
     const value = patch[key];
     if (value !== undefined && value !== before[key]) (next as Record<string, unknown>)[key] = value;
   }
+  if (patch.cdlEndorsements !== undefined && patch.cdlEndorsements.join() !== before.cdlEndorsements.join()) {
+    next.cdlEndorsements = patch.cdlEndorsements;
+  }
   const archived = patch.archived ?? before.archivedAt !== null;
   const restoring = !archived && before.archivedAt !== null;
   if (archived !== (before.archivedAt !== null)) {
@@ -147,10 +188,13 @@ export async function updateDriver(
   // Moved to, or restored onto, a terminal: it must be active.
   if (terminalId !== null && (moving || restoring)) await terminalFor(tx, terminalId, true);
   if (moving) next.terminalId = terminalId;
+  Object.assign(next, declarations(before, patch, actor, now));
   const rates = payRateChanges(before, patch.payRates);
   Object.assign(next, rates.set);
   const changed = Object.keys(next)
-    .filter((key) => !(rates.changed as string[]).includes(key))
+    .filter(
+      (key) => !(rates.changed as string[]).includes(key) && key !== "declaredAt" && key !== "declaredBy",
+    )
     .map((key) => (key === "archivedAt" ? "archived" : key));
   if (rates.changed.length) changed.push("payRates");
   if (!changed.length) return { ...before, truckId };

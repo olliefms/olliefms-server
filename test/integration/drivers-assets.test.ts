@@ -185,6 +185,67 @@ describe("drivers", () => {
   });
 });
 
+describe("the driver's own profile", () => {
+  it("keeps the fleet's licence, CDL, medical and hire fields", async () => {
+    const d = await newDriver("Cora CDL", {
+      cdlClass: "A",
+      cdlEndorsements: ["T", "H", "T"],
+      medicalCardExpiresOn: "2027-01-31",
+      hiredOn: "2024-03-01",
+      dateOfBirth: "1985-07-04",
+    });
+    expect(d).toMatchObject({
+      cdlClass: "A",
+      cdlEndorsements: ["H", "T"],
+      medicalCardExpiresOn: "2027-01-31",
+      hiredOn: "2024-03-01",
+      dateOfBirth: "1985-07-04",
+      hasPet: null,
+      smokes: null,
+      declaredAt: null,
+    });
+    await refused(send(owner, "POST", "/v1/drivers", { name: "Bad", cdlClass: "D" }), 400, "validation");
+    await refused(
+      send(owner, "POST", "/v1/drivers", { name: "Bad", cdlEndorsements: ["Q"] }),
+      400,
+      "validation",
+    );
+  });
+
+  it("lets a linked driver read their profile and change only the driver-editable fields", async () => {
+    const mine = await ok(send(driverUser, "GET", "/v1/me/driver"));
+    expect(mine.name).toBe("Linked Lou");
+    expect(mine.editableFields).toEqual(["phone", "email", "hasPet", "smokes"]);
+    expect(mine).not.toHaveProperty("payRates");
+    const declared = await ok(
+      send(driverUser, "PATCH", "/v1/me/driver", { hasPet: true, smokes: false, phone: "555-0199" }),
+    );
+    expect(declared).toMatchObject({ hasPet: true, smokes: false, phone: "555-0199" });
+    expect(declared.declaredAt).not.toBeNull();
+    const [event] = (
+      await t.db
+        .select()
+        .from(events)
+        .where(and(eq(events.entityId, mine.id), eq(events.type, "driver.updated")))
+    ).slice(-1);
+    expect(event?.payload).toEqual({ changed: ["phone", "hasPet", "smokes"] });
+    await refused(send(driverUser, "PATCH", "/v1/me/driver", { licenseNumber: "X1" }), 400, "validation");
+    await refused(send(driverUser, "PATCH", "/v1/me/driver", { cdlClass: "A" }), 400, "validation");
+    // The fleet sees the declaration.
+    expect((await ok(send(dispatcher, "GET", `/v1/drivers/${mine.id}`))).hasPet).toBe(true);
+    // A phone change alone leaves declaredAt as it was.
+    const again = await ok(send(driverUser, "PATCH", "/v1/me/driver", { phone: "555-0100" }));
+    expect(again.declaredAt).toBe(declared.declaredAt);
+  });
+
+  it("answers 404 to a caller with no driver profile, and refuses one without me:write", async () => {
+    await refused(send(owner, "GET", "/v1/me/driver"), 404, "not-found");
+    await refused(send(owner, "PATCH", "/v1/me/driver", { hasPet: false }), 404, "not-found");
+    const readOnly = (await accessTokenFor(t, "da-driver", [SCOPE.meRead])).headers;
+    await refused(send(readOnly, "PATCH", "/v1/me/driver", { hasPet: false }), 403, "insufficient_scope");
+  });
+});
+
 describe("trucks and trailers", () => {
   it("keeps unit numbers unique among active assets, ignoring case", async () => {
     const a = await newTruck("T-100", { vin: "1xkwd49x0rj123456", plateState: "ga", year: 2022 });

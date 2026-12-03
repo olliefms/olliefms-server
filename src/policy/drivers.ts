@@ -23,7 +23,15 @@ export type DriverView = {
   licenseNumber: string | null;
   licenseState: string | null;
   licenseExpiresOn: string | null;
+  cdlClass: string | null;
+  cdlEndorsements: string[];
+  medicalCardExpiresOn: string | null;
+  hiredOn: string | null;
+  dateOfBirth: string | null;
   notes: string | null;
+  hasPet: boolean | null;
+  smokes: boolean | null;
+  declaredAt: string | null;
   payRates: PayRates;
   archived: boolean;
   archivedAt: string | null;
@@ -43,7 +51,15 @@ const BASE = fields<DriverView>()(
   "licenseNumber",
   "licenseState",
   "licenseExpiresOn",
+  "cdlClass",
+  "cdlEndorsements",
+  "medicalCardExpiresOn",
+  "hiredOn",
+  "dateOfBirth",
   "notes",
+  "hasPet",
+  "smokes",
+  "declaredAt",
   "archived",
   "archivedAt",
   "createdBy",
@@ -76,7 +92,15 @@ function viewOf(row: DriverWithSeat): DriverView {
     licenseNumber: row.licenseNumber,
     licenseState: row.licenseState,
     licenseExpiresOn: row.licenseExpiresOn,
+    cdlClass: row.cdlClass,
+    cdlEndorsements: row.cdlEndorsements,
+    medicalCardExpiresOn: row.medicalCardExpiresOn,
+    hiredOn: row.hiredOn,
+    dateOfBirth: row.dateOfBirth,
     notes: row.notes,
+    hasPet: row.hasPet,
+    smokes: row.smokes,
+    declaredAt: row.declaredAt?.toISOString() ?? null,
     payRates: payRatesOf(row),
     archived: row.archivedAt !== null,
     archivedAt: row.archivedAt?.toISOString() ?? null,
@@ -88,6 +112,11 @@ function viewOf(row: DriverWithSeat): DriverView {
 
 export const presentDriver = (p: SignedIn, row: DriverWithSeat) =>
   present(internal(viewOf(row)), driverFieldMask(p));
+
+// A driver's own profile, at /v1/me/driver: every field but the pay rates,
+// which still need pay:read.
+export const presentOwnDriver = (p: SignedIn, row: DriverWithSeat) =>
+  present(internal(viewOf(row)), scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }]));
 
 // A driver's events go to whoever may read drivers. Their payloads name the
 // fields that changed, never a value, so pay rates do not leak.

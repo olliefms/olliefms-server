@@ -138,9 +138,8 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.meRead]: {
     description: "Own principal details and driver profile, or a truck device's truck and roster",
     reach: "own",
-    reserved: "R25",
   },
-  [SCOPE.meWrite]: { description: "Edit own preferences and profile fields", reach: "own", reserved: "R25" },
+  [SCOPE.meWrite]: { description: "Edit own preferences and profile fields", reach: "own" },
   [SCOPE.notificationsRead]: {
     description: "List own notifications and read the own notifications stream",
     reach: "own",

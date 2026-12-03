@@ -1009,6 +1009,9 @@ Invariants:
 - **D3.** Pay rates (`payRates`, five nullable columns, numeric(8, 4) and minutes 0 to 10080) override the home terminal's field by field. Shown with `pay:read` only, set with `pay:write` only; events name `payRates`, never a value.
 - **D4.** Each create, change and delete writes one event (`driver.created`, `driver.updated` with `payload.changed`, `driver.deleted`) last in its transaction, shown to `drivers:read`. A patch that changes nothing writes no row and no event.
 - **D5.** Seats refer to a driver with a foreign key that refuses the delete; the store maps that to 409 and the row stays.
+- **D6.** `has_pet` and `smokes` are null until declared. Any write that changes either sets `declared_at` and `declared_by` to that write's time and caller in the same row update (CHECK `driver_declared_by`: both null or both set); events name the field, never `declared_at`.
+- **D7.** `cdl_class` is null or A, B or C; `cdl_endorsements` is a subset of H, N, P, S, T, X (CHECK constraints), stored sorted without repeats.
+- **D8.** `PATCH /v1/me/driver` (`me:write`) changes only `DRIVER_EDITABLE_FIELDS` (`src/drivers/editable.ts`) on the caller's own active driver, found by `driverProfileIdFor` inside the write's transaction; any other field is 400 and no linked driver is 404. `GET /v1/me/driver` names the same list in `editableFields`.
 
 ## 23. Truck and trailer
 

@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { check, date, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  date,
+  index,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { DRIVER_KIND } from "../../fleet/kinds.js";
 import { uuidv7 } from "../../ids.js";
 import { payRateColumns } from "./payRates.js";
@@ -29,7 +39,22 @@ export const driver = pgTable(
     // A US state, Canadian province or Mexican state code, uppercase.
     licenseState: text("license_state"),
     licenseExpiresOn: date("license_expires_on"),
+    // The commercial driver's licence class (A, B or C) and its endorsements
+    // (H, N, P, S, T, X), each once, in that order.
+    cdlClass: text("cdl_class"),
+    cdlEndorsements: text("cdl_endorsements").array().notNull().default(sql`'{}'::text[]`),
+    medicalCardExpiresOn: date("medical_card_expires_on"),
+    hiredOn: date("hired_on"),
+    dateOfBirth: date("date_of_birth"),
     notes: text("notes"),
+    // What the driver declares about themselves (the fleet may set them too):
+    // a pet in the truck, and smoking or vaping. Null: not declared yet. The
+    // fleet decides truck assignments from them; the server only keeps them.
+    hasPet: boolean("has_pet"),
+    smokes: boolean("smokes"),
+    // When either declaration last changed, and who changed it.
+    declaredAt: timestamp("declared_at", { withTimezone: true }),
+    declaredBy: uuid("declared_by").references(() => principal.id),
     ...payRateColumns(),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
@@ -44,6 +69,12 @@ export const driver = pgTable(
   (table) => [
     uniqueIndex("driver_principal_unique").on(table.principalId),
     index("driver_terminal_idx").on(table.terminalId),
+    check("driver_cdl_class", sql`${table.cdlClass} in ('A', 'B', 'C')`),
+    check(
+      "driver_cdl_endorsements",
+      sql`${table.cdlEndorsements} <@ array['H', 'N', 'P', 'S', 'T', 'X']::text[]`,
+    ),
+    check("driver_declared_by", sql`(${table.declaredAt} is null) = (${table.declaredBy} is null)`),
     check("driver_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
   ],
 );

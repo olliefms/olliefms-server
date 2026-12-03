@@ -41,6 +41,8 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PATCH /v1/facilities/{id}": any(SCOPE.facilitiesWrite),
   "DELETE /v1/facilities/{id}": any(SCOPE.facilitiesDelete),
   "POST /v1/facilities/{id}/geocode": any(SCOPE.facilitiesWrite),
+  "GET /v1/me/driver": any(SCOPE.meRead),
+  "PATCH /v1/me/driver": any(SCOPE.meWrite),
   "GET /v1/drivers": any(SCOPE.driversRead),
   "POST /v1/drivers": any(SCOPE.driversWrite),
   "GET /v1/drivers/{id}": any(SCOPE.driversRead),

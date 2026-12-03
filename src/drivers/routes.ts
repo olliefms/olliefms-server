@@ -1,6 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { assertStillHolds } from "../core/auth/authority.js";
-import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
+import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import {
@@ -19,8 +19,22 @@ import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
-import { canReadDriver, presentDriver } from "../policy/drivers.js";
-import { createDriver, deleteDriver, findDriver, listDrivers, updateDriver } from "./store.js";
+import { canReadDriver, presentDriver, presentOwnDriver } from "../policy/drivers.js";
+import {
+  CDL_CLASSES,
+  CDL_ENDORSEMENTS,
+  DRIVER_EDITABLE_FIELDS,
+  type DriverEditableField,
+} from "./editable.js";
+import {
+  createDriver,
+  type DriverWithSeat,
+  deleteDriver,
+  driverProfileIdFor,
+  findDriver,
+  listDrivers,
+  updateDriver,
+} from "./store.js";
 
 // Drivers over HTTP: list, read, create, update and delete. A driver no
 // longer driving is archived; delete is for one created by mistake, before
@@ -40,12 +54,35 @@ const Driver = z
       .nullable()
       .openapi({ description: "The home terminal. Pay periods follow its time zone." }),
     truckId: z.string().nullable().openapi({ description: "The truck the driver is seated in now" }),
-    phone: z.string().nullable(),
-    email: z.string().nullable(),
+    phone: z.string().nullable().openapi({ description: "Driver-editable (PATCH /v1/me/driver)." }),
+    email: z.string().nullable().openapi({ description: "Driver-editable (PATCH /v1/me/driver)." }),
     licenseNumber: z.string().nullable(),
     licenseState: z.string().nullable(),
     licenseExpiresOn: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
+    cdlClass: z.enum(CDL_CLASSES).nullable().openapi({ description: "Commercial licence class" }),
+    cdlEndorsements: z.array(z.enum(CDL_ENDORSEMENTS)).openapi({
+      description:
+        "CDL endorsements, each once, in the order H N P S T X: H hazardous materials, N tank, P passenger, " +
+        "S school bus, T doubles and triples, X tank with hazardous materials",
+    }),
+    medicalCardExpiresOn: z
+      .string()
+      .nullable()
+      .openapi({ description: "DOT medical card expiry, YYYY-MM-DD" }),
+    hiredOn: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
+    dateOfBirth: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
     notes: z.string().nullable(),
+    hasPet: z
+      .boolean()
+      .nullable()
+      .openapi({ description: "Has a pet in the truck. Null: not declared yet. Driver-editable." }),
+    smokes: z
+      .boolean()
+      .nullable()
+      .openapi({ description: "Smokes or vapes. Null: not declared yet. Driver-editable." }),
+    declaredAt: z.string().datetime().nullable().openapi({
+      description: "When hasPet or smokes last changed, by the driver or the fleet",
+    }),
     payRates: PayRatesSchema.optional().openapi({
       description:
         "The driver's own pay rates; null for one means the home terminal's. Shown with pay:read only.",
@@ -76,7 +113,18 @@ const fieldsIn = {
     .date()
     .nullable()
     .openapi({ description: "YYYY-MM-DD", example: "2027-06-30" }),
+  cdlClass: z.enum(CDL_CLASSES).nullable(),
+  cdlEndorsements: z
+    .array(z.enum(CDL_ENDORSEMENTS))
+    .max(CDL_ENDORSEMENTS.length)
+    .transform((given) => CDL_ENDORSEMENTS.filter((e) => given.includes(e)))
+    .openapi({ description: "The whole list; stored each once, in the order H N P S T X" }),
+  medicalCardExpiresOn: z.string().date().nullable(),
+  hiredOn: z.string().date().nullable(),
+  dateOfBirth: z.string().date().nullable(),
   notes: multiLine(10_000).nullable(),
+  hasPet: z.boolean().nullable().openapi({ description: "Has a pet in the truck; null: not declared" }),
+  smokes: z.boolean().nullable().openapi({ description: "Smokes or vapes; null: not declared" }),
   payRates: PayRatesPatchSchema.optional().openapi({
     description: "Needs pay:write as well (403 insufficient_scope otherwise). Only the rates given change.",
   }),
@@ -92,7 +140,14 @@ const CreateBody = z
     licenseNumber: fieldsIn.licenseNumber.optional(),
     licenseState: fieldsIn.licenseState.optional(),
     licenseExpiresOn: fieldsIn.licenseExpiresOn.optional(),
+    cdlClass: fieldsIn.cdlClass.optional(),
+    cdlEndorsements: fieldsIn.cdlEndorsements.optional(),
+    medicalCardExpiresOn: fieldsIn.medicalCardExpiresOn.optional(),
+    hiredOn: fieldsIn.hiredOn.optional(),
+    dateOfBirth: fieldsIn.dateOfBirth.optional(),
     notes: fieldsIn.notes.optional(),
+    hasPet: fieldsIn.hasPet.optional(),
+    smokes: fieldsIn.smokes.optional(),
     payRates: fieldsIn.payRates,
   })
   .strict()
@@ -108,7 +163,14 @@ const PatchBody = z
     licenseNumber: fieldsIn.licenseNumber.optional(),
     licenseState: fieldsIn.licenseState.optional(),
     licenseExpiresOn: fieldsIn.licenseExpiresOn.optional(),
+    cdlClass: fieldsIn.cdlClass.optional(),
+    cdlEndorsements: fieldsIn.cdlEndorsements.optional(),
+    medicalCardExpiresOn: fieldsIn.medicalCardExpiresOn.optional(),
+    hiredOn: fieldsIn.hiredOn.optional(),
+    dateOfBirth: fieldsIn.dateOfBirth.optional(),
     notes: fieldsIn.notes.optional(),
+    hasPet: fieldsIn.hasPet.optional(),
+    smokes: fieldsIn.smokes.optional(),
     payRates: fieldsIn.payRates,
     archived: z
       .boolean()
@@ -242,11 +304,111 @@ const deleteRoute = classifyRoute(
   remove,
 );
 
+// Exactly the driver-editable fields (src/drivers/editable.ts).
+const OwnPatch = z
+  .object({
+    phone: fieldsIn.phone.optional(),
+    email: fieldsIn.email.optional(),
+    hasPet: fieldsIn.hasPet.optional(),
+    smokes: fieldsIn.smokes.optional(),
+  } satisfies Record<DriverEditableField, z.ZodTypeAny>)
+  .strict()
+  .openapi("DriverOwnPatch");
+
+const OwnDriver = Driver.extend({
+  editableFields: z.array(z.enum(DRIVER_EDITABLE_FIELDS)).openapi({
+    description: "The fields the driver may change here; every other field is the fleet's",
+  }),
+}).openapi("OwnDriver");
+
+const noOwnProfile = problemResponse("No driver profile is linked to the caller (not-found)");
+
+const getOwnRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/me/driver",
+    tags: ["drivers"],
+    operationId: "drivers.getOwn",
+    summary: "Read the caller's own driver profile",
+    description: "The driver profile linked to the caller's principal. Pay rates still need pay:read.",
+    middleware: [requireScope(SCOPE.meRead)],
+    responses: {
+      200: { description: "The caller's driver profile", content: json(Driver) },
+      404: noOwnProfile,
+    },
+  }),
+  { kind: "scoped", scopes: [SCOPE.meRead] },
+);
+
+const declareRoute = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/me/driver",
+    tags: ["drivers"],
+    operationId: "drivers.declare",
+    summary: "Change the caller's own driver profile",
+    description:
+      "A driver changes the fields of their own profile that are theirs to change: phone, email, and whether " +
+      "they have a pet in the truck and whether they smoke or vape. Any other field is refused (400). Only the " +
+      `fields given change; null clears one. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.meWrite)],
+    request: { body: { content: json(OwnPatch), required: true } },
+    responses: {
+      200: { description: "The caller's driver profile as it is now", content: json(OwnDriver) },
+      400: problemResponse("An invalid field (validation)"),
+      404: noOwnProfile,
+      409: problemResponse("idempotency-in-progress"),
+      ...keyResponses,
+    },
+  }),
+  { kind: "scoped", scopes: [SCOPE.meWrite] },
+);
+
 const noSuchDriver = () => notFound("Driver not found");
 
 type DriverBody = z.infer<typeof Driver>;
+type OwnDriverBody = z.infer<typeof OwnDriver>;
+const own = (p: SignedIn, row: DriverWithSeat): OwnDriverBody => ({
+  ...(presentOwnDriver(p, row) as DriverBody),
+  editableFields: [...DRIVER_EDITABLE_FIELDS],
+});
+
+// The driver profile linked to the caller, if any: a device has none.
+const ownProfileId = (p: SignedIn) => (p.kind === "token" ? (p.driverProfileId ?? null) : null);
+const noOwnDriver = () => notFound("No driver profile is linked to you");
 
 export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  app.openapi(getOwnRoute, async (c) => {
+    const p = caller(c);
+    const id = ownProfileId(p);
+    const row = id ? await findDriver(deps.db, id) : undefined;
+    if (!row) throw noOwnDriver();
+    return c.json(own(p, row), 200);
+  });
+
+  app.openapi(declareRoute, async (c) => {
+    const p = caller(c);
+    const patch = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.meWrite);
+    const { status, body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "PATCH",
+      "/v1/me/driver",
+      async (tx, current) => {
+        // The link as it is now, not as the request began.
+        const id = await driverProfileIdFor(tx, current.principalId);
+        const row = id && current.kind === "token" ? await updateDriver(tx, current, id, patch) : undefined;
+        if (!row) throw noOwnDriver();
+        return { status: 200, body: own(current, row) };
+      },
+      authority.config,
+      authority.current,
+    );
+    return c.json(body as OwnDriverBody, status as 200);
+  });
+
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     const { limit, cursor, archived, q, terminalId } = c.req.valid("query");

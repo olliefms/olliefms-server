@@ -82,7 +82,16 @@ CREATE TABLE "driver" (
 	"license_number" text,
 	"license_state" text,
 	"license_expires_on" date,
+	"cdl_class" text,
+	"cdl_endorsements" text[] DEFAULT '{}'::text[] NOT NULL,
+	"medical_card_expires_on" date,
+	"hired_on" date,
+	"date_of_birth" date,
 	"notes" text,
+	"has_pet" boolean,
+	"smokes" boolean,
+	"declared_at" timestamp with time zone,
+	"declared_by" uuid,
 	"loaded_rate_per_mile" numeric(8, 4),
 	"deadhead_rate_per_mile" numeric(8, 4),
 	"extra_stop_fee" numeric(8, 4),
@@ -92,6 +101,9 @@ CREATE TABLE "driver" (
 	"created_by" uuid NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "driver_cdl_class" CHECK ("driver"."cdl_class" in ('A', 'B', 'C')),
+	CONSTRAINT "driver_cdl_endorsements" CHECK ("driver"."cdl_endorsements" <@ array['H', 'N', 'P', 'S', 'T', 'X']::text[]),
+	CONSTRAINT "driver_declared_by" CHECK (("driver"."declared_at" is null) = ("driver"."declared_by" is null)),
 	CONSTRAINT "driver_free_dwell_range" CHECK ("driver"."free_dwell_minutes" between 0 and 10080)
 );
 --> statement-breakpoint
@@ -114,6 +126,7 @@ ALTER TABLE "truck_seat" ADD CONSTRAINT "truck_seat_seated_by_principal_id_fk" F
 ALTER TABLE "truck_seat" ADD CONSTRAINT "truck_seat_unseated_by_principal_id_fk" FOREIGN KEY ("unseated_by") REFERENCES "public"."principal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "driver" ADD CONSTRAINT "driver_principal_id_principal_id_fk" FOREIGN KEY ("principal_id") REFERENCES "public"."principal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "driver" ADD CONSTRAINT "driver_terminal_id_terminal_id_fk" FOREIGN KEY ("terminal_id") REFERENCES "public"."terminal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "driver" ADD CONSTRAINT "driver_declared_by_principal_id_fk" FOREIGN KEY ("declared_by") REFERENCES "public"."principal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "driver" ADD CONSTRAINT "driver_created_by_principal_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."principal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "trailer_unit_number_active" ON "trailer" USING btree (lower("unit_number")) WHERE "trailer"."archived_at" is null;--> statement-breakpoint
 CREATE INDEX "trailer_terminal_idx" ON "trailer" USING btree ("terminal_id");--> statement-breakpoint

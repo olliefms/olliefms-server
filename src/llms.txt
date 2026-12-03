@@ -171,16 +171,25 @@ another moves it. Unsetting the default, archiving it, or making an archived ter
 
 GET /v1/drivers (cursor pages, oldest first; `q` finds text in the name; `terminalId`; `archived` as for terminals)
 and GET /v1/drivers/{id} need `drivers:read`. POST /v1/drivers `{name, terminalId?, principalId?, phone?, email?,
-licenseNumber?, licenseState?, licenseExpiresOn?, notes?, payRates?}` and PATCH /v1/drivers/{id} need
+licenseNumber?, licenseState?, licenseExpiresOn?, cdlClass?, cdlEndorsements?, medicalCardExpiresOn?, hiredOn?,
+dateOfBirth?, hasPet?, smokes?, notes?, payRates?}` and PATCH /v1/drivers/{id} need
 `drivers:write` (owner, fleet manager, dispatcher). Without `terminalId` a new driver is based at the default
 terminal; a missing or archived one is 409 `terminal-unavailable`. `principalId` links the driver to a user's
 principal, which then reaches the driver's records under `:self` scopes (`GET /v1/me` shows `driverProfileId`); a
 missing principal, a device or service account, or one linked to another driver is 409 `principal-unavailable`.
-`licenseState` is a state or province code (stored uppercase), `licenseExpiresOn` YYYY-MM-DD. The answer has
+`licenseState` is a state or province code (stored uppercase); dates are YYYY-MM-DD. `cdlClass` is `A`, `B`, `C`
+or null; `cdlEndorsements` is a list of `H` (hazmat), `N` (tank), `P` (passenger), `S` (school bus), `T`
+(doubles/triples), `X` (tank and hazmat), answered sorted without repeats. `hasPet` and `smokes` are the driver's
+own declarations (true, false, or null for not declared); `declaredAt` is when either last changed. The answer has
 `truckId`, the truck the driver is seated in now. `archived: true` archives (refused while seated: 409
 `driver-in-use`); an archived driver's principal reaches nothing under `:self`. DELETE /v1/drivers/{id}
 (`drivers:delete`, owner and fleet manager) answers 204; a driver with history (a seat, later a trip) is 409
 `driver-in-use`.
+
+A driver signed in with their own account uses GET /v1/me/driver (`me:read`) to see their profile, with
+`editableFields`, the fields they may change, and PATCH /v1/me/driver (`me:write`) to change those only: `phone`,
+`email`, `hasPet`, `smokes`. Any other field there is 400. A caller with no linked active driver profile gets 404.
+The change writes `driver.updated` like a fleet edit. Pay rates are shown there only with `pay:read`.
 
 Pay rates `payRates` are `{loadedRatePerMile, deadheadRatePerMile, extraStopFee, detentionRatePerHour,
 freeDwellMinutes}`: money as numbers with at most four decimal places, minutes an integer, null for not set. A

@@ -849,10 +849,12 @@
             "description": "The truck the driver is seated in now"
           },
           "phone": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Driver-editable (PATCH /v1/me/driver)."
           },
           "email": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Driver-editable (PATCH /v1/me/driver)."
           },
           "licenseNumber": {
             "type": ["string", "null"]
@@ -864,8 +866,46 @@
             "type": ["string", "null"],
             "description": "YYYY-MM-DD"
           },
+          "cdlClass": {
+            "type": ["string", "null"],
+            "enum": ["A", "B", "C", null],
+            "description": "Commercial licence class"
+          },
+          "cdlEndorsements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["H", "N", "P", "S", "T", "X"]
+            },
+            "description": "CDL endorsements, each once, in the order H N P S T X: H hazardous materials, N tank, P passenger, S school bus, T doubles and triples, X tank with hazardous materials"
+          },
+          "medicalCardExpiresOn": {
+            "type": ["string", "null"],
+            "description": "DOT medical card expiry, YYYY-MM-DD"
+          },
+          "hiredOn": {
+            "type": ["string", "null"],
+            "description": "YYYY-MM-DD"
+          },
+          "dateOfBirth": {
+            "type": ["string", "null"],
+            "description": "YYYY-MM-DD"
+          },
           "notes": {
             "type": ["string", "null"]
+          },
+          "hasPet": {
+            "type": ["boolean", "null"],
+            "description": "Has a pet in the truck. Null: not declared yet. Driver-editable."
+          },
+          "smokes": {
+            "type": ["boolean", "null"],
+            "description": "Smokes or vapes. Null: not declared yet. Driver-editable."
+          },
+          "declaredAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When hasPet or smokes last changed, by the driver or the fleet"
           },
           "payRates": {
             "allOf": [
@@ -908,13 +948,65 @@
           "licenseNumber",
           "licenseState",
           "licenseExpiresOn",
+          "cdlClass",
+          "cdlEndorsements",
+          "medicalCardExpiresOn",
+          "hiredOn",
+          "dateOfBirth",
           "notes",
+          "hasPet",
+          "smokes",
+          "declaredAt",
           "archived",
           "archivedAt",
           "createdBy",
           "createdAt",
           "updatedAt"
         ]
+      },
+      "OwnDriver": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Driver"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "editableFields": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["phone", "email", "hasPet", "smokes"]
+                },
+                "description": "The fields the driver may change here; every other field is the fleet's"
+              }
+            },
+            "required": ["editableFields"]
+          }
+        ]
+      },
+      "DriverOwnPatch": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": ["string", "null"],
+            "maxLength": 40
+          },
+          "email": {
+            "type": ["string", "null"],
+            "maxLength": 254,
+            "format": "email"
+          },
+          "hasPet": {
+            "type": ["boolean", "null"],
+            "description": "Has a pet in the truck; null: not declared"
+          },
+          "smokes": {
+            "type": ["boolean", "null"],
+            "description": "Smokes or vapes; null: not declared"
+          }
+        },
+        "additionalProperties": false
       },
       "DriverCreate": {
         "type": "object",
@@ -959,9 +1051,42 @@
             "description": "YYYY-MM-DD",
             "example": "2027-06-30"
           },
+          "cdlClass": {
+            "type": ["string", "null"],
+            "enum": ["A", "B", "C", null]
+          },
+          "cdlEndorsements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["H", "N", "P", "S", "T", "X"]
+            },
+            "maxItems": 6,
+            "description": "The whole list; stored each once, in the order H N P S T X"
+          },
+          "medicalCardExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "hiredOn": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "dateOfBirth": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "hasPet": {
+            "type": ["boolean", "null"],
+            "description": "Has a pet in the truck; null: not declared"
+          },
+          "smokes": {
+            "type": ["boolean", "null"],
+            "description": "Smokes or vapes; null: not declared"
           },
           "payRates": {
             "$ref": "#/components/schemas/PayRatesPatch"
@@ -1013,9 +1138,42 @@
             "description": "YYYY-MM-DD",
             "example": "2027-06-30"
           },
+          "cdlClass": {
+            "type": ["string", "null"],
+            "enum": ["A", "B", "C", null]
+          },
+          "cdlEndorsements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["H", "N", "P", "S", "T", "X"]
+            },
+            "maxItems": 6,
+            "description": "The whole list; stored each once, in the order H N P S T X"
+          },
+          "medicalCardExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "hiredOn": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "dateOfBirth": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "hasPet": {
+            "type": ["boolean", "null"],
+            "description": "Has a pet in the truck; null: not declared"
+          },
+          "smokes": {
+            "type": ["boolean", "null"],
+            "description": "Smokes or vapes; null: not declared"
           },
           "payRates": {
             "$ref": "#/components/schemas/PayRatesPatch"
@@ -10375,6 +10533,374 @@
           }
         ],
         "x-required-scopes": ["olliefms:facilities:write"]
+      }
+    },
+    "/v1/me/driver": {
+      "get": {
+        "tags": ["drivers"],
+        "operationId": "drivers.getOwn",
+        "summary": "Read the caller's own driver profile",
+        "description": "The driver profile linked to the caller's principal. Pay rates still need pay:read.",
+        "responses": {
+          "200": {
+            "description": "The caller's driver profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Driver"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No driver profile is linked to the caller (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:me:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:me:read"]
+      },
+      "patch": {
+        "tags": ["drivers"],
+        "operationId": "drivers.declare",
+        "summary": "Change the caller's own driver profile",
+        "description": "A driver changes the fields of their own profile that are theirs to change: phone, email, and whether they have a pet in the truck and whether they smoke or vape. Any other field is refused (400). Only the fields given change; null clears one. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DriverOwnPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's driver profile as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnDriver"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No driver profile is linked to the caller (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:me:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:me:write"]
       }
     },
     "/v1/drivers": {

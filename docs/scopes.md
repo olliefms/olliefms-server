@@ -19,8 +19,8 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `system:admin` | `olliefms:system:admin` | instance | O | in use | Instance settings, key rotation, OAuth clients, owner transfer, dataset maintenance, and disabling or enabling an owner |
 | `users:read` | `olliefms:users:read` | all | O F | in use | List and read principals and built-in IdP users |
 | `users:write` | `olliefms:users:write` | all | O F | in use | Disable and enable principals; manage built-in IdP users |
-| `me:read` | `olliefms:me:read` | own | O F D V T | reserved: R25 | Own principal details and driver profile, or a truck device's truck and roster |
-| `me:write` | `olliefms:me:write` | own | O F D V | reserved: R25 | Edit own preferences and profile fields |
+| `me:read` | `olliefms:me:read` | own | O F D V T | in use | Own principal details and driver profile, or a truck device's truck and roster |
+| `me:write` | `olliefms:me:write` | own | O F D V | in use | Edit own preferences and profile fields |
 | `notifications:read` | `olliefms:notifications:read` | own | O F D V | in use | List own notifications and read the own notifications stream |
 | `notifications:write` | `olliefms:notifications:write` | own | O F D V | in use | Mark own notifications read |
 | `devices:read` | `olliefms:devices:read` | all | O F D | in use | List enrolled truck devices, their truck and status |

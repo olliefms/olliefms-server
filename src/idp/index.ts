@@ -56,14 +56,6 @@ export function createBuiltinAccounts(options: {
     prepare: async () => {
       await checkSigningKey(authServer, config);
       await bootstrapOwner(db, config);
-      if (config.trustedProxies.length === 0) {
-        console.warn(
-          "TRUSTED_PROXIES is empty: X-Forwarded-For is ignored and the sign-in limiter keys on each " +
-            "connection's own address. Behind a proxy on loopback that means the identifier alone (no " +
-            "client network), so a stranger's failures delay the owner; behind any other proxy every " +
-            "client shares the proxy's network. List the proxy's address in TRUSTED_PROXIES.",
-        );
-      }
       if (!config.authLocalSignIn && (await ownersWithoutPasskey(db)) > 0) {
         console.warn(
           "AUTH_LOCAL_SIGNIN is false and an active owner has no passkey: that owner cannot sign in " +

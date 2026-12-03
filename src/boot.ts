@@ -2,6 +2,7 @@ import { buildApp } from "./app.js";
 import type { Config } from "./config.js";
 import type { BuiltinAccounts } from "./core/auth/builtin.js";
 import { bootstrapIgnored } from "./core/auth/provisioning.js";
+import { limitWarnings } from "./core/http/clientAddress.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
@@ -39,6 +40,12 @@ export async function boot(config: Config, version: string) {
     console.log("OIDC_BOOTSTRAP_SUBJECT is ignored: a user or service principal already exists");
   }
   const builtin = await loadBuiltinAccounts(db, config);
+  // Proxy trust and RATE_LIMIT, said once, for the sign-in limiter and the
+  // per-network limits alike.
+  for (const line of limitWarnings(config)) {
+    if (line.level === "warn") console.warn(line.message);
+    else console.log(line.message);
+  }
   const eventBus = await createEventBus(db, pool);
   const app = buildApp({
     db,

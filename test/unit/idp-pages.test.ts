@@ -89,9 +89,9 @@ describe("the client address", () => {
     try {
       const none = trustedProxySet([]);
       const proxy = trustedProxySet(["10.0.0.0/8"]);
-      // A public peer, a loopback peer, or no header: nothing to say.
+      // A public peer, or no header: nothing to say. (A loopback peer has a
+      // warning of its own: test/unit/limit-warnings.test.ts.)
       resolveClientAddress("203.0.113.5", ["198.51.100.1"], none);
-      resolveClientAddress("127.0.0.1", ["198.51.100.1"], none);
       resolveClientAddress("172.18.0.1", [], none);
       expect(warnings).toEqual([]);
       // A private peer that is not trusted sends the header: a proxy nobody listed.

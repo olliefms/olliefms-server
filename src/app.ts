@@ -20,16 +20,24 @@ import { Provisioner } from "./core/auth/provisioning.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import "./core/http/builtinRoutes.js";
+import type { BuiltinAccounts, LimitedRoute } from "./core/auth/builtin.js";
 import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
 import type { AppDeps } from "./core/http/deps.js";
 import { mountDevices } from "./core/http/devices.js";
-import { type LimitClass, RateLimiter } from "./core/http/limiter.js";
+import { noteRefusal, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { CORS_PATHS, corsFor } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
-import { notFound, Problem, problemHandler, unauthenticated, validation } from "./http/problems.js";
+import {
+  notFound,
+  Problem,
+  problemHandler,
+  tooManyRequests,
+  unauthenticated,
+  validation,
+} from "./http/problems.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
 import {
   assertRoutesClassified,
@@ -48,6 +56,24 @@ export type { AppDeps };
 
 // Public: it reads its body with no credential, so it gets a smaller cap.
 const DEVICE_UNLOCK_PATH = "/v1/devices/:id/unlock";
+
+// The core's own per-network limited routes (docs/design/rate-limiter.md),
+// in both modes. The built-in identity provider declares its own
+// (BuiltinAccounts.limitedRoutes); mountRateLimits applies both.
+export const CORE_LIMITED_ROUTES: readonly LimitedRoute[] = [
+  {
+    method: "POST",
+    path: DEVICE_UNLOCK_PATH,
+    limitClass: "unlock",
+    refusal: (retryAfterSeconds) =>
+      tooManyRequests("Too many unlocks from this client network", retryAfterSeconds).toResponse(),
+  },
+];
+
+// Every route the per-network limiter guards in this mode.
+export function limitedRoutesFor(builtin: BuiltinAccounts | undefined): readonly LimitedRoute[] {
+  return [...CORE_LIMITED_ROUTES, ...(builtin?.limitedRoutes ?? [])];
+}
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
 declareRoute("ALL", DEVICE_UNLOCK_PATH);
@@ -188,6 +214,10 @@ export function buildApp(deps: AppDeps) {
   mountCors(app, deps.config.corsOrigins, builtin?.corsPaths ?? []);
   // Before the body limits and the resolver: a retired path reads nothing.
   mountRetired(app);
+  // After CORS, so a 429 carries its headers; before every body limit (the
+  // module's under /idp included) and the resolver, so a refused request reads
+  // no body and verifies no credential.
+  mountRateLimits(app, deps, limitedRoutesFor(builtin));
   // The smaller unauthenticated cap is registered first, so an anonymous unlock
   // body never reaches the wider limit that covers the authenticated routes.
   app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
@@ -203,8 +233,6 @@ export function buildApp(deps: AppDeps) {
   });
   mountSystemRoutes(app, bound, external, builtin?.capabilities ?? []);
   builtin?.mountAccountRoutes(app);
-  // Before the module's routes, so a refused request's body is never read.
-  limitRoutes(app, deps, builtin?.limitedRoutes ?? []);
   builtin?.mountAuthorizationServer(app);
   mountDevices(app, bound);
   app.openapi(meRoute, (c) => {
@@ -244,33 +272,55 @@ export function buildApp(deps: AppDeps) {
   return app;
 }
 
-// The per-network limiter on the routes given (docs/design/rate-limiter.md).
-// A refusal is the OAuth endpoints' JSON: 429 temporarily_unavailable with
-// Retry-After.
-function limitRoutes(
-  app: OpenAPIHono<PrincipalEnv>,
-  deps: AppDeps,
-  routes: readonly { method: "POST"; path: string; limitClass: LimitClass; accepts?: string }[],
-) {
-  if (!routes.length) return;
+// The per-network limiter on the routes given (docs/design/rate-limiter.md),
+// keyed by client network. RATE_LIMIT=off mounts nothing, whatever limiter was
+// given. A request spends at most one token in its class and, after a failure,
+// one in its failure class; a refused one spends nothing more and never reaches
+// the handler, so it changes no row.
+function mountRateLimits(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, routes: readonly LimitedRoute[]) {
+  if (deps.config.rateLimit === "off" || !routes.length) return;
   const limiter = deps.limiter ?? new RateLimiter();
   const proxies = trustedProxySet(deps.config.trustedProxies);
   for (const route of routes) {
+    const refuse = (retryAfterSeconds: number) => {
+      noteRefusal(route.limitClass);
+      return refusalResponse(route, retryAfterSeconds);
+    };
     app.on(route.method, route.path, async (c, next) => {
-      const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
-      if (route.accepts !== undefined && type !== route.accepts) return next();
-      const taken = limiter.take(route.limitClass, requestClientNetwork(c, proxies));
-      if (taken.ok) return next();
-      return new Response(JSON.stringify({ error: "temporarily_unavailable" }), {
-        status: 429,
-        headers: {
-          "content-type": "application/json",
-          "cache-control": "no-store",
-          "retry-after": String(taken.retryAfterSeconds),
-        },
-      });
+      if (route.spends && !route.spends(c.req.raw)) return next();
+      const key = requestClientNetwork(c, proxies);
+      // Checked, never spent: a network that has failed too often is refused
+      // outright. Between this check and the charge below, concurrent failures
+      // can slip past it; they are still bounded by the route's own class.
+      if (route.failure) {
+        const failing = limiter.peek(route.failure.limitClass, key);
+        if (!failing.ok) {
+          noteRefusal(route.failure.limitClass);
+          return refusalResponse(route, failing.retryAfterSeconds);
+        }
+      }
+      const taken = limiter.take(route.limitClass, key);
+      if (!taken.ok) return refuse(taken.retryAfterSeconds);
+      await next();
+      // At most one token, and none below empty: the result is ignored.
+      if (route.failure && (await route.failure.failed(c.res.clone()))) {
+        limiter.take(route.failure.limitClass, key);
+      }
     });
   }
+}
+
+// The route's refusal body, as a new response the core owns the headers of.
+function refusalResponse(route: LimitedRoute, retryAfterSeconds: number): Response {
+  const given = route.refusal
+    ? route.refusal(retryAfterSeconds)
+    : new Response(JSON.stringify({ error: "temporarily_unavailable" }), {
+        headers: { "content-type": "application/json" },
+      });
+  const headers = new Headers(given.headers);
+  headers.set("retry-after", String(retryAfterSeconds));
+  headers.set("cache-control", "no-store");
+  return new Response(given.body, { status: 429, headers });
 }
 
 // IDP_ISSUER in built-in mode, where the app is built with one.

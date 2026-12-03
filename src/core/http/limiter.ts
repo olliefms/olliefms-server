@@ -104,3 +104,19 @@ export class RateLimiter {
     return tokens < 1 ? this.refusal(limitClass, tokens) : { ok: true };
   }
 }
+
+// No line per refusal, which a flood would turn into a line per request: one
+// per class per process, on its first refusal, so an operator learns when
+// legitimate users reach a limit. Tests replace the sink, which also forgets
+// what was logged.
+let warn: (message: string) => void = (message) => console.warn(message);
+const refused = new Set<LimitClass>();
+export function setRefusalWarner(next: ((message: string) => void) | undefined): void {
+  warn = next ?? ((message) => console.warn(message));
+  refused.clear();
+}
+export function noteRefusal(limitClass: LimitClass): void {
+  if (refused.has(limitClass)) return;
+  refused.add(limitClass);
+  warn(`rate limit: first refusal in class ${limitClass}; later ones are not logged`);
+}

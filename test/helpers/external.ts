@@ -12,7 +12,9 @@ export function externalApp(
   t: Pick<TestApp, "url" | "db" | "eventBus" | "notificationBus">,
   issuer: string,
   env: Record<string, string> = {},
-  options: Partial<Pick<AppDeps, "db" | "driverProfileIdFor" | "sseHeartbeatMs" | "userinfo">> = {},
+  options: Partial<
+    Pick<AppDeps, "db" | "driverProfileIdFor" | "sseHeartbeatMs" | "userinfo" | "limiter">
+  > = {},
 ): ExternalApp {
   const config = loadConfig({
     DATABASE_URL: t.url,

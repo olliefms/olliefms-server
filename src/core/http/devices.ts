@@ -252,6 +252,17 @@ const unlockRoute = classifyRoute(
         "Unknown device, wrong secret, or the device is revoked or disabled (unauthorized)",
       ),
       413: payloadTooLargeResponse("64 KiB"),
+      429: {
+        ...problemResponse(
+          "Too many unlocks from this client network (too-many-requests). Wait Retry-After seconds. " +
+            "Answered before the body is read, unless RATE_LIMIT is off.",
+        ),
+        headers: z.object({
+          "Retry-After": z
+            .string()
+            .openapi({ description: "Whole seconds until the next unlock is admitted" }),
+        }),
+      },
     },
   }),
   { kind: "public" },

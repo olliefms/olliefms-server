@@ -65,6 +65,15 @@ export class Problem extends Error {
       ...this.extra,
     };
   }
+  // The problem as a response outside a handler, for a problem type that has
+  // no challenge (the per-network limiter's refusal, before any resolver).
+  toResponse(): Response {
+    if (challengeFor(this, undefined) !== null) throw new Error(`${this.slug} needs respond(c)`);
+    return new Response(JSON.stringify(this.toBody()), {
+      status: this.status,
+      headers: { ...this.headers, "content-type": "application/problem+json" },
+    });
+  }
   respond(c: Context) {
     const challenge = challengeFor(this, (c as Context<ChallengeEnv>).get("resourceMetadata"));
     return c.body(JSON.stringify(this.toBody()), this.status as 400, {
@@ -163,8 +172,16 @@ export const deviceRevoked = () =>
 export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);
-export const tooManyRequests = (detail?: string) =>
-  new Problem(429, "too-many-requests", "Too Many Requests", detail);
+// With Retry-After when the wait is known (the per-network limiter's refusal).
+export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
+  new Problem(
+    429,
+    "too-many-requests",
+    "Too Many Requests",
+    detail,
+    {},
+    retryAfterSeconds === undefined ? {} : { "retry-after": String(retryAfterSeconds) },
+  );
 export const idempotencyMismatch = (detail?: string) =>
   new Problem(
     422,

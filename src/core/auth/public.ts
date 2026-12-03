@@ -25,8 +25,9 @@ export {
   type TrustedProxies,
   trustedProxySet,
 } from "../http/clientAddress.js";
+export type { LimitClass } from "../http/limiter.js";
 export { assertStillHolds, withEntitlement } from "./authority.js";
-export type { BuiltinAccounts, OwnerGuard } from "./builtin.js";
+export type { BuiltinAccounts, LimitedRoute, OwnerGuard } from "./builtin.js";
 export { revokeUserCredentials } from "./builtinAccount.js";
 export {
   BUILTIN_ISSUER,

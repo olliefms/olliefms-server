@@ -97,11 +97,22 @@ export function createBuiltinAccounts(options: {
     },
     corsPaths: IDP_CORS_PATHS,
     limitedRoutes: idp.dcr
-      ? [{ method: "POST", path: REGISTER_PATH, limitClass: "register", accepts: "application/json" }]
+      ? [
+          // A body of another media type spends no token: the route refuses it anyway.
+          {
+            method: "POST",
+            path: REGISTER_PATH,
+            limitClass: "register",
+            spends: (req) => mediaType(req) === "application/json",
+          },
+        ]
       : [],
     capabilities: ["idp.builtin"],
   };
 }
+
+const mediaType = (req: Request) =>
+  (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
 
 // What the CLI composition root registers in built-in mode.
 export const builtinCli = { commands: builtinUserCommands, owners: ownerGuard };

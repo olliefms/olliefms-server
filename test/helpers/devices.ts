@@ -10,7 +10,7 @@ export const sha256Hex = (value: string) => createHash("sha256").update(value).d
 export const DEVICE_SECRET_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 export const DEVICE_TOKEN_SHAPE = /^olldv_[A-Za-z0-9_-]{43}$/;
 
-type App = { request: (path: string, init?: RequestInit) => Response | Promise<Response> };
+type App = { request: (path: string, init?: RequestInit, env?: unknown) => Response | Promise<Response> };
 
 export type Enrolled = {
   device: {
@@ -50,12 +50,23 @@ export async function enrol(
   return (await res.json()) as Enrolled;
 }
 
-export function unlockRequest(app: App, id: string, body: unknown, headers: Record<string, string> = {}) {
-  return app.request(`/v1/devices/${id}/unlock`, {
-    method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
-    body: typeof body === "string" ? body : JSON.stringify(body),
-  });
+// env: the request's socket, from(address) in test/helpers/app.ts.
+export function unlockRequest(
+  app: App,
+  id: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+  env?: unknown,
+) {
+  return app.request(
+    `/v1/devices/${id}/unlock`,
+    {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    },
+    env,
+  );
 }
 
 export async function unlock(app: App, id: string, secret: string) {

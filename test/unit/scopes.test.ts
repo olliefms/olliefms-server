@@ -73,7 +73,7 @@ describe("scope catalog", () => {
       [/^(trips|stops):/, "R22"],
       [/^(check-calls|positions):/, "R23"],
       [/^(drivers|assets):/, "R20"],
-      [/^(facilities|terminals):/, "R19"],
+      [/^(facilities|terminals):/, undefined],
       [/^blobs:/, "R24"],
       [/^(expenses|maintenance):/, "R25"],
       [/^compliance:/, "BACKFILL #399"],

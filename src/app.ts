@@ -29,6 +29,7 @@ import { noteRefusal, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountEventRoutes } from "./events/stream.js";
+import { mountFacilityRoutes } from "./facilities/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
 import {
@@ -49,6 +50,7 @@ import {
   routeAuthOf,
 } from "./policy/credentials.js";
 import { mountSystemRoutes } from "./system/routes.js";
+import { mountTerminalRoutes } from "./terminals/routes.js";
 
 export type { AppDeps };
 
@@ -281,6 +283,8 @@ export function buildApp(deps: AppDeps) {
   mountEventRoutes(app, bound);
   mountNotificationRoutes(app, bound);
   mountPrincipalAdmin(app, bound);
+  mountTerminalRoutes(app, bound);
+  mountFacilityRoutes(app, bound);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

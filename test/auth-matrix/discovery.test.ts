@@ -450,7 +450,7 @@ describe("CORS", () => {
         const res = await preflight(withCors(), path, origin);
         expect(res.status, path).toBe(204);
         expect(res.headers.get("access-control-allow-origin")).toBe(origin);
-        expect(res.headers.get("access-control-allow-methods")).toBe("GET,HEAD,POST,PUT,DELETE");
+        expect(res.headers.get("access-control-allow-methods")).toBe("GET,HEAD,POST,PUT,PATCH,DELETE");
         expect(res.headers.get("access-control-allow-headers")).toBe(
           "Authorization,Content-Type,Idempotency-Key,Last-Event-ID",
         );

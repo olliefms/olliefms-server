@@ -319,19 +319,17 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   },
 
   // Facilities and terminals
-  [SCOPE.facilitiesRead]: { description: "Read facility records", reach: "all", reserved: "R19" },
+  [SCOPE.facilitiesRead]: { description: "Read facility records", reach: "all" },
   [SCOPE.facilitiesWrite]: {
     description: "Create and update facilities, including geocode and manual coordinates",
     reach: "all",
-    reserved: "R19",
   },
   [SCOPE.facilitiesDelete]: {
     description: "Hard-delete a facility that no stop references",
     reach: "all",
-    reserved: "R19",
   },
-  [SCOPE.terminalsRead]: { description: "Read terminal records", reach: "all", reserved: "R19" },
-  [SCOPE.terminalsWrite]: { description: "Create and update terminals", reach: "all", reserved: "R19" },
+  [SCOPE.terminalsRead]: { description: "Read terminal records", reach: "all" },
+  [SCOPE.terminalsWrite]: { description: "Create and update terminals", reach: "all" },
 
   // Documents
   [SCOPE.blobsRead]: {

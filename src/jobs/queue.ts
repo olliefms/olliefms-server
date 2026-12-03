@@ -1,0 +1,155 @@
+import { and, eq, sql } from "drizzle-orm";
+import type { Db, Tx } from "../db/client.js";
+import { job } from "../db/schema/index.js";
+
+// Every write to the job table. Queueing runs in the caller's transaction, so
+// a job exists exactly when the write that wanted it commits. The runner
+// (src/jobs/runner.ts) claims, finishes, retries and gives up through the rest.
+
+export type JobRow = typeof job.$inferSelect;
+
+export type NewJob = {
+  kind: string;
+  payload?: Record<string, unknown>;
+  // At most one queued job per key. Queueing again for a key that has one
+  // waiting moves it to now, resets its attempts and takes the new payload.
+  dedupeKey?: string;
+  maxAttempts: number;
+  runAfter?: Date;
+};
+
+export async function enqueue(tx: Tx | Db, j: NewJob): Promise<void> {
+  const runAfter = j.runAfter ?? new Date();
+  if (j.dedupeKey !== undefined) {
+    // A job given up on for this key is superseded by the new one.
+    await tx.delete(job).where(and(eq(job.dedupeKey, j.dedupeKey), eq(job.status, "failed")));
+  }
+  await tx
+    .insert(job)
+    .values({
+      kind: j.kind,
+      payload: j.payload ?? {},
+      dedupeKey: j.dedupeKey ?? null,
+      maxAttempts: j.maxAttempts,
+      runAfter,
+    })
+    .onConflictDoUpdate({
+      target: job.dedupeKey,
+      targetWhere: sql`${job.status} = 'queued'`,
+      set: {
+        kind: j.kind,
+        payload: j.payload ?? {},
+        maxAttempts: j.maxAttempts,
+        attempts: 0,
+        runAfter,
+        lastError: null,
+      },
+    });
+}
+
+// Takes the next job of one of these kinds that is due: a queued one whose
+// run_after has passed, or a running one whose claim lapsed (its runner died or
+// stalled). The claim counts as an attempt. SKIP LOCKED lets runners on several
+// instances claim side by side without waiting on one another.
+export async function claim(
+  db: Db,
+  kinds: readonly string[],
+  runner: string,
+  leaseMs: number,
+): Promise<JobRow | undefined> {
+  if (!kinds.length) return undefined;
+  const kindList = sql.join(
+    kinds.map((k) => sql`${k}`),
+    sql`, `,
+  );
+  const result = await db.execute(sql`
+    update ${job} set
+      status = 'running',
+      attempts = ${job.attempts} + 1,
+      locked_by = ${runner},
+      locked_until = now() + ${`${leaseMs} milliseconds`}::interval,
+      updated_at = now()
+    where ${job.id} = (
+      select id from ${job}
+      where kind in (${kindList})
+        and ((status = 'queued' and run_after <= now())
+          or (status = 'running' and locked_until < now()))
+      order by coalesce(case when status = 'running' then locked_until end, run_after), id
+      for update skip locked
+      limit 1
+    )
+    returning *`);
+  const raw = result.rows[0] as Record<string, unknown> | undefined;
+  return raw ? rowOf(raw) : undefined;
+}
+
+// db.execute hands back column names and driver values; this is the row as
+// drizzle's own selects would give it.
+function rowOf(r: Record<string, unknown>): JobRow {
+  const date = (v: unknown) => (v === null || v === undefined ? null : new Date(v as string));
+  return {
+    id: r.id as string,
+    kind: r.kind as string,
+    payload: r.payload as Record<string, unknown>,
+    dedupeKey: (r.dedupe_key as string | null) ?? null,
+    status: r.status as JobRow["status"],
+    attempts: Number(r.attempts),
+    maxAttempts: Number(r.max_attempts),
+    runAfter: date(r.run_after) as Date,
+    lockedBy: (r.locked_by as string | null) ?? null,
+    lockedUntil: date(r.locked_until),
+    lastError: (r.last_error as string | null) ?? null,
+    createdAt: date(r.created_at) as Date,
+    updatedAt: date(r.updated_at) as Date,
+  };
+}
+
+// Only the runner holding the claim may finish, retry or fail the job: a
+// runner whose claim lapsed and was taken over finds no row and changes
+// nothing.
+const held = (j: JobRow) =>
+  and(
+    eq(job.id, j.id),
+    eq(job.status, "running"),
+    eq(job.lockedBy, j.lockedBy ?? ""),
+    eq(job.attempts, j.attempts),
+  );
+
+// Done: the row goes. False when the claim was lost.
+export async function complete(db: Db | Tx, j: JobRow): Promise<boolean> {
+  const gone = await db.delete(job).where(held(j)).returning({ id: job.id });
+  return gone.length > 0;
+}
+
+// Back to the queue, to run again at runAfter.
+export async function retryLater(db: Db | Tx, j: JobRow, runAfter: Date, error: string): Promise<boolean> {
+  const rows = await db
+    .update(job)
+    .set({ status: "queued", runAfter, lockedBy: null, lockedUntil: null, lastError: clip(error) })
+    .where(held(j))
+    .returning({ id: job.id });
+  return rows.length > 0;
+}
+
+// Given up on: kept as failed, out of the queue.
+export async function fail(db: Db | Tx, j: JobRow, error: string): Promise<boolean> {
+  const rows = await db
+    .update(job)
+    .set({ status: "failed", lockedBy: null, lockedUntil: null, lastError: clip(error) })
+    .where(held(j))
+    .returning({ id: job.id });
+  return rows.length > 0;
+}
+
+const clip = (s: string) => (s.length > 2000 ? `${s.slice(0, 1999)}…` : s);
+
+// The wait before attempt n + 1, after n failed: base doubled each time, capped,
+// with a fifth either way of jitter so jobs that failed together spread out.
+export function backoffMs(
+  attempts: number,
+  { baseMs, capMs }: { baseMs: number; capMs: number },
+  random: () => number = Math.random,
+): number {
+  const exp = Math.min(capMs, baseMs * 2 ** Math.max(0, attempts - 1));
+  return Math.round(exp * (0.8 + 0.4 * random()));
+}

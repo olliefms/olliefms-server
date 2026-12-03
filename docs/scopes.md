@@ -66,11 +66,11 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `positions:read` | `olliefms:positions:read` | all | O F D | reserved: R23 | Read vehicle and driver positions |
 | `positions:write` | `olliefms:positions:write` | all | - | reserved: R23; service accounts only | Ingest positions from a telematics integration |
 | `positions:write:self` | `olliefms:positions:write:self` | own | O F V T | reserved: R23 | Report own position, or the position of a truck device's truck |
-| `facilities:read` | `olliefms:facilities:read` | all | O F D | reserved: R19 | Read facility records |
-| `facilities:write` | `olliefms:facilities:write` | all | O F D | reserved: R19 | Create and update facilities, including geocode and manual coordinates |
-| `facilities:delete` | `olliefms:facilities:delete` | all | O F | reserved: R19 | Hard-delete a facility that no stop references |
-| `terminals:read` | `olliefms:terminals:read` | all | O F D | reserved: R19 | Read terminal records |
-| `terminals:write` | `olliefms:terminals:write` | all | O F | reserved: R19 | Create and update terminals |
+| `facilities:read` | `olliefms:facilities:read` | all | O F D | in use | Read facility records |
+| `facilities:write` | `olliefms:facilities:write` | all | O F D | in use | Create and update facilities, including geocode and manual coordinates |
+| `facilities:delete` | `olliefms:facilities:delete` | all | O F | in use | Hard-delete a facility that no stop references |
+| `terminals:read` | `olliefms:terminals:read` | all | O F D | in use | Read terminal records |
+| `terminals:write` | `olliefms:terminals:write` | all | O F | in use | Create and update terminals |
 | `blobs:read` | `olliefms:blobs:read` | all | O F D | reserved: R24 | Read, list, search and download any document |
 | `blobs:write` | `olliefms:blobs:write` | all | O F D | reserved: R24 | Upload, update and re-summarise any document |
 | `blobs:delete` | `olliefms:blobs:delete` | all | O F | reserved: R24 | Delete a document |

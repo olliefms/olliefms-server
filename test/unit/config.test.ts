@@ -10,6 +10,47 @@ const base = {
   RP_ID: "fleet.example.com",
 };
 
+describe("loadConfig: jobs and geocoding", () => {
+  it("runs jobs and geocodes with Census and Nominatim by default", () => {
+    const c = loadConfig(base);
+    expect(c.jobs).toBe(true);
+    expect(c.geocoding).toEqual({
+      censusUrl: "https://geocoding.geo.census.gov",
+      nominatimUrl: "https://nominatim.openstreetmap.org",
+      contact: null,
+    });
+  });
+  it("turns either off", () => {
+    expect(loadConfig({ ...base, JOBS: "off" }).jobs).toBe(false);
+    expect(loadConfig({ ...base, GEOCODING: "off" }).geocoding).toBeNull();
+    expect(() => loadConfig({ ...base, JOBS: "no" })).toThrow(
+      /^Invalid configuration: JOBS: must be on or off$/,
+    );
+    expect(() => loadConfig({ ...base, GEOCODING: "true" })).toThrow(/GEOCODING: must be on or off/);
+  });
+  it("takes another Nominatim and a contact", () => {
+    const c = loadConfig({
+      ...base,
+      NOMINATIM_URL: "https://nominatim.example.com/",
+      GEOCODING_CONTACT: "ops@example.com",
+    });
+    expect(c.geocoding).toMatchObject({
+      nominatimUrl: "https://nominatim.example.com",
+      contact: "ops@example.com",
+    });
+  });
+  it.each([
+    ["NOMINATIM_URL", "ftp://x.example.com"],
+    ["NOMINATIM_URL", "https://user:pw@x.example.com"],
+    ["CENSUS_GEOCODER_URL", "not a url"],
+    ["GEOCODING_CONTACT", "nobody"],
+  ])("refuses %s=%s", (name, value) => {
+    expect(() => loadConfig({ ...base, [name]: value })).toThrow(
+      new RegExp(`^Invalid configuration: ${name}: `),
+    );
+  });
+});
+
 describe("loadConfig", () => {
   it("applies defaults", () => {
     const c = loadConfig(base);

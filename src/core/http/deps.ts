@@ -31,4 +31,8 @@ export type AppDeps = {
   // The per-network limiter (src/core/http/limiter.ts). Defaults to a new one
   // for the app. Tests pass their own.
   limiter?: RateLimiter;
+  // The background job runner, told when a write has queued a job so it need
+  // not wait for its next poll. Absent: jobs are found at the next poll, by
+  // whichever instance runs one.
+  jobs?: { wake(): void };
 };

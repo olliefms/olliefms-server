@@ -35,7 +35,12 @@ const element = (id: string, over: Partial<El> = {}): El => {
   return el;
 };
 
-function page(input: { hash: string; prefilled: string; kind: "enrol" | "reset" }) {
+function page(input: {
+  hash: string;
+  prefilled: string;
+  kind: "enrol" | "reset";
+  answer?: { status: number };
+}) {
   const tokenField = element("token", { value: input.prefilled });
   const csrf = element("csrf", { value: "csrf-token" });
   const els: Record<string, El> = {
@@ -71,6 +76,10 @@ function page(input: { hash: string; prefilled: string; kind: "enrol" | "reset" 
     URLSearchParams,
     fetch: (url: string, init: { body: string }) => {
       fetched.push({ url, body: init.body });
+      if (input.answer) {
+        const status = input.answer.status;
+        return Promise.resolve({ status, ok: status < 300, json: () => Promise.resolve({}) });
+      }
       return new Promise(() => {});
     },
   };
@@ -124,5 +133,21 @@ describe("the link pages' script", () => {
     const ready = page({ hash: "", prefilled: TOKEN, kind: "reset" });
     expect(ready.els["link-missing"]?.hidden).toBe(true);
     expect(ready.els["reset-submit"]?.disabled).toBe(false);
+  });
+
+  it("says the network is rate limited when the server answers 429", async () => {
+    const LIMITED = "Too many requests from your network. Wait a minute and try again.";
+    const enrol = page({ hash: `#${TOKEN}`, prefilled: "", kind: "enrol", answer: { status: 429 } });
+    for (const click of enrol.els["enrol-button"]?.listeners.click ?? []) click({ preventDefault() {} });
+    const reset = page({ hash: `#${TOKEN}`, prefilled: "", kind: "reset", answer: { status: 429 } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(enrol.els["enrol-status"]?.textContent).toBe(LIMITED);
+    expect(reset.els["link-account"]?.textContent).toBe(LIMITED);
+    expect(reset.els["link-account"]?.hidden).toBe(false);
+    // Any other refusal keeps the usual text.
+    const other = page({ hash: `#${TOKEN}`, prefilled: "", kind: "enrol", answer: { status: 400 } });
+    for (const click of other.els["enrol-button"]?.listeners.click ?? []) click({ preventDefault() {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(other.els["enrol-status"]?.textContent).toBe("The passkey was not created. Try again.");
   });
 });

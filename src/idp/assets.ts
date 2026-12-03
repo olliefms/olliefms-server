@@ -39,6 +39,7 @@ export const PASSKEY_SCRIPT = `"use strict";
       body: body.toString(),
     })
       .then(function (res) {
+        if (res.status === 429) throw new Error("limited");
         if (!res.ok) throw new Error("options");
         return res.json();
       })
@@ -70,9 +71,12 @@ export const PASSKEY_SCRIPT = `"use strict";
         form.elements.namedItem("passkey_response").value = JSON.stringify(answer);
         form.submit();
       })
-      .catch(function () {
+      .catch(function (err) {
         button.disabled = false;
-        status.textContent = "Passkey sign-in did not complete. Try again.";
+        status.textContent =
+          err && err.message === "limited"
+            ? "Too many requests from your network. Wait a minute and try again."
+            : "Passkey sign-in did not complete. Try again.";
       });
   });
 })();
@@ -144,9 +148,14 @@ export const LINK_SCRIPT = `"use strict";
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: body.toString(),
     }).then(function (res) {
+      if (res.status === 429) throw new Error("limited");
       if (!res.ok) throw new Error("refused");
       return res.json();
     });
+  }
+  var limited = "Too many requests from your network. Wait a minute and try again.";
+  function isLimited(err) {
+    return Boolean(err && err.message === "limited");
   }
   if (reset) {
     if (submit) submit.disabled = false;
@@ -154,7 +163,11 @@ export const LINK_SCRIPT = `"use strict";
       .then(function (a) {
         name(a.username);
       })
-      .catch(function () {});
+      .catch(function (err) {
+        if (!isLimited(err) || !account) return;
+        account.textContent = limited;
+        account.hidden = false;
+      });
     return;
   }
   var form = document.getElementById("enrol-form");
@@ -218,9 +231,9 @@ export const LINK_SCRIPT = `"use strict";
         form.elements.namedItem("passkey_response").value = JSON.stringify(answer);
         form.submit();
       })
-      .catch(function () {
+      .catch(function (err) {
         button.disabled = false;
-        status.textContent = "The passkey was not created. Try again.";
+        status.textContent = isLimited(err) ? limited : "The passkey was not created. Try again.";
       });
   });
 })();

@@ -10,8 +10,9 @@ import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
-import { mountRegistration, narrowDynamicClients, REGISTER_PATH } from "./dcr.js";
+import { mountRegistration, narrowDynamicClients } from "./dcr.js";
 import { checkSigningKey, publishedKeys } from "./keys.js";
+import { idpLimitedRoutes } from "./limits.js";
 import { mountLinkPages } from "./linkPages.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
 import { ownerGuard, ownersWithoutPasskey } from "./ownerProtection.js";
@@ -96,23 +97,10 @@ export function createBuiltinAccounts(options: {
       mountLinkPages(app, { db, config, branding });
     },
     corsPaths: IDP_CORS_PATHS,
-    limitedRoutes: idp.dcr
-      ? [
-          // A body of another media type spends no token: the route refuses it anyway.
-          {
-            method: "POST",
-            path: REGISTER_PATH,
-            limitClass: "register",
-            spends: (req) => mediaType(req) === "application/json",
-          },
-        ]
-      : [],
+    limitedRoutes: idpLimitedRoutes(config, branding),
     capabilities: ["idp.builtin"],
   };
 }
-
-const mediaType = (req: Request) =>
-  (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
 
 // What the CLI composition root registers in built-in mode.
 export const builtinCli = { commands: builtinUserCommands, owners: ownerGuard };

@@ -22,6 +22,8 @@ export const IDP_ERRORS = {
     "This link cannot be used: it has expired, has already been used, or was replaced by a newer one. " +
     "Ask your administrator for a new link.",
   server_error: "Something went wrong. Try again later.",
+  // The per-network limiter's refusal (src/idp/limits.ts).
+  rate_limited: "Too many requests came from your network. Wait a minute and try again.",
 } as const;
 
 export type IdpErrorCode = keyof typeof IDP_ERRORS;
@@ -48,6 +50,7 @@ const STATUS: Partial<Record<IdpErrorCode, number>> = {
   server_error: 500,
   access_denied: 403,
   signed_out: 200,
+  rate_limited: 429,
 };
 
 // Bounded, single-line, JSON-quoted: safe to write to a log.
@@ -58,10 +61,18 @@ export function errorPage(
   code: IdpErrorCode,
   options: PageOptions & { detail?: string | null } = {},
 ): Response {
-  const id = randomBytes(8).toString("hex");
-  console.warn(`idp: error page ${id}: ${code} ${loggable(options.detail)}`);
   const title =
     code === "signed_out" ? "Signed out" : code === "link_invalid" ? "Link not valid" : "Sign-in problem";
+  // A rate-limit refusal is neither logged nor given a reference: a flood
+  // would be a log line per request. The core logs each class's first one.
+  if (code === "rate_limited") {
+    return pageResponse(layout(branding, title, html`<p>${IDP_ERRORS[code]}</p>`), {
+      ...options,
+      status: options.status ?? 429,
+    });
+  }
+  const id = randomBytes(8).toString("hex");
+  console.warn(`idp: error page ${id}: ${code} ${loggable(options.detail)}`);
   const body = html`<p>${IDP_ERRORS[code]}</p>
 <p class="reference">Reference: ${id}</p>`;
   return pageResponse(layout(branding, title, body), {

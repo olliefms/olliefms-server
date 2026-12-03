@@ -1,7 +1,8 @@
 import type { Config } from "../config.js";
 import type { LimitedRoute } from "../core/auth/public.js";
+import { foreignOrigin } from "../http/cors.js";
 import { CONSENT_PAGE, LOGIN_PAGE } from "./authServer.js";
-import { originAllowed } from "./csrf.js";
+import { crossSiteSubresource, originAllowed } from "./csrf.js";
 import { REGISTER_PATH } from "./dcr.js";
 import { errorPage } from "./errors.js";
 import type { Branding } from "./html.js";
@@ -51,17 +52,42 @@ export function idpLimitedRoutes(config: Config, branding: Branding): LimitedRou
     new Response(JSON.stringify({ error: "rate_limited" }), {
       headers: { "content-type": "application/json" },
     });
-  // The token and revoke endpoints refuse no foreign Origin themselves, so
-  // every request spends: an exemption would be a bypass. A request is refused
-  // when its network's failures are spent, and a failure is charged after the
-  // answer.
+  // The token and revoke endpoints refuse a foreign Origin themselves, before
+  // any work, so it spends nothing here either: a hostile page cannot keep a
+  // network's token endpoint closed through its visitors. Every other request
+  // spends. A request is refused when its network's failures are spent, and a
+  // failure is charged after the answer; under concurrency the failures that
+  // slip past the check are bounded by the token class, so token's rate is
+  // the effective failure rate then.
   const failure = { limitClass: "token-failure", failed: tokenFailure } as const;
+  const browserOrigins = [issuerOrigin, ...config.corsOrigins];
+  const notForeign = (req: Request) => !foreignOrigin(req.headers, browserOrigins);
+  // The authorize pages: never a cross-site image, fetch or frame.
+  const navigable = (req: Request) => !crossSiteSubresource(req.headers);
   const routes: LimitedRoute[] = [
-    { method: "POST", path: TOKEN_PATH, limitClass: "token", failure },
-    { method: "POST", path: REVOKE_PATH, limitClass: "token", failure },
-    { method: "GET", path: AUTHORIZE_PATH, limitClass: "authorize", refusal: page("authorize") },
-    { method: "GET", path: LOGIN_PAGE, limitClass: "authorize", refusal: page("authorize") },
-    { method: "GET", path: CONSENT_PAGE, limitClass: "authorize", refusal: page("authorize") },
+    { method: "POST", path: TOKEN_PATH, limitClass: "token", spends: notForeign, failure },
+    { method: "POST", path: REVOKE_PATH, limitClass: "token", spends: notForeign, failure },
+    {
+      method: "GET",
+      path: AUTHORIZE_PATH,
+      limitClass: "authorize",
+      spends: navigable,
+      refusal: page("authorize"),
+    },
+    {
+      method: "GET",
+      path: LOGIN_PAGE,
+      limitClass: "authorize",
+      spends: navigable,
+      refusal: page("authorize"),
+    },
+    {
+      method: "GET",
+      path: CONSENT_PAGE,
+      limitClass: "authorize",
+      spends: navigable,
+      refusal: page("authorize"),
+    },
     {
       method: "POST",
       path: CONSENT_PAGE,

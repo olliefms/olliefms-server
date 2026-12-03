@@ -5050,6 +5050,31 @@
               }
             }
           },
+          "403": {
+            "description": "An Origin that is neither this server's nor listed in CORS_ORIGINS: a page on another site (forbidden). A device sends no Origin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
           "413": {
             "description": "Request body exceeds 64 KiB",
             "content": {

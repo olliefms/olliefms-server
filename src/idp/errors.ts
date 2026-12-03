@@ -53,6 +53,9 @@ const STATUS: Partial<Record<IdpErrorCode, number>> = {
   rate_limited: 429,
 };
 
+// The forbidden details already logged by this process.
+const refusalsLogged = new Set<string>();
+
 // Bounded, single-line, JSON-quoted: safe to write to a log.
 const loggable = (text: string | null | undefined) => JSON.stringify((text ?? "").slice(0, 200));
 
@@ -63,12 +66,19 @@ export function errorPage(
 ): Response {
   const title =
     code === "signed_out" ? "Signed out" : code === "link_invalid" ? "Link not valid" : "Sign-in problem";
-  // A rate-limit refusal is neither logged nor given a reference: a flood
-  // would be a log line per request. The core logs each class's first one.
-  if (code === "rate_limited") {
+  // A rate-limit refusal, and a refusal of a request another site's page
+  // made (Origin, CSRF, a cross-site subresource), is given no reference and
+  // not logged per request: a hostile page or a flood would be a log line per
+  // request. A forbidden page logs its detail once per process; the core logs
+  // each rate-limit class's first refusal.
+  if (code === "rate_limited" || code === "forbidden") {
+    if (code === "forbidden" && !refusalsLogged.has(options.detail ?? "")) {
+      refusalsLogged.add(options.detail ?? "");
+      console.warn(`idp: refused ${loggable(options.detail)}; later ones are not logged`);
+    }
     return pageResponse(layout(branding, title, html`<p>${IDP_ERRORS[code]}</p>`), {
       ...options,
-      status: options.status ?? 429,
+      status: options.status ?? STATUS[code] ?? 400,
     });
   }
   const id = randomBytes(8).toString("hex");

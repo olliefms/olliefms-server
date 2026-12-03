@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { clientNetwork } from "../../src/core/http/clientAddress.js";
@@ -18,7 +18,8 @@ import { createUser } from "../helpers/fixtures.js";
 // case drains a bucket through the injected limiter, with the key the route
 // computes, then makes one or two requests: no sleeps, exact Retry-After.
 
-const DCR_ENV = { IDP_DCR: "on", IDP_DCR_SCOPES: "trips:read" };
+const LISTED = "https://app.example.com";
+const DCR_ENV = { IDP_DCR: "on", IDP_DCR_SCOPES: "trips:read", CORS_ORIGINS: LISTED };
 const PROBLEM = "https://olliefms.org/problems/";
 
 let t: TestApp;
@@ -151,6 +152,55 @@ describe("device unlock", () => {
   });
 });
 
+describe("Origin", () => {
+  it("refuses a foreign Origin before any work, spending nothing, in every RATE_LIMIT", async () => {
+    const off = appWith({ RATE_LIMIT: "off" });
+    for (const app of [t.app, off]) {
+      const d = await device();
+      const address = freshPeer();
+      for (const origin of ["https://evil.example.com", "null"]) {
+        const res = await unlockRequest(app, d.id, { secret: d.secret }, { origin }, from(address));
+        expect(res.status).toBe(403);
+        expect(((await res.json()) as { type: string }).type).toBe(`${PROBLEM}forbidden`);
+      }
+      expect(await credentials(d.id)).toBe(0);
+    }
+    // Spent nothing: the whole burst is still there afterwards.
+    const address = freshPeer();
+    const d = await device();
+    for (let i = 0; i < 3; i++) {
+      await unlockRequest(
+        t.app,
+        d.id,
+        { secret: "x" },
+        { origin: "https://evil.example.com" },
+        from(address),
+      );
+    }
+    drain("unlock", address);
+  });
+
+  it("serves no Origin, this server's and a listed one", async () => {
+    const d = await device();
+    for (const origin of [undefined, "http://localhost:3000", LISTED]) {
+      const headers: Record<string, string> = origin ? { origin } : {};
+      expect(
+        (await unlockRequest(t.app, d.id, { secret: d.secret }, headers, from(freshPeer()))).status,
+      ).toBe(200);
+    }
+  });
+
+  it("puts the CORS headers on a 429 for a listed origin", async () => {
+    const d = await device();
+    const address = freshPeer();
+    drain("unlock", address);
+    const res = await unlockRequest(t.app, d.id, { secret: d.secret }, { origin: LISTED }, from(address));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("access-control-allow-origin")).toBe(LISTED);
+    expect(res.headers.get("access-control-expose-headers")).toMatch(/Retry-After/);
+  });
+});
+
 describe("concurrency", () => {
   it("admits exactly the burst from one network when its requests arrive together", async () => {
     const d = await device();
@@ -202,7 +252,12 @@ describe("RATE_LIMIT", () => {
     expect(own.size).toBe(2);
   });
 
-  it("on, with no limiter given, makes one: the production default limits", async () => {
+  it("on, with no limiter given, builds its own with the default clock, and it limits", async () => {
+    // The default clock, frozen: no token comes back while the burst is spent.
+    vi.spyOn(performance, "now").mockReturnValue(5_000_000);
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
     const on = appWith({ RATE_LIMIT: "on" });
     const d = await device();
     const address = freshPeer();

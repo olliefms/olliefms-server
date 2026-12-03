@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { bodyLimit } from "hono/body-limit";
 import { mountActions } from "./actions/registry.js";
+import type { Config } from "./config.js";
 import { BUILTIN_ISSUER } from "./core/auth/directory.js";
 import {
   builtinIssuerVerifier,
@@ -28,9 +29,10 @@ import { noteRefusal, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountEventRoutes } from "./events/stream.js";
-import { CORS_PATHS, corsFor } from "./http/cors.js";
+import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
 import {
+  forbidden,
   notFound,
   Problem,
   problemHandler,
@@ -57,22 +59,34 @@ export type { AppDeps };
 // Public: it reads its body with no credential, so it gets a smaller cap.
 const DEVICE_UNLOCK_PATH = "/v1/devices/:id/unlock";
 
+// The browser origins device unlock answers: this server's and the ones
+// CORS_ORIGINS lists. A device sends no Origin; any other Origin is a page on
+// another site, refused before any work and charged nothing.
+const unlockOrigins = (config: Config) => [new URL(config.publicBaseUrl).origin, ...config.corsOrigins];
+
 // The core's own per-network limited routes (docs/design/rate-limiter.md),
 // in both modes. The built-in identity provider declares its own
 // (BuiltinAccounts.limitedRoutes); mountRateLimits applies both.
-export const CORE_LIMITED_ROUTES: readonly LimitedRoute[] = [
-  {
-    method: "POST",
-    path: DEVICE_UNLOCK_PATH,
-    limitClass: "unlock",
-    refusal: (retryAfterSeconds) =>
-      tooManyRequests("Too many unlocks from this client network", retryAfterSeconds).toResponse(),
-  },
-];
+export function coreLimitedRoutes(config: Config): LimitedRoute[] {
+  const allowed = unlockOrigins(config);
+  return [
+    {
+      method: "POST",
+      path: DEVICE_UNLOCK_PATH,
+      limitClass: "unlock",
+      spends: (req) => !foreignOrigin(req.headers, allowed),
+      refusal: (retryAfterSeconds) =>
+        tooManyRequests("Too many unlocks from this client network", retryAfterSeconds).toResponse(),
+    },
+  ];
+}
 
 // Every route the per-network limiter guards in this mode.
-export function limitedRoutesFor(builtin: BuiltinAccounts | undefined): readonly LimitedRoute[] {
-  return [...CORE_LIMITED_ROUTES, ...(builtin?.limitedRoutes ?? [])];
+export function limitedRoutesFor(
+  config: Config,
+  builtin: BuiltinAccounts | undefined,
+): readonly LimitedRoute[] {
+  return [...coreLimitedRoutes(config), ...(builtin?.limitedRoutes ?? [])];
 }
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
@@ -217,7 +231,15 @@ export function buildApp(deps: AppDeps) {
   // After CORS, so a 429 carries its headers; before every body limit (the
   // module's under /idp included) and the resolver, so a refused request reads
   // no body and verifies no credential.
-  mountRateLimits(app, deps, limitedRoutesFor(builtin));
+  mountRateLimits(app, deps, limitedRoutesFor(deps.config, builtin));
+  // Whatever RATE_LIMIT says, before the body limit and the resolver.
+  const allowedUnlockOrigins = unlockOrigins(deps.config);
+  app.on("POST", DEVICE_UNLOCK_PATH, async (c, next) => {
+    if (foreignOrigin(c.req.raw.headers, allowedUnlockOrigins)) {
+      throw forbidden("A browser page on another origin may not unlock a device");
+    }
+    return next();
+  });
   // The smaller unauthenticated cap is registered first, so an anonymous unlock
   // body never reaches the wider limit that covers the authenticated routes.
   app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());

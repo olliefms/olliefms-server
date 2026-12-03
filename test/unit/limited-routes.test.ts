@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CORE_LIMITED_ROUTES, limitedRoutesFor } from "../../src/app.js";
+import { coreLimitedRoutes, limitedRoutesFor } from "../../src/app.js";
 import { REGISTER_PATH } from "../../src/idp/dcr.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
@@ -8,10 +8,16 @@ import { stubBuiltinConfig } from "../../src/idp/stubConfig.js";
 // The routes the per-network limiter guards (docs/design/rate-limiter.md): the
 // class table, no route twice, and every path one the module really mounts.
 
+const stub = { ...stubBuiltinConfig("olliefms:"), corsOrigins: ["https://app.example.com"] };
+
 function builtin(dcr: boolean) {
   const base = stubBuiltinConfig("olliefms:");
   if (!base.idp) throw new Error("the stub is built-in");
-  const config = { ...base, idp: { ...base.idp, dcr: dcr ? { scopes: ["olliefms:trips:read"] } : null } };
+  const config = {
+    ...base,
+    corsOrigins: ["https://app.example.com"],
+    idp: { ...base.idp, dcr: dcr ? { scopes: ["olliefms:trips:read"] } : null },
+  };
   return createBuiltinAccounts({
     db: null as never,
     config,
@@ -20,7 +26,7 @@ function builtin(dcr: boolean) {
 }
 
 const table = (dcr: boolean) =>
-  limitedRoutesFor(builtin(dcr)).map(
+  limitedRoutesFor(stub, builtin(dcr)).map(
     (r) => `${r.method} ${r.path} ${r.limitClass}${r.failure ? `+${r.failure.limitClass}` : ""}`,
   );
 
@@ -46,12 +52,14 @@ describe("limited routes", () => {
   });
 
   it("are external mode's unlock alone", () => {
-    expect(limitedRoutesFor(undefined)).toEqual(CORE_LIMITED_ROUTES);
-    expect(CORE_LIMITED_ROUTES.map((r) => r.limitClass)).toEqual(["unlock"]);
+    expect(limitedRoutesFor(stub, undefined).map((r) => r.limitClass)).toEqual(["unlock"]);
+    expect(coreLimitedRoutes(stub).map((r) => `${r.method} ${r.path}`)).toEqual([
+      "POST /v1/devices/:id/unlock",
+    ]);
   });
 
   it("name no (method, path) twice", () => {
-    const pairs = limitedRoutesFor(builtin(true)).map((r) => `${r.method} ${r.path}`);
+    const pairs = limitedRoutesFor(stub, builtin(true)).map((r) => `${r.method} ${r.path}`);
     expect(new Set(pairs).size).toBe(pairs.length);
   });
 
@@ -64,8 +72,8 @@ describe("limited routes", () => {
       expect(mounted).toContain(`${route.method} ${route.path}`);
   });
 
-  it("charge page posts only when Origin is the issuer's, and the token endpoint always", () => {
-    const routes = builtin(false).limitedRoutes;
+  it("charge a post only when its Origin passes, and a page GET only when it is no cross-site subresource", () => {
+    const routes = [...builtin(false).limitedRoutes, ...coreLimitedRoutes(stub)];
     const post = (origin: string | null) =>
       new Request("https://fleet.example.com/idp/sign-in", {
         method: "POST",
@@ -73,17 +81,43 @@ describe("limited routes", () => {
       });
     for (const route of routes.filter((r) => r.method === "POST")) {
       const spends = route.spends ?? (() => true);
-      if (route.path === "/idp/oauth2/token" || route.path === "/idp/oauth2/revoke") {
-        expect(spends(post("https://evil.example.com")), route.path).toBe(true);
+      // Never a foreign Origin, "null" included.
+      expect(spends(post("https://evil.example.com")), route.path).toBe(false);
+      expect(spends(post("null")), route.path).toBe(false);
+      expect(spends(post("https://fleet.example.com")), route.path).toBe(true);
+      if (["/idp/oauth2/token", "/idp/oauth2/revoke", "/v1/devices/:id/unlock"].includes(route.path)) {
+        // Server and device clients send no Origin; a listed browser client may call them.
         expect(spends(post(null)), route.path).toBe(true);
+        expect(spends(post("https://app.example.com")), route.path).toBe(true);
       } else {
-        expect(spends(post("https://fleet.example.com")), route.path).toBe(true);
-        expect(spends(post("https://evil.example.com")), route.path).toBe(false);
+        // A page post must come from the page.
         expect(spends(post(null)), route.path).toBe(false);
-        expect(spends(post("null")), route.path).toBe(false);
+        expect(spends(post("https://app.example.com")), route.path).toBe(false);
       }
     }
-    for (const route of routes.filter((r) => r.method === "GET")) expect(route.spends).toBeUndefined();
+    const get = (headers: Record<string, string>) =>
+      new Request("https://fleet.example.com/idp/sign-in", { headers });
+    const cross = { "sec-fetch-site": "cross-site" };
+    for (const route of routes.filter((r) => r.method === "GET")) {
+      const spends = route.spends ?? (() => true);
+      expect(spends(get({})), route.path).toBe(true);
+      expect(
+        spends(get({ ...cross, "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" })),
+        route.path,
+      ).toBe(true);
+      expect(spends(get({ "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors" })), route.path).toBe(
+        true,
+      );
+      expect(
+        spends(get({ ...cross, "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image" })),
+        route.path,
+      ).toBe(false);
+      expect(spends(get({ ...cross, "sec-fetch-mode": "cors" })), route.path).toBe(false);
+      expect(
+        spends(get({ ...cross, "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" })),
+        route.path,
+      ).toBe(false);
+    }
   });
 
   it("count only invalid_client and invalid_grant answers of 400 or 401 as token failures", async () => {

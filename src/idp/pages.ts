@@ -25,7 +25,7 @@ import {
 import { PAGE_STYLE, PASSKEY_SCRIPT } from "./assets.js";
 import { type AuthServer, CONSENT_PAGE, LOGIN_PAGE } from "./authServer.js";
 import type { Logo } from "./branding.js";
-import { Csrf, originAllowed } from "./csrf.js";
+import { Csrf, crossSiteSubresource, originAllowed } from "./csrf.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { assessUserGrant, isOidcScope, splitScope } from "./grant.js";
 import { type Branding, formActionSource, html, layout, pageResponse } from "./html.js";
@@ -248,6 +248,8 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
   };
 
   app.get(LOGIN_PAGE, async (c) => {
+    if (crossSiteSubresource(c.req.raw.headers))
+      return fail("forbidden", "sign-in page: cross-site subresource");
     const raw = new URL(c.req.url).search.slice(1);
     const query = await signedQuery(raw);
     if (!query) return fail("invalid_request", "sign-in page: signature");
@@ -395,6 +397,8 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
   };
 
   app.get(CONSENT_PAGE, async (c) => {
+    if (crossSiteSubresource(c.req.raw.headers))
+      return fail("forbidden", "consent page: cross-site subresource");
     const raw = new URL(c.req.url).search.slice(1);
     const query = await signedQuery(raw);
     if (!query) return fail("invalid_request", "consent page: signature");

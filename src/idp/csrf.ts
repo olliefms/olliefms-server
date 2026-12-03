@@ -80,3 +80,18 @@ export function originAllowed(headers: Headers, issuerOrigin: string): boolean {
   const origin = headers.get("origin");
   return origin !== null && origin !== "null" && origin === issuerOrigin;
 }
+
+// A request another site's page made without navigating to it: an image,
+// script, fetch or frame (Sec-Fetch-Site cross-site, and a mode other than
+// navigate or a destination other than a document). A top-level navigation
+// from another site (a link, a redirect from the client) is not one. A
+// browser that sends no Fetch Metadata is not judged. The authorize pages
+// refuse it before any work, and the per-network limiter charges nothing for
+// it, so a hostile page cannot spend its visitor's network budget with them.
+// A frame loses nothing: the pages forbid framing, and the IdP cookie is
+// SameSite=Lax, so a cross-site frame never has a session.
+export function crossSiteSubresource(headers: Headers): boolean {
+  if (headers.get("sec-fetch-site") !== "cross-site") return false;
+  const dest = headers.get("sec-fetch-dest");
+  return headers.get("sec-fetch-mode") !== "navigate" || (dest !== null && dest !== "document");
+}

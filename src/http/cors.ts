@@ -45,3 +45,13 @@ export function corsFor(origins: readonly string[], exposeHeaders: readonly stri
     c.header("vary", "Origin", { append: true });
   });
 }
+
+// A request whose Origin is present but neither one of the allowed origins:
+// a browser page on another site, which a server or device client never is
+// (they send no Origin). "null" is foreign. Routes a hostile page could make
+// a visitor's browser post to refuse it before any work, and the per-network
+// limiter charges nothing for it (docs/design/rate-limiter.md).
+export function foreignOrigin(headers: Headers, allowed: readonly string[]): boolean {
+  const origin = headers.get("origin");
+  return origin !== null && !allowed.includes(origin);
+}

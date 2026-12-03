@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { toWire } from "../../src/core/auth/prefix.js";
@@ -12,7 +12,7 @@ import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { setPasswordWorkDelay } from "../../src/idp/passwordWork.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
-import { ORIGIN, oauthKit, REDIRECT, RESOURCE } from "../helpers/oauth.js";
+import { ORIGIN, oauthKit, pkce, REDIRECT, RESOURCE } from "../helpers/oauth.js";
 import { firstPartyClient, passwordAttempt } from "../helpers/tokens.js";
 
 // The built-in identity provider's per-network limits (docs/design/
@@ -24,6 +24,23 @@ import { firstPartyClient, passwordAttempt } from "../helpers/tokens.js";
 const PASSWORD = "correct horse battery";
 const RATE_LIMITED_TEXT = "Too many requests came from your network. Wait a minute and try again.";
 const EVIL = "https://evil.example.com";
+const LISTED = "https://app.example.com";
+// A hostile page's image, script or no-cors fetch, and its iframe.
+const CROSS_SITE_SUBRESOURCE = {
+  "sec-fetch-site": "cross-site",
+  "sec-fetch-mode": "no-cors",
+  "sec-fetch-dest": "image",
+};
+const CROSS_SITE_FRAME = {
+  "sec-fetch-site": "cross-site",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-dest": "iframe",
+};
+const CROSS_SITE_NAVIGATION = {
+  "sec-fetch-site": "cross-site",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-dest": "document",
+};
 
 let t: TestApp;
 let limiter: RateLimiter;
@@ -117,7 +134,7 @@ async function expectJsonRefusal(res: Response, retryAfter: string) {
 
 beforeAll(async () => {
   limiter = new RateLimiter({ now: () => now });
-  t = await testApp({}, { limiter });
+  t = await testApp({ CORS_ORIGINS: LISTED }, { limiter });
   setRefusalWarner(() => {});
   userId = (await createUser(t, { username: "ops", password: PASSWORD, roles: ["owner"] })).id;
   clientId = await firstPartyClient(t);
@@ -251,10 +268,89 @@ describe("spending", () => {
     expect((await send(path, a, formPost("csrf=x"))).status).toBe(429);
   });
 
-  it("the token endpoint spends on any Origin", async () => {
+  it.each(["/idp/oauth2/token", "/idp/oauth2/revoke"])(
+    "%s: a foreign Origin is refused before any work and spends nothing",
+    async (path) => {
+      const a = freshPeer();
+      for (const origin of [EVIL, "null", EVIL]) {
+        const res = await send(path, a, tokenPost(badCode(), origin));
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+          error: "invalid_request",
+          error_description: "the request's Origin is not this server's or a listed one",
+        });
+      }
+      expect(remaining("token", a)).toBe(LIMITS.token.burst);
+      expect(remaining("token-failure", a)).toBe(LIMITS["token-failure"].burst);
+    },
+  );
+
+  it("the token endpoint still serves no Origin, the issuer's and a listed one, and they spend", async () => {
     const a = freshPeer();
-    drain("token", a);
-    await expectOAuthRefusal(await send("/idp/oauth2/token", a, tokenPost(badCode(), EVIL)), "1");
+    for (const origin of [undefined, ORIGIN, LISTED]) {
+      const res = await send("/idp/oauth2/token", a, tokenPost(await goodCode(), origin));
+      expect(res.status, String(origin)).toBe(200);
+    }
+    expect(remaining("token", a)).toBe(LIMITS.token.burst - 3);
+  });
+
+  it.each([
+    ["GET /idp/oauth2/authorize", "/idp/oauth2/authorize?client_id=x"],
+    ["GET /idp/sign-in", "/idp/sign-in"],
+    ["GET /idp/consent", "/idp/consent"],
+  ])("%s: a cross-site subresource or frame is refused with a page and spends nothing", async (_n, path) => {
+    const a = freshPeer();
+    for (const headers of [
+      CROSS_SITE_SUBRESOURCE,
+      CROSS_SITE_FRAME,
+      { ...CROSS_SITE_SUBRESOURCE, "sec-fetch-mode": "cors" },
+    ]) {
+      const res = await send(path, a, { headers });
+      expect(res.status).toBe(403);
+      expect(res.headers.get("location")).toBeNull();
+      expect(await res.text()).toContain("did not come from this server");
+    }
+    expect(remaining("authorize", a)).toBe(LIMITS.authorize.burst);
+  });
+
+  it("an authorize navigation from another site still works, and spends", async () => {
+    const a = freshPeer();
+    const kit = oauthKit(t);
+    const { challenge } = pkce();
+    const params = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: REDIRECT,
+      scope: toWire(SCOPE.meRead, t.config.scopePrefix),
+      state: "st",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      resource: RESOURCE,
+    });
+    const res = await send(`/idp/oauth2/authorize?${params}`, a, {
+      headers: { ...CROSS_SITE_NAVIGATION, cookie: kit.idpCookie(await kit.issueSession(userId)) },
+    });
+    expect(res.status).toBe(302);
+    expect(new URL(res.headers.get("location") ?? "", ORIGIN).searchParams.get("code")).toBeTruthy();
+    // Same-site subresources are not refused either.
+    const sameSite = await send("/idp/sign-in", a, {
+      headers: { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors" },
+    });
+    expect(sameSite.status).not.toBe(403);
+    expect(remaining("authorize", a)).toBe(LIMITS.authorize.burst - 2);
+  });
+
+  it("logs a page post's Origin refusal at most once, not once per request", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (let i = 0; i < 5; i++) {
+        expect((await send("/idp/sign-in", freshPeer(), formPost("csrf=x", EVIL))).status).toBe(403);
+        expect((await send("/idp/consent", freshPeer(), formPost("csrf=x", EVIL))).status).toBe(403);
+      }
+      expect(warn.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
@@ -290,9 +386,8 @@ describe("token-failure", () => {
     expect(wrongType.status).toBe(400);
     expect(((await wrongType.json()) as { error: string }).error).toBe("invalid_request");
     const unknownClient = await send("/idp/oauth2/revoke", a, tokenPost({ token: "x", client_id: "nobody" }));
-    const error = ((await unknownClient.clone().json()) as { error?: string }).error;
-    const charged = error === "invalid_client" || error === "invalid_grant" ? 1 : 0;
-    expect(remaining("token-failure", a)).toBe(LIMITS["token-failure"].burst - charged);
+    expect(((await unknownClient.json()) as { error?: string }).error).toBe("invalid_client");
+    expect(remaining("token-failure", a)).toBe(LIMITS["token-failure"].burst - 1);
   });
 
   it("the limiter's own 429 does not charge it", async () => {

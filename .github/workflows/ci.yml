@@ -2,11 +2,7 @@ name: ci
 on: [push, pull_request]
 jobs:
   test:
-    # A repository can run this job elsewhere by setting the CI_RUNS_ON variable
-    # to a JSON runner label or list of labels. The job runs repository code with
-    # access to Docker, so name only a runner you would trust that code on.
-    # Pull requests from other repositories always use the hosted runner.
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

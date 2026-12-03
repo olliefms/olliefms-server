@@ -1,0 +1,94 @@
+import type { SignedIn } from "../core/auth/principal.js";
+import { inReach, reachOf } from "../core/auth/reach.js";
+import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import type { DriverWithSeat } from "../drivers/store.js";
+import { registerEventVisibility } from "../events/policy.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import { type PayRates, payRatesOf } from "../pay/rates.js";
+import { fields, internal, present } from "./present.js";
+import { scopeMask } from "./scopeMask.js";
+
+// Who may see and change drivers, and what of a driver is shown. A caller who
+// may read drivers sees every field but the pay rates, which need pay:read.
+// drivers:write answers with the driver it changed, masked the same way.
+
+export type DriverView = {
+  id: string;
+  name: string;
+  principalId: string | null;
+  terminalId: string | null;
+  truckId: string | null;
+  phone: string | null;
+  email: string | null;
+  licenseNumber: string | null;
+  licenseState: string | null;
+  licenseExpiresOn: string | null;
+  notes: string | null;
+  payRates: PayRates;
+  archived: boolean;
+  archivedAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const BASE = fields<DriverView>()(
+  "id",
+  "name",
+  "principalId",
+  "terminalId",
+  "truckId",
+  "phone",
+  "email",
+  "licenseNumber",
+  "licenseState",
+  "licenseExpiresOn",
+  "notes",
+  "archived",
+  "archivedAt",
+  "createdBy",
+  "createdAt",
+  "updatedAt",
+);
+const PAY = fields<DriverView>()("payRates");
+const NOTHING = fields<DriverView>()();
+
+export const driverFieldMask = (p: SignedIn) =>
+  covers(p.scopes, SCOPE.driversRead) || covers(p.scopes, SCOPE.driversWrite)
+    ? scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }])
+    : NOTHING;
+
+// drivers:read has no :self form: a caller reaches every driver or none. A
+// driver sees their own profile through GET /v1/me.
+export const driverReach = (p: SignedIn) => reachOf(p, SCOPE.driversRead);
+export const canReadDriver = (p: SignedIn) =>
+  inReach(driverReach(p), { driverProfileIds: [], truckId: null });
+
+function viewOf(row: DriverWithSeat): DriverView {
+  return {
+    id: row.id,
+    name: row.name,
+    principalId: row.principalId,
+    terminalId: row.terminalId,
+    truckId: row.truckId,
+    phone: row.phone,
+    email: row.email,
+    licenseNumber: row.licenseNumber,
+    licenseState: row.licenseState,
+    licenseExpiresOn: row.licenseExpiresOn,
+    notes: row.notes,
+    payRates: payRatesOf(row),
+    archived: row.archivedAt !== null,
+    archivedAt: row.archivedAt?.toISOString() ?? null,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export const presentDriver = (p: SignedIn, row: DriverWithSeat) =>
+  present(internal(viewOf(row)), driverFieldMask(p));
+
+// A driver's events go to whoever may read drivers. Their payloads name the
+// fields that changed, never a value, so pay rates do not leak.
+registerEventVisibility(DRIVER_KIND, (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.driversRead));

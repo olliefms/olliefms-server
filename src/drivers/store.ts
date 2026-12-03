@@ -1,0 +1,229 @@
+import { and, asc, eq, gt, ilike, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import type { SignedIn } from "../core/auth/principal.js";
+import type { Db, Tx } from "../db/client.js";
+import { driver, principal, truckSeat } from "../db/schema/index.js";
+import { defaultTerminalId, fleetEvent, lockFleet, terminalFor } from "../fleet/common.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { driverInUse, principalUnavailable } from "../http/problems.js";
+import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
+
+// Every write to the driver table. Each runs in its caller's transaction,
+// takes the fleet lock first, and writes its events last. Seats are written by
+// src/assets/store.ts.
+
+export type DriverRow = typeof driver.$inferSelect;
+// A driver with the truck it is seated in now, if any.
+export type DriverWithSeat = DriverRow & { truckId: string | null };
+
+export type DriverInput = {
+  name: string;
+  principalId?: string | null | undefined;
+  terminalId?: string | null | undefined;
+  phone?: string | null | undefined;
+  email?: string | null | undefined;
+  licenseNumber?: string | null | undefined;
+  licenseState?: string | null | undefined;
+  licenseExpiresOn?: string | null | undefined;
+  notes?: string | null | undefined;
+  payRates?: PayRatesPatch | undefined;
+};
+
+export type DriverPatch = { [K in keyof DriverInput]?: DriverInput[K] | undefined } & {
+  archived?: boolean | undefined;
+};
+
+const PLAIN = [
+  "name",
+  "phone",
+  "email",
+  "licenseNumber",
+  "licenseState",
+  "licenseExpiresOn",
+  "notes",
+] as const;
+
+// A principal a driver may be linked to: an active or disabled user (never a
+// device or service account) that no other driver is linked to.
+async function assertLinkable(tx: Tx, principalId: string, except?: string) {
+  const [who] = await tx
+    .select({ kind: principal.kind })
+    .from(principal)
+    .where(eq(principal.id, principalId))
+    .for("share");
+  if (!who) throw principalUnavailable("No principal has this id");
+  if (who.kind !== "user") throw principalUnavailable("Only a user's principal can be linked to a driver");
+  const [other] = await tx
+    .select({ id: driver.id })
+    .from(driver)
+    .where(and(eq(driver.principalId, principalId), except ? ne(driver.id, except) : undefined))
+    .limit(1);
+  if (other) throw principalUnavailable("This principal is linked to another driver");
+}
+
+async function guardLink<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } catch (err) {
+    const { code, constraint } = pgErrorOf(err);
+    if (code === UNIQUE_VIOLATION && constraint === "driver_principal_unique") {
+      throw principalUnavailable("This principal is linked to another driver");
+    }
+    throw err;
+  }
+}
+
+export async function currentTruckOf(tx: Pick<Tx, "select">, driverId: string): Promise<string | null> {
+  const [seat] = await tx
+    .select({ truckId: truckSeat.truckId })
+    .from(truckSeat)
+    .where(and(eq(truckSeat.driverId, driverId), isNull(truckSeat.unseatedAt)));
+  return seat?.truckId ?? null;
+}
+
+export async function createDriver(tx: Tx, actor: SignedIn, input: DriverInput): Promise<DriverWithSeat> {
+  await lockFleet(tx);
+  if (input.principalId) await assertLinkable(tx, input.principalId);
+  const terminalId =
+    input.terminalId === undefined
+      ? await defaultTerminalId(tx)
+      : await terminalFor(tx, input.terminalId, true);
+  const { set: rates } = payRateChanges(null, input.payRates);
+  const [row] = await guardLink(
+    tx
+      .insert(driver)
+      .values({
+        name: input.name,
+        principalId: input.principalId ?? null,
+        terminalId,
+        phone: input.phone ?? null,
+        email: input.email ?? null,
+        licenseNumber: input.licenseNumber ?? null,
+        licenseState: input.licenseState ?? null,
+        licenseExpiresOn: input.licenseExpiresOn ?? null,
+        notes: input.notes ?? null,
+        ...rates,
+        createdBy: actor.principalId,
+      })
+      .returning(),
+  );
+  if (!row) throw new Error("createDriver: insert returned no row");
+  await fleetEvent(tx, actor, DRIVER_KIND, "created", row.id, { name: row.name });
+  return { ...row, truckId: null };
+}
+
+// The driver as it is after the patch, or undefined when there is none. A
+// patch that changes nothing writes nothing.
+export async function updateDriver(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  patch: DriverPatch,
+  now = new Date(),
+): Promise<DriverWithSeat | undefined> {
+  await lockFleet(tx);
+  const [before] = await tx.select().from(driver).where(eq(driver.id, id)).for("update");
+  if (!before) return undefined;
+  const truckId = await currentTruckOf(tx, id);
+  const next: Partial<DriverRow> = {};
+  for (const key of PLAIN) {
+    const value = patch[key];
+    if (value !== undefined && value !== before[key]) (next as Record<string, unknown>)[key] = value;
+  }
+  const archived = patch.archived ?? before.archivedAt !== null;
+  const restoring = !archived && before.archivedAt !== null;
+  if (archived !== (before.archivedAt !== null)) {
+    if (archived && truckId !== null) {
+      throw driverInUse("The driver is seated in a truck; take them off its roster first");
+    }
+    next.archivedAt = archived ? now : null;
+  }
+  if (patch.principalId !== undefined && patch.principalId !== before.principalId) {
+    if (patch.principalId !== null) await assertLinkable(tx, patch.principalId, id);
+    next.principalId = patch.principalId;
+  }
+  const terminalId = patch.terminalId === undefined ? before.terminalId : patch.terminalId;
+  const moving = terminalId !== before.terminalId;
+  // Moved to, or restored onto, a terminal: it must be active.
+  if (terminalId !== null && (moving || restoring)) await terminalFor(tx, terminalId, true);
+  if (moving) next.terminalId = terminalId;
+  const rates = payRateChanges(before, patch.payRates);
+  Object.assign(next, rates.set);
+  const changed = Object.keys(next)
+    .filter((key) => !(rates.changed as string[]).includes(key))
+    .map((key) => (key === "archivedAt" ? "archived" : key));
+  if (rates.changed.length) changed.push("payRates");
+  if (!changed.length) return { ...before, truckId };
+  const [row] = await guardLink(tx.update(driver).set(next).where(eq(driver.id, id)).returning());
+  if (!row) throw new Error("updateDriver: update returned no row");
+  await fleetEvent(tx, actor, DRIVER_KIND, "updated", row.id, { changed });
+  return { ...row, truckId };
+}
+
+// False when there is no such driver. A driver with history (a seat, later a
+// trip) cannot be deleted: 409 driver-in-use.
+export async function deleteDriver(tx: Tx, actor: SignedIn, id: string): Promise<boolean> {
+  await lockFleet(tx);
+  let gone: { id: string; name: string } | undefined;
+  try {
+    [gone] = await tx.delete(driver).where(eq(driver.id, id)).returning({ id: driver.id, name: driver.name });
+  } catch (err) {
+    if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
+      throw driverInUse("The driver has history (a truck seat or a trip); archive them instead");
+    }
+    throw err;
+  }
+  if (!gone) return false;
+  await fleetEvent(tx, actor, DRIVER_KIND, "deleted", gone.id, { name: gone.name });
+  return true;
+}
+
+// Spelled out with table names: drizzle leaves columns unqualified in a
+// subquery, where "id" would be the seat's.
+const currentTruck = sql<string | null>`(select s.truck_id from truck_seat s
+  where s.driver_id = driver.id and s.unseated_at is null)`;
+
+export async function findDriver(db: Pick<Tx, "select">, id: string): Promise<DriverWithSeat | undefined> {
+  const [row] = await db.select({ row: driver, truckId: currentTruck }).from(driver).where(eq(driver.id, id));
+  return row ? { ...row.row, truckId: row.truckId } : undefined;
+}
+
+// A LIKE pattern that matches the text given anywhere, literally.
+const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+
+export async function listDrivers(
+  db: Pick<Tx, "select">,
+  q: {
+    limit: number;
+    after?: string | undefined;
+    archived: "false" | "true" | "any";
+    q?: string | undefined;
+    terminalId?: string | undefined;
+  },
+): Promise<DriverWithSeat[]> {
+  const rows = await db
+    .select({ row: driver, truckId: currentTruck })
+    .from(driver)
+    .where(
+      and(
+        q.archived === "false" ? isNull(driver.archivedAt) : undefined,
+        q.archived === "true" ? isNotNull(driver.archivedAt) : undefined,
+        q.q ? ilike(driver.name, containing(q.q)) : undefined,
+        q.terminalId ? eq(driver.terminalId, q.terminalId) : undefined,
+        q.after ? gt(driver.id, q.after) : undefined,
+      ),
+    )
+    .orderBy(asc(driver.id))
+    .limit(q.limit + 1);
+  return rows.map((r) => ({ ...r.row, truckId: r.truckId }));
+}
+
+// The driver a principal is linked to, for :self reach. An archived driver
+// links to nothing.
+export async function driverProfileIdFor(db: Db, principalId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ id: driver.id })
+    .from(driver)
+    .where(and(eq(driver.principalId, principalId), isNull(driver.archivedAt)));
+  return row?.id ?? null;
+}

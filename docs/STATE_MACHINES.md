@@ -29,6 +29,9 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 19. [Facility](#19-facility)
 20. [Facility geocode](#20-facility-geocode)
 21. [Job](#21-job)
+22. [Driver](#22-driver)
+23. [Truck and trailer](#23-truck-and-trailer)
+24. [Seat and hitch](#24-seat-and-hitch)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -104,7 +107,7 @@ Known gap: a revocation does not stop a request already past its checks. A sign-
 
 Explicit: `device.revoked_at`, plus the status of the device's principal (section 12). Code: `src/core/auth/devices.ts`, routes in `src/core/http/devices.ts`, CLI in `src/core/cli/device.ts`. Rows are never deleted.
 
-A device belongs to one truck (`truck_id`, a plain id until trucks exist), not to a person. Its principal has the device's id, kind `device`, issuer `device`, subject the id as text, and the device's name as its display name; both rows are written in one transaction. `scopes` is the concrete truck-device bundle (`TRUCK_DEVICE_SCOPES`) stored at enrolment, never re-derived and never changed; a check constraint refuses an empty list. `secret_hash` is the SHA-256 of a 256-bit secret, shown once in the enrol or rotate response and never stored, logged, audited or replayed. There is no PIN, no failure counter and no lockout.
+A device belongs to one truck (`truck_id`, a plain id: since R20 trucks exist, but the column has no foreign key and enrolment does not check it yet), not to a person. Its principal has the device's id, kind `device`, issuer `device`, subject the id as text, and the device's name as its display name; both rows are written in one transaction. `scopes` is the concrete truck-device bundle (`TRUCK_DEVICE_SCOPES`) stored at enrolment, never re-derived and never changed; a check constraint refuses an empty list. `secret_hash` is the SHA-256 of a 256-bit secret, shown once in the enrol or rotate response and never stored, logged, audited or replayed. There is no PIN, no failure counter and no lockout.
 
 | State | Condition |
 | --- | --- |
@@ -520,7 +523,7 @@ Invariants:
 
 `resolvePrincipal` (`src/core/auth/principal.ts`) turns a request into one principal. Its `kind` is the credential presented; `principalId` is who it is, and is what events (section 7), idempotency keys (section 6), `/v1/me` and the driver profile lookup use. `userId` is the account, for the routes about that account; an access token and a device have none.
 
-In either mode, `Authorization: Bearer olldv_…` is a device's bearer and is resolved first, before the JWS branch: it is hashed, looked up with its device and principal (section 4), and becomes a `device` principal (`principalId` and `deviceId` the device's id, `truckId`, the stored scopes, the credential's id and `expiresAt`). Anything that does not resolve is 401 `invalid_token` (`error_description="invalid token"`) on a route that needs a caller; it never reaches an issuer's verifier. A device passes `requireScope` by its stored scopes, so every scope outside the truck bundle is 403 `insufficient_scope`; routes about accounts, credentials and principals refuse it with 403 `forbidden` whatever it holds. `/v1/me` answers it with kind `device`, issuer null, driver profile null, `truck: {id}` and `roster: []` (no roster exists yet).
+In either mode, `Authorization: Bearer olldv_…` is a device's bearer and is resolved first, before the JWS branch: it is hashed, looked up with its device and principal (section 4), and becomes a `device` principal (`principalId` and `deviceId` the device's id, `truckId`, the stored scopes, the credential's id and `expiresAt`). Anything that does not resolve is 401 `invalid_token` (`error_description="invalid token"`) on a route that needs a caller; it never reaches an issuer's verifier. A device passes `requireScope` by its stored scopes, so every scope outside the truck bundle is 403 `insufficient_scope`; routes about accounts, credentials and principals refuse it with 403 `forbidden` whatever it holds. `/v1/me` answers it with kind `device`, issuer null, driver profile null, `truck: {id}` and `roster`, the drivers seated in that truck now (section 24).
 
 The server runs in exactly one mode, fixed at boot by `OIDC_ISSUER` (`src/config.ts`).
 
@@ -895,6 +898,7 @@ States: Active, Active default, Archived.
 | Active default | `PATCH` `isDefault: false` | refused, 409 `default-terminal` |
 | Active default | `PATCH` `archived: true` | refused, 409 `default-terminal` |
 | Archived | `PATCH` `isDefault: true` (without `archived: false`) | refused, 409 `default-terminal` |
+| Active | `PATCH` `archived: true` while an active driver, truck or trailer is based at it | refused, 409 `terminal-in-use` |
 
 Invariants:
 
@@ -902,8 +906,10 @@ Invariants:
 - **T2.** The default is never archived (CHECK `terminal_default_not_archived`).
 - **T3.** Names are unique ignoring case (unique index on `lower(name)`), archived terminals included: 409 `name-taken`.
 - **T4.** A terminal's `facility_id` is null or names a facility; a terminal is created at, moved to, or restored onto only an active one (409 `facility-unavailable`). It share locks the facility row, and archiving a facility locks it for update and then refuses while an active terminal is at it (F4), so neither can slip past the other.
-- **T5.** `timezone` is required: pay periods (R20 and the pay work) follow it. A terminal at a facility that has a time zone has that one: a terminal created at or moved to it takes it, one that differs is 409 `timezone-mismatch`, and a facility's new time zone, set by hand or looked up from new coordinates (a geocoder's answer included, with actor `system`), is written to every terminal at it in the facility's transaction (one `terminal.updated` with `changed: ["timezone"]` each). Clearing a facility's time zone leaves its terminals' as they are. That facility write takes `TERMINAL_WRITE_LOCK` before the facility row, the order terminal writes take them.
+- **T5.** `timezone` is required: pay periods (its drivers', for the pay work) follow it. A terminal at a facility that has a time zone has that one: a terminal created at or moved to it takes it, one that differs is 409 `timezone-mismatch`, and a facility's new time zone, set by hand or looked up from new coordinates (a geocoder's answer included, with actor `system`), is written to every terminal at it in the facility's transaction (one `terminal.updated` with `changed: ["timezone"]` each). Clearing a facility's time zone leaves its terminals' as they are. That facility write takes `TERMINAL_WRITE_LOCK` before the facility row, the order terminal writes take them.
 - **T6.** A change writes `terminal.updated` with `payload.changed`; moving the default writes one for each terminal whose `isDefault` changed. A patch that changes nothing writes no row and no event.
+- **T7.** An active terminal's drivers, trucks and trailers keep it from being archived (409 `terminal-in-use`). Their writes share lock the terminal row when they create a record at it, move one to it or restore one onto it (and refuse an archived terminal, 409 `terminal-unavailable`); the archive holds the row for update before it looks, so neither slips past the other.
+- **T8.** `payRates` (since migration 0033): five nullable columns, the default driver pay rates. Shown with `pay:read` only; a write that sets one needs `pay:write`. A change names `payRates` in `payload.changed`, never a value.
 
 ## 19. Facility
 
@@ -980,3 +986,72 @@ Invariants:
 - **J3.** At most one queued job per dedupe key (partial unique index `job_queued_dedupe`). A running job and a queued one may share a key: the queued one carries the newer request, so a running job that fails beside it is dropped rather than retried or given up on (`superseded` in `src/jobs/queue.ts`). A handler whose `giveUp` writes elsewhere checks `superseded` under the lock the enqueuing write takes (the facility geocode job locks the facility row), so a newer job queued meanwhile is never overruled.
 - **J4.** Backoff after attempt n is `base · 2^(n-1)` capped, with ±20% jitter. Jobs are never run inside the transaction that queued them, and handlers call no external service inside a transaction.
 - **J5.** A kind without a registered handler is never claimed; its jobs wait.
+
+---
+
+## 22. Driver
+
+Since R20 (migration 0033). One `driver` row per person who drives; `created_by` references `principal.id`. Every write goes through `src/drivers/store.ts`, which takes `FLEET_WRITE_LOCK` (`src/fleet/common.ts`, a transaction advisory lock shared with section 23 and 24 writes) before it reads anything. States: Active (`archived_at` null), Archived, Deleted (no row; *terminal*). Whether a driver is on a trip is not a state here: trips (R22) hold it.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/drivers` | Active |
+| Active | `PATCH` `archived: true` | Archived |
+| Active | `PATCH` `archived: true` while seated in a truck | refused, 409 `driver-in-use` |
+| Archived | `PATCH` `archived: false` | Active |
+| Active or Archived | `DELETE /v1/drivers/{id}` (`drivers:delete`) | Deleted |
+| Active or Archived | `DELETE` while a seat (or, later, a trip) refers to it | refused, 409 `driver-in-use` |
+
+Invariants:
+
+- **D1.** `principal_id` is null or a `user` principal's id, and at most one driver has it (unique index `driver_principal_unique`; 409 `principal-unavailable`). `driverProfileIdFor` answers a principal's active driver: an archived driver links to nothing, so its principal reaches no record under `:self`.
+- **D2.** `terminal_id` is null or names a terminal; created at, moved to or restored onto only an active one (T7). Left out on create, it is the default terminal, or null when there is no terminal.
+- **D3.** Pay rates (`payRates`, five nullable columns, numeric(8, 4) and minutes 0 to 10080) override the home terminal's field by field. Shown with `pay:read` only, set with `pay:write` only; events name `payRates`, never a value.
+- **D4.** Each create, change and delete writes one event (`driver.created`, `driver.updated` with `payload.changed`, `driver.deleted`) last in its transaction, shown to `drivers:read`. A patch that changes nothing writes no row and no event.
+- **D5.** Seats refer to a driver with a foreign key that refuses the delete; the store maps that to 409 and the row stays.
+
+## 23. Truck and trailer
+
+Since R20 (migration 0033). One `truck` or `trailer` row per unit; `created_by` references `principal.id`. Every write goes through `src/assets/store.ts` under `FLEET_WRITE_LOCK`. States: Active (`archived_at` null), Archived, Deleted (no row; *terminal*); independently, In service (`out_of_service_at` null) or Out of service. Whether a unit is on a trip is not a state here: trips (R22) hold it.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/trucks` or `/v1/trailers` | Active (Out of service with `outOfService: true`) |
+| Active | `PATCH` `archived: true` | Archived |
+| Active truck | `PATCH` `archived: true` with drivers seated or trailers hooked | refused, 409 `asset-in-use` |
+| Active trailer | `PATCH` `archived: true` while hooked | refused, 409 `asset-in-use` |
+| Archived | `PATCH` `archived: false` | Active (409 `name-taken` if an active unit has its number now) |
+| In service | `PATCH` `outOfService: true` | Out of service (`out_of_service_at` = now, reason optional) |
+| Out of service | `PATCH` `outOfService: false` | In service (reason cleared) |
+| Active or Archived | `DELETE` (`assets:delete`) | Deleted |
+| Active or Archived | `DELETE` while a seat or hitch (or, later, a trip) refers to it | refused, 409 `asset-in-use` |
+
+Invariants:
+
+- **A1.** Unit numbers are unique among active trucks, and separately among active trailers, ignoring case (partial unique indexes `truck_unit_number_active`, `trailer_unit_number_active`): 409 `name-taken`.
+- **A2.** `out_of_service_reason` is set only while `out_of_service_at` is (CHECK `*_out_of_service_reason`).
+- **A3.** `terminal_id` follows D2.
+- **A4.** A trailer's `type` and `ownership` are from fixed lists (CHECKs `trailer_type_known`, `trailer_ownership_known`).
+- **A5.** Each create, change and delete writes one event (`truck.*`, `trailer.*`) last in its transaction, shown to `assets:read`. A patch that changes nothing writes no row and no event.
+- **A6.** A device's `truck_id` has no foreign key yet (section 3), so the delete check does not see devices until it does.
+
+## 24. Seat and hitch
+
+Since R20 (migration 0033). `truck_seat` rows are drivers seated in trucks; `trailer_hitch` rows are trailers hooked to trucks. Both are history: a row is current while its end (`unseated_at`, `dropped_at`) is null, is ended once and never otherwise changed or deleted. Written only by `setRoster` and `setTrailers` (`src/assets/store.ts`, `PUT /v1/trucks/{id}/roster` and `/trailers`, `assets:write`) under `FLEET_WRITE_LOCK`, the truck row locked for update and the named drivers or trailers locked for update.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | Named in a truck's roster (trailers) | Current seat (hitch), started now |
+| Current | Named again in the same truck (for a hitch: in the same position) | Current, unchanged |
+| Current | Left out of its truck's roster (trailers) | Ended now |
+| Current | Named in another truck's roster (trailers) | Ended now, and a current one in the other truck |
+| (none) | Named, while the truck, driver or trailer is archived | refused, 409 `asset-unavailable` or `driver-unavailable` |
+
+Invariants:
+
+- **S1.** A driver has at most one current seat (partial unique index `truck_seat_driver_current`); a trailer at most one current hitch (`trailer_hitch_trailer_current`).
+- **S2.** A truck has at most two current seats and three current hitches (the store, under the lock; 400 `validation` beyond).
+- **S3.** An end is never before its start, and is set with who ended it (CHECKs `*_order`, `truck_seat_unseated_by`, `trailer_hitch_dropped_by`).
+- **S4.** Archived trucks, drivers and trailers get no new seat or hitch, and none with a current one is archived (sections 22 and 23), so every current seat and hitch joins active rows.
+- **S5.** Every truck whose roster or trailers changed gets one `truck.updated` (`changed: ["driverIds"]` or `["trailerIds"]`, with the new list), this truck first. A call that changes nothing writes no row and no event.
+- **S6.** `rosterAt(truck, t)` is the seats current at `t`. A device's action (R22 to R24) is credited to it, so a later roster change never rewrites who it was credited to.

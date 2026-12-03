@@ -3,11 +3,14 @@ import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { terminal } from "../db/schema/index.js";
 import { registerEventVisibility } from "../events/policy.js";
+import { type PayRates, payRatesOf } from "../pay/rates.js";
 import { fields, internal, present } from "./present.js";
+import { scopeMask } from "./scopeMask.js";
 
 // Who may see and change terminals, and what of a terminal is shown. Every
-// field is shown to a caller who may read terminals; terminals:write answers
-// with the terminal it changed, so it sees the same fields.
+// field but the pay rates is shown to a caller who may read terminals; the
+// pay rates need pay:read. terminals:write answers with the terminal it
+// changed, masked the same way.
 
 type TerminalRow = typeof terminal.$inferSelect;
 
@@ -17,6 +20,7 @@ export type TerminalView = {
   facilityId: string | null;
   timezone: string;
   notes: string | null;
+  payRates: PayRates;
   isDefault: boolean;
   archived: boolean;
   archivedAt: string | null;
@@ -25,7 +29,7 @@ export type TerminalView = {
   updatedAt: string;
 };
 
-const SHOWN = fields<TerminalView>()(
+const BASE = fields<TerminalView>()(
   "id",
   "name",
   "facilityId",
@@ -38,10 +42,13 @@ const SHOWN = fields<TerminalView>()(
   "createdAt",
   "updatedAt",
 );
+const PAY = fields<TerminalView>()("payRates");
 const NOTHING = fields<TerminalView>()();
 
 export const terminalFieldMask = (p: SignedIn) =>
-  covers(p.scopes, SCOPE.terminalsRead) || covers(p.scopes, SCOPE.terminalsWrite) ? SHOWN : NOTHING;
+  covers(p.scopes, SCOPE.terminalsRead) || covers(p.scopes, SCOPE.terminalsWrite)
+    ? scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }])
+    : NOTHING;
 
 // Terminals have no :self form: a caller reaches all of them or none.
 export const terminalReach = (p: SignedIn) => reachOf(p, SCOPE.terminalsRead);
@@ -55,6 +62,7 @@ function viewOf(row: TerminalRow): TerminalView {
     facilityId: row.facilityId,
     timezone: row.timezone,
     notes: row.notes,
+    payRates: payRatesOf(row),
     isDefault: row.isDefault,
     archived: row.archivedAt !== null,
     archivedAt: row.archivedAt?.toISOString() ?? null,

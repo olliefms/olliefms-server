@@ -21,6 +21,8 @@ import { Provisioner } from "./core/auth/provisioning.js";
 import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import "./core/http/builtinRoutes.js";
+import { mountAssetRoutes } from "./assets/routes.js";
+import { rosterAt } from "./assets/store.js";
 import type { BuiltinAccounts, LimitedRoute } from "./core/auth/builtin.js";
 import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
 import type { AppDeps } from "./core/http/deps.js";
@@ -28,6 +30,7 @@ import { mountDevices } from "./core/http/devices.js";
 import { noteRefusal, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
+import { mountDriverRoutes } from "./drivers/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
@@ -142,7 +145,8 @@ const Me = z.object({
     .array(z.object({ driverProfileId: z.string() }))
     .optional()
     .openapi({
-      description: "A device only: the drivers seated in its truck now. Empty until rosters exist.",
+      description:
+        "A device only: the drivers seated in its truck now, in the order they were seated (together: id order).",
     }),
   expiresAt: z.string().datetime().nullable().openapi({
     description: "When the presented credential expires: an access token's exp or a device bearer's expiry.",
@@ -259,7 +263,7 @@ export function buildApp(deps: AppDeps) {
   builtin?.mountAccountRoutes(app);
   builtin?.mountAuthorizationServer(app);
   mountDevices(app, bound);
-  app.openapi(meRoute, (c) => {
+  app.openapi(meRoute, async (c) => {
     const p = c.get("principal");
     const caller = c.get("caller");
     if (p.kind === "anonymous" || !caller) throw unauthenticated();
@@ -275,8 +279,14 @@ export function buildApp(deps: AppDeps) {
       expiresAt: caller.expiresAt.toISOString(),
       // The issuer's URL: a built-in token's principal stores a marker instead.
       issuer: p.kind === "token" ? (p.issuer === BUILTIN_ISSUER ? builtinIssuerOf(bound) : p.issuer) : null,
-      // No roster exists until trucks and rosters do.
-      ...(p.kind === "device" ? { truck: { id: p.truckId }, roster: [] } : {}),
+      ...(p.kind === "device"
+        ? {
+            truck: { id: p.truckId },
+            roster: (await rosterAt(bound.db, p.truckId, new Date())).map((driverProfileId) => ({
+              driverProfileId,
+            })),
+          }
+        : {}),
     });
   });
   mountActions(app, bound);
@@ -285,6 +295,8 @@ export function buildApp(deps: AppDeps) {
   mountPrincipalAdmin(app, bound);
   mountTerminalRoutes(app, bound);
   mountFacilityRoutes(app, bound);
+  mountDriverRoutes(app, bound);
+  mountAssetRoutes(app, bound);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

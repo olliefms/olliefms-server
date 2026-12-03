@@ -5,6 +5,7 @@ import { DEFAULT_SCOPE_PREFIX, fromWire, toWire } from "../../src/core/auth/pref
 import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
 import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
 import { declareRoute, honoPath, type RouteAuth, routeAuthOf } from "../../src/policy/credentials.js";
+import { FIELD_SCOPES_IN_USE } from "../../src/policy/fieldScopes.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW } from "../../src/policy/types.js";
 import { stubApp } from "../helpers/stubApp.js";
@@ -40,6 +41,23 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PATCH /v1/facilities/{id}": any(SCOPE.facilitiesWrite),
   "DELETE /v1/facilities/{id}": any(SCOPE.facilitiesDelete),
   "POST /v1/facilities/{id}/geocode": any(SCOPE.facilitiesWrite),
+  "GET /v1/drivers": any(SCOPE.driversRead),
+  "POST /v1/drivers": any(SCOPE.driversWrite),
+  "GET /v1/drivers/{id}": any(SCOPE.driversRead),
+  "PATCH /v1/drivers/{id}": any(SCOPE.driversWrite),
+  "DELETE /v1/drivers/{id}": any(SCOPE.driversDelete),
+  "GET /v1/trucks": any(SCOPE.assetsRead),
+  "POST /v1/trucks": any(SCOPE.assetsWrite),
+  "GET /v1/trucks/{id}": any(SCOPE.assetsRead),
+  "PATCH /v1/trucks/{id}": any(SCOPE.assetsWrite),
+  "DELETE /v1/trucks/{id}": any(SCOPE.assetsDelete),
+  "GET /v1/trailers": any(SCOPE.assetsRead),
+  "POST /v1/trailers": any(SCOPE.assetsWrite),
+  "GET /v1/trailers/{id}": any(SCOPE.assetsRead),
+  "PATCH /v1/trailers/{id}": any(SCOPE.assetsWrite),
+  "DELETE /v1/trailers/{id}": any(SCOPE.assetsDelete),
+  "PUT /v1/trucks/{id}/roster": any(SCOPE.assetsWrite),
+  "PUT /v1/trucks/{id}/trailers": any(SCOPE.assetsWrite),
   "DELETE /v1/users/{id}/credentials/{credId}": any(SCOPE.usersWrite),
   "GET /v1/users/{id}/credentials": any(SCOPE.usersRead),
   "GET /v1/idp/clients": any(SCOPE.systemAdmin),
@@ -167,12 +185,14 @@ const undocumented = (kind: RouteAuth["kind"]) => {
     .sort();
 };
 
+// Scopes a route requires, and field scopes a policy or write uses.
 const usedScopes = () =>
-  new Set(
-    [...routes]
+  new Set([
+    ...[...routes]
       .filter(([key]) => key !== honoPath(PROBE))
       .flatMap(([, auth]) => (auth?.kind === "scoped" ? [...auth.scopes] : [])),
-  );
+    ...FIELD_SCOPES_IN_USE,
+  ]);
 
 describe("route walk", () => {
   it("declares an auth requirement for every mounted route", () => {

@@ -6,6 +6,7 @@ import { limitWarnings } from "./core/http/clientAddress.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
+import { driverProfileIdFor } from "./drivers/store.js";
 import { createEventBus } from "./events/bus.js";
 import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
@@ -67,7 +68,7 @@ export async function boot(config: Config, version: string) {
     version,
     eventBus,
     notificationBus: eventBus.notifications,
-    driverProfileIdFor: async () => null,
+    driverProfileIdFor: (principalId) => driverProfileIdFor(db, principalId),
     jobs,
   });
   return {

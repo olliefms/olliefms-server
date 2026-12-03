@@ -62,7 +62,7 @@ disabling one. Principals are not created or relinked over HTTP.
 ## Callers
 
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
-profile and expiry; a truck device also gets `truck` and `roster` (empty until rosters exist). Use it to decide what to show. It is a convenience for clients and never a check: the server
+profile and expiry; a truck device also gets `truck` and `roster` (the drivers seated in its truck now). Use it to decide what to show. It is a convenience for clients and never a check: the server
 enforces every request.
 
 ## Signing in
@@ -150,20 +150,64 @@ was missed. A truck device holds no `notifications:*` scope, so these routes ans
 
 ## Terminals
 
-A terminal is a home base the fleet runs from; drivers and assets will name one. GET /v1/terminals (cursor pages,
+A terminal is a home base the fleet runs from; drivers, trucks and trailers name one. GET /v1/terminals (cursor pages,
 oldest first; `archived=false` by default, `true` or `any`) and GET /v1/terminals/{id} need `terminals:read`. POST
 /v1/terminals `{name, timezone, facilityId?, notes?, isDefault?}` and PATCH /v1/terminals/{id} need
 `terminals:write` (owner and fleet manager). A name is unique ignoring case (409 `name-taken`). `timezone` is an
-IANA name such as America/Chicago; pay periods will follow it. A terminal at a facility that has a time zone takes
+IANA name such as America/Chicago; pay periods follow it. A terminal at a facility that has a time zone takes
 the facility's (another is 409 `timezone-mismatch`) and follows it when it changes; otherwise `timezone` is
 required. `facilityId` places the terminal at an
 active facility (its address and coordinates are the facility's); a missing or archived one is 409
 `facility-unavailable`. In a PATCH only the fields given change, null clears an optional field, and
-`archived: true|false` archives or restores. There is no delete.
+`archived: true|false` archives or restores; a terminal that active drivers, trucks or trailers are based at
+cannot be archived (409 `terminal-in-use`). There is no delete. `payRates` holds the default driver pay rates
+(below), shown only with `pay:read` and set only with `pay:write`.
 
 Exactly one terminal is the default once any exists: the first one created becomes it, and `isDefault: true` on
 another moves it. Unsetting the default, archiving it, or making an archived terminal the default is 409
 `default-terminal`.
+
+## Drivers
+
+GET /v1/drivers (cursor pages, oldest first; `q` finds text in the name; `terminalId`; `archived` as for terminals)
+and GET /v1/drivers/{id} need `drivers:read`. POST /v1/drivers `{name, terminalId?, principalId?, phone?, email?,
+licenseNumber?, licenseState?, licenseExpiresOn?, notes?, payRates?}` and PATCH /v1/drivers/{id} need
+`drivers:write` (owner, fleet manager, dispatcher). Without `terminalId` a new driver is based at the default
+terminal; a missing or archived one is 409 `terminal-unavailable`. `principalId` links the driver to a user's
+principal, which then reaches the driver's records under `:self` scopes (`GET /v1/me` shows `driverProfileId`); a
+missing principal, a device or service account, or one linked to another driver is 409 `principal-unavailable`.
+`licenseState` is a state or province code (stored uppercase), `licenseExpiresOn` YYYY-MM-DD. The answer has
+`truckId`, the truck the driver is seated in now. `archived: true` archives (refused while seated: 409
+`driver-in-use`); an archived driver's principal reaches nothing under `:self`. DELETE /v1/drivers/{id}
+(`drivers:delete`, owner and fleet manager) answers 204; a driver with history (a seat, later a trip) is 409
+`driver-in-use`.
+
+Pay rates `payRates` are `{loadedRatePerMile, deadheadRatePerMile, extraStopFee, detentionRatePerHour,
+freeDwellMinutes}`: money as numbers with at most four decimal places, minutes an integer, null for not set. A
+driver's rate replaces the home terminal's for that field; a trip resolves each as trip, else driver, else
+terminal. They are left out of every answer to a caller without `pay:read`, and a write that gives `payRates`
+needs `pay:write` too (403 `insufficient_scope`). In a PATCH only the rates given change.
+
+## Trucks and trailers
+
+GET /v1/trucks and GET /v1/trailers (cursor pages, oldest first; `q` finds text in the unit number, VIN or plate;
+`terminalId`; `outOfService=true|false`; `archived`; trailers also `type`) and GET /v1/trucks/{id},
+/v1/trailers/{id} need `assets:read`. POST and PATCH need `assets:write` (owner, fleet manager, dispatcher):
+a truck is `{unitNumber, terminalId?, year?, make?, model?, vin?, plate?, plateState?, notes?, outOfService?,
+outOfServiceReason?}`; a trailer has `type` (dry_van, reefer, flatbed, step_deck, double_drop, conestoga,
+tanker, hopper, dump, container_chassis, car_hauler, other), `lengthFeet?`, `ownership?` (fleet by default,
+carrier, customer or other) and `ownerName?` instead of `model`. A unit number is unique among active trucks (and
+among active trailers) ignoring case: 409 `name-taken`. `outOfService: true` marks it out of service from now,
+with an optional reason; `false` clears both. DELETE (`assets:delete`, owner and fleet manager) answers 204; one
+with history (a seat, a hitch, later a trip) is 409 `asset-in-use`.
+
+PUT /v1/trucks/{id}/roster `{driverIds}` seats drivers in a truck: none, one or a team of two. It sets the whole
+roster: a driver seated in another truck moves here, and one left out is unseated. PUT /v1/trucks/{id}/trailers
+`{trailerIds}` sets the trailers it pulls, front to back, up to three, the same way. Both need `assets:write` and
+answer with the truck, whose `driverIds` and `trailerIds` are what is seated and hooked now (a trailer's `truckId`
+is the truck pulling it). An archived truck, driver or trailer is 409 `asset-unavailable` or `driver-unavailable`.
+Seats and hitches are kept as dated history; a truck device's actions are credited to the drivers seated then. A
+truck with drivers seated or trailers hooked, or a hooked trailer, cannot be archived (409 `asset-in-use`).
 
 ## Facilities
 
@@ -185,8 +229,11 @@ lowercase, each once; a contact is `{name?, role?, phone?, email?, notes?}` with
 terminal, later a stop) is 409 `facility-in-use` and should be archived instead. An active terminal's facility
 cannot be archived either (409 `facility-in-use`).
 
-Every create, change and delete of a terminal or facility writes an event (`terminal.created`,
-`terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`; `payload.changed` names the fields
-an update changed). The events of each kind are shown to callers holding its `:read` scope. All of these routes
+Every create, change and delete of a terminal, facility, driver, truck or trailer writes an event
+(`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,
+`driver.*`, `truck.*`, `trailer.*`; `payload.changed` names the fields an update changed, never a pay rate's value;
+a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]` and the new list).
+Terminal and facility events are shown to callers holding that kind's `:read` scope, driver events to
+`drivers:read`, truck and trailer events to `assets:read`. All of these routes
 accept Idempotency-Key. A write is judged on the caller's account as it is now, not only on the token: an account
 demoted or disabled since its token was issued is refused at once.

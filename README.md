@@ -359,9 +359,10 @@ a revoked device and a disabled one all get the same 401 `unauthorized`. A
 bearer that stops working is 401 `invalid_token`. To cut a device off, revoke
 it, or disable its principal (`POST /v1/principals/{id}/disable` or
 `olliefms principal disable`), which deletes its bearers until it is enabled
-and unlocks again. `GET /v1/me` on a device shows its truck and an empty
-`roster`; trucks and rosters come later, and until then `truckId` is a plain
-id the server does not check. Enrol, rotate and revoke write `admin_audit`
+and unlocks again. `GET /v1/me` on a device shows its truck and the drivers
+seated in it now (`roster`, set with `PUT /v1/trucks/{id}/roster`; see
+Drivers, trucks and trailers). Enrolment does not yet check `truckId`
+against the trucks table: enrol with the id of a truck you created. Enrol, rotate and revoke write `admin_audit`
 rows and no events.
 
 Upgrading removes the previous per-user device sessions: their table, the
@@ -383,13 +384,16 @@ the API detail). Who may do what, by role:
 | Delete facilities | yes | yes | no | no |
 | Create and change terminals | yes | yes | no | no |
 
-Set up at least one terminal before drivers exist (R20): the first terminal
-created becomes the default, which new drivers and assets will get when none
-is named. The default can be moved to another terminal but never cleared or
+Set up at least one terminal before adding drivers and equipment: the first
+terminal created becomes the default, which new drivers, trucks and trailers
+get when none is named. The default can be moved to another terminal but never cleared or
 archived. A terminal's time zone sets its drivers' pay periods. Put the
 terminal at its yard's facility and it takes the facility's time zone, and
 follows it when the facility's changes, so set the time zone on the facility,
 or let it come from the facility's coordinates once its address is geocoded.
+A terminal also holds the default driver pay rates (see Drivers, trucks and
+trailers). A terminal that active drivers, trucks or trailers are based at
+cannot be archived: move or archive them first.
 
 A facility's address is geocoded in the background (see Background jobs and
 geocoding below); coordinates can also be entered by hand. A facility
@@ -400,6 +404,35 @@ Every create, change and delete is checked against the caller's account as it
 is now, not just the access token, so taking a role away or disabling an
 account stops that person's terminal and facility changes at once, even with
 a token that has not expired. Reading still works until the token expires.
+
+## Drivers, trucks and trailers
+
+Drivers are the people who drive (`/v1/drivers`); trucks and trailers are the
+equipment (`/v1/trucks`, `/v1/trailers`). `src/llms.txt` has the API detail
+and `docs/operations/drivers-and-assets.md` the admin guide. Who may do what,
+by role:
+
+| | Owner | Fleet manager | Dispatcher | Driver |
+|---|---|---|---|---|
+| Read drivers, trucks and trailers | yes | yes | yes | no |
+| Create and change them, seat drivers, hook trailers | yes | yes | yes | no |
+| Delete them (only before they have any history) | yes | yes | no | no |
+| See and set pay rates (drivers' and terminals') | yes | yes | no | no |
+
+A truck seats one driver or a team of two (`PUT /v1/trucks/{id}/roster`) and
+pulls up to three trailers (`PUT /v1/trucks/{id}/trailers`). Every change is
+kept as dated history, and a truck device's actions are credited to the
+drivers seated at the time. Link a driver to the person's user account
+(`principalId`) so that the driver app shows them their own trips.
+
+Pay rates (per loaded and empty mile, extra stop, detention per hour, free
+dwell minutes) are set on each terminal as defaults, and on a driver only
+where that driver is paid differently. They are hidden from anyone without
+`pay:read` (dispatchers and drivers), and only `pay:write` sets them.
+
+Archive drivers and equipment you no longer use; delete is only for a record
+created by mistake that has no history. Writes are checked against the
+caller's account as it is now, as for terminals. This feature adds no setting.
 
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /

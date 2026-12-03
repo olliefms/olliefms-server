@@ -116,6 +116,7 @@ const updates = (id: string) =>
     .from(events)
     .where(and(eq(events.entityId, id), eq(events.type, "facility.updated")))
     .orderBy(asc(events.id));
+const quiet = { log() {}, warn() {}, error() {} };
 // Runs every due job.
 async function drain() {
   while (await runner.runOnce()) {}
@@ -269,6 +270,46 @@ describe("facility geocoding", () => {
     await racer.runOnce();
     expect(await read(f.id)).toMatchObject({ lat: null, geocode: { status: "pending" } });
     expect(await jobsFor(f.id)).toMatchObject([{ status: "queued" }]);
+  });
+
+  it("an outage during an address change leaves the new address's job to answer", async () => {
+    const f = await create();
+    const down: Geocoder = {
+      async geocode() {
+        await send("PATCH", `/v1/facilities/${f.id}`, {
+          address: { line1: "2 Van Buren St", city: "Phoenix", state: "AZ" },
+        });
+        throw new GeocoderUnavailable("census", "HTTP 503");
+      },
+    };
+    const racer = createJobRunner({ db: t.db, handlers: [facilityGeocodeHandler(t.db, down)], log: quiet });
+    await racer.runOnce();
+    // The old address's job is dropped, not queued beside the new one.
+    expect(await jobsFor(f.id)).toMatchObject([{ status: "queued", attempts: 0 }]);
+    answers = [phoenix];
+    await drain();
+    expect(await read(f.id)).toMatchObject({ geocode: { status: "geocoded" }, timezone: "America/Phoenix" });
+  });
+
+  it("giving up on the old address does not fail the new one", async () => {
+    const f = await create();
+    // The old address's job is on its last attempt.
+    await t.db.execute(sql`update job set attempts = 9 where payload->>'facilityId' = ${f.id}`);
+    const down: Geocoder = {
+      async geocode() {
+        await send("PATCH", `/v1/facilities/${f.id}`, {
+          address: { line1: "2 Van Buren St", city: "Phoenix", state: "AZ" },
+        });
+        throw new GeocoderUnavailable("census", "HTTP 503");
+      },
+    };
+    const racer = createJobRunner({ db: t.db, handlers: [facilityGeocodeHandler(t.db, down)], log: quiet });
+    await racer.runOnce();
+    expect(await read(f.id)).toMatchObject({ geocode: { status: "pending" } });
+    expect(await jobsFor(f.id)).toMatchObject([{ status: "queued", attempts: 0 }]);
+    answers = [phoenix];
+    await drain();
+    expect(await read(f.id)).toMatchObject({ geocode: { status: "geocoded" }, timezone: "America/Phoenix" });
   });
 
   it("clearing coordinates by hand geocodes the address", async () => {

@@ -166,6 +166,43 @@ describe("the job runner", () => {
     expect(gaveUp).toBe(1);
   });
 
+  it("drops a failing job that a newer one of its key superseded while it ran", async () => {
+    let gaveUp = 0;
+    for (const error of [new RetryableJobError("service down"), new Error("a bug")]) {
+      await t.db.delete(job);
+      const runner = createJobRunner({
+        db: t.db,
+        handlers: [
+          handler(
+            async () => {
+              await enqueue(t.db, { kind: "test.job", payload: { n: 2 }, dedupeKey: "k", maxAttempts: 3 });
+              throw error;
+            },
+            { giveUp: async () => void gaveUp++ },
+          ),
+        ],
+        log: quiet,
+      });
+      await enqueue(t.db, { kind: "test.job", payload: { n: 1 }, dedupeKey: "k", maxAttempts: 3 });
+      await runner.runOnce();
+      expect(await rows()).toMatchObject([{ status: "queued", attempts: 0, payload: { n: 2 } }]);
+    }
+    expect(gaveUp).toBe(0);
+  });
+
+  it("drops rather than gives up on a lapsed job a newer one superseded", async () => {
+    const runner = createJobRunner({ db: t.db, handlers: [handler(async () => {})], log: quiet });
+    await enqueue(t.db, { kind: "test.job", dedupeKey: "k", maxAttempts: 1 });
+    await claim(t.db, ["test.job"], "dead", 60_000);
+    await enqueue(t.db, { kind: "test.job", dedupeKey: "k", maxAttempts: 1 });
+    await t.db.execute(
+      sql`update job set locked_until = now() - interval '1 second' where status = 'running'`,
+    );
+    // The lapsed one is older and claimed first.
+    await runner.runOnce();
+    expect(await rows()).toMatchObject([{ status: "queued", attempts: 0 }]);
+  });
+
   it("gives up on a job whose runner died on its last attempt", async () => {
     let ran = 0;
     const runner = createJobRunner({ db: t.db, handlers: [handler(async () => void ran++)], log: quiet });

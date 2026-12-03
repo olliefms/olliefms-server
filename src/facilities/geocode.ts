@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { facility } from "../db/schema/index.js";
 import { type Geocoder, GeocoderUnavailable } from "../geocoding/geocoder.js";
+import { superseded } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { addressQueryOf, applyGeocode, GEOCODE_JOB, GEOCODE_JOB_ATTEMPTS } from "./store.js";
 
@@ -40,11 +41,15 @@ export function facilityGeocodeHandler(db: Db, geocoder: Geocoder): JobHandler {
         applyGeocode(tx, id, asked, match ? { kind: "match", match } : { kind: "not_found" }),
       );
     },
-    async giveUp(payload) {
+    // The facility row is locked before looking for a newer job: a write that
+    // changes the address queues one in the transaction that holds that lock,
+    // so it is either seen here or waits until this has decided.
+    async giveUp(payload, _error, job) {
       const id = idOf(payload);
       await db.transaction(async (tx) => {
-        const [row] = await tx.select().from(facility).where(eq(facility.id, id));
-        if (row) await applyGeocode(tx, id, addressQueryOf(row), { kind: "failed" });
+        const [row] = await tx.select().from(facility).where(eq(facility.id, id)).for("update");
+        if (!row || (await superseded(tx, job))) return;
+        await applyGeocode(tx, id, addressQueryOf(row), { kind: "failed" });
       });
     },
   };

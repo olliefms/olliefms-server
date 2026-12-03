@@ -950,7 +950,7 @@ Invariants:
 
 - **G1.** Coordinates are set exactly when the status is `geocoded` or `manual` (CHECK `facility_geocode_coordinates`); `geocode_source` and `geocoded_at` exactly when it is `geocoded` (CHECK `facility_geocode_result`).
 - **G2.** A `pending` facility has a queued or running `facility.geocode` job, except with `GEOCODING=off`, when its jobs wait unclaimed. One queued job per facility at most (dedupe key `facility.geocode:<id>`): queueing again runs it now with its attempts reset.
-- **G3.** A job's answer is written only while the facility is `pending` and its line 1, city, state, postal code and country are those the geocoder was asked, under a row lock; otherwise it is dropped. Coordinates set by hand are never overwritten by a late answer.
+- **G3.** A job's answer is written only while the facility is `pending` and its line 1, city, state, postal code and country are those the geocoder was asked, under a row lock; otherwise it is dropped. Coordinates set by hand are never overwritten by a late answer. Giving up marks the facility `failed` only when no newer job for it is queued (J3).
 - **G4.** No match is `not_found` only when every covering provider answered; a provider that was down makes the attempt retryable instead. `not_found` and `failed` are not retried by themselves: a new address, cleared coordinates or `POST …/geocode` queues again.
 - **G5.** `timezone_source` is `manual` (set by hand, kept through any coordinate change) or `coordinates` (the zone at `lat`/`lng`, looked up again whenever they change, cleared with them), and null exactly when `timezone` is (CHECK `facility_timezone_source`). `timezone: null` in a PATCH hands the zone back to the coordinates.
 - **G6.** A geocode result writes one `facility.updated` with `payload.changed` naming `coordinates`, `geocode` and `timezone` as they changed.
@@ -971,11 +971,12 @@ Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only 
 | running | handler returns | deleted |
 | running | `RetryableJobError` [attempts < max_attempts] | queued (`run_after` = now + backoff, at least Retry-After) |
 | running | `RetryableJobError` at max_attempts, any other error, or a lapsed claim past max_attempts | failed (`giveUp` first) |
+| running [a queued job has its dedupe key] | `RetryableJobError`, any other error, or a lapsed claim past max_attempts | deleted (no retry, no `giveUp`) |
 
 Invariants:
 
 - **J1.** A running job has a lease and no other job does (CHECK `job_lease`). `claim` takes the row with `FOR UPDATE SKIP LOCKED`, so two runners never claim one job at once; a claim that lapses (a dead or stalled runner) is claimed again, so a job may run more than once and handlers must be idempotent.
 - **J2.** Only the runner holding the claim (same `locked_by` and `attempts`) can complete, retry or fail a job; one whose claim was taken over changes nothing.
-- **J3.** At most one queued job per dedupe key (partial unique index `job_queued_dedupe`). A running job and a queued one may share a key: the queued one carries the newer request.
+- **J3.** At most one queued job per dedupe key (partial unique index `job_queued_dedupe`). A running job and a queued one may share a key: the queued one carries the newer request, so a running job that fails beside it is dropped rather than retried or given up on (`superseded` in `src/jobs/queue.ts`). A handler whose `giveUp` writes elsewhere checks `superseded` under the lock the enqueuing write takes (the facility geocode job locks the facility row), so a newer job queued meanwhile is never overruled.
 - **J4.** Backoff after attempt n is `base · 2^(n-1)` capped, with ±20% jitter. Jobs are never run inside the transaction that queued them, and handlers call no external service inside a transaction.
 - **J5.** A kind without a registered handler is never claimed; its jobs wait.

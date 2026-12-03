@@ -25,6 +25,8 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 15. [Findings](#15-findings)
 16. [Account link](#16-account-link)
 17. [Notification](#17-notification)
+18. [Terminal](#18-terminal)
+19. [Facility](#19-facility)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -875,3 +877,45 @@ Invariants:
 - **O3.** A principal reaches only its own notifications, on every path: the list, mark-read (another's is 404), the stream's live frames and its `Last-Event-ID` replay (`src/policy/notifications.ts`). There is no scope for any particular notification, and the truck-device bundle holds no `notifications:*`, so a device is refused by the routes' scope gate.
 - **O4.** Marking read writes no event and is the only change a row sees. Rows are not deleted. Mark-read refuses `Idempotency-Key` (400): it is idempotent by itself and records nothing for a replay.
 - **O5.** Ids come from one sequence shared by every recipient, as event ids do. A recipient can count other principals' notifications from the gaps between its own ids; the ids reveal nothing else about them.
+
+## 18. Terminal
+
+Since R19 (migration 0031). One `terminal` row per home base; `created_by` references `principal.id`. Rows are never deleted. The state is two columns: `archived_at` (null: active) and `is_default`. Every write goes through `src/terminals/store.ts`, which takes `TERMINAL_WRITE_LOCK` (a transaction advisory lock) before it reads anything, so terminal writes run one at a time.
+
+States: Active, Active default, Archived.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/terminals` while no terminal is the default, or with `isDefault: true` | Active default (the previous default, if any, becomes Active) |
+| (none) | `POST /v1/terminals` otherwise | Active |
+| Active | `PATCH` `isDefault: true` | Active default (the previous default becomes Active) |
+| Active | `PATCH` `archived: true` | Archived |
+| Archived | `PATCH` `archived: false` | Active |
+| Active default | `PATCH` `isDefault: false` | refused, 409 `default-terminal` |
+| Active default | `PATCH` `archived: true` | refused, 409 `default-terminal` |
+| Archived | `PATCH` `isDefault: true` (without `archived: false`) | refused, 409 `default-terminal` |
+
+Invariants:
+
+- **T1.** At most one terminal is the default (partial unique index `terminal_one_default`), and once any terminal exists exactly one is: the first becomes it, and the default only moves, never clears. The lock makes the first-terminal rule hold under concurrent creates.
+- **T2.** The default is never archived (CHECK `terminal_default_not_archived`).
+- **T3.** Names are unique ignoring case (unique index on `lower(name)`), archived terminals included: 409 `name-taken`.
+- **T4.** A change writes `terminal.updated` with `payload.changed`; moving the default writes one for each terminal whose `isDefault` changed. A patch that changes nothing writes no row and no event.
+
+## 19. Facility
+
+Since R19 (migration 0031). One `facility` row per place; `created_by` references `principal.id`. Every write goes through `src/facilities/store.ts`. States: Active (`archived_at` null), Archived, Deleted (no row; *terminal*).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/facilities` | Active |
+| Active | `PATCH` `archived: true` | Archived |
+| Archived | `PATCH` `archived: false` | Active |
+| Active or Archived | `DELETE /v1/facilities/{id}` (`facilities:delete`) | Deleted |
+| Active or Archived | `DELETE` while a foreign key refers to it | refused, 409 `facility-in-use` |
+
+Invariants:
+
+- **F1.** `lat` and `lng` are both null or both set, in range (CHECKs `facility_coordinates_paired`, `facility_lat_range`, `facility_lng_range`). Nothing geocodes yet: coordinates are set by hand. A new address without coordinates in the same patch clears them.
+- **F2.** Nothing refers to a facility yet. Stops (R21, R22) will, with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays.
+- **F3.** Each create, change and delete writes one event (`facility.created`, `facility.updated` with `payload.changed`, `facility.deleted`) last in its transaction. A patch that changes nothing writes no row and no event.

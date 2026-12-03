@@ -1,10 +1,10 @@
 # Sign-in limit
 
-Password sign-in has a limit per identifier and client network. A failed password moves that network's row for the identifier, and a successful sign-in deletes it. The wait is capped at 15 minutes and it always ends. Failures from one network never delay another network beyond a 2-second pace per identifier, so a stranger guessing at the owner's name cannot lock the owner out. Per-IP and volume limits belong on the reverse proxy (`docs/design/rate-limiter.md` is a design, not built). The API reads `X-Forwarded-For` only from a peer in `TRUSTED_PROXIES`.
+Password sign-in has a limit per identifier and client network. A failed password moves that network's row for the identifier, and a successful sign-in deletes it. The wait is capped at 15 minutes and it always ends. Failures from one network never delay another network beyond a 2-second pace per identifier, so a stranger guessing at the owner's name cannot lock the owner out. Volume per client network is the in-app per-network limiter's (`docs/design/rate-limiter.md`: the `sign-in` class on `POST /idp/sign-in`, 20 a minute with a burst of 10), with general volume still on the reverse proxy. The API reads `X-Forwarded-For` only from a peer in `TRUSTED_PROXIES`.
 
 It covers the one password path there is: the IdP sign-in page's password form (`POST /idp/sign-in`). The legacy routes under `/v1/auth` were removed in #18 (migration `0029` deleted their `mail:` rows). Passkey sign-in never reads or writes a row: the owner always keeps a way in.
 
-Device unlock (`POST /v1/devices/{id}/unlock`) has no row here, no counter and no lockout. Its secret is 256 random bits, so guessing it is not a threat, and a wrong one is answered like an unknown device. It sits behind the proxy's per-IP limit like any other route. Disable or revoke a device to cut it off. The PIN limiter's `dev:` rows were deleted by migration `0021` with the device sessions they counted for.
+Device unlock (`POST /v1/devices/{id}/unlock`) has no row here, no counter and no lockout. Its secret is 256 random bits, so guessing it is not a threat, and a wrong one is answered like an unknown device. The per-network limiter's `unlock` class (60 a minute, burst 30) bounds its cost. Disable or revoke a device to cut it off. The PIN limiter's `dev:` rows were deleted by migration `0021` with the device sessions they counted for.
 
 The IdP page lowercases the username before the limiter key and the lookup, as the username plugin normalises it (`Dana` is `dana`).
 
@@ -20,9 +20,13 @@ The identifier is the normalized username that was submitted, for a real account
 
 A username counts only when it matches `^[a-z0-9._-]{3,64}$`. 64 is the longest username the username plugin accepts. Any other name, or a password over 1,024 characters, gets the wrong-password answer with no row and no hash.
 
-Each charge also deletes rows whose `next_allowed_at` is more than 24 hours in the past. The horizon is that long so a row still inside its wait, or only recently expired, is kept. An attacker who retries when the wait ends holds `next_allowed_at` within 15 minutes and is not pruned. One charge deletes at most 32 of those rows, oldest first, and skips a row another request already holds. It does not loop, and there is no job runner. The delete uses the index on `next_allowed_at` and `key`, so rows that share a timestamp need no separate sort. Rows newer than the horizon stay until a later charge. The proxy is still what limits how fast new keys arrive.
+Each charge also deletes rows whose `next_allowed_at` is more than 24 hours in the past. The horizon is that long so a row still inside its wait, or only recently expired, is kept. An attacker who retries when the wait ends holds `next_allowed_at` within 15 minutes and is not pruned. One charge deletes at most 32 of those rows, oldest first, and skips a row another request already holds. It does not loop, and there is no job runner. The delete uses the index on `next_allowed_at` and `key`, so rows that share a timestamp need no separate sort. Rows newer than the horizon stay until a later charge. The per-network `sign-in` class, and the proxy, limit how fast new keys arrive.
 
 An empty username or password is asked for again (400) before any row or hash. A post that fails the page's Origin or CSRF check never reaches the limiter.
+
+## Order with the per-network limiter
+
+The per-network limiter (`docs/design/rate-limiter.md`) runs before the page's handler: before the Origin and CSRF checks, the form parse, the charge, the password hash and the known-network write. A per-network 429 therefore never creates, charges, resets or undoes a failure or pace row and writes no known network. A post whose Origin is not the issuer's spends no per-network token (the handler refuses it first anyway). The per-account 429 still spends one `sign-in` token, because the per-network limiter counts every request in its class. Passkey sign-in posts are in the same `sign-in` class, and still never read or write a row here.
 
 ## Client network
 
@@ -30,7 +34,7 @@ An empty username or password is asked for again (400) before any row or hash. A
 
 There is no usable address when the request has no socket (an in-process request) or the address is loopback: a local proxy the server was not told to trust, which every client would share, or a local development run. Then the limiter keys on the identifier alone, exactly as before network keys.
 
-Boot warns when `TRUSTED_PROXIES` is empty: then `X-Forwarded-For` is ignored, and behind a proxy on loopback the limiter keys on the identifier alone. Proxy trust that is wrong otherwise fails silently, so the server also warns, once per process, when a peer on a private or link-local range that is not trusted sends `X-Forwarded-For` (most likely a proxy nobody listed), and when a trusted peer sends a hop that is not an address. The shipped compose file trusts loopback and its own network's gateway only: the API sees the shipped Caddy through Docker's port proxy, as that gateway.
+Boot warns when `TRUSTED_PROXIES` is empty: then `X-Forwarded-For` is ignored, and behind a proxy on loopback the limiter keys on the identifier alone. The warning is the core's (`limitWarnings`), one for this limiter and the per-network one. Proxy trust that is wrong otherwise fails silently, so the server also warns, once per process, when a loopback peer or a peer on a private or link-local range that is not trusted sends `X-Forwarded-For` (most likely a proxy nobody listed), and when a trusted peer sends a hop that is not an address. The shipped compose file trusts loopback and its own network's gateway only: the API sees the shipped Caddy through Docker's port proxy, as that gateway.
 
 ## Keys
 

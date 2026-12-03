@@ -1,77 +1,179 @@
-# In-app per-IP rate limiter (standalone deployments)
+# In-app per-network rate limiter
 
-Status: design only, except three parts. Built with the sign-in pages (#15): the
-client address and proxy trust (`src/core/http/clientAddress.ts`, `TRUSTED_PROXIES`),
-and the sign-in lockout requirement below. Built with dynamic client registration
-(#17): the limiter itself (`src/core/http/limiter.ts`, token buckets with an
-injected clock in a map of at most 10 000 keys) with only the `register` class
-wired, by the registration route; it is always on, and tests inject their own. The
-other classes, `RATE_LIMIT` and the boot warning are not built. Its key is the
-client network (an IPv4 /24 or IPv6 /56, as the sign-in limiter's); every request
-with no usable network (no socket, or a loopback client address) shares one
-bucket. The per-account limiter is `src/idp/LIMITER.md`.
+Status: built. The client address and proxy trust (`src/core/http/clientAddress.ts`,
+`TRUSTED_PROXIES`) and the sign-in lockout requirement below came with the sign-in pages
+(#15); the limiter itself, with only the `register` class, came with dynamic client
+registration (#17); every other class, `RATE_LIMIT`, the boot and runtime warnings came
+with #20. The per-account limiter is `src/idp/LIMITER.md`.
 
 ## Why
 The per-account failure limiter (`auth_failure`, LIMITER.md) slows guessing on one
-identifier. It does nothing about volume from one address, and per-IP limiting was left
+identifier. It does nothing about volume from one network, and per-IP limiting was left
 to a reverse proxy that stock Caddy cannot provide. In built-in mode the server itself
-exposes token, authorize, passkey, reset and device-unlock endpoints, so it needs its own.
+exposes token, authorize, sign-in, passkey, link and device-unlock endpoints, so it needs
+its own. The proxy is still the place for general volume and for multi-instance
+deployments.
 
 ## Placement
-`src/core/http/limiter.ts`, applied by `src/app.ts` (composition root) to path patterns.
-`src/idp` does not import it (boundary rule). Device unlock is a core route, so the
-limiter is active in both modes; IdP paths exist only in built-in mode. better-auth's
-own `rateLimit` stays disabled.
+`src/core/http/limiter.ts` (the buckets), applied only by `mountRateLimits` in
+`src/app.ts`, the composition root. Each route is declared either by the core
+(`CORE_LIMITED_ROUTES` in `src/app.ts`: device unlock, both modes) or by the built-in
+identity provider (`BuiltinAccounts.limitedRoutes`, built in `src/idp/limits.ts`, built-in
+mode only). `src/idp` names `LimitClass` and `LimitedRoute` only through
+`src/core/auth/public.ts` and never imports `limiter.ts`. better-auth's own `rateLimit`
+stays disabled.
+
+`mountRateLimits` runs right after the retired paths: after CORS, so a 429 carries CORS
+headers (`Retry-After` is exposed), and before every body limit (the unlock and `/v1`
+caps, and the module's 64 KiB `/idp/*` cap) and before the credential resolver. A
+refused request reads no body and verifies no credential. Each route is registered with
+`app.on(method, path)` using the module's own path constants, so the router matches it
+exactly as it matches the handler, HEAD through GET.
 
 ## Client address and proxy trust
-- New `TRUSTED_PROXIES`: comma list of CIDRs. Default empty. No hop count (LIMITER.md).
-- Client IP: start at the socket peer (`getConnInfo`). If the peer is in a trusted CIDR,
-  walk `X-Forwarded-For` right to left, skipping trusted entries; the first untrusted
-  entry is the client. Malformed entries stop the walk and use the last trusted hop.
+- `TRUSTED_PROXIES`: comma list of addresses and CIDR blocks. Default empty. No hop count.
+- Client address: start at the socket peer (`getConnInfo`). If the peer is trusted, walk
+  `X-Forwarded-For` right to left, skipping trusted entries; the first untrusted entry is
+  the client. A malformed entry stops the walk at the last trusted hop.
 - `X-Forwarded-For` from an untrusted peer is ignored.
-- The shipped compose file sets `TRUSTED_PROXIES=127.0.0.1/32,::1/128` (Caddy on the host
-  network replaces incoming XFF with the peer it saw).
-- Boot warning when the limiter is on, `TRUSTED_PROXIES` is empty and the API binds a
-  loopback address: every client would share one bucket.
-- Key: the IPv4 address, or the IPv6 /56 (the sign-in limiter's network unit).
+- Key: the client network, the IPv4 /24 or the IPv6 /56, the same unit as the sign-in
+  limiter's. One key function serves every limiter.
+- No usable address (no socket, so an in-process request, or a loopback client): every
+  such request shares **one bucket per class**. This is deliberate (fail closed). The
+  shipped compose file never produces it for a remote client: it trusts loopback and its
+  gateway, and Caddy replaces `X-Forwarded-For`. Its cost: a deployment that misconfigures
+  `TRUSTED_PROXIES` gets one instance-wide bucket per class, which any stranger can empty
+  (20 sign-ins or 30 unlocks a minute, passkeys included). `RATE_LIMIT=off` or correct
+  `TRUSTED_PROXIES` is the fix.
+- Over-broad trust is worse: a trusted peer the attacker can reach lets them name any
+  address per request, which bypasses the limits with fresh buckets and lets them drain a
+  victim network's bucket (say the yard NAT's unlock bucket). Never trust a range
+  untrusted clients connect from. The in-app limiter is only as good as `TRUSTED_PROXIES`.
 
 ## Storage
-In memory, per process: token bucket per (endpoint class, key) in a bounded LRU
-(50 000 entries; least-recent eviction; idle buckets dropped on access). No database
-write per request, because the limiter must be cheaper than the work it protects. A
-restart resets the counters; that is accepted. A multi-instance deployment must limit at
-its load balancer; a Postgres store is a later option behind the same interface.
+In memory, per process: a token bucket per (class, key), refilled continuously at its
+rate, starting full at its burst, in one `Map` of at most 50 000 entries across every
+class (about 200 bytes each, so about 10 MB at worst). Least recently used is evicted
+first, by delete-and-set on every take. An evicted bucket comes back full, so eviction
+only ever helps its owner: an attacker cannot hurt a victim by evicting the victim's
+bucket, and can reset their own only by flooding 50 000 other networks, which already
+gives fresh buckets. The clock is `performance.now()`: monotonic, process-local like the
+buckets, never stepped by NTP; elapsed time is floored at 0.
 
-## Limits (per key; refill per minute / burst)
-| Class | Routes | Rate / burst |
-|---|---|---|
-| token | POST /idp/oauth2/token, /idp/oauth2/revoke | 60 / 20 |
-| token-failure | token responses with invalid_client or invalid_grant | 10 / 5 |
-| authorize | GET/POST /idp/oauth2/authorize, /idp/oauth2/consent | 30 / 10 |
-| password | password sign-in routes | 20 / 10 |
-| passkey | passkey authenticate options and verify | 20 / 10 |
-| reset | one-time reset and enrol link redemption | 10 / 5 |
-| unlock | POST /v1/devices/{id}/unlock | 30 / 15 |
-| register | POST /idp/oauth2/register (#17) | 5 per hour / 2 |
-Discovery, JWKS and userinfo are not limited (cacheable, cheap).
-Overrides: `RATE_LIMIT=off` (tests, or a proxy that limits); no per-route env knobs.
-Unlock: the secret is 256 bits, so this limit bounds cost, not guessing. 100 trucks
-behind one yard NAT renewing hourly is about 2/min.
+No database write per request: the limiter must be cheaper than the work it protects. A
+restart empties every bucket, so a crash loop or deploy resets them. N instances behind a
+round-robin balancer allow up to N times every limit, and sticky balancing gives
+per-instance limits that vary: a multi-instance deployment must limit at its load
+balancer and can set `RATE_LIMIT=off`. A Postgres store is a later option behind the same
+`take`/`peek` interface. The sign-in limiter and the registration caps are in Postgres and
+stay cross-instance.
+
+## Limits (per network; tokens per window, burst)
+| Class | Routes | Rate | Burst | Refusal |
+|---|---|---|---|---|
+| token | POST /idp/oauth2/token, POST /idp/oauth2/revoke | 60/min | 20 | OAuth JSON |
+| token-failure | the same two: checked before, charged after a 400 or 401 whose `error` is `invalid_client` or `invalid_grant` | 20/min | 10 | OAuth JSON |
+| authorize | GET /idp/oauth2/authorize, GET /idp/sign-in, GET and POST /idp/consent | 60/min | 30 | HTML page |
+| sign-in | POST /idp/sign-in (password and passkey verify) | 20/min | 10 | HTML page |
+| passkey | POST /idp/sign-in/passkey-options | 20/min | 10 | page JSON |
+| reset | POST /idp/account/reset and /idp/account/enrol | 20/min | 10 | HTML page |
+| reset | POST /idp/account/reset/account and /idp/account/enrol/options (same bucket) | | | page JSON |
+| unlock | POST /v1/devices/{id}/unlock (core, both modes) | 60/min | 30 | problem+json |
+| register | POST /idp/oauth2/register (`IDP_DCR=on` only) | 5/h | 2 | OAuth JSON |
+
+Not limited: discovery, JWKS, userinfo, end-session and its confirmation, `/idp/denied`,
+`/idp/error`, the link pages' GETs, `/idp/account/done` and the assets: cheap, cacheable,
+or taking no guessable input.
+
+Password and passkey sign-in share one `sign-in` class: the method is a form field, and
+reading the body in the limiter would be an unbounded read before the body limit. Two
+buckets would buy nothing against an attacker, who can drain both.
+
+Sizing. An office NAT with 20 dispatchers signing in at shift start makes about 100
+`authorize` hits and 20 sign-in posts in two minutes: burst 30 plus 60/min, and 10 plus
+20/min, cover them. Access tokens last 15 minutes, so 20 users refresh about 1.3 times a
+minute; a multi-tab race of 3 to 5 `invalid_grant`s fits `token-failure`'s burst, and 20
+expired refresh tokens on a Monday morning are absorbed in about a minute. A service that
+fetches a token per API call will reach 60/min: cache tokens until `exp`. 100 trucks
+behind one yard NAT renewing at once clear in about 70 seconds; device clients must
+honour `Retry-After`. Unlock and link secrets are 256 bits, so those limits bound cost,
+not guessing.
+
+## Spending
+- A page post (POST /idp/sign-in, passkey options, POST /idp/consent and the four link
+  posts) spends a token only when its `Origin` is the issuer's origin: the same check its
+  handler makes first, refusing with 403 before reading the body. A hostile page a user
+  visits cannot spend that user's network budget with cross-site form posts; a forged
+  `Origin` outside a browser is charged. Registration spends only for a JSON body, which
+  the route refuses otherwise.
+- Every other request spends: token and revoke (their handlers refuse no foreign origin,
+  so an exemption would be a bypass), the GET pages and unlock. Accepted: a hostile page
+  can spend a visitor's network budget for the GET pages and the token endpoint with
+  `<img>` or simple form requests; the cost is a short 429, at most about a minute.
+- Token-failure: before a token or revoke request, `peek` the network's failure bucket
+  (spending nothing); when it is empty, refuse. After the answer, charge one failure token
+  when the answer is a 400 or 401 JSON body with `invalid_client` or `invalid_grant`
+  (`tokenFailure` in `src/idp/limits.ts`; RFC 7009 revoke answers 200 for an unknown
+  token, so only `invalid_client` counts there). Not counted: `invalid_request`,
+  `invalid_target`, `unauthorized_client`, 5xx, and the limiter's own 429. A request spends
+  at most one token in its class and one in `token-failure`; a refused one spends nothing
+  more. Concurrent in-flight failures can slip past the check before any is charged; they
+  are still bounded by `token`'s burst. The bucket never goes below empty, so an honest
+  client never waits longer after a race.
 
 ## Responses
-429 with `Retry-After`. API routes: problem+json `rate_limited`. OAuth JSON endpoints:
-`{"error":"temporarily_unavailable"}`. Authorize: an HTML error page, never a redirect
-(the client and redirect_uri are not validated yet).
+Always 429, `Retry-After` (whole seconds, at least 1) and `Cache-Control: no-store`, set
+by the core on a new response.
+- OAuth JSON (token, revoke, register): `{"error":"temporarily_unavailable"}`. Never a
+  redirect.
+- HTML page (authorize, the sign-in and consent pages, the sign-in post, the reset and
+  enrol posts): the error page `rate_limited`, "Too many requests came from your network.
+  Wait a minute and try again." Never a redirect: on authorize the client and redirect URI
+  are not validated yet. Not logged and given no reference.
+- Page JSON (passkey options, reset/account, enrol/options): `{"error":"rate_limited"}`.
+  The page scripts say "Too many requests from your network. Wait a minute and try again."
+- API (unlock): problem+json `https://olliefms.org/problems/too-many-requests` (kebab-case
+  like every other problem slug), declared in OpenAPI.
+
+Logging: no line per refusal. One line per class per process, on its first refusal ("rate
+limit: first refusal in class unlock; later ones are not logged"), so an operator learns
+when legitimate users reach a limit.
+
+## RATE_LIMIT
+Exactly `on` or `off`; unset or empty is `on`; anything else fails boot. Valid in both
+modes; in external mode it governs unlock alone. `off` mounts no class at all, `register`
+included, whatever limiter a test passes. It does not touch the sign-in limiter
+(`auth_failure`, pace, known networks), the registration database caps (30 an hour, 1000
+live) or the body limits. Set it off only when the reverse proxy or load balancer limits
+every route in the table, or across several instances.
+
+## Warnings
+At boot (`limitWarnings` in `src/core/http/clientAddress.ts`, one function for both
+limiters):
+1. `TRUSTED_PROXIES` empty, in built-in mode or with `RATE_LIMIT=on`: one warning naming
+   what applies (the sign-in limiter keys on the identifier alone behind a loopback proxy;
+   every client shares one bucket per class).
+2. `RATE_LIMIT=off`: one line saying the reverse proxy must limit these routes.
+3. An entry with prefix 0 (`0.0.0.0/0`, `::/0`): every peer may name any client.
+
+The server cannot tell what address it binds behind a container's port proxy, so it does
+not warn about that. At runtime, once per process each: a loopback peer that is not
+trusted sending `X-Forwarded-For` (a local proxy nobody listed: every client shares the
+bucket), a private-range peer that is not trusted sending it, and a trusted peer sending a
+hop that is not an address.
 
 ## Order with the per-account limiter
-The per-IP check runs first, before the body is parsed, before any `auth_failure` write
-and before any password hash. A per-IP 429 never charges or resets an account row. The
-per-account limiter is unchanged: it counts failures; the per-IP limiter counts all
-requests in its class.
+The per-network check runs before the handler: before the Origin and CSRF checks (except
+that a page post failing Origin is uncharged), the form parse, the sign-in charge, the
+password hash and the known-network write. A per-network 429 therefore never creates,
+charges, resets or undoes an `auth_failure` row or a pace row and writes no
+`auth_known_network` row. The per-account limiter is unchanged: it counts failures; the
+per-network limiter counts every request in its class, so the per-account 429 also spends
+a `sign-in` token.
 
 ## Sign-in lockout denial of service
-Today one failure per 15 minutes keeps a known username (the owner) at the 900 s wait
-forever, from anywhere. Per-IP limiting does not stop that slow, targeted attack.
+Before #15 one failure per 15 minutes kept a known username (the owner) at the 900 s wait
+forever, from anywhere. Per-network limiting does not stop that slow, targeted attack.
 Requirement for the sign-in pages item:
 1. Key the exponential wait on (identifier, client network): /24 for IPv4, /56 for IPv6.
    An attacker's failures delay only attempts from their own network.
@@ -81,16 +183,19 @@ Requirement for the sign-in pages item:
    a way in.
 4. Break-glass: `olliefms user unlock <user>` clears the rows and writes `admin_audit`.
 Network keying depends on correct proxy trust, so (1) falls back to identifier-only
-keying when the address is the shared-bucket case above.
-Built in #15 as stated, for the IdP sign-in page and the legacy password routes, with
-IPv6 keyed on its /56, and a network on which the identifier completed a password
-sign-in in the last 90 days skipping the pace (LIMITER.md states the guess budget). The
-fallback applies when there is no socket or the client address is loopback. Boot warns
-whenever `TRUSTED_PROXIES` is empty (the server cannot tell which address it binds
-behind a container's port proxy). The shipped compose file trusts loopback and Docker's
-private ranges, because the API sees the host-network Caddy through Docker's port proxy.
+keying when there is no usable address.
+Built in #15 as stated, with IPv6 keyed on its /56, and a network on which the identifier
+completed a password sign-in in the last 90 days skipping the pace (LIMITER.md states the
+guess budget). The fallback applies when there is no socket or the client address is
+loopback. The shipped compose file trusts loopback and its network's gateway, because the
+API sees the host-network Caddy through Docker's port proxy.
 
 ## Tests
-Injected clock; XFF parsing table (trusted chain, spoofed XFF from an untrusted peer,
-IPv6 /56); bucket refill; per-IP 429 does not touch `auth_failure`; lockout from network
-A does not delay network B; `RATE_LIMIT=off` passes everything.
+`test/unit/limiter.test.ts` (each class's numbers, refill and exact `Retry-After`, `peek`,
+clock steps, the bound, the shared key, the monotonic default), `test/unit/
+limited-routes.test.ts` (the class table, no route twice, every path mounted, the Origin
+rule, the failure predicate), `test/unit/limit-warnings.test.ts`,
+`test/integration/rate-limits.test.ts` (unlock in both modes, before the body, off, the
+default, logging) and `test/idp/rate-limits.test.ts` (every IdP class's refusal, keys,
+spending, token-failure, the per-account limiter untouched, off). Each drains a bucket
+through an injected limiter with an injected clock: no sleeps.

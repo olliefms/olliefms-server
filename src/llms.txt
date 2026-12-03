@@ -102,7 +102,11 @@ server register accounts on first use; the token then needs at least one scope w
 `principal_ambiguous` when it could not tell which existing account is yours, and a disabled one 403
 `principal_disabled`. 503 `dependency_unavailable` means the server could not reach the identity provider (its
 keys, or its userinfo endpoint while registering a new account): keep the token and retry after `Retry-After`
-seconds. An event stream opened with an access token ends when the token expires, and opening one with a token
+seconds. 429 means the client's network sent too many requests of one kind: wait `Retry-After` seconds and
+retry. The token and revoke endpoints answer it as OAuth JSON `{"error":"temporarily_unavailable"}` (also when the
+network's recent `invalid_client` and `invalid_grant` answers used up their own allowance), the browser pages as an
+HTML page, and device unlock as problem+json `too-many-requests`. Cache an access token until its `exp` rather than
+fetching one per call. An event stream opened with an access token ends when the token expires, and opening one with a token
 at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect with a new token and
 `Last-Event-ID`.
 
@@ -117,7 +121,8 @@ shows the device secret once, and POST /v1/devices/{id}/rotate-secret shows a ne
 
 The device exchanges its secret for a bearer with POST /v1/devices/{id}/unlock `{secret}`: public, no PIN, no
 lockout. It returns `{token, expiresAt}`; send `Authorization: Bearer olldv_…` and unlock again before it expires
-(60 minutes unless the operator changed it). An unknown device, a wrong secret, a revoked device and a disabled
+(60 minutes unless the operator changed it). Unlock is limited per client network: a 429 `too-many-requests`
+carries `Retry-After`, which a device must honour before trying again. An unknown device, a wrong secret, a revoked device and a disabled
 one all get the same 401 `unauthorized`. A bearer that no longer works is 401 `invalid_token`: revoking the
 device, rotating its secret or disabling its principal ends every bearer at once, and any stream it opened within
 a heartbeat. A device holds only `:self` scopes and `me:read`, so other routes answer it 403.

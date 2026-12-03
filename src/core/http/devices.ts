@@ -251,7 +251,22 @@ const unlockRoute = classifyRoute(
       401: problemResponse(
         "Unknown device, wrong secret, or the device is revoked or disabled (unauthorized)",
       ),
+      403: problemResponse(
+        "An Origin a page on another site could send: an http or https origin neither this server's nor listed " +
+          "in CORS_ORIGINS, null, or a malformed one (forbidden). A device sends none; an app scheme is allowed.",
+      ),
       413: payloadTooLargeResponse("64 KiB"),
+      429: {
+        ...problemResponse(
+          "Too many unlocks from this client network (too-many-requests). Wait Retry-After seconds. " +
+            "Answered before the body is read, unless RATE_LIMIT is off.",
+        ),
+        headers: z.object({
+          "Retry-After": z
+            .string()
+            .openapi({ description: "Whole seconds until the next unlock is admitted" }),
+        }),
+      },
     },
   }),
   { kind: "public" },

@@ -1,5 +1,9 @@
 # Example only. The shipped compose file runs stock Caddy, which does not
-# load this config, so per-IP limiting is not in effect there.
+# load this config. The API limits its own token, authorize, sign-in, passkey,
+# link, unlock and registration routes per client network
+# (docs/design/rate-limiter.md); this config adds a proxy limit on top, for
+# volume in general. Set RATE_LIMIT=off on the API only when this config
+# limits every one of those routes.
 #
 # Run nginx on the host network, the same way the Caddy service does. The
 # API listens on 127.0.0.1:13000. The compose name `server` does not resolve

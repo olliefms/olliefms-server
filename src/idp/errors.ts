@@ -22,6 +22,8 @@ export const IDP_ERRORS = {
     "This link cannot be used: it has expired, has already been used, or was replaced by a newer one. " +
     "Ask your administrator for a new link.",
   server_error: "Something went wrong. Try again later.",
+  // The per-network limiter's refusal (src/idp/limits.ts).
+  rate_limited: "Too many requests came from your network. Wait a minute and try again.",
 } as const;
 
 export type IdpErrorCode = keyof typeof IDP_ERRORS;
@@ -48,7 +50,11 @@ const STATUS: Partial<Record<IdpErrorCode, number>> = {
   server_error: 500,
   access_denied: 403,
   signed_out: 200,
+  rate_limited: 429,
 };
+
+// The forbidden details already logged by this process.
+const refusalsLogged = new Set<string>();
 
 // Bounded, single-line, JSON-quoted: safe to write to a log.
 const loggable = (text: string | null | undefined) => JSON.stringify((text ?? "").slice(0, 200));
@@ -58,10 +64,25 @@ export function errorPage(
   code: IdpErrorCode,
   options: PageOptions & { detail?: string | null } = {},
 ): Response {
-  const id = randomBytes(8).toString("hex");
-  console.warn(`idp: error page ${id}: ${code} ${loggable(options.detail)}`);
   const title =
     code === "signed_out" ? "Signed out" : code === "link_invalid" ? "Link not valid" : "Sign-in problem";
+  // A rate-limit refusal, and a refusal of a request another site's page
+  // made (Origin, CSRF, a cross-site subresource), is given no reference and
+  // not logged per request: a hostile page or a flood would be a log line per
+  // request. A forbidden page logs its detail once per process; the core logs
+  // each rate-limit class's first refusal.
+  if (code === "rate_limited" || code === "forbidden") {
+    if (code === "forbidden" && !refusalsLogged.has(options.detail ?? "")) {
+      refusalsLogged.add(options.detail ?? "");
+      console.warn(`idp: refused ${loggable(options.detail)}; later ones are not logged`);
+    }
+    return pageResponse(layout(branding, title, html`<p>${IDP_ERRORS[code]}</p>`), {
+      ...options,
+      status: options.status ?? STATUS[code] ?? 400,
+    });
+  }
+  const id = randomBytes(8).toString("hex");
+  console.warn(`idp: error page ${id}: ${code} ${loggable(options.detail)}`);
   const body = html`<p>${IDP_ERRORS[code]}</p>
 <p class="reference">Reference: ${id}</p>`;
   return pageResponse(layout(branding, title, body), {

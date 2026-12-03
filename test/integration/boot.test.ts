@@ -21,11 +21,23 @@ describe("boot", () => {
       PUBLIC_BASE_URL: "http://localhost:3000",
       RP_ID: "localhost",
     });
-    const b = await boot(config, "9.9.9");
-    const res = await b.app.request("/v1/system/version");
-    expect((await res.json()).version).toBe("9.9.9");
-    expect(await getSetting<string>(b.db, "install_id")).toMatch(/^[0-9a-f-]{36}$/);
-    await b.stop();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const b = await boot(config, "9.9.9");
+      const res = await b.app.request("/v1/system/version");
+      expect((await res.json()).version).toBe("9.9.9");
+      expect(await getSetting<string>(b.db, "install_id")).toMatch(/^[0-9a-f-]{36}$/);
+      await b.stop();
+      // TRUSTED_PROXIES is empty: one warning, from the core, for both limiters.
+      const trust = warn.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.includes("TRUSTED_PROXIES"));
+      expect(trust).toHaveLength(1);
+      expect(trust[0]).toMatch(/sign-in limiter/);
+      expect(trust[0]).toMatch(/one bucket per class/);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("logs that OIDC_BOOTSTRAP_SUBJECT is ignored once a user or service principal exists", async () => {

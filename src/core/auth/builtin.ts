@@ -49,6 +49,24 @@ export type BuiltinIssuer = {
   loadKeys(): Promise<unknown[]>;
 };
 
+// A route the per-network limiter guards (docs/design/rate-limiter.md),
+// matched by the router exactly as its handler is, HEAD through GET.
+export type LimitedRoute = {
+  method: "GET" | "POST";
+  path: string;
+  limitClass: LimitClass;
+  // Default: every request spends. False: the request passes uncharged. Only
+  // for requests the handler refuses first, cheaply, before any work.
+  spends?: (req: Request) => boolean;
+  // A second bucket, checked (never spent) before the request and charged once
+  // after a response that failed(res) says is a failure. failed is handed a
+  // clone it may read.
+  failure?: { limitClass: LimitClass; failed: (res: Response) => Promise<boolean> };
+  // The 429 body. The core sets status 429, Retry-After and Cache-Control:
+  // no-store on it. Default: {"error":"temporarily_unavailable"} as JSON.
+  refusal?: (retryAfterSeconds: number) => Response;
+};
+
 export type BuiltinAccounts = {
   owners: OwnerGuard;
   issuer: BuiltinIssuer;
@@ -74,9 +92,7 @@ export type BuiltinAccounts = {
   // Paths outside /v1 that CORS covers in built-in mode, with the same origins.
   corsPaths: readonly string[];
   // Routes of the module's that the app's per-network limiter guards, before
-  // the module reads the body: dynamic client registration, when it is on.
-  // A request of another media type than accepts spends no token: the route
-  // refuses it anyway.
-  limitedRoutes: readonly { method: "POST"; path: string; limitClass: LimitClass; accepts?: string }[];
+  // the module reads the body (mountRateLimits in src/app.ts).
+  limitedRoutes: readonly LimitedRoute[];
   capabilities: readonly string[];
 };

@@ -10,8 +10,9 @@ import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
-import { mountRegistration, narrowDynamicClients, REGISTER_PATH } from "./dcr.js";
+import { mountRegistration, narrowDynamicClients } from "./dcr.js";
 import { checkSigningKey, publishedKeys } from "./keys.js";
+import { idpLimitedRoutes } from "./limits.js";
 import { mountLinkPages } from "./linkPages.js";
 import { IDP_CORS_PATHS, mountAuthorizationServer } from "./oauthRoutes.js";
 import { ownerGuard, ownersWithoutPasskey } from "./ownerProtection.js";
@@ -55,14 +56,6 @@ export function createBuiltinAccounts(options: {
     prepare: async () => {
       await checkSigningKey(authServer, config);
       await bootstrapOwner(db, config);
-      if (config.trustedProxies.length === 0) {
-        console.warn(
-          "TRUSTED_PROXIES is empty: X-Forwarded-For is ignored and the sign-in limiter keys on each " +
-            "connection's own address. Behind a proxy on loopback that means the identifier alone (no " +
-            "client network), so a stranger's failures delay the owner; behind any other proxy every " +
-            "client shares the proxy's network. List the proxy's address in TRUSTED_PROXIES.",
-        );
-      }
       if (!config.authLocalSignIn && (await ownersWithoutPasskey(db)) > 0) {
         console.warn(
           "AUTH_LOCAL_SIGNIN is false and an active owner has no passkey: that owner cannot sign in " +
@@ -96,9 +89,7 @@ export function createBuiltinAccounts(options: {
       mountLinkPages(app, { db, config, branding });
     },
     corsPaths: IDP_CORS_PATHS,
-    limitedRoutes: idp.dcr
-      ? [{ method: "POST", path: REGISTER_PATH, limitClass: "register", accepts: "application/json" }]
-      : [],
+    limitedRoutes: idpLimitedRoutes(config, branding),
     capabilities: ["idp.builtin"],
   };
 }

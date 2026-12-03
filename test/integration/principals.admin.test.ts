@@ -80,6 +80,7 @@ function externalApp(): App {
     PUBLIC_BASE_URL: BASE,
     RP_ID: "localhost",
     OIDC_ISSUER: local.issuer,
+    RATE_LIMIT: "off",
   });
   return buildApp({
     db: t.db,

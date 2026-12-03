@@ -340,7 +340,21 @@ or revoke a device, whatever it holds. Enrol and rotate refuse an
 never stored, logged, audited or replayed, and only its SHA-256 is kept.
 
 The device unlocks with its secret and sends `Authorization: Bearer olldv_…`,
-unlocking again before the bearer expires. An unknown device, a wrong secret,
+unlocking again before the bearer expires. Unlock is limited per client
+network (60 a minute, burst 30, before the body is read): a refused unlock is
+429 `too-many-requests` with `Retry-After`, which a device must honour, so a
+yard of trucks powering on together spreads out over about a minute. A device
+must back off on 401 as well (an exponential wait, not a tight retry): the
+allowance is the whole client network's, so one device retrying hard empties
+it for every truck behind the same yard address. An unlock whose `Origin` a
+web page on another site could send (an http or https origin that is neither
+this server's nor listed in `CORS_ORIGINS`, `null`, or a repeated or malformed
+value) is 403 `forbidden`, and the token and revoke endpoints refuse the same
+with `invalid_request`. A device sends no `Origin`, and a hybrid app's webview
+sends its own scheme (`capacitor://localhost`, `ionic://localhost`,
+`tauri://localhost`), which is allowed. A webview that loads the app from local
+files sends `null` and is refused: serve the app from an https origin listed in
+`CORS_ORIGINS`, or from an app scheme. An unknown device, a wrong secret,
 a revoked device and a disabled one all get the same 401 `unauthorized`. A
 bearer that stops working is 401 `invalid_token`. To cut a device off, revoke
 it, or disable its principal (`POST /v1/principals/{id}/disable` or
@@ -575,7 +589,8 @@ Limits: 5 registrations an hour per client network (burst 2; every caller with
 no usable network, such as one on loopback with `TRUSTED_PROXIES` unset, shares
 one bucket), 30 an hour in all (429, `Retry-After: 3600`), and 1000 dynamic
 clients at most (503 with `Retry-After`, logged: remove some with `idp client
-remove`). A body of another media type spends no token. Each registration
+remove`). A body of another media type spends no token. `RATE_LIMIT=off`
+turns the per-network bucket off; the 30-an-hour and 1000 caps stay. Each registration
 first deletes up to 50 dynamic clients that never got a token within 7 days (an
 app may register when installed and be used days later), or got none for 90
 days; at the live cap, never-used ones over a day old go first. Accepted,
@@ -965,8 +980,8 @@ trusts loopback and that gateway only, because the API sees Caddy through
 Docker's port proxy as the gateway. Upgrading from a compose file without the
 pinned network, or changing either value, needs the network recreated:
 `docker compose down`, then `docker compose up -d` (the database volume is
-kept). The server warns once if a private-range peer it does not trust sends
-`X-Forwarded-For`, or a trusted one sends a hop it cannot read. The sign-in limiter
+kept). The server warns once if a loopback or private-range peer it does not
+trust sends `X-Forwarded-For`, or a trusted one sends a hop it cannot read. The sign-in limiter
 keys password failures on (username, client /24 or IPv6 /56), so failures from one
 network never lock the account for another. The ceiling is one attempt per 2
 seconds per identifier, from every network together: the username and the
@@ -984,15 +999,60 @@ API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
 
-Per-IP limiting is not in effect. The `caddy:2` image has no rate limit module.
+### Per-network limits
+
+The API limits its own token, authorize, sign-in, passkey, link, unlock and
+registration routes per client network (the IPv4 /24 or IPv6 /56), in memory,
+before it reads a request's body (`docs/design/rate-limiter.md` has the table).
+A refused request gets 429 with `Retry-After` and changes nothing: the token
+endpoints answer `{"error":"temporarily_unavailable"}`, the browser pages a
+"Too many requests came from your network" page (never a redirect), the page
+scripts' calls `{"error":"rate_limited"}`, and device unlock problem+json
+`too-many-requests`. Token, revoke and unlock refuse, before any work and without charging, a
+browser `Origin` that is neither this server's nor in `CORS_ORIGINS`, and the
+authorize pages refuse another site's images, fetches and frames and any
+prefetch or prerender (`Sec-Purpose`), so a hostile page cannot spend its
+visitors' allowance. A hidden cross-site iframe doing silent renewal
+(`prompt=none`) gets the forbidden page rather than `login_required`; it never
+had a session there, since the IdP cookie is SameSite=Lax. Anyone on a network can still keep
+that network's own allowance spent while they keep sending. Token and revoke also refuse a network whose recent
+`invalid_client` and `invalid_grant` answers used up their own bucket (20 a
+minute, burst 10). Each class's first refusal is logged once per process.
+Clients should cache access tokens until `exp` (a token per API call reaches
+the token limit) and honour `Retry-After`.
+
+The limits are only as good as `TRUSTED_PROXIES`:
+
+- Every request with no usable client network (no socket, or a loopback
+  address) shares one bucket per class. With the shipped compose file that is
+  only callers on the host itself. A deployment that misconfigures
+  `TRUSTED_PROXIES` (a proxy on loopback with it empty, or a proxy on a
+  private address that is not listed) gets one instance-wide bucket per class,
+  which any stranger can empty (sign-in: a burst of 10 then 20 a minute;
+  unlock: a burst of 30 then 60 a minute), for everyone, passkeys included. Boot warns when `TRUSTED_PROXIES` is empty, and
+  the server warns once when an untrusted loopback or private peer sends
+  `X-Forwarded-For`.
+- Never trust a range untrusted clients connect from: a trusted peer can name
+  any client, which bypasses the limits and lets it spend another network's
+  budget (a yard NAT's unlocks, say). Boot warns about an entry with prefix 0.
+
+The buckets are per process: a restart empties them, and N instances allow N
+times every limit. Keep limiting general volume at the proxy, and for several
+instances limit at the load balancer. `RATE_LIMIT=off` turns every per-network
+class off (registration's included), for a proxy or balancer that limits every
+listed route; it does not touch the sign-in limiter, the registration caps or
+the body limits. Anything but `on`, `off` or empty fails boot.
+
+The `caddy:2` image has no rate limit module.
 Stock Caddy also replaces an incoming `X-Forwarded-For` with the peer it
 accepted, so a CDN or load balancer in front of it hides the client. Raising a
 hop count cannot recover that address. Put the limit on the proxy that sees
 the client, or configure that proxy with the CDN ranges (`trusted_proxies` in
-Caddy, `real_ip` in nginx).
+Caddy, `real_ip` in nginx), and list it in `TRUSTED_PROXIES`.
 
-`nginx.conf.example` is an `limit_req` config keyed on `$binary_remote_addr`.
-To use Caddy instead, build an image with the module and add a zone. The
+`nginx.conf.example` is an `limit_req` config keyed on `$binary_remote_addr`,
+for volume in general or for a deployment that sets `RATE_LIMIT=off`.
+To limit at Caddy as well, build an image with the module and add a zone. The
 global `order` option and the `/idp/sign-in` matcher are required for the
 snippet to load. The shipped image does not load it. The numbers are a
 starting point.
@@ -1018,7 +1078,7 @@ xcaddy build --with github.com/mholt/caddy-ratelimit
 ```
 
 The proxy is on the host network, so on Linux it can accept IPv4 and IPv6
-clients directly. Per-IP limiting is not verified until you run this check
+clients directly. The client address the limiters key on is not verified until you run this check
 from a machine other than the server. Loopback is not that check. Run both
 commands from that machine, over IPv4 and over IPv6. Replace SERVER with
 the server's address.
@@ -1032,7 +1092,7 @@ docker compose logs proxy
 The proxy log is JSON. `request.remote_ip` for those two requests must be
 that machine's IPv4 address and its IPv6 address. A bridge gateway address,
 or the same address for both, means the proxy is not seeing the client.
-Until this check has been run, per-IP limiting is not verified.
+Until this check has been run, the client address the limiters key on is not verified.
 
 ## Development
 

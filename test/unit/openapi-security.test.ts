@@ -51,6 +51,7 @@ function externalStub(issuer: string, env: Record<string, string> = {}) {
     PUBLIC_BASE_URL: "https://fleet.example.com",
     RP_ID: "fleet.example.com",
     OIDC_ISSUER: issuer,
+    RATE_LIMIT: "off",
     ...env,
   });
   return buildApp({

@@ -187,9 +187,31 @@ Invariants:
 - **L2.** Real and unknown identifiers share key shapes, so a key does not reveal whether an account exists.
 - **L3.** A disabled account keeps its charge and looks like a wrong password.
 - **L4.** Failures from one client network never delay an attempt from another network beyond the 2-second pace, and the pace never locks: an attempt refused by it changes no row. An attempt refused by its own network's wait never touches the pace row. An attempt that is neither a success nor a wrong password never keeps the pace; a refused (4xx) one keeps only its own network's charge, so a network sending them backs off and, once waiting, never touches the pace. A known network never waits for the pace.
-- **L5.** `X-Forwarded-For` is read only from a socket peer in `TRUSTED_PROXIES`; from any other peer it changes no key. A hop may carry a port; IPv4 written as IPv6 (mapped or compatible, dotted or hex) is that IPv4 address. Wrong proxy trust is reported, once per process: a private-range peer that is not trusted sending the header, and a trusted peer sending a hop that is not an address.
+- **L5.** `X-Forwarded-For` is read only from a socket peer in `TRUSTED_PROXIES`; from any other peer it changes no key. A hop may carry a port; IPv4 written as IPv6 (mapped or compatible, dotted or hex) is that IPv4 address. Wrong proxy trust is reported, once per process: a loopback or private-range peer that is not trusted sending the header, and a trusted peer sending a hop that is not an address.
 
-ADV-10 (#7, failed sign-ins locking a real user out): addressed by L4, the passkey path that never consults the limiter, and `user unlock`. A distributed attacker with many networks can still keep the pace row busy for networks that are not known (it slows, never locks; LIMITER.md states the budget); per-IP limiting (`docs/design/rate-limiter.md`) is not built.
+ADV-10 (#7, failed sign-ins locking a real user out): addressed by L4, the passkey path that never consults the limiter, and `user unlock`. A distributed attacker with many networks can still keep the pace row busy for networks that are not known (it slows, never locks; LIMITER.md states the budget); the per-network limiter below bounds each network's volume.
+
+### Per-network limiter
+
+In memory, per process: a token bucket per (class, client network) in `src/core/http/limiter.ts`, applied by `mountRateLimits` (`src/app.ts`) to the routes the core and the built-in module declare (`docs/design/rate-limiter.md` has the table). No row.
+
+| From | Event | To | Effect |
+| --- | --- | --- | --- |
+| (no bucket) | a request of the class from the network | Bucket (burst − 1) | refused with 429 only when empty; a missing bucket starts full |
+| Bucket | time passes | Bucket | refills at the class's rate, never above its burst; elapsed time is floored at 0 (monotonic clock) |
+| Bucket (≥ 1 token) | a request that spends | Bucket (− 1) | the request goes on to the handler |
+| Bucket (< 1 token) | a request that spends | Bucket | 429 with `Retry-After` and `Cache-Control: no-store`, before any body is read; the handler never runs |
+| token-failure bucket | a token or revoke answer of 400 or 401 with `invalid_client` or `invalid_grant` | (− 1, floor 0) | the next request is refused while it is empty (checked with `peek`, which spends nothing) |
+| Bucket | least recently used when the map holds 50 000 | (no bucket) | evicted; it comes back full |
+| any | restart | (no bucket) | every bucket is gone |
+
+Invariants:
+
+- **R1.** A request spends at most one token in its class and at most one in `token-failure`; a refused request spends nothing more, and the limiter's own 429 is never a failure.
+- **R2.** A per-network 429 changes no database row: it comes before the handler, so no `auth_failure`, pace or `auth_known_network` row is created, charged, reset or undone, and no device credential is issued.
+- **R3.** `RATE_LIMIT=off` mounts nothing.
+- **R4.** At most 50 000 buckets across every class; `peek` makes no bucket and does not move the eviction order.
+- **R5.** Every request with no usable client network (no socket, loopback) shares one bucket per class. A page post whose Origin is not the issuer's spends nothing; a token, revoke or unlock request with an Origin that is neither the server's nor listed in `CORS_ORIGINS` is refused by its handler before any work and spends nothing; an authorize page request that is another site's subresource or frame (Fetch Metadata) is refused with the forbidden page and spends nothing.
 
 ## 6. Idempotency key
 
@@ -342,7 +364,7 @@ Invariants:
 - **B1.** Migrations run one instance at a time.
 - **B2.** `install_id` is written once and never replaced.
 - **B3.** Boot never contacts the identity provider. In external mode its discovery document and keys are fetched when the first token arrives (section 13). In built-in mode boot reads (and on first boot creates) the authorization server's signing key, and fails when that key cannot sign as configured (section 14, K2), then creates the bootstrap owner (B6), then applies `IDP_CLIENTS_FILE`, failing when the file does not parse (section 14, Client).
-- **B5.** In built-in mode the module reads `IDP_LOGO_FILE` (a PNG, JPEG or WebP of at most 256 KiB, typed by its bytes) when it is created, and a bad file fails boot. Boot warns when `TRUSTED_PROXIES` is empty, and when `AUTH_LOCAL_SIGNIN=false` leaves an active owner with no passkey. Config fails boot when `IDP_ISSUER`'s host is not `RP_ID` or a subdomain of it.
+- **B5.** In built-in mode the module reads `IDP_LOGO_FILE` (a PNG, JPEG or WebP of at most 256 KiB, typed by its bytes) when it is created, and a bad file fails boot. Boot warns when `AUTH_LOCAL_SIGNIN=false` leaves an active owner with no passkey. The core (`limitWarnings`, after the module is loaded) warns when `TRUSTED_PROXIES` is empty in built-in mode or with `RATE_LIMIT=on`, when an entry has prefix 0, and says so when `RATE_LIMIT=off`. Config fails boot when `IDP_ISSUER`'s host is not `RP_ID` or a subdomain of it.
 - **B6.** In built-in mode with `IDP_BOOTSTRAP_OWNER_USERNAME` and `IDP_BOOTSTRAP_OWNER_PASSWORD_FILE` set (both or neither, else config fails), boot reads whether any user exists. With one, it logs that the settings are ignored and never opens the file. With none, it reads the file (at most 4 KiB, UTF-8, one trailing newline dropped) and checks the username and the password's length, failing boot on a problem with a message that names the setting and never the value; then, in one read-committed transaction under the owner lock, it reads again and creates the owner only if there is still no user, with an `admin_audit` row `bootstrap owner` (OS user `(server)`). Two instances booting together create one owner. It logs the owner's username and id and that the file should be deleted, never the password.
 - **B4.** In external mode with `OIDC_BOOTSTRAP_SUBJECT` set, boot reads whether a user or service principal exists after seeding `install_id`, and logs that the setting is ignored when one does. It is a read; it writes nothing and never logs the subject.
 
@@ -685,7 +707,7 @@ A principal status change on a service principal judges its caller against the c
 | any | boot with `IDP_DCR=on` | same | `scopes` narrowed to what is allowed now; one `idp dcr narrow` audit row when any changed |
 | any | `idp client disable`, `enable`, `remove` (CLI or HTTP) | as for any client | the admin's cleanup |
 
-Every redirect and post-logout URI of a dynamic client is on one host and port (the loopback names, any port, are one); the sign-in page's continuation is gated like authorize; authorize refuses, with a page, a dynamic row that is not. Until the signed-in user has a consent row for a dynamic client, authorize, the denied page and end-session never send the browser to its addresses: errors (`prompt=none` included) are our error page, and end-session goes to its post-logout address only with its ID token as the hint. A dynamic client's URIs are never updated. Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket.
+Every redirect and post-logout URI of a dynamic client is on one host and port (the loopback names, any port, are one); the sign-in page's continuation is gated like authorize; authorize refuses, with a page, a dynamic row that is not. Until the signed-in user has a consent row for a dynamic client, authorize, the denied page and end-session never send the browser to its addresses: errors (`prompt=none` included) are our error page, and end-session goes to its post-logout address only with its ID token as the hint. A dynamic client's URIs are never updated. Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket; `RATE_LIMIT=off` removes it and leaves the database caps.
 
 ### Refresh family
 

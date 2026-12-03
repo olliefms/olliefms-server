@@ -1,10 +1,12 @@
 import { BlockList, isIP } from "node:net";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
+import type { Config } from "../../config.js";
 
 // Who is on the other end of a request, as far as the server can tell, and
 // the network that address belongs to. Used to key the sign-in limiter
-// (src/idp/LIMITER.md) by (identifier, client network).
+// (src/idp/LIMITER.md) by (identifier, client network), and the per-network
+// limiter (src/core/http/limiter.ts) by client network.
 //
 // The socket peer is the client unless it is one of TRUSTED_PROXIES. Then
 // X-Forwarded-For is walked right to left, each entry a hop the proxy before
@@ -164,19 +166,28 @@ export function resolveClientAddress(
       if (!hop) {
         warnOnce(
           "unreadable-hop",
-          "A trusted proxy sent an X-Forwarded-For hop that is not an address; the sign-in limiter " +
-            "keys such requests on the last trusted hop. Check what the proxy writes into the header.",
+          "A trusted proxy sent an X-Forwarded-For hop that is not an address; the limiters key such " +
+            "requests on the last trusted hop. Check what the proxy writes into the header.",
         );
         break;
       }
       client = hop;
       if (!trusted.contains(hop)) break;
     }
-  } else if (hops.length > 0 && !isLoopback(socket) && isPrivate(socket)) {
+  } else if (hops.length > 0 && isLoopback(socket)) {
+    // The one reliable sign of a local proxy nobody listed: the server cannot
+    // see what it is bound to, or what is in front of it.
+    warnOnce(
+      "untrusted-loopback-proxy",
+      "A loopback peer that is not in TRUSTED_PROXIES sent X-Forwarded-For, which is ignored: the " +
+        "limiters see no client network behind it, so every client shares one bucket per class and " +
+        "anyone can exhaust it. If it is your proxy, list its address in TRUSTED_PROXIES.",
+    );
+  } else if (hops.length > 0 && isPrivate(socket)) {
     warnOnce(
       "untrusted-private-peer",
       "A peer on a private network that is not in TRUSTED_PROXIES sent X-Forwarded-For, which is " +
-        "ignored: the sign-in limiter keys every client behind it as that one peer. If it is your " +
+        "ignored: the limiters key every client behind it as that one peer. If it is your " +
         "proxy, list its address in TRUSTED_PROXIES.",
     );
   }
@@ -211,4 +222,53 @@ export function requestClientNetwork(c: Context, trusted: TrustedProxies): strin
   const forwarded = c.req.raw.headers.get("x-forwarded-for");
   const address = resolveClientAddress(peer, forwarded ? [forwarded] : [], trusted);
   return address ? clientNetwork(address) : null;
+}
+
+export type LimitWarning = { level: "warn" | "info"; message: string };
+
+// What boot says about proxy trust and RATE_LIMIT (src/boot.ts), before the
+// app serves. A log line, not a boot step: nothing here fails boot.
+export function limitWarnings(config: Pick<Config, "oidc" | "rateLimit" | "trustedProxies">): LimitWarning[] {
+  const lines: LimitWarning[] = [];
+  const builtin = config.oidc === null;
+  const on = config.rateLimit === "on";
+  if (config.trustedProxies.length === 0 && (builtin || on)) {
+    const parts = [
+      "TRUSTED_PROXIES is empty: X-Forwarded-For is ignored and each connection's own address is the client.",
+    ];
+    if (builtin) {
+      parts.push(
+        "The sign-in limiter keys on it: behind a proxy on loopback that is the identifier alone (no client " +
+          "network), so a stranger's failures delay the owner.",
+      );
+    }
+    if (on) {
+      parts.push(
+        "The per-network limits key on it: behind a proxy on loopback every client shares one bucket per " +
+          "class, and anyone can exhaust it.",
+      );
+    }
+    parts.push(
+      "Behind any other proxy every client shares the proxy's network. List the proxy's address in TRUSTED_PROXIES.",
+    );
+    lines.push({ level: "warn", message: parts.join(" ") });
+  }
+  if (!on) {
+    lines.push({
+      level: "info",
+      message:
+        "RATE_LIMIT is off: no per-network limits; your reverse proxy must limit token, sign-in, authorize, " +
+        "link and unlock routes",
+    });
+  }
+  if (config.trustedProxies.some((entry) => parseCidr(entry)?.prefix === 0)) {
+    lines.push({
+      level: "warn",
+      message:
+        "TRUSTED_PROXIES holds an entry with prefix 0: every peer is trusted to name any client in " +
+        "X-Forwarded-For, which bypasses the limiters and lets anyone spend another network's budget. " +
+        "Never trust a range untrusted clients connect from.",
+    });
+  }
+  return lines;
 }

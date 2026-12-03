@@ -25,5 +25,6 @@ export function stubBuiltinConfig(scopePrefix: string): Config {
       dcr: null,
     },
     trustedProxies: [],
+    rateLimit: "off",
   } as Partial<Config> as Config;
 }

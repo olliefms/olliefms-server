@@ -5050,6 +5050,31 @@
               }
             }
           },
+          "403": {
+            "description": "An Origin a page on another site could send: an http or https origin neither this server's nor listed in CORS_ORIGINS, null, or a malformed one (forbidden). A device sends none; an app scheme is allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
           "413": {
             "description": "Request body exceeds 64 KiB",
             "content": {
@@ -5073,6 +5098,41 @@
                     }
                   },
                   "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many unlocks from this client network (too-many-requests). Wait Retry-After seconds. Answered before the body is read, unless RATE_LIMIT is off.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string",
+                  "description": "Whole seconds until the next unlock is admitted"
+                },
+                "required": true,
+                "description": "Whole seconds until the next unlock is admitted"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
                 }
               }
             }

@@ -79,4 +79,25 @@ describe("loadConfig", () => {
       );
     },
   );
+
+  // RATE_LIMIT: exactly on or off, in both modes; unset or empty is on.
+  const externalBase = { ...base, OIDC_ISSUER: "https://issuer.example.com" };
+  describe.each([
+    ["built-in", base],
+    ["external", externalBase],
+  ])("RATE_LIMIT in %s mode", (_mode, env) => {
+    it("is on when unset or empty", () => {
+      expect(loadConfig(env).rateLimit).toBe("on");
+      expect(loadConfig({ ...env, RATE_LIMIT: "" }).rateLimit).toBe("on");
+    });
+    it("reads on and off", () => {
+      expect(loadConfig({ ...env, RATE_LIMIT: "on" }).rateLimit).toBe("on");
+      expect(loadConfig({ ...env, RATE_LIMIT: "off" }).rateLimit).toBe("off");
+    });
+    it.each(["OFF", "On", "false", "0", "true", "1", " off", "no"])("rejects %j at boot", (value) => {
+      expect(() => loadConfig({ ...env, RATE_LIMIT: value })).toThrow(
+        /^Invalid configuration: RATE_LIMIT: must be on or off$/,
+      );
+    });
+  });
 });

@@ -16,7 +16,9 @@ import {
 import type { Db } from "../db/client.js";
 import { session as sessionTable, verification } from "../db/schema/auth.js";
 import { oauthClient, oauthConsent, oauthRefreshToken } from "../db/schema/idp.js";
+import { foreignOrigin } from "../http/cors.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
+import { unwantedPageFetch } from "./csrf.js";
 import { oneHost } from "./dcr.js";
 import { errorCodeOf, errorPage } from "./errors.js";
 import { AuthorizationCodeValue, assessUserGrant, isOidcScope, splitScope } from "./grant.js";
@@ -435,6 +437,13 @@ export function mountAuthorizationServer(
     return c.json({ ...doc, grant_types_supported: grantTypes }, 200, { "cache-control": DISCOVERY_CACHE });
   };
 
+  // The token and revoke endpoints answer server clients (no Origin), this
+  // server's pages and the browser clients CORS_ORIGINS lists; any other
+  // Origin is a page on another site, refused before any work.
+  const browserOrigins = [new URL(idp.issuer).origin, ...config.corsOrigins];
+  const originRefused = () =>
+    oauthError(400, "invalid_request", "the request's Origin is not this server's or a listed one");
+
   declareRoute("ALL", "/idp/*");
   for (const route of AUTHORIZATION_SERVER_ROUTES) declareRoute(route.method, route.path, { kind: "public" });
 
@@ -463,6 +472,9 @@ export function mountAuthorizationServer(
   // The same list the plugin is given (src/idp/authServer.ts).
   const offered = new Set<string>([...OIDC_SCOPES, ...supportedScopeNames(prefix)]);
   app.get(AUTHORIZE_PATH, async (c) => {
+    if (unwantedPageFetch(c.req.raw.headers)) {
+      return errorPage(branding, "forbidden", { detail: "authorize: not a navigation" });
+    }
     const url = new URL(c.req.url);
     const params = url.searchParams;
     for (const key of new Set(params.keys())) {
@@ -541,6 +553,7 @@ export function mountAuthorizationServer(
   // refresh is narrowed to what the account and the client hold now. The
   // token the plugin then mints is checked once more (src/idp/authServer.ts).
   app.post(TOKEN_PATH, async (c) => {
+    if (foreignOrigin(c.req.raw.headers, browserOrigins)) return originRefused();
     const type = c.req.header("content-type") ?? "";
     if (!type.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
       return oauthError(400, "invalid_request", "the body must be application/x-www-form-urlencoded");
@@ -624,7 +637,10 @@ export function mountAuthorizationServer(
   app.get(USERINFO_PATH, userinfo);
   app.post(USERINFO_PATH, userinfo);
 
-  app.post(REVOKE_PATH, (c) => forward(authServer, c.req.raw, REVOKE_PATH, searchOf(c)));
+  app.post(REVOKE_PATH, (c) => {
+    if (foreignOrigin(c.req.raw.headers, browserOrigins)) return originRefused();
+    return forward(authServer, c.req.raw, REVOKE_PATH, searchOf(c));
+  });
   // End-session, its confirmation, the sign-in and consent pages and the
   // error page are the browser's: src/idp/pages.ts.
 

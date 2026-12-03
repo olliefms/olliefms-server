@@ -96,7 +96,7 @@ const gone = { userId: "", session: "" };
 // An event a key wrote, and the key's id.
 const JOURNALLED_KEY = id(901);
 
-const CONFIG = () => loadConfig(cliEnv(container.getConnectionUri()));
+const CONFIG = () => loadConfig(cliEnv(container.getConnectionUri(), { RATE_LIMIT: "off" }));
 
 async function withCredentials(username: string, status: string) {
   const ctx = await createAccountStore(db, CONFIG()).$context;

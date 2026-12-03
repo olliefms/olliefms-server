@@ -32,6 +32,7 @@ function appWith(env: Record<string, string>, options: Partial<Pick<AppDeps, "us
     PUBLIC_BASE_URL: RESOURCE,
     RP_ID: "localhost",
     OIDC_ISSUER: local.issuer,
+    RATE_LIMIT: "off",
     ...env,
   });
   return buildApp({

@@ -35,6 +35,10 @@ export async function testApp(
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: "http://localhost:3000",
     RP_ID: "localhost",
+    // Off unless the test brings its own limiter: in-process requests have no
+    // socket, so they would all share one bucket per class. A test can still
+    // set either value.
+    RATE_LIMIT: options.limiter ? "on" : "off",
     ...env,
   });
   const authServer = config.oidc ? null : createAuthServer(t.db, config);

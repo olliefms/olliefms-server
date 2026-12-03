@@ -246,6 +246,7 @@ function appFor(env: Record<string, string>) {
     AUTH_SECRET: "t".repeat(40),
     PUBLIC_BASE_URL: ORIGIN,
     RP_ID: "localhost",
+    RATE_LIMIT: "off",
     ...env,
   });
   const authServer = createAuthServer(t.db, config);

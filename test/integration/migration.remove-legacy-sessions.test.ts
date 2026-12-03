@@ -109,7 +109,7 @@ beforeAll(async () => {
   ).toContain("scopes");
 
   // Today's code on yesterday's schema issues real grants, as the server did.
-  const config = loadConfig(cliEnv(container.getConnectionUri()));
+  const config = loadConfig(cliEnv(container.getConnectionUri(), { RATE_LIMIT: "off" }));
   const authServer = createAuthServer(db, config);
   bus = await createEventBus(db, pool);
   const app = buildApp({

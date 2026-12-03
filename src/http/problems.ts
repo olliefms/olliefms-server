@@ -177,6 +177,7 @@ export const nameTaken = (detail: string) => new Problem(409, "name-taken", "Con
 export const defaultTerminal = (detail: string) => new Problem(409, "default-terminal", "Conflict", detail);
 export const facilityInUse = (detail = "Something still refers to this facility; archive it instead") =>
   new Problem(409, "facility-in-use", "Conflict", detail);
+export const timezoneMismatch = (detail: string) => new Problem(409, "timezone-mismatch", "Conflict", detail);
 export const facilityUnavailable = (detail: string) =>
   new Problem(409, "facility-unavailable", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).

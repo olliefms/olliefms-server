@@ -4,17 +4,24 @@ import type { Tx } from "../db/client.js";
 import { facility, terminal } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
-import { defaultTerminal, facilityUnavailable, nameTaken } from "../http/problems.js";
+import {
+  defaultTerminal,
+  facilityUnavailable,
+  nameTaken,
+  Problem,
+  timezoneMismatch,
+} from "../http/problems.js";
 
-// Every write to the terminal table. Each runs in its caller's transaction and
-// writes its events last.
+// Every write to the terminal table, except the time zone a facility hands on
+// to the terminals at it (src/facilities/store.ts). Each runs in its caller's
+// transaction and writes its events last.
 
 export type TerminalRow = typeof terminal.$inferSelect;
 
 export type TerminalInput = {
   name: string;
   facilityId?: string | null | undefined;
-  timezone: string;
+  timezone?: string | undefined;
   notes?: string | null | undefined;
   isDefault?: boolean | undefined;
 };
@@ -28,7 +35,7 @@ export type TerminalPatch = { [K in keyof TerminalInput]?: TerminalInput[K] | un
 // and moving the default never leaves two or none.
 export const TERMINAL_WRITE_LOCK = 0x6f6c6c7465;
 
-const lockTerminals = (tx: Tx) =>
+export const lockTerminals = (tx: Tx) =>
   tx.execute(sql`select pg_advisory_xact_lock(${TERMINAL_WRITE_LOCK}::bigint)`);
 
 const nameTakenProblem = () => nameTaken("Another terminal has this name");
@@ -67,16 +74,43 @@ async function clearDefault(tx: Tx, except?: string): Promise<string | null> {
   return was?.id ?? null;
 }
 
-// The facility a terminal is to be at: it must exist and be active. Share
-// locked, so archiving it waits for this transaction, then sees the terminal.
-async function assertFacilityUsable(tx: Tx, facilityId: string) {
+// The facility a terminal is at, or is to be at: it must exist and, when
+// active is asked for, not be archived. Share locked, so archiving it or
+// changing its time zone waits for this transaction, then sees the terminal.
+async function facilityOf(tx: Tx, facilityId: string, active: boolean) {
   const [at] = await tx
-    .select({ archivedAt: facility.archivedAt })
+    .select({ archivedAt: facility.archivedAt, timezone: facility.timezone })
     .from(facility)
     .where(eq(facility.id, facilityId))
     .for("share");
   if (!at) throw facilityUnavailable("No facility has this id");
-  if (at.archivedAt !== null) throw facilityUnavailable("The facility is archived; restore it first");
+  if (active && at.archivedAt !== null) {
+    throw facilityUnavailable("The facility is archived; restore it first");
+  }
+  return at;
+}
+
+// A terminal at a facility with a time zone has that time zone: one asked for
+// must match it. Otherwise the terminal's own, which it must have.
+function timezoneFor(asked: string | undefined, facilityTimezone: string | null, current?: string): string {
+  if (facilityTimezone !== null) {
+    if (asked !== undefined && asked !== facilityTimezone) {
+      throw timezoneMismatch(
+        `The terminal's facility is in ${facilityTimezone}; a terminal follows its facility's time zone`,
+      );
+    }
+    return facilityTimezone;
+  }
+  const zone = asked ?? current;
+  if (zone === undefined) {
+    throw new Problem(
+      400,
+      "validation",
+      "Validation Failed",
+      "timezone is required unless the terminal is at a facility that has one",
+    );
+  }
+  return zone;
 }
 
 const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Record<string, unknown>) =>
@@ -86,7 +120,8 @@ const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Recor
 export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInput): Promise<TerminalRow> {
   await lockTerminals(tx);
   await assertNameFree(tx, input.name);
-  if (input.facilityId) await assertFacilityUsable(tx, input.facilityId);
+  const at = input.facilityId ? await facilityOf(tx, input.facilityId, true) : null;
+  const timezone = timezoneFor(input.timezone, at?.timezone ?? null);
   const [current] = await tx.select({ id: terminal.id }).from(terminal).where(eq(terminal.isDefault, true));
   const isDefault = input.isDefault === true || !current;
   const replaced = isDefault ? await clearDefault(tx) : null;
@@ -96,7 +131,7 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
       .values({
         name: input.name,
         facilityId: input.facilityId ?? null,
-        timezone: input.timezone,
+        timezone,
         notes: input.notes ?? null,
         isDefault,
         createdBy: actor.principalId,
@@ -135,10 +170,14 @@ export async function updateTerminal(
   }
   const next: Partial<TerminalRow> = {};
   if (patch.name !== undefined && patch.name !== before.name) next.name = patch.name;
-  if (patch.facilityId !== undefined && patch.facilityId !== before.facilityId) {
-    next.facilityId = patch.facilityId;
-  }
-  if (patch.timezone !== undefined && patch.timezone !== before.timezone) next.timezone = patch.timezone;
+  const facilityId = patch.facilityId === undefined ? before.facilityId : patch.facilityId;
+  const moving = facilityId !== before.facilityId;
+  const restoring = !archived && before.archivedAt !== null;
+  if (moving) next.facilityId = facilityId;
+  // A terminal moved to or restored onto a facility needs an active one.
+  const at = facilityId ? await facilityOf(tx, facilityId, moving || restoring) : null;
+  const timezone = timezoneFor(patch.timezone, at?.timezone ?? null, before.timezone);
+  if (timezone !== before.timezone) next.timezone = timezone;
   if (patch.notes !== undefined && patch.notes !== before.notes) next.notes = patch.notes;
   if (isDefault !== before.isDefault) next.isDefault = isDefault;
   if (archived !== (before.archivedAt !== null)) next.archivedAt = archived ? now : null;
@@ -146,9 +185,6 @@ export async function updateTerminal(
   if (!changed.length) return before;
   // A change of case alone is the same name to the index, and allowed.
   if (next.name !== undefined) await assertNameFree(tx, next.name, id);
-  // A terminal being restored onto an archived facility is refused too.
-  const facilityId = next.facilityId === undefined ? before.facilityId : next.facilityId;
-  if (facilityId && (next.facilityId || next.archivedAt === null)) await assertFacilityUsable(tx, facilityId);
   const replaced = next.isDefault ? await clearDefault(tx, id) : null;
   const [row] = await guardName(tx.update(terminal).set(next).where(eq(terminal.id, id)).returning());
   if (!row) throw new Error("updateTerminal: update returned no row");

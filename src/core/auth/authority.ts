@@ -16,7 +16,9 @@ import { covers, type Scope } from "./scopes.js";
 // A device holds the scopes stored at enrolment, which never change.
 // External mode: the external issuer's token is the authority, unchanged.
 //
-// Ordinary data routes still trust the token's scopes until it expires.
+// Domain writes (terminals and facilities, src/terminals and src/facilities)
+// judge their caller the same way, so a demoted or disabled account is refused
+// at once. Reads still trust the token's scopes until it expires.
 
 // The scopes of the caller's that its entitlement still covers.
 export function withEntitlement<P extends SignedIn>(p: P, entitled: readonly Scope[]): P {

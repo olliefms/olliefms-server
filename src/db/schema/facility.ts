@@ -69,6 +69,11 @@ export const facility = pgTable(
   },
   (table) => [
     index("facility_tags_idx").using("gin", table.tags),
+    // For the list's q, a case-insensitive substring match (pg_trgm, created
+    // by migration 0031).
+    index("facility_name_trgm_idx").using("gin", table.name.op("gin_trgm_ops")),
+    index("facility_address_line1_trgm_idx").using("gin", table.addressLine1.op("gin_trgm_ops")),
+    index("facility_city_trgm_idx").using("gin", table.city.op("gin_trgm_ops")),
     index("facility_state_idx").on(table.country, table.state),
     check("facility_country_code", sql`${table.country} ~ '^[A-Z]{2}$'`),
     check("facility_coordinates_paired", sql`(${table.lat} is null) = (${table.lng} is null)`),

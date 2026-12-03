@@ -1,4 +1,4 @@
-import { and, arrayContains, asc, eq, gt, ilike, isNotNull, isNull, or } from "drizzle-orm";
+import { and, arrayContains, asc, eq, gt, ilike, isNotNull, isNull, ne, or } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { type FacilityContact, facility, type GeocodeStatus, terminal } from "../db/schema/index.js";
@@ -9,6 +9,7 @@ import { FOREIGN_KEY_VIOLATION, pgErrorOf } from "../http/fields.js";
 import { facilityInUse } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
 import type { FacilityAddress } from "../policy/facilities.js";
+import { lockTerminals } from "../terminals/store.js";
 
 // Every write to the facility table. Each runs in its caller's transaction and
 // writes its event last.
@@ -139,7 +140,19 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
   return row;
 }
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// JSON with every object's keys sorted. jsonb keeps keys in its own order
+// (shorter first), not the order they were written in, so a stored value and
+// the same value from a request compare equal only in this form.
+const canonical = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+  );
+};
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 const addressColumns = (a: FacilityAddress) => ({
   addressLine1: a.line1,
@@ -189,6 +202,11 @@ export async function updateFacility(
   patch: FacilityPatch,
   now = new Date(),
 ): Promise<FacilityRow | undefined> {
+  // Before the row lock, in the order terminal writes take them: a new time
+  // zone, set by hand or looked up from new coordinates, is handed on to the
+  // terminals at the facility.
+  if (patch.timezone !== undefined || patch.lat !== undefined || patch.address !== undefined)
+    await lockTerminals(tx);
   const [before] = await tx.select().from(facility).where(eq(facility.id, id)).for("update");
   if (!before) return undefined;
   const next: Partial<FacilityRow> = {};
@@ -234,8 +252,35 @@ export async function updateFacility(
   const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
   if (!row) throw new Error("updateFacility: update returned no row");
   if (where?.geocodeStatus === "pending") await queueGeocode(tx, row.id);
+  await handOnTimeZone(tx, actor, id, next.timezone);
   await event(tx, actor, "facility.updated", row.id, { changed });
   return row;
+}
+
+// Terminals follow their facility's time zone, whether set by hand or looked up
+// from new coordinates. Clearing it leaves theirs. The caller took
+// lockTerminals before the facility row.
+async function handOnTimeZone(
+  tx: Tx,
+  actor: SignedIn | { kind: "system" },
+  id: string,
+  timezone: string | null | undefined,
+) {
+  if (!timezone) return;
+  const following = await tx
+    .update(terminal)
+    .set({ timezone })
+    .where(and(eq(terminal.facilityId, id), ne(terminal.timezone, timezone)))
+    .returning({ id: terminal.id });
+  for (const t of following) {
+    await writeEvent(tx, {
+      type: "terminal.updated",
+      entityKind: "terminal",
+      entityId: t.id,
+      actor,
+      payload: { changed: ["timezone"] },
+    });
+  }
 }
 
 // The columns of want that differ from the row.
@@ -298,6 +343,8 @@ export async function applyGeocode(
   outcome: GeocodeOutcome,
   now = new Date(),
 ): Promise<boolean> {
+  // A match can bring a time zone the terminals at the facility take on.
+  if (outcome.kind === "match") await lockTerminals(tx);
   const [before] = await tx.select().from(facility).where(eq(facility.id, id)).for("update");
   if (before?.geocodeStatus !== "pending" || !sameQuery(asked, addressQueryOf(before))) return false;
   const where =
@@ -307,6 +354,7 @@ export async function applyGeocode(
     ...changedColumns(before, zoneFor(before.timezoneSource === "manual" ? before.timezone : null, where)),
   };
   await tx.update(facility).set(next).where(eq(facility.id, id));
+  await handOnTimeZone(tx, { kind: "system" }, id, next.timezone);
   await event(tx, { kind: "system" }, "facility.updated", id, { changed: changedNames(next) });
   return true;
 }

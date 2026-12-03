@@ -1,6 +1,6 @@
 {
-  "id": "cf260f2a-4303-47f2-9547-2b74ddbe906b",
-  "prevId": "4d40eb70-a25f-4d0e-aaf0-0df08ecb35d9",
+  "id": "01ab6519-85c4-4d87-b4a2-07bc86335d29",
+  "prevId": "a654ceac-cd1a-495e-8230-7ae6e2a7057d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1349,6 +1349,54 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
+        "facility_name_trgm_idx": {
+          "name": "facility_name_trgm_idx",
+          "columns": [
+            {
+              "expression": "name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last",
+              "opclass": "gin_trgm_ops"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
+        "facility_address_line1_trgm_idx": {
+          "name": "facility_address_line1_trgm_idx",
+          "columns": [
+            {
+              "expression": "address_line1",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last",
+              "opclass": "gin_trgm_ops"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
+        "facility_city_trgm_idx": {
+          "name": "facility_city_trgm_idx",
+          "columns": [
+            {
+              "expression": "city",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last",
+              "opclass": "gin_trgm_ops"
             }
           ],
           "isUnique": false,

@@ -1,8 +1,10 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
-import { SCOPE } from "../core/auth/scopes.js";
+import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
+import type { Tx } from "../db/client.js";
 import type { FacilityContact } from "../db/schema/index.js";
 import { archivedFilter, multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
@@ -367,6 +369,18 @@ const caller = (c: Context<PrincipalEnv>): SignedIn => {
   return p;
 };
 
+// The caller's authority now, judged first in the write's transaction: in
+// built-in mode its scopes cut down to its account's entitlement, so a caller
+// disabled or demoted since its token was minted is refused at once.
+const authorityFor = (deps: AppDeps, c: Context<PrincipalEnv>, p: SignedIn, scope: Scope) => ({
+  config: { isolationLevel: "read committed" } as const,
+  current: async (tx: Tx) => {
+    const current = await currentAuthority(tx, deps.builtin, p);
+    assertStillHolds(current, scope, c.get("scopePrefix"));
+    return current;
+  },
+});
+
 // The id in its one spelling, or null when it cannot be a facility's.
 const idOf = (given: string) => (UUID_RE.test(given) ? given.toLowerCase() : null);
 
@@ -401,6 +415,7 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(createFacilityRoute, async (c) => {
     const p = caller(c);
     const input = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.facilitiesWrite);
     const { status, body } = await replayOrRun(
       deps.db,
       c.req.header("idempotency-key"),
@@ -411,6 +426,8 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         const row = await createFacility(tx, current, { ...input, contacts: contactsOf(input.contacts) });
         return { status: 201, body: presentFacility(current, row) };
       },
+      authority.config,
+      authority.current,
     );
     deps.jobs?.wake();
     return c.json(body as FacilityBody, status as 201);
@@ -420,6 +437,7 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
     const patch = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.facilitiesWrite);
     const { status, body } = await replayOrRun(
       deps.db,
       c.req.header("idempotency-key"),
@@ -434,6 +452,8 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         if (!row) throw noSuchFacility();
         return { status: 200, body: presentFacility(current, row) };
       },
+      authority.config,
+      authority.current,
     );
     deps.jobs?.wake();
     return c.json(body as FacilityBody, status as 200);
@@ -461,6 +481,7 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(deleteRoute, async (c) => {
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
+    const authority = authorityFor(deps, c, p, SCOPE.facilitiesDelete);
     await replayOrRun(
       deps.db,
       c.req.header("idempotency-key"),
@@ -471,6 +492,8 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         if (id === null || !(await deleteFacility(tx, current, id))) throw noSuchFacility();
         return { status: 204, body: {} };
       },
+      authority.config,
+      authority.current,
     );
     return c.body(null, 204);
   });

@@ -153,8 +153,10 @@ was missed. A truck device holds no `notifications:*` scope, so these routes ans
 A terminal is a home base the fleet runs from; drivers and assets will name one. GET /v1/terminals (cursor pages,
 oldest first; `archived=false` by default, `true` or `any`) and GET /v1/terminals/{id} need `terminals:read`. POST
 /v1/terminals `{name, timezone, facilityId?, notes?, isDefault?}` and PATCH /v1/terminals/{id} need
-`terminals:write` (owner and fleet manager). A name is unique ignoring case (409 `name-taken`). `timezone` is a
-required IANA name such as America/Chicago; pay periods will follow it. `facilityId` places the terminal at an
+`terminals:write` (owner and fleet manager). A name is unique ignoring case (409 `name-taken`). `timezone` is an
+IANA name such as America/Chicago; pay periods will follow it. A terminal at a facility that has a time zone takes
+the facility's (another is 409 `timezone-mismatch`) and follows it when it changes; otherwise `timezone` is
+required. `facilityId` places the terminal at an
 active facility (its address and coordinates are the facility's); a missing or archived one is 409
 `facility-unavailable`. In a PATCH only the fields given change, null clears an optional field, and
 `archived: true|false` archives or restores. There is no delete.
@@ -186,4 +188,5 @@ cannot be archived either (409 `facility-in-use`).
 Every create, change and delete of a terminal or facility writes an event (`terminal.created`,
 `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`; `payload.changed` names the fields
 an update changed). The events of each kind are shown to callers holding its `:read` scope. All of these routes
-accept Idempotency-Key.
+accept Idempotency-Key. A write is judged on the caller's account as it is now, not only on the token: an account
+demoted or disabled since its token was issued is refused at once.

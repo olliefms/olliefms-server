@@ -32,6 +32,7 @@ type Facility = {
 let t: TestApp;
 let dispatcher: H;
 let driver: H;
+let owner: H;
 let runner: JobRunner;
 
 // The geocoder's next answers, in order: a match, null (no match), or an error.
@@ -69,7 +70,9 @@ beforeAll(async () => {
     roles: ["dispatcher"],
   });
   await createUser(t, { username: "geo-driver", password: "correct horse battery", roles: ["driver"] });
+  await createUser(t, { username: "geo-owner", password: "correct horse battery", roles: ["owner"] });
   dispatcher = (await accessTokenFor(t, "geo-dispatcher")).headers;
+  owner = (await accessTokenFor(t, "geo-owner")).headers;
   driver = (await accessTokenFor(t, "geo-driver")).headers;
   runner = createJobRunner({
     db: t.db,
@@ -142,6 +145,29 @@ describe("facility geocoding", () => {
     const [e] = await updates(f.id);
     expect(e).toMatchObject({ actorKind: "system", actorId: null });
     expect(e?.payload).toEqual({ changed: ["coordinates", "geocode", "timezone"] });
+  });
+
+  it("hands a time zone from geocoding on to the terminals at the facility", async () => {
+    const f = await create();
+    const res = await send(
+      "POST",
+      "/v1/terminals",
+      { name: "Memphis yard", facilityId: f.id, timezone: "America/New_York" },
+      owner,
+    );
+    expect(res.status, await res.clone().text()).toBe(201);
+    const terminal = (await res.json()) as { id: string };
+    answers = [memphis];
+    await drain();
+    const after = (await (await send("GET", `/v1/terminals/${terminal.id}`, undefined, owner)).json()) as {
+      timezone: string;
+    };
+    expect(after.timezone).toBe("America/Chicago");
+    const [e] = await t.db
+      .select()
+      .from(events)
+      .where(and(eq(events.entityId, terminal.id), eq(events.type, "terminal.updated")));
+    expect(e).toMatchObject({ actorKind: "system", payload: { changed: ["timezone"] } });
   });
 
   it("keeps coordinates given by hand, looks up their time zone, and queues nothing", async () => {

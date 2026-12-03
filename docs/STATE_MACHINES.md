@@ -25,6 +25,8 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 15. [Findings](#15-findings)
 16. [Account link](#16-account-link)
 17. [Notification](#17-notification)
+18. [Terminal](#18-terminal)
+19. [Facility](#19-facility)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -345,7 +347,7 @@ Invariants:
 - **T2.** Each event id is written at most once per stream.
 - **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. A stream opened without a cursor that has not written a frame gives its client nothing to resume from, so it still loses the gap's events (#19).
 - **T4.** A stream ends within one heartbeat of its principal losing access through its credential or its principal's status, and at its token's `exp` at the latest. A change of scopes is not seen before `exp` (since #18; a legacy session's stream used to end on one). No query is added per event.
-- **T5.** A stream opened with an access token or a device bearer never writes a frame after it expires.
+- **T5.** `timezone` is required: pay periods (R20 and the pay work) follow it. A terminal at a facility that has a time zone has that one: a terminal created at or moved to it takes it, one that differs is 409 `timezone-mismatch`, and a facility's new time zone is written to every terminal at it in the facility's transaction (one `terminal.updated` with `changed: ["timezone"]` each). Clearing a facility's time zone leaves its terminals' as they are. That facility write takes `TERMINAL_WRITE_LOCK` before the facility row, the order terminal writes take them.
 
 Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
 
@@ -875,3 +877,51 @@ Invariants:
 - **O3.** A principal reaches only its own notifications, on every path: the list, mark-read (another's is 404), the stream's live frames and its `Last-Event-ID` replay (`src/policy/notifications.ts`). There is no scope for any particular notification, and the truck-device bundle holds no `notifications:*`, so a device is refused by the routes' scope gate.
 - **O4.** Marking read writes no event and is the only change a row sees. Rows are not deleted. Mark-read refuses `Idempotency-Key` (400): it is idempotent by itself and records nothing for a replay.
 - **O5.** Ids come from one sequence shared by every recipient, as event ids do. A recipient can count other principals' notifications from the gaps between its own ids; the ids reveal nothing else about them.
+
+## 18. Terminal
+
+Since R19 (migration 0031). One `terminal` row per home base; `created_by` references `principal.id`. Rows are never deleted. The state is two columns: `archived_at` (null: active) and `is_default`. Every write goes through `src/terminals/store.ts`, which takes `TERMINAL_WRITE_LOCK` (a transaction advisory lock) before it reads anything, so terminal writes run one at a time.
+
+States: Active, Active default, Archived.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/terminals` while no terminal is the default, or with `isDefault: true` | Active default (the previous default, if any, becomes Active) |
+| (none) | `POST /v1/terminals` otherwise | Active |
+| Active | `PATCH` `isDefault: true` | Active default (the previous default becomes Active) |
+| Active | `PATCH` `archived: true` | Archived |
+| Archived | `PATCH` `archived: false` | Active |
+| Active default | `PATCH` `isDefault: false` | refused, 409 `default-terminal` |
+| Active default | `PATCH` `archived: true` | refused, 409 `default-terminal` |
+| Archived | `PATCH` `isDefault: true` (without `archived: false`) | refused, 409 `default-terminal` |
+
+Invariants:
+
+- **T1.** At most one terminal is the default (partial unique index `terminal_one_default`), and once any terminal exists exactly one is: the first becomes it, and the default only moves, never clears. The lock makes the first-terminal rule hold under concurrent creates.
+- **T2.** The default is never archived (CHECK `terminal_default_not_archived`).
+- **T3.** Names are unique ignoring case (unique index on `lower(name)`), archived terminals included: 409 `name-taken`.
+- **T4.** A terminal's `facility_id` is null or names a facility; a terminal is created at, moved to, or restored onto only an active one (409 `facility-unavailable`). It share locks the facility row, and archiving a facility locks it for update and then refuses while an active terminal is at it (F4), so neither can slip past the other.
+- **T5.** `timezone` is required: pay periods (R20 and the pay work) follow it.
+- **T6.** A change writes `terminal.updated` with `payload.changed`; moving the default writes one for each terminal whose `isDefault` changed. A patch that changes nothing writes no row and no event.
+
+## 19. Facility
+
+Since R19 (migration 0031). One `facility` row per place; `created_by` references `principal.id`. Every write goes through `src/facilities/store.ts`. States: Active (`archived_at` null), Archived, Deleted (no row; *terminal*).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/facilities` | Active |
+| Active | `PATCH` `archived: true` | Archived |
+| Archived | `PATCH` `archived: false` | Active |
+| Active or Archived | `DELETE /v1/facilities/{id}` (`facilities:delete`) | Deleted |
+| Active or Archived | `DELETE` while a terminal (or, later, a stop) refers to it | refused, 409 `facility-in-use` |
+| Active | `PATCH` `archived: true` while an active terminal is at it | refused, 409 `facility-in-use` |
+
+Invariants:
+
+- **F1.** `lat` and `lng` are both null or both set, in range (CHECKs `facility_coordinates_paired`, `facility_lat_range`, `facility_lng_range`). Nothing geocodes yet: coordinates are set by hand. A new address without coordinates in the same patch clears them.
+- **F2.** Terminals refer to a facility, and stops (R21, R22) will, with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays.
+- **F4.** An active terminal's facility is never archived (T4).
+- **F6.** Every terminal and facility write judges its caller with `currentAuthority` first in its read-committed transaction, so a demoted or disabled built-in account is refused (403 `insufficient_scope`) though its token still carries the scope.
+- **F5.** The address is stored in parts: line 1, city, state (uppercase) and country (ISO 3166-1 alpha-2, CHECK `facility_country_code`) required; line 2 and postal code optional. A patch replaces the whole address.
+- **F3.** Each create, change and delete writes one event (`facility.created`, `facility.updated` with `payload.changed`, `facility.deleted`) last in its transaction. A patch that changes nothing writes no row and no event.

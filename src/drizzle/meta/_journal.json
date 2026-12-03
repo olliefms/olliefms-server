@@ -218,6 +218,13 @@
       "when": 1796173521070,
       "tag": "0030_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796311229796,
+      "tag": "0031_terminals_facilities",
+      "breakpoints": true
     }
   ]
 }

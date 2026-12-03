@@ -1,10 +1,11 @@
 import { and, arrayContains, asc, eq, gt, ilike, isNotNull, isNull, or } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { type FacilityContact, facility } from "../db/schema/index.js";
+import { type FacilityContact, facility, terminal } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf } from "../http/fields.js";
 import { facilityInUse } from "../http/problems.js";
+import type { FacilityAddress } from "../policy/facilities.js";
 
 // Every write to the facility table. Each runs in its caller's transaction and
 // writes its event last.
@@ -13,7 +14,7 @@ export type FacilityRow = typeof facility.$inferSelect;
 
 export type FacilityInput = {
   name: string;
-  address: string;
+  address: FacilityAddress;
   lat?: number | null | undefined;
   lng?: number | null | undefined;
   timezone?: string | null | undefined;
@@ -34,7 +35,7 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
     .insert(facility)
     .values({
       name: input.name,
-      address: input.address,
+      ...addressColumns(input.address),
       lat: input.lat ?? null,
       lng: input.lng ?? null,
       timezone: input.timezone ?? null,
@@ -51,6 +52,39 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+const addressColumns = (a: FacilityAddress) => ({
+  addressLine1: a.line1,
+  addressLine2: a.line2,
+  city: a.city,
+  state: a.state,
+  postalCode: a.postalCode,
+  country: a.country,
+});
+
+// The names payload.changed uses: the address parts are one field.
+const CHANGE_NAMES: Record<string, string> = {
+  archivedAt: "archived",
+  lat: "coordinates",
+  addressLine1: "address",
+  addressLine2: "address",
+  city: "address",
+  state: "address",
+  postalCode: "address",
+  country: "address",
+};
+
+// An active terminal is at the facility: it may not be archived. The facility
+// row is locked for update first, so a terminal write that would move onto it
+// waits for this transaction and then sees it archived.
+async function assertNoActiveTerminal(tx: Tx, facilityId: string) {
+  const [at] = await tx
+    .select({ id: terminal.id })
+    .from(terminal)
+    .where(and(eq(terminal.facilityId, facilityId), isNull(terminal.archivedAt)))
+    .limit(1);
+  if (at) throw facilityInUse("An active terminal is at this facility; move or archive the terminal first");
+}
+
 // The facility as it is after the patch, or undefined when there is none. A
 // new address without coordinates clears the old ones: they were for the old
 // address. A patch that changes nothing writes nothing.
@@ -65,13 +99,22 @@ export async function updateFacility(
   if (!before) return undefined;
   const next: Partial<FacilityRow> = {};
   if (patch.name !== undefined && patch.name !== before.name) next.name = patch.name;
-  if (patch.address !== undefined && patch.address !== before.address) next.address = patch.address;
+  let moved = false;
+  if (patch.address !== undefined) {
+    const columns = addressColumns(patch.address);
+    for (const [key, value] of Object.entries(columns) as [keyof typeof columns, string | null][]) {
+      if (value !== before[key]) {
+        Object.assign(next, { [key]: value });
+        moved = true;
+      }
+    }
+  }
   if (patch.lat !== undefined && patch.lng !== undefined) {
     if (patch.lat !== before.lat || patch.lng !== before.lng) {
       next.lat = patch.lat;
       next.lng = patch.lng;
     }
-  } else if (next.address !== undefined && before.lat !== null) {
+  } else if (moved && before.lat !== null) {
     next.lat = null;
     next.lng = null;
   }
@@ -81,11 +124,16 @@ export async function updateFacility(
   if (patch.contacts !== undefined && !sameJson(patch.contacts, before.contacts))
     next.contacts = patch.contacts;
   if (patch.archived !== undefined && patch.archived !== (before.archivedAt !== null)) {
+    if (patch.archived) await assertNoActiveTerminal(tx, id);
     next.archivedAt = patch.archived ? now : null;
   }
-  const changed = Object.keys(next)
-    .filter((key) => key !== "lng")
-    .map((key) => (key === "archivedAt" ? "archived" : key === "lat" ? "coordinates" : key));
+  const changed = [
+    ...new Set(
+      Object.keys(next)
+        .filter((key) => key !== "lng")
+        .map((key) => CHANGE_NAMES[key] ?? key),
+    ),
+  ];
   if (!changed.length) return before;
   const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
   if (!row) throw new Error("updateFacility: update returned no row");
@@ -124,6 +172,7 @@ export function listFacilities(
     after?: string | undefined;
     archived: "false" | "true" | "any";
     q?: string | undefined;
+    state?: string | undefined;
     tag?: string | undefined;
   },
 ) {
@@ -134,7 +183,14 @@ export function listFacilities(
       and(
         q.archived === "false" ? isNull(facility.archivedAt) : undefined,
         q.archived === "true" ? isNotNull(facility.archivedAt) : undefined,
-        q.q ? or(ilike(facility.name, containing(q.q)), ilike(facility.address, containing(q.q))) : undefined,
+        q.q
+          ? or(
+              ilike(facility.name, containing(q.q)),
+              ilike(facility.addressLine1, containing(q.q)),
+              ilike(facility.city, containing(q.q)),
+            )
+          : undefined,
+        q.state ? eq(facility.state, q.state) : undefined,
         q.tag ? arrayContains(facility.tags, [q.tag]) : undefined,
         q.after ? gt(facility.id, q.after) : undefined,
       ),

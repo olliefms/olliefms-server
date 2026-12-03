@@ -14,8 +14,8 @@ type TerminalRow = typeof terminal.$inferSelect;
 export type TerminalView = {
   id: string;
   name: string;
-  address: string | null;
-  timezone: string | null;
+  facilityId: string | null;
+  timezone: string;
   notes: string | null;
   isDefault: boolean;
   archived: boolean;
@@ -28,7 +28,7 @@ export type TerminalView = {
 const SHOWN = fields<TerminalView>()(
   "id",
   "name",
-  "address",
+  "facilityId",
   "timezone",
   "notes",
   "isDefault",
@@ -52,7 +52,7 @@ function viewOf(row: TerminalRow): TerminalView {
   return {
     id: row.id,
     name: row.name,
-    address: row.address,
+    facilityId: row.facilityId,
     timezone: row.timezone,
     notes: row.notes,
     isDefault: row.isDefault,

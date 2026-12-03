@@ -12,10 +12,19 @@ import { fields, internal, present } from "./present.js";
 
 type FacilityRow = typeof facility.$inferSelect;
 
+export type FacilityAddress = {
+  line1: string;
+  line2: string | null;
+  city: string;
+  state: string;
+  postalCode: string | null;
+  country: string;
+};
+
 export type FacilityView = {
   id: string;
   name: string;
-  address: string;
+  address: FacilityAddress;
   lat: number | null;
   lng: number | null;
   timezone: string | null;
@@ -59,7 +68,14 @@ function viewOf(row: FacilityRow): FacilityView {
   return {
     id: row.id,
     name: row.name,
-    address: row.address,
+    address: {
+      line1: row.addressLine1,
+      line2: row.addressLine2,
+      city: row.city,
+      state: row.state,
+      postalCode: row.postalCode,
+      country: row.country,
+    },
     lat: row.lat,
     lng: row.lng,
     timezone: row.timezone,

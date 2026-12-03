@@ -21,8 +21,8 @@ const Terminal = z
   .object({
     id: z.string(),
     name: z.string(),
-    address: z.string().nullable(),
-    timezone: z.string().nullable().openapi({ description: "An IANA time zone name" }),
+    facilityId: z.string().nullable().openapi({ description: "The facility the terminal is at, when set" }),
+    timezone: z.string().openapi({ description: "An IANA time zone name. Pay periods follow it." }),
     notes: z.string().nullable(),
     isDefault: z.boolean().openapi({
       description: "The terminal a new driver or asset gets when none is named. Exactly one once any exists.",
@@ -36,14 +36,19 @@ const Terminal = z
   .openapi("Terminal");
 
 const name = singleLine(200).openapi({ description: "Unique among terminals, ignoring case" });
-const address = singleLine(500).nullable();
+const facilityId = z
+  .string()
+  .regex(UUID_RE)
+  .transform((id) => id.toLowerCase())
+  .nullable()
+  .openapi({ description: "An active facility's id (409 facility-unavailable otherwise)" });
 const notes = multiLine(10_000).nullable();
 
 const CreateBody = z
   .object({
     name,
-    address: address.optional(),
-    timezone: timeZone.nullable().optional(),
+    facilityId: facilityId.optional(),
+    timezone: timeZone,
     notes: notes.optional(),
     isDefault: z.boolean().optional().openapi({
       description: "Make it the default. The first terminal is the default whatever this says.",
@@ -55,8 +60,8 @@ const CreateBody = z
 const PatchBody = z
   .object({
     name: name.optional(),
-    address: address.optional(),
-    timezone: timeZone.nullable().optional(),
+    facilityId: facilityId.optional(),
+    timezone: timeZone.optional(),
     notes: notes.optional(),
     isDefault: z
       .boolean()
@@ -135,7 +140,10 @@ const createTerminalRoute = classifyRoute(
     responses: {
       201: { description: "The new terminal", content: { "application/json": { schema: Terminal } } },
       400: problemResponse("An invalid field (validation)"),
-      409: problemResponse("Another terminal has the name (name-taken), or idempotency-in-progress"),
+      409: problemResponse(
+        "Another terminal has the name (name-taken), the facility is missing or archived " +
+          "(facility-unavailable), or idempotency-in-progress",
+      ),
       413: payloadTooLargeResponse("1 MiB"),
       422: problemResponse("The Idempotency-Key was used for another request (idempotency-mismatch)"),
     },
@@ -167,7 +175,8 @@ const updateRoute = classifyRoute(
       404: missing,
       409: problemResponse(
         "Another terminal has the name (name-taken), the change would leave no default or archive the " +
-          "default (default-terminal), or idempotency-in-progress",
+          "default (default-terminal), the facility is missing or archived (facility-unavailable), or " +
+          "idempotency-in-progress",
       ),
       413: payloadTooLargeResponse("1 MiB"),
       422: problemResponse("The Idempotency-Key was used for another request (idempotency-mismatch)"),

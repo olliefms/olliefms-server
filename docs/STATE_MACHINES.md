@@ -900,7 +900,9 @@ Invariants:
 - **T1.** At most one terminal is the default (partial unique index `terminal_one_default`), and once any terminal exists exactly one is: the first becomes it, and the default only moves, never clears. The lock makes the first-terminal rule hold under concurrent creates.
 - **T2.** The default is never archived (CHECK `terminal_default_not_archived`).
 - **T3.** Names are unique ignoring case (unique index on `lower(name)`), archived terminals included: 409 `name-taken`.
-- **T4.** A change writes `terminal.updated` with `payload.changed`; moving the default writes one for each terminal whose `isDefault` changed. A patch that changes nothing writes no row and no event.
+- **T4.** A terminal's `facility_id` is null or names a facility; a terminal is created at, moved to, or restored onto only an active one (409 `facility-unavailable`). It share locks the facility row, and archiving a facility locks it for update and then refuses while an active terminal is at it (F4), so neither can slip past the other.
+- **T5.** `timezone` is required: pay periods (R20 and the pay work) follow it.
+- **T6.** A change writes `terminal.updated` with `payload.changed`; moving the default writes one for each terminal whose `isDefault` changed. A patch that changes nothing writes no row and no event.
 
 ## 19. Facility
 
@@ -912,10 +914,13 @@ Since R19 (migration 0031). One `facility` row per place; `created_by` reference
 | Active | `PATCH` `archived: true` | Archived |
 | Archived | `PATCH` `archived: false` | Active |
 | Active or Archived | `DELETE /v1/facilities/{id}` (`facilities:delete`) | Deleted |
-| Active or Archived | `DELETE` while a foreign key refers to it | refused, 409 `facility-in-use` |
+| Active or Archived | `DELETE` while a terminal (or, later, a stop) refers to it | refused, 409 `facility-in-use` |
+| Active | `PATCH` `archived: true` while an active terminal is at it | refused, 409 `facility-in-use` |
 
 Invariants:
 
 - **F1.** `lat` and `lng` are both null or both set, in range (CHECKs `facility_coordinates_paired`, `facility_lat_range`, `facility_lng_range`). Nothing geocodes yet: coordinates are set by hand. A new address without coordinates in the same patch clears them.
-- **F2.** Nothing refers to a facility yet. Stops (R21, R22) will, with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays.
+- **F2.** Terminals refer to a facility, and stops (R21, R22) will, with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays.
+- **F4.** An active terminal's facility is never archived (T4).
+- **F5.** The address is stored in parts: line 1, city, state (uppercase) and country (ISO 3166-1 alpha-2, CHECK `facility_country_code`) required; line 2 and postal code optional. A patch replaces the whole address.
 - **F3.** Each create, change and delete writes one event (`facility.created`, `facility.updated` with `payload.changed`, `facility.deleted`) last in its transaction. A patch that changes nothing writes no row and no event.

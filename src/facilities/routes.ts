@@ -32,11 +32,51 @@ const Contact = z
   .refine((c) => Object.values(c).some((v) => v !== undefined), "a contact needs at least one field")
   .openapi("FacilityContact");
 
+const optionalLine = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine((v) => !/\p{Cc}/u.test(v), "must not contain control characters")
+    .transform((v) => (v.trim() === "" ? null : v.trim()))
+    .nullable()
+    .optional()
+    .transform((v) => v ?? null);
+
+const AddressInput = z
+  .object({
+    line1: singleLine(200),
+    line2: optionalLine(200),
+    city: singleLine(100),
+    state: singleLine(64)
+      .transform((v) => v.toUpperCase())
+      .openapi({ description: "A state or province code, such as TN; stored uppercase" }),
+    postalCode: optionalLine(20),
+    country: z
+      .string()
+      .regex(/^[A-Za-z]{2}$/, "must be an ISO 3166-1 alpha-2 code")
+      .transform((v) => v.toUpperCase())
+      .default("US")
+      .openapi({ description: "ISO 3166-1 alpha-2; US when left out" }),
+  })
+  .strict()
+  .openapi("FacilityAddressInput");
+
+const Address = z
+  .object({
+    line1: z.string(),
+    line2: z.string().nullable(),
+    city: z.string(),
+    state: z.string(),
+    postalCode: z.string().nullable(),
+    country: z.string(),
+  })
+  .openapi("FacilityAddress");
+
 const Facility = z
   .object({
     id: z.string(),
     name: z.string(),
-    address: z.string(),
+    address: Address,
     lat: z.number().nullable(),
     lng: z.number().nullable(),
     timezone: z.string().nullable().openapi({ description: "An IANA time zone name" }),
@@ -76,7 +116,7 @@ const paired = (b: { lat?: number | null | undefined; lng?: number | null | unde
 const CreateBody = z
   .object({
     name: singleLine(200),
-    address: singleLine(500),
+    address: AddressInput,
     lat: lat.optional(),
     lng: lng.optional(),
     timezone: timeZone.nullable().optional(),
@@ -91,9 +131,10 @@ const CreateBody = z
 const PatchBody = z
   .object({
     name: singleLine(200).optional(),
-    address: singleLine(500)
-      .optional()
-      .openapi({ description: "A new address without lat and lng clears the coordinates" }),
+    address: AddressInput.optional().openapi({
+      description:
+        "Replaces the whole address. A changed address without lat and lng clears the coordinates.",
+    }),
     lat: lat.nullable().optional(),
     lng: lng.nullable().optional(),
     timezone: timeZone.nullable().optional(),
@@ -110,7 +151,11 @@ const ListQuery = listParamsSchema.extend({
   archived: archivedFilter,
   q: singleLine(200)
     .optional()
-    .openapi({ description: "Text found anywhere in the name or address, ignoring case" }),
+    .openapi({ description: "Text found anywhere in the name, address line 1 or city, ignoring case" }),
+  state: singleLine(64)
+    .transform((v) => v.toUpperCase())
+    .optional()
+    .openapi({ description: "Only facilities in this state or province" }),
   tag: singleLine(64)
     .transform((t) => t.toLowerCase())
     .optional()
@@ -211,7 +256,10 @@ const updateRoute = classifyRoute(
       },
       400: problemResponse("An invalid field (validation)"),
       404: missing,
-      409: problemResponse("idempotency-in-progress"),
+      409: problemResponse(
+        "An active terminal is at the facility, so it cannot be archived (facility-in-use), or " +
+          "idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),
@@ -258,11 +306,12 @@ const contactsOf = (list: z.infer<typeof contacts> | undefined): FacilityContact
 export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, archived, q, tag } = c.req.valid("query");
+    const { limit, cursor, archived, q, state, tag } = c.req.valid("query");
     const rows = await listFacilities(deps.db, {
       limit,
       archived,
       q,
+      state,
       tag,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });

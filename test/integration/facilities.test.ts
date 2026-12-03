@@ -12,7 +12,7 @@ type H = Record<string, string>;
 type Facility = {
   id: string;
   name: string;
-  address: string;
+  address: Record<string, string | null>;
   lat: number | null;
   lng: number | null;
   tags: string[];
@@ -69,7 +69,7 @@ describe("facilities", () => {
   it("creates a facility, with tags made lowercase and distinct", async () => {
     sims = await create({
       name: "SIMS Recycling - La Vergne, TN",
-      address: "417 New Sanford Rd, La Vergne, TN 37086",
+      address: { line1: "417 New Sanford Rd", city: "La Vergne", state: "tn", postalCode: "37086" },
       lat: 35.9908,
       lng: -86.5749,
       timezone: "America/Chicago",
@@ -77,6 +77,14 @@ describe("facilities", () => {
       contacts: [{ name: "Dock", phone: "+1 615 555 0100", notes: "  " }],
     });
     expect(sims).toMatchObject({
+      address: {
+        line1: "417 New Sanford Rd",
+        line2: null,
+        city: "La Vergne",
+        state: "TN",
+        postalCode: "37086",
+        country: "US",
+      },
       lat: 35.9908,
       lng: -86.5749,
       timezone: "America/Chicago",
@@ -85,21 +93,29 @@ describe("facilities", () => {
       contacts: [{ name: "Dock", phone: "+1 615 555 0100" }],
       archived: false,
     });
-    google = await create({ name: "GOOGLE 100% Sterling", address: "43714 Efficiency Dr, Sterling, VA" });
+    google = await create({
+      name: "GOOGLE 100% Sterling",
+      address: { line1: "43714 Efficiency Dr", line2: "Bldg 1A", city: "Sterling", state: "VA" },
+    });
     expect(google).toMatchObject({ lat: null, lng: null, tags: [], contacts: [] });
   });
 
   it("validates its fields", async () => {
+    const a = { line1: "1 Main St", city: "Here", state: "TN" };
     const cases: unknown[] = [
       { name: "No address" },
-      { name: "Half", address: "a", lat: 10 },
-      { name: "Far", address: "a", lat: 91, lng: 0 },
-      { name: "Far", address: "a", lat: 0, lng: 181 },
-      { name: "Zone", address: "a", timezone: "Nowhere/Here" },
-      { name: "Empty contact", address: "a", contacts: [{}] },
-      { name: "Odd contact", address: "a", contacts: [{ fax: "1" }] },
-      { name: "Extra", address: "a", geocode: true },
-      { name: "Tags", address: "a", tags: Array.from({ length: 51 }, (_, i) => `t${i}`) },
+      { name: "Text address", address: "1 Main St, Here, TN" },
+      { name: "No city", address: { line1: "1 Main St", state: "TN" } },
+      { name: "Bad country", address: { ...a, country: "USA" } },
+      { name: "Odd address", address: { ...a, county: "Rutherford" } },
+      { name: "Half", address: a, lat: 10 },
+      { name: "Far", address: a, lat: 91, lng: 0 },
+      { name: "Far", address: a, lat: 0, lng: 181 },
+      { name: "Zone", address: a, timezone: "Nowhere/Here" },
+      { name: "Empty contact", address: a, contacts: [{}] },
+      { name: "Odd contact", address: a, contacts: [{ fax: "1" }] },
+      { name: "Extra", address: a, geocode: true },
+      { name: "Tags", address: a, tags: Array.from({ length: 51 }, (_, i) => `t${i}`) },
     ];
     for (const body of cases) {
       const res = await send("POST", "/v1/facilities", dispatcher, body);
@@ -116,19 +132,20 @@ describe("facilities", () => {
     expect((await list("?q=100%25")).items.map((f) => f.id)).toEqual([google.id]);
     expect((await list("?q=_")).items).toEqual([]);
     expect((await list("?tag=SHIPPER")).items.map((f) => f.id)).toEqual([sims.id]);
+    expect((await list("?state=va")).items.map((f) => f.id)).toEqual([google.id]);
   });
 
   it("clears the coordinates when the address changes without new ones", async () => {
     const moved = await send("PATCH", `/v1/facilities/${sims.id}`, dispatcher, {
-      address: "500 Other Rd, La Vergne, TN",
+      address: { line1: "500 Other Rd", city: "La Vergne", state: "TN" },
     });
     expect(await moved.json()).toMatchObject({
-      address: "500 Other Rd, La Vergne, TN",
+      address: { line1: "500 Other Rd", postalCode: null },
       lat: null,
       lng: null,
     });
     const placed = await send("PATCH", `/v1/facilities/${sims.id}`, dispatcher, {
-      address: "417 New Sanford Rd, La Vergne, TN 37086",
+      address: { line1: "417 New Sanford Rd", city: "La Vergne", state: "TN", postalCode: "37086" },
       lat: 35.99,
       lng: -86.57,
     });
@@ -162,7 +179,10 @@ describe("facilities", () => {
   });
 
   it("deletes only with facilities:delete", async () => {
-    const doomed = await create({ name: "Mistake", address: "nowhere" });
+    const doomed = await create({
+      name: "Mistake",
+      address: { line1: "1 Nowhere", city: "Nowhere", state: "TN" },
+    });
     expect((await send("DELETE", `/v1/facilities/${doomed.id}`, dispatcher)).status).toBe(403);
     const key = { "idempotency-key": "fc-delete-1" };
     expect((await send("DELETE", `/v1/facilities/${doomed.id}`, owner, undefined, key)).status).toBe(204);
@@ -178,18 +198,35 @@ describe("facilities", () => {
     expect(deleted.map((e) => e.payload)).toEqual([{ name: "Mistake" }]);
   });
 
-  it("refuses to delete a facility something refers to", async () => {
-    const held = await create({ name: "Held", address: "somewhere" });
-    await t.pool.query("create table fc_ref (facility_id uuid references facility(id))");
-    try {
-      await t.pool.query("insert into fc_ref values ($1)", [held.id]);
-      const res = await send("DELETE", `/v1/facilities/${held.id}`, owner);
-      expect(res.status).toBe(409);
-      expect(await res.json()).toMatchObject({ type: `${PROBLEM}facility-in-use` });
-      expect((await get(dispatcher, `/v1/facilities/${held.id}`)).status).toBe(200);
-    } finally {
-      await t.pool.query("drop table fc_ref");
-    }
+  it("keeps a terminal's facility: no delete, and no archive while the terminal is active", async () => {
+    const yard = await create({
+      name: "Yard",
+      address: { line1: "1 Yard Rd", city: "Atlanta", state: "GA" },
+    });
+    const made = await send("POST", "/v1/terminals", owner, {
+      name: "Atlanta",
+      timezone: "America/New_York",
+      facilityId: yard.id,
+    });
+    expect(made.status).toBe(201);
+    const terminal = (await made.json()) as { id: string };
+    const gone = await send("DELETE", `/v1/facilities/${yard.id}`, owner);
+    expect(gone.status).toBe(409);
+    expect(await gone.json()).toMatchObject({ type: `${PROBLEM}facility-in-use` });
+    expect((await get(dispatcher, `/v1/facilities/${yard.id}`)).status).toBe(200);
+    const archived = await send("PATCH", `/v1/facilities/${yard.id}`, dispatcher, { archived: true });
+    expect(archived.status).toBe(409);
+    expect(await archived.json()).toMatchObject({ type: `${PROBLEM}facility-in-use` });
+    // A second terminal takes the default, so the first can be archived; then its yard can be.
+    await send("POST", "/v1/terminals", owner, { name: "Other", timezone: "UTC", isDefault: true });
+    expect((await send("PATCH", `/v1/terminals/${terminal.id}`, owner, { archived: true })).status).toBe(200);
+    expect((await send("PATCH", `/v1/facilities/${yard.id}`, dispatcher, { archived: true })).status).toBe(
+      200,
+    );
+    // An archived terminal cannot come back onto an archived facility.
+    const back = await send("PATCH", `/v1/terminals/${terminal.id}`, owner, { archived: false });
+    expect(back.status).toBe(409);
+    expect(await back.json()).toMatchObject({ type: `${PROBLEM}facility-unavailable` });
   });
 
   it("answers 404 for an id that is not a facility's", async () => {

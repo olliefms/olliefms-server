@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SCOPE } from "../../src/core/auth/scopes.js";
-import { events, terminal } from "../../src/db/schema/index.js";
+import { events, facility, terminal } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -62,32 +62,28 @@ describe("terminals", () => {
 
   it("refuses a caller without terminals:read, and a dispatcher's write", async () => {
     expect((await get(driver, "/v1/terminals")).status).toBe(403);
-    expect((await post(dispatcher, { name: "Nope" })).status).toBe(403);
+    expect((await post(dispatcher, { name: "Nope", timezone: "America/Chicago" })).status).toBe(403);
     expect((await get(dispatcher, "/v1/terminals")).status).toBe(200);
   });
 
   it("makes the first terminal the default, and no later one unless asked", async () => {
-    first = await create({
-      name: "Atlanta",
-      address: "1 Main St, Atlanta, GA",
-      timezone: "America/New_York",
-    });
+    first = await create({ name: "Atlanta", timezone: "America/New_York" });
     expect(first).toMatchObject({
       name: "Atlanta",
-      address: "1 Main St, Atlanta, GA",
+      facilityId: null,
       timezone: "America/New_York",
       notes: null,
       isDefault: true,
       archived: false,
       archivedAt: null,
     });
-    second = await create({ name: "Dallas", isDefault: false });
+    second = await create({ name: "Dallas", timezone: "America/Chicago", isDefault: false });
     expect(second.isDefault).toBe(false);
     expect(await defaults()).toEqual([first.id]);
   });
 
   it("moves the default when another terminal is made it", async () => {
-    const third = await create({ name: "Charleston", isDefault: true });
+    const third = await create({ name: "Charleston", timezone: "America/Chicago", isDefault: true });
     expect(third.isDefault).toBe(true);
     expect(await defaults()).toEqual([third.id]);
     const res = await patch(owner, first.id, { isDefault: true });
@@ -108,7 +104,7 @@ describe("terminals", () => {
   });
 
   it("refuses a name another terminal has, ignoring case", async () => {
-    const res = await post(owner, { name: "  atlanta " });
+    const res = await post(owner, { name: "  atlanta ", timezone: "America/Chicago" });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ type: `${PROBLEM}name-taken` });
     const renamed = await patch(owner, second.id, { name: "ATLANTA" });
@@ -145,9 +141,35 @@ describe("terminals", () => {
     expect(await restored.json()).toMatchObject({ archived: false, archivedAt: null, notes: "back\nagain" });
   });
 
+  it("is at an active facility when one is named, and can leave it", async () => {
+    const [yard] = await t.db
+      .insert(facility)
+      .values({
+        name: "Atlanta yard",
+        addressLine1: "1 Main St",
+        city: "Atlanta",
+        state: "GA",
+        createdBy: first.createdBy as string,
+      })
+      .returning();
+    if (!yard) throw new Error("no facility");
+    const placed = await patch(owner, first.id, { facilityId: yard.id.toUpperCase() });
+    expect(await placed.json()).toMatchObject({ facilityId: yard.id });
+    const unknown = await patch(owner, first.id, { facilityId: "00000000-0000-7000-8000-000000000000" });
+    expect(unknown.status).toBe(409);
+    expect(await unknown.json()).toMatchObject({ type: `${PROBLEM}facility-unavailable` });
+    await t.db.update(facility).set({ archivedAt: new Date() }).where(eq(facility.id, yard.id));
+    const archived = await post(owner, { name: "Archived yard", timezone: "UTC", facilityId: yard.id });
+    expect(archived.status).toBe(409);
+    expect((await patch(owner, first.id, { facilityId: "nope" })).status).toBe(400);
+    const left = await patch(owner, first.id, { facilityId: null });
+    expect(await left.json()).toMatchObject({ facilityId: null });
+  });
+
   it("clears an optional field with null, and writes nothing for a patch that changes nothing", async () => {
-    const cleared = await patch(owner, first.id, { address: null, timezone: null });
-    expect(await cleared.json()).toMatchObject({ address: null, timezone: null });
+    await patch(owner, first.id, { notes: "gate code 1234" });
+    const cleared = await patch(owner, first.id, { notes: null });
+    expect(await cleared.json()).toMatchObject({ notes: null });
     const count = async () => (await t.db.select().from(events).where(eq(events.entityId, first.id))).length;
     const before = await count();
     const same = await patch(owner, first.id, { name: "Atlanta", isDefault: true });
@@ -158,17 +180,19 @@ describe("terminals", () => {
   it("validates its fields", async () => {
     const cases: unknown[] = [
       {},
-      { name: "" },
-      { name: "x".repeat(201) },
-      { name: "Bad\u0000name" },
+      { name: "No zone" },
+      { name: "", timezone: "UTC" },
+      { name: "x".repeat(201), timezone: "UTC" },
+      { name: "Bad\u0000name", timezone: "UTC" },
       { name: "Zone", timezone: "Mars/Olympus" },
-      { name: "Extra", color: "red" },
+      { name: "Extra", timezone: "UTC", color: "red" },
     ];
     for (const body of cases) {
       const res = await post(owner, body);
       expect(res.status, JSON.stringify(body)).toBe(400);
     }
     expect((await patch(owner, first.id, { archived: "yes" })).status).toBe(400);
+    expect((await patch(owner, first.id, { timezone: null })).status).toBe(400);
   });
 
   it("answers 404 for an id that is not a terminal's", async () => {
@@ -199,8 +223,8 @@ describe("terminals", () => {
 
   it("replays a create with the same Idempotency-Key", async () => {
     const key = { "idempotency-key": "tm-create-1" };
-    const a = await post(owner, { name: "Savannah" }, key);
-    const b = await post(owner, { name: "Savannah" }, key);
+    const a = await post(owner, { name: "Savannah", timezone: "UTC" }, key);
+    const b = await post(owner, { name: "Savannah", timezone: "UTC" }, key);
     expect(a.status).toBe(201);
     expect(b.status).toBe(201);
     expect(((await b.json()) as Terminal).id).toBe(((await a.json()) as Terminal).id);
@@ -232,7 +256,7 @@ describe("the first terminals, created at once", () => {
           fresh.app.request("/v1/terminals", {
             method: "POST",
             headers: { ...h, ...json },
-            body: JSON.stringify({ name: `Race ${i}` }),
+            body: JSON.stringify({ name: `Race ${i}`, timezone: "UTC" }),
           }),
         ),
       );

@@ -1,10 +1,10 @@
 import { and, asc, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { terminal } from "../db/schema/index.js";
+import { facility, terminal } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
-import { defaultTerminal, nameTaken } from "../http/problems.js";
+import { defaultTerminal, facilityUnavailable, nameTaken } from "../http/problems.js";
 
 // Every write to the terminal table. Each runs in its caller's transaction and
 // writes its events last.
@@ -13,8 +13,8 @@ export type TerminalRow = typeof terminal.$inferSelect;
 
 export type TerminalInput = {
   name: string;
-  address?: string | null | undefined;
-  timezone?: string | null | undefined;
+  facilityId?: string | null | undefined;
+  timezone: string;
   notes?: string | null | undefined;
   isDefault?: boolean | undefined;
 };
@@ -67,6 +67,18 @@ async function clearDefault(tx: Tx, except?: string): Promise<string | null> {
   return was?.id ?? null;
 }
 
+// The facility a terminal is to be at: it must exist and be active. Share
+// locked, so archiving it waits for this transaction, then sees the terminal.
+async function assertFacilityUsable(tx: Tx, facilityId: string) {
+  const [at] = await tx
+    .select({ archivedAt: facility.archivedAt })
+    .from(facility)
+    .where(eq(facility.id, facilityId))
+    .for("share");
+  if (!at) throw facilityUnavailable("No facility has this id");
+  if (at.archivedAt !== null) throw facilityUnavailable("The facility is archived; restore it first");
+}
+
 const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Record<string, unknown>) =>
   writeEvent(tx, { type, entityKind: "terminal", entityId: id, actor, payload });
 
@@ -74,6 +86,7 @@ const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Recor
 export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInput): Promise<TerminalRow> {
   await lockTerminals(tx);
   await assertNameFree(tx, input.name);
+  if (input.facilityId) await assertFacilityUsable(tx, input.facilityId);
   const [current] = await tx.select({ id: terminal.id }).from(terminal).where(eq(terminal.isDefault, true));
   const isDefault = input.isDefault === true || !current;
   const replaced = isDefault ? await clearDefault(tx) : null;
@@ -82,8 +95,8 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
       .insert(terminal)
       .values({
         name: input.name,
-        address: input.address ?? null,
-        timezone: input.timezone ?? null,
+        facilityId: input.facilityId ?? null,
+        timezone: input.timezone,
         notes: input.notes ?? null,
         isDefault,
         createdBy: actor.principalId,
@@ -122,7 +135,9 @@ export async function updateTerminal(
   }
   const next: Partial<TerminalRow> = {};
   if (patch.name !== undefined && patch.name !== before.name) next.name = patch.name;
-  if (patch.address !== undefined && patch.address !== before.address) next.address = patch.address;
+  if (patch.facilityId !== undefined && patch.facilityId !== before.facilityId) {
+    next.facilityId = patch.facilityId;
+  }
   if (patch.timezone !== undefined && patch.timezone !== before.timezone) next.timezone = patch.timezone;
   if (patch.notes !== undefined && patch.notes !== before.notes) next.notes = patch.notes;
   if (isDefault !== before.isDefault) next.isDefault = isDefault;
@@ -131,6 +146,9 @@ export async function updateTerminal(
   if (!changed.length) return before;
   // A change of case alone is the same name to the index, and allowed.
   if (next.name !== undefined) await assertNameFree(tx, next.name, id);
+  // A terminal being restored onto an archived facility is refused too.
+  const facilityId = next.facilityId === undefined ? before.facilityId : next.facilityId;
+  if (facilityId && (next.facilityId || next.archivedAt === null)) await assertFacilityUsable(tx, facilityId);
   const replaced = next.isDefault ? await clearDefault(tx, id) : null;
   const [row] = await guardName(tx.update(terminal).set(next).where(eq(terminal.id, id)).returning());
   if (!row) throw new Error("updateTerminal: update returned no row");

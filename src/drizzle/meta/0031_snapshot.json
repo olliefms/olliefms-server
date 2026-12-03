@@ -1,5 +1,5 @@
 {
-  "id": "caa9c3e3-440c-4266-87f9-6162eb29558f",
+  "id": "4d40eb70-a25f-4d0e-aaf0-0df08ecb35d9",
   "prevId": "d082c54b-2bf6-4347-9564-5ecc24027808",
   "version": "7",
   "dialect": "postgresql",
@@ -1207,11 +1207,42 @@
           "primaryKey": false,
           "notNull": true
         },
-        "address": {
-          "name": "address",
+        "address_line1": {
+          "name": "address_line1",
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "address_line2": {
+          "name": "address_line2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "postal_code": {
+          "name": "postal_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "country": {
+          "name": "country",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'US'"
         },
         "lat": {
           "name": "lat",
@@ -1293,6 +1324,27 @@
           "concurrently": false,
           "method": "gin",
           "with": {}
+        },
+        "facility_state_idx": {
+          "name": "facility_state_idx",
+          "columns": [
+            {
+              "expression": "country",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -1314,6 +1366,10 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
+        "facility_country_code": {
+          "name": "facility_country_code",
+          "value": "\"facility\".\"country\" ~ '^[A-Z]{2}$'"
+        },
         "facility_coordinates_paired": {
           "name": "facility_coordinates_paired",
           "value": "(\"facility\".\"lat\" is null) = (\"facility\".\"lng\" is null)"
@@ -2894,9 +2950,9 @@
           "primaryKey": false,
           "notNull": true
         },
-        "address": {
-          "name": "address",
-          "type": "text",
+        "facility_id": {
+          "name": "facility_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -2904,7 +2960,7 @@
           "name": "timezone",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "notes": {
           "name": "notes",
@@ -2947,6 +3003,21 @@
         }
       },
       "indexes": {
+        "terminal_facility_idx": {
+          "name": "terminal_facility_idx",
+          "columns": [
+            {
+              "expression": "facility_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "terminal_name_unique": {
           "name": "terminal_name_unique",
           "columns": [
@@ -2980,6 +3051,19 @@
         }
       },
       "foreignKeys": {
+        "terminal_facility_id_facility_id_fk": {
+          "name": "terminal_facility_id_facility_id_fk",
+          "tableFrom": "terminal",
+          "tableTo": "facility",
+          "columnsFrom": [
+            "facility_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "terminal_created_by_principal_id_fk": {
           "name": "terminal_created_by_principal_id_fk",
           "tableFrom": "terminal",

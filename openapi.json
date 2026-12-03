@@ -280,12 +280,13 @@
           "name": {
             "type": "string"
           },
-          "address": {
-            "type": ["string", "null"]
+          "facilityId": {
+            "type": ["string", "null"],
+            "description": "The facility the terminal is at, when set"
           },
           "timezone": {
-            "type": ["string", "null"],
-            "description": "An IANA time zone name"
+            "type": "string",
+            "description": "An IANA time zone name. Pay periods follow it."
           },
           "notes": {
             "type": ["string", "null"]
@@ -317,7 +318,7 @@
         "required": [
           "id",
           "name",
-          "address",
+          "facilityId",
           "timezone",
           "notes",
           "isDefault",
@@ -337,13 +338,13 @@
             "maxLength": 200,
             "description": "Unique among terminals, ignoring case"
           },
-          "address": {
+          "facilityId": {
             "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 500
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "An active facility's id (409 facility-unavailable otherwise)"
           },
           "timezone": {
-            "type": ["string", "null"],
+            "type": "string",
             "maxLength": 64,
             "description": "An IANA time zone name, such as America/Chicago",
             "example": "America/Chicago"
@@ -357,7 +358,7 @@
             "description": "Make it the default. The first terminal is the default whatever this says."
           }
         },
-        "required": ["name"],
+        "required": ["name", "timezone"],
         "additionalProperties": false
       },
       "TerminalPatch": {
@@ -369,13 +370,13 @@
             "maxLength": 200,
             "description": "Unique among terminals, ignoring case"
           },
-          "address": {
+          "facilityId": {
             "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 500
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "An active facility's id (409 facility-unavailable otherwise)"
           },
           "timezone": {
-            "type": ["string", "null"],
+            "type": "string",
             "maxLength": 64,
             "description": "An IANA time zone name, such as America/Chicago",
             "example": "America/Chicago"
@@ -405,7 +406,7 @@
             "type": "string"
           },
           "address": {
-            "type": "string"
+            "$ref": "#/components/schemas/FacilityAddress"
           },
           "lat": {
             "type": ["number", "null"]
@@ -486,6 +487,30 @@
           "updatedAt"
         ]
       },
+      "FacilityAddress": {
+        "type": "object",
+        "properties": {
+          "line1": {
+            "type": "string"
+          },
+          "line2": {
+            "type": ["string", "null"]
+          },
+          "city": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "postalCode": {
+            "type": ["string", "null"]
+          },
+          "country": {
+            "type": "string"
+          }
+        },
+        "required": ["line1", "line2", "city", "state", "postalCode", "country"]
+      },
       "FacilityCreate": {
         "type": "object",
         "properties": {
@@ -495,9 +520,7 @@
             "maxLength": 200
           },
           "address": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500
+            "$ref": "#/components/schemas/FacilityAddressInput"
           },
           "lat": {
             "type": "number",
@@ -540,6 +563,43 @@
         "required": ["name", "address"],
         "additionalProperties": false
       },
+      "FacilityAddressInput": {
+        "type": "object",
+        "properties": {
+          "line1": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "line2": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "city": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "A state or province code, such as TN; stored uppercase"
+          },
+          "postalCode": {
+            "type": ["string", "null"],
+            "maxLength": 20
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$",
+            "default": "US",
+            "description": "ISO 3166-1 alpha-2; US when left out"
+          }
+        },
+        "required": ["line1", "city", "state"],
+        "additionalProperties": false
+      },
       "FacilityContact": {
         "type": "object",
         "properties": {
@@ -579,10 +639,14 @@
             "maxLength": 200
           },
           "address": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500,
-            "description": "A new address without lat and lng clears the coordinates"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FacilityAddressInput"
+              },
+              {
+                "description": "Replaces the whole address. A changed address without lat and lng clears the coordinates."
+              }
+            ]
           },
           "lat": {
             "type": ["number", "null"],
@@ -7723,7 +7787,7 @@
             }
           },
           "409": {
-            "description": "Another terminal has the name (name-taken), or idempotency-in-progress",
+            "description": "Another terminal has the name (name-taken), the facility is missing or archived (facility-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8110,7 +8174,7 @@
             }
           },
           "409": {
-            "description": "Another terminal has the name (name-taken), the change would leave no default or archive the default (default-terminal), or idempotency-in-progress",
+            "description": "Another terminal has the name (name-taken), the change would leave no default or archive the default (default-terminal), the facility is missing or archived (facility-unavailable), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8240,11 +8304,23 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Text found anywhere in the name or address, ignoring case"
+              "description": "Text found anywhere in the name, address line 1 or city, ignoring case"
             },
             "required": false,
-            "description": "Text found anywhere in the name or address, ignoring case",
+            "description": "Text found anywhere in the name, address line 1 or city, ignoring case",
             "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Only facilities in this state or province"
+            },
+            "required": false,
+            "description": "Only facilities in this state or province",
+            "name": "state",
             "in": "query"
           },
           {
@@ -8908,7 +8984,7 @@
             }
           },
           "409": {
-            "description": "idempotency-in-progress",
+            "description": "An active terminal is at the facility, so it cannot be archived (facility-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

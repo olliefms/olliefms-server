@@ -152,9 +152,11 @@ was missed. A truck device holds no `notifications:*` scope, so these routes ans
 
 A terminal is a home base the fleet runs from; drivers and assets will name one. GET /v1/terminals (cursor pages,
 oldest first; `archived=false` by default, `true` or `any`) and GET /v1/terminals/{id} need `terminals:read`. POST
-/v1/terminals `{name, address?, timezone?, notes?, isDefault?}` and PATCH /v1/terminals/{id} need
-`terminals:write` (owner and fleet manager). A name is unique ignoring case (409 `name-taken`). `timezone` is an
-IANA name such as America/Chicago. In a PATCH only the fields given change, null clears an optional field, and
+/v1/terminals `{name, timezone, facilityId?, notes?, isDefault?}` and PATCH /v1/terminals/{id} need
+`terminals:write` (owner and fleet manager). A name is unique ignoring case (409 `name-taken`). `timezone` is a
+required IANA name such as America/Chicago; pay periods will follow it. `facilityId` places the terminal at an
+active facility (its address and coordinates are the facility's); a missing or archived one is 409
+`facility-unavailable`. In a PATCH only the fields given change, null clears an optional field, and
 `archived: true|false` archives or restores. There is no delete.
 
 Exactly one terminal is the default once any exists: the first one created becomes it, and `isDefault: true` on
@@ -164,13 +166,16 @@ another moves it. Unsetting the default, archiving it, or making an archived ter
 ## Facilities
 
 A facility is a place loads are picked up or delivered. GET /v1/facilities (cursor pages, oldest first; `q` finds
-text in the name or address, ignoring case; `tag`; `archived` as for terminals) and GET /v1/facilities/{id} need
+text in the name, address line 1 or city, ignoring case; `state`; `tag`; `archived` as for terminals) and GET /v1/facilities/{id} need
 `facilities:read`. POST /v1/facilities `{name, address, lat?, lng?, timezone?, notes?, tags?, contacts?}` and PATCH
-/v1/facilities/{id} need `facilities:write`. Nothing geocodes an address yet: `lat` and `lng` are set by hand, both
+/v1/facilities/{id} need `facilities:write`. `address` is `{line1, line2?, city, state, postalCode?, country?}`:
+state is a state or province code, country an ISO 3166-1 alpha-2 code (US when left out), and a PATCH replaces the
+whole address. Nothing geocodes an address yet: `lat` and `lng` are set by hand, both
 or neither (null for both clears them), and a new address without them clears the old coordinates. Tags are stored
 lowercase, each once; a contact is `{name?, role?, phone?, email?, notes?}` with at least one set. DELETE
-/v1/facilities/{id} (`facilities:delete`, owner and fleet manager) answers 204; a facility something refers to is
-409 `facility-in-use` and should be archived instead.
+/v1/facilities/{id} (`facilities:delete`, owner and fleet manager) answers 204; a facility something refers to (a
+terminal, later a stop) is 409 `facility-in-use` and should be archived instead. An active terminal's facility
+cannot be archived either (409 `facility-in-use`).
 
 Every create, change and delete of a terminal or facility writes an event (`terminal.created`,
 `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`; `payload.changed` names the fields

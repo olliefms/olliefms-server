@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { Db } from "../db/client.js";
-import { backoffMs, claim, complete, fail, type JobRow, retryLater } from "./queue.js";
+import { backoffMs, claim, complete, fail, type JobRow, retryLater, superseded } from "./queue.js";
 
 // The background job runner. Each server instance runs one (JOBS=off turns it
 // off), and runners on several instances share the job table safely: a claim is
@@ -30,7 +30,9 @@ export type JobHandler = {
   // Runs the job. Throwing RetryableJobError queues it again with backoff until
   // maxAttempts; any other error is a bug or bad data, and gives up at once.
   run(payload: Record<string, unknown>, job: JobRow): Promise<void>;
-  // Called once when the job is given up on, before it is marked failed.
+  // Called once when the job is given up on, before it is marked failed. A
+  // newer job for the same key can be queued while it runs; a handler whose
+  // giving up writes elsewhere checks superseded() under its own lock.
   giveUp?(payload: Record<string, unknown>, error: string, job: JobRow): Promise<void>;
 };
 
@@ -84,6 +86,13 @@ export function createJobRunner(opts: {
   async function settle(job: JobRow, handler: JobHandler, error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     const retryable = error instanceof RetryableJobError;
+    // A newer job for the same key was queued while this one ran: it answers
+    // instead, so this one is neither retried nor given up on.
+    if (await superseded(db, job)) {
+      await complete(db, job);
+      log.warn(`job ${job.kind} ${job.id}: attempt ${job.attempts} failed, superseded by a newer job`);
+      return;
+    }
     if (retryable && job.attempts < job.maxAttempts) {
       const wait = Math.max(backoffMs(job.attempts, handler.backoff), error.retryAfterMs ?? 0);
       await retryLater(db, job, new Date(now().getTime() + wait), message);
@@ -114,7 +123,8 @@ export function createJobRunner(opts: {
     // A claim that lapsed on its last attempt (its runner died mid-run) has
     // had its tries.
     if (job.attempts > job.maxAttempts) {
-      await giveUp(job, handler, job.lastError ?? "the runner stopped while the job ran");
+      if (await superseded(db, job)) await complete(db, job);
+      else await giveUp(job, handler, job.lastError ?? "the runner stopped while the job ran");
       return true;
     }
     try {

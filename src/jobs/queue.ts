@@ -1,6 +1,7 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { job } from "../db/schema/index.js";
+import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 
 // Every write to the job table. Queueing runs in the caller's transaction, so
 // a job exists exactly when the write that wanted it commits. The runner
@@ -121,14 +122,35 @@ export async function complete(db: Db | Tx, j: JobRow): Promise<boolean> {
   return gone.length > 0;
 }
 
-// Back to the queue, to run again at runAfter.
-export async function retryLater(db: Db | Tx, j: JobRow, runAfter: Date, error: string): Promise<boolean> {
-  const rows = await db
-    .update(job)
-    .set({ status: "queued", runAfter, lockedBy: null, lockedUntil: null, lastError: clip(error) })
-    .where(held(j))
-    .returning({ id: job.id });
-  return rows.length > 0;
+// True when a newer job for the same dedupe key was queued while this one ran
+// (the write that queued it changed what this one was for). Retrying or giving
+// up on this one would then be wrong: the newer job answers instead.
+export async function superseded(db: Db | Tx, j: JobRow): Promise<boolean> {
+  if (j.dedupeKey === null) return false;
+  const [newer] = await db
+    .select({ id: job.id })
+    .from(job)
+    .where(and(eq(job.dedupeKey, j.dedupeKey), eq(job.status, "queued"), ne(job.id, j.id)))
+    .limit(1);
+  return newer !== undefined;
+}
+
+// Back to the queue, to run again at runAfter. A newer job queued for the same
+// key meanwhile takes its place: this one is dropped. Call with the pool, not
+// in a transaction, since the unique violation that says so aborts one.
+export async function retryLater(db: Db, j: JobRow, runAfter: Date, error: string): Promise<boolean> {
+  try {
+    const rows = await db
+      .update(job)
+      .set({ status: "queued", runAfter, lockedBy: null, lockedUntil: null, lastError: clip(error) })
+      .where(held(j))
+      .returning({ id: job.id });
+    return rows.length > 0;
+  } catch (err) {
+    const { code, constraint } = pgErrorOf(err);
+    if (code !== UNIQUE_VIOLATION || constraint !== "job_queued_dedupe") throw err;
+    return complete(db, j);
+  }
 }
 
 // Given up on: kept as failed, out of the queue.

@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { events, facility } from "../../src/db/schema/index.js";
+import { events, facility, user as userTable } from "../../src/db/schema/index.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -159,6 +159,18 @@ describe("facilities", () => {
     expect(row?.payload).toEqual({ changed: ["address", "coordinates"] });
   });
 
+  it("writes nothing when the contacts sent are the ones it has", async () => {
+    const contacts = [{ name: "Gate", phone: "+1 703 555 0100", email: "gate@example.com" }];
+    const first = await send("PATCH", `/v1/facilities/${google.id}`, dispatcher, { contacts });
+    const before = (await first.json()) as Facility;
+    const count = async () => (await t.db.select().from(events).where(eq(events.entityId, google.id))).length;
+    const events0 = await count();
+    const again = await send("PATCH", `/v1/facilities/${google.id}`, dispatcher, { contacts, tags: [] });
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as Facility).updatedAt).toBe(before.updatedAt);
+    expect(await count()).toBe(events0);
+  });
+
   it("archives a facility out of the default list, and restores it", async () => {
     const res = await send("PATCH", `/v1/facilities/${google.id}`, dispatcher, { archived: true });
     expect(await res.json()).toMatchObject({ archived: true });
@@ -227,6 +239,66 @@ describe("facilities", () => {
     const back = await send("PATCH", `/v1/terminals/${terminal.id}`, owner, { archived: false });
     expect(back.status).toBe(409);
     expect(await back.json()).toMatchObject({ type: `${PROBLEM}facility-unavailable` });
+  });
+
+  it("hands a new time zone on to the terminals at the facility", async () => {
+    const depot = await create({
+      name: "Depot",
+      address: { line1: "2 Depot Rd", city: "Memphis", state: "TN" },
+      timezone: "America/Chicago",
+    });
+    // The terminal takes the facility's time zone, and refuses another.
+    const made = await send("POST", "/v1/terminals", owner, { name: "Memphis", facilityId: depot.id });
+    expect(made.status).toBe(201);
+    const terminal = (await made.json()) as { id: string; timezone: string };
+    expect(terminal.timezone).toBe("America/Chicago");
+    const clash = await send("PATCH", `/v1/terminals/${terminal.id}`, owner, { timezone: "UTC" });
+    expect(clash.status).toBe(409);
+    expect(await clash.json()).toMatchObject({ type: `${PROBLEM}timezone-mismatch` });
+    // Changing the facility's moves the terminal's with it.
+    const moved = await send("PATCH", `/v1/facilities/${depot.id}`, dispatcher, {
+      timezone: "America/New_York",
+    });
+    expect(moved.status).toBe(200);
+    const after = (await (await get(owner, `/v1/terminals/${terminal.id}`)).json()) as { timezone: string };
+    expect(after.timezone).toBe("America/New_York");
+    const followed = await t.db
+      .select()
+      .from(events)
+      .where(and(eq(events.entityId, terminal.id), eq(events.type, "terminal.updated")));
+    expect(followed.map((e) => e.payload)).toContainEqual({ changed: ["timezone"] });
+    // Clearing the facility's leaves the terminal's as it was.
+    await send("PATCH", `/v1/facilities/${depot.id}`, dispatcher, { timezone: null });
+    const kept = (await (await get(owner, `/v1/terminals/${terminal.id}`)).json()) as { timezone: string };
+    expect(kept.timezone).toBe("America/New_York");
+  });
+
+  it("judges a write on the caller's account now, not on its token", async () => {
+    await createUser(t, { username: "fc-fleet", password: PASSWORD, roles: ["fleet_manager"] });
+    const fleet = (await accessTokenFor(t, "fc-fleet")).headers;
+    const doomed = await create({
+      name: "Demoted",
+      address: { line1: "3 Any St", city: "Here", state: "TN" },
+    });
+    const [user] = await t.db.select().from(userTable).where(eq(userTable.username, "fc-fleet"));
+    const demote = await send("PUT", `/v1/idp/users/${user?.id}/roles`, owner, { roles: ["dispatcher"] });
+    expect(demote.status).toBe(200);
+    // The token still carries facilities:delete; the account no longer does.
+    const res = await send("DELETE", `/v1/facilities/${doomed.id}`, fleet);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ type: `${PROBLEM}insufficient_scope` });
+    expect((await get(dispatcher, `/v1/facilities/${doomed.id}`)).status).toBe(200);
+  });
+
+  it("has trigram indexes for the text search", async () => {
+    const { rows } = await t.pool.query<{ indexname: string }>(
+      "select indexname from pg_indexes where tablename = 'facility' and indexdef like '%gin_trgm_ops%' order by 1",
+    );
+    expect(rows.map((r) => r.indexname)).toEqual([
+      "facility_address_line1_trgm_idx",
+      "facility_city_trgm_idx",
+      "facility_name_trgm_idx",
+    ]);
   });
 
   it("answers 404 for an id that is not a facility's", async () => {

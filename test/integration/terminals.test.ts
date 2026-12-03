@@ -181,6 +181,7 @@ describe("terminals", () => {
     const cases: unknown[] = [
       {},
       { name: "No zone" },
+      { name: "No zone, no facility", facilityId: null },
       { name: "", timezone: "UTC" },
       { name: "x".repeat(201), timezone: "UTC" },
       { name: "Bad\u0000name", timezone: "UTC" },

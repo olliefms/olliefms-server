@@ -286,7 +286,7 @@
           },
           "timezone": {
             "type": "string",
-            "description": "An IANA time zone name. Pay periods follow it."
+            "description": "An IANA time zone name. Pay periods follow it. At a facility that has a time zone, it is the facility's."
           },
           "notes": {
             "type": ["string", "null"]
@@ -346,7 +346,7 @@
           "timezone": {
             "type": "string",
             "maxLength": 64,
-            "description": "An IANA time zone name, such as America/Chicago",
+            "description": "Required unless the facility has a time zone, which the terminal then takes; one that differs is 409 timezone-mismatch",
             "example": "America/Chicago"
           },
           "notes": {
@@ -358,7 +358,7 @@
             "description": "Make it the default. The first terminal is the default whatever this says."
           }
         },
-        "required": ["name", "timezone"],
+        "required": ["name"],
         "additionalProperties": false
       },
       "TerminalPatch": {
@@ -378,7 +378,7 @@
           "timezone": {
             "type": "string",
             "maxLength": 64,
-            "description": "An IANA time zone name, such as America/Chicago",
+            "description": "Refused (409 timezone-mismatch) when it differs from the facility's time zone",
             "example": "America/Chicago"
           },
           "notes": {
@@ -7787,7 +7787,7 @@
             }
           },
           "409": {
-            "description": "Another terminal has the name (name-taken), the facility is missing or archived (facility-unavailable), or idempotency-in-progress",
+            "description": "Another terminal has the name (name-taken), the facility is missing or archived (facility-unavailable), the time zone differs from the facility's (timezone-mismatch), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8174,7 +8174,7 @@
             }
           },
           "409": {
-            "description": "Another terminal has the name (name-taken), the change would leave no default or archive the default (default-terminal), the facility is missing or archived (facility-unavailable), or idempotency-in-progress",
+            "description": "Another terminal has the name (name-taken), the change would leave no default or archive the default (default-terminal), the facility is missing or archived (facility-unavailable), the time zone differs from the facility's (timezone-mismatch), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

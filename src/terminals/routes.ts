@@ -1,8 +1,10 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
-import { SCOPE } from "../core/auth/scopes.js";
+import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
+import type { Tx } from "../db/client.js";
 import { archivedFilter, multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
@@ -22,7 +24,10 @@ const Terminal = z
     id: z.string(),
     name: z.string(),
     facilityId: z.string().nullable().openapi({ description: "The facility the terminal is at, when set" }),
-    timezone: z.string().openapi({ description: "An IANA time zone name. Pay periods follow it." }),
+    timezone: z.string().openapi({
+      description:
+        "An IANA time zone name. Pay periods follow it. At a facility that has a time zone, it is the facility's.",
+    }),
     notes: z.string().nullable(),
     isDefault: z.boolean().openapi({
       description: "The terminal a new driver or asset gets when none is named. Exactly one once any exists.",
@@ -48,7 +53,11 @@ const CreateBody = z
   .object({
     name,
     facilityId: facilityId.optional(),
-    timezone: timeZone,
+    timezone: timeZone.optional().openapi({
+      description:
+        "Required unless the facility has a time zone, which the terminal then takes; one that differs is " +
+        "409 timezone-mismatch",
+    }),
     notes: notes.optional(),
     isDefault: z.boolean().optional().openapi({
       description: "Make it the default. The first terminal is the default whatever this says.",
@@ -61,7 +70,9 @@ const PatchBody = z
   .object({
     name: name.optional(),
     facilityId: facilityId.optional(),
-    timezone: timeZone.optional(),
+    timezone: timeZone.optional().openapi({
+      description: "Refused (409 timezone-mismatch) when it differs from the facility's time zone",
+    }),
     notes: notes.optional(),
     isDefault: z
       .boolean()
@@ -142,7 +153,8 @@ const createTerminalRoute = classifyRoute(
       400: problemResponse("An invalid field (validation)"),
       409: problemResponse(
         "Another terminal has the name (name-taken), the facility is missing or archived " +
-          "(facility-unavailable), or idempotency-in-progress",
+          "(facility-unavailable), the time zone differs from the facility's (timezone-mismatch), or " +
+          "idempotency-in-progress",
       ),
       413: payloadTooLargeResponse("1 MiB"),
       422: problemResponse("The Idempotency-Key was used for another request (idempotency-mismatch)"),
@@ -175,8 +187,8 @@ const updateRoute = classifyRoute(
       404: missing,
       409: problemResponse(
         "Another terminal has the name (name-taken), the change would leave no default or archive the " +
-          "default (default-terminal), the facility is missing or archived (facility-unavailable), or " +
-          "idempotency-in-progress",
+          "default (default-terminal), the facility is missing or archived (facility-unavailable), the time " +
+          "zone differs from the facility's (timezone-mismatch), or idempotency-in-progress",
       ),
       413: payloadTooLargeResponse("1 MiB"),
       422: problemResponse("The Idempotency-Key was used for another request (idempotency-mismatch)"),
@@ -192,6 +204,18 @@ const caller = (c: Context<PrincipalEnv>): SignedIn => {
   if (p.kind === "anonymous") throw signInRequired(c);
   return p;
 };
+
+// The caller's authority now, judged first in the write's transaction: in
+// built-in mode its scopes cut down to its account's entitlement, so a caller
+// disabled or demoted since its token was minted is refused at once.
+const authorityFor = (deps: AppDeps, c: Context<PrincipalEnv>, p: SignedIn, scope: Scope) => ({
+  config: { isolationLevel: "read committed" } as const,
+  current: async (tx: Tx) => {
+    const current = await currentAuthority(tx, deps.builtin, p);
+    assertStillHolds(current, scope, c.get("scopePrefix"));
+    return current;
+  },
+});
 
 // The id in its one spelling, or null when it cannot be a terminal's.
 const idOf = (given: string) => (UUID_RE.test(given) ? given.toLowerCase() : null);
@@ -222,6 +246,7 @@ export function mountTerminalRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(createTerminalRoute, async (c) => {
     const p = caller(c);
     const input = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.terminalsWrite);
     const { status, body } = await replayOrRun(
       deps.db,
       c.req.header("idempotency-key"),
@@ -232,6 +257,8 @@ export function mountTerminalRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         const row = await createTerminal(tx, current, input);
         return { status: 201, body: presentTerminal(current, row) };
       },
+      authority.config,
+      authority.current,
     );
     return c.json(body as TerminalBody, status as 201);
   });
@@ -240,6 +267,7 @@ export function mountTerminalRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
     const patch = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.terminalsWrite);
     const { status, body } = await replayOrRun(
       deps.db,
       c.req.header("idempotency-key"),
@@ -251,6 +279,8 @@ export function mountTerminalRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         if (!row) throw noSuchTerminal();
         return { status: 200, body: presentTerminal(current, row) };
       },
+      authority.config,
+      authority.current,
     );
     return c.json(body as TerminalBody, status as 200);
   });

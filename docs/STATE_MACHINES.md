@@ -347,7 +347,7 @@ Invariants:
 - **T2.** Each event id is written at most once per stream.
 - **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. A stream opened without a cursor that has not written a frame gives its client nothing to resume from, so it still loses the gap's events (#19).
 - **T4.** A stream ends within one heartbeat of its principal losing access through its credential or its principal's status, and at its token's `exp` at the latest. A change of scopes is not seen before `exp` (since #18; a legacy session's stream used to end on one). No query is added per event.
-- **T5.** A stream opened with an access token or a device bearer never writes a frame after it expires.
+- **T5.** `timezone` is required: pay periods (R20 and the pay work) follow it. A terminal at a facility that has a time zone has that one: a terminal created at or moved to it takes it, one that differs is 409 `timezone-mismatch`, and a facility's new time zone is written to every terminal at it in the facility's transaction (one `terminal.updated` with `changed: ["timezone"]` each). Clearing a facility's time zone leaves its terminals' as they are. That facility write takes `TERMINAL_WRITE_LOCK` before the facility row, the order terminal writes take them.
 
 Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
 
@@ -922,5 +922,6 @@ Invariants:
 - **F1.** `lat` and `lng` are both null or both set, in range (CHECKs `facility_coordinates_paired`, `facility_lat_range`, `facility_lng_range`). Nothing geocodes yet: coordinates are set by hand. A new address without coordinates in the same patch clears them.
 - **F2.** Terminals refer to a facility, and stops (R21, R22) will, with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays.
 - **F4.** An active terminal's facility is never archived (T4).
+- **F6.** Every terminal and facility write judges its caller with `currentAuthority` first in its read-committed transaction, so a demoted or disabled built-in account is refused (403 `insufficient_scope`) though its token still carries the scope.
 - **F5.** The address is stored in parts: line 1, city, state (uppercase) and country (ISO 3166-1 alpha-2, CHECK `facility_country_code`) required; line 2 and postal code optional. A patch replaces the whole address.
 - **F3.** Each create, change and delete writes one event (`facility.created`, `facility.updated` with `payload.changed`, `facility.deleted`) last in its transaction. A patch that changes nothing writes no row and no event.

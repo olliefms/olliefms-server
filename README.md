@@ -1017,6 +1017,10 @@ second and asks for a way to reach busy clients: set `GEOCODING_CONTACT` to an
 email address, or `NOMINATIM_URL` to your own instance. `GEOCODING=off` turns
 geocoding off; facilities without coordinates then stay `pending`.
 
+Settings, egress, several instances, the upgrade to migration 0032, and how to
+look at jobs and fix a facility that did not geocode:
+[docs/operations/jobs-and-geocoding.md](docs/operations/jobs-and-geocoding.md).
+
 ### Per-network limits
 
 The API limits its own token, authorize, sign-in, passkey, link, unlock and

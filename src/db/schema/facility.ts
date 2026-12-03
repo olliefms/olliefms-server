@@ -1,0 +1,100 @@
+import { sql } from "drizzle-orm";
+import { check, doublePrecision, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { uuidv7 } from "../../ids.js";
+import { principal } from "./principal.js";
+
+// Someone to talk to at a facility. Every field is optional, but the route
+// refuses a contact with none set.
+export type FacilityContact = {
+  name?: string;
+  role?: string;
+  phone?: string;
+  email?: string;
+  notes?: string;
+};
+
+export const GEOCODE_STATUSES = ["pending", "geocoded", "manual", "not_found", "failed"] as const;
+export type GeocodeStatus = (typeof GEOCODE_STATUSES)[number];
+
+// A place: a shipper, a consignee, a yard, a terminal's site. Terminals
+// reference it, and stops will (R21, R22); a facility anything references
+// cannot be deleted. Coordinates come from the geocoder (src/facilities/geocode.ts)
+// or are set by hand. src/facilities/store.ts is the code that writes it.
+export const facility = pgTable(
+  "facility",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    name: text("name").notNull(),
+    // The address in parts. state is a state or province code; country is
+    // ISO 3166-1 alpha-2.
+    addressLine1: text("address_line1").notNull(),
+    addressLine2: text("address_line2"),
+    city: text("city").notNull(),
+    state: text("state").notNull(),
+    postalCode: text("postal_code"),
+    country: text("country").notNull().default("US"),
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    // Where the coordinates came from. pending: none yet, a geocode job is
+    // queued; geocoded: the geocoder found them; manual: set by hand;
+    // not_found: no geocoder matched the address; failed: the geocoders could
+    // not be reached, and the job gave up. Coordinates are set exactly when it
+    // is geocoded or manual.
+    geocodeStatus: text("geocode_status", { enum: GEOCODE_STATUSES }).notNull().default("pending"),
+    // Geocoded only: which geocoder, the address as it matched it, and when.
+    geocodeSource: text("geocode_source", { enum: ["census", "nominatim"] }),
+    geocodedAddress: text("geocoded_address"),
+    geocodedAt: timestamp("geocoded_at", { withTimezone: true }),
+    // An IANA time zone name, checked by the route.
+    timezone: text("timezone"),
+    // manual: set by hand, and kept whatever the coordinates do. coordinates:
+    // looked up from lat and lng, and looked up again when they change. Set
+    // exactly when timezone is.
+    timezoneSource: text("timezone_source", { enum: ["manual", "coordinates"] }),
+    notes: text("notes"),
+    // Lowercase, trimmed and distinct, in the order given.
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    contacts: jsonb("contacts").$type<FacilityContact[]>().notNull().default([]),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => principal.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    index("facility_tags_idx").using("gin", table.tags),
+    // For the list's q, a case-insensitive substring match (pg_trgm, created
+    // by migration 0031).
+    index("facility_name_trgm_idx").using("gin", table.name.op("gin_trgm_ops")),
+    index("facility_address_line1_trgm_idx").using("gin", table.addressLine1.op("gin_trgm_ops")),
+    index("facility_city_trgm_idx").using("gin", table.city.op("gin_trgm_ops")),
+    index("facility_state_idx").on(table.country, table.state),
+    check("facility_country_code", sql`${table.country} ~ '^[A-Z]{2}$'`),
+    check("facility_coordinates_paired", sql`(${table.lat} is null) = (${table.lng} is null)`),
+    check("facility_lat_range", sql`${table.lat} between -90 and 90`),
+    check("facility_lng_range", sql`${table.lng} between -180 and 180`),
+    check(
+      "facility_geocode_status",
+      sql`${table.geocodeStatus} in (${sql.raw(GEOCODE_STATUSES.map((v) => `'${v}'`).join(", "))})`,
+    ),
+    check(
+      "facility_geocode_coordinates",
+      sql`(${table.lat} is not null) = (${table.geocodeStatus} in ('geocoded', 'manual'))`,
+    ),
+    check(
+      "facility_geocode_result",
+      sql`(${table.geocodeStatus} = 'geocoded') = (${table.geocodeSource} is not null and ${table.geocodedAt} is not null)`,
+    ),
+    check(
+      "facility_timezone_source",
+      sql`(${table.timezone} is null) = (${table.timezoneSource} is null) and coalesce(${table.timezoneSource} in ('manual', 'coordinates'), true)`,
+    ),
+    check("facility_contacts_array", sql`jsonb_typeof(${table.contacts}) = 'array'`),
+  ],
+);

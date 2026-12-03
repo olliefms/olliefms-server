@@ -172,6 +172,14 @@ export const deviceRevoked = () =>
 export const internalError = () => new Problem(500, "internal", "Internal Server Error");
 export const conflict = (detail: string, extra?: Record<string, unknown>) =>
   new Problem(409, "conflict", "Conflict", detail, extra);
+// Domain conflicts, each with a type of its own so a client can tell them apart.
+export const nameTaken = (detail: string) => new Problem(409, "name-taken", "Conflict", detail);
+export const defaultTerminal = (detail: string) => new Problem(409, "default-terminal", "Conflict", detail);
+export const facilityInUse = (detail = "Something still refers to this facility; archive it instead") =>
+  new Problem(409, "facility-in-use", "Conflict", detail);
+export const timezoneMismatch = (detail: string) => new Problem(409, "timezone-mismatch", "Conflict", detail);
+export const facilityUnavailable = (detail: string) =>
+  new Problem(409, "facility-unavailable", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

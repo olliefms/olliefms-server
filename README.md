@@ -370,7 +370,37 @@ rows are deleted, and `/v1/auth/device-sessions` and `/v1/auth/unlock` are
 gone. Enrol each tablet again as a truck device. Stop servers running the
 older version before migrating.
 
-## Built-in authorization server
+## Terminals and facilities
+
+Terminals are the fleet's home bases; facilities are the places loads are
+picked up and delivered (`/v1/terminals`, `/v1/facilities`; `src/llms.txt` has
+the API detail). Who may do what, by role:
+
+| | Owner | Fleet manager | Dispatcher | Driver |
+|---|---|---|---|---|
+| Read terminals and facilities | yes | yes | yes | no |
+| Create and change facilities | yes | yes | yes | no |
+| Delete facilities | yes | yes | no | no |
+| Create and change terminals | yes | yes | no | no |
+
+Set up at least one terminal before drivers exist (R20): the first terminal
+created becomes the default, which new drivers and assets will get when none
+is named. The default can be moved to another terminal but never cleared or
+archived. A terminal's time zone sets its drivers' pay periods. Put the
+terminal at its yard's facility and it takes the facility's time zone, and
+follows it when the facility's changes, so set the time zone on the facility,
+or let it come from the facility's coordinates once its address is geocoded.
+
+A facility's address is geocoded in the background (see Background jobs and
+geocoding below); coordinates can also be entered by hand. A facility
+that a terminal uses cannot be deleted, or archived while that terminal is
+active; archive facilities rather than deleting them once loads exist.
+
+Every create, change and delete is checked against the caller's account as it
+is now, not just the access token, so taking a role away or disabling an
+account stops that person's terminal and facility changes at once, even with
+a token that has not expired. Reading still works until the token expires.
+
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
 OpenID Connect authorization server at `IDP_ISSUER`. Its discovery document is
@@ -951,7 +981,7 @@ means no CORS headers at all.
 For a listed origin, `/v1/*`, `/openapi.json`, `/llms.txt` and `/.well-known/*`
 answer with `Access-Control-Allow-Origin`, errors and event streams included,
 and expose `WWW-Authenticate`, `Retry-After` and `Location`. A preflight needs no token, allows `GET`,
-`HEAD`, `POST` and `DELETE` with `Authorization`, `Content-Type`,
+`HEAD`, `POST`, `PUT`, `PATCH` and `DELETE` with `Authorization`, `Content-Type`,
 `Idempotency-Key` and `Last-Event-ID`, and may be cached for 10 minutes. An
 origin that is not listed gets no CORS header, so its browser blocks the
 answer. Credentials are never allowed: send the token in `Authorization`, not a
@@ -998,6 +1028,28 @@ Windows will not show the proxy the real client address.
 API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
+
+### Background jobs and geocoding
+
+Work that must survive a restart or wait on another service runs as a job: a
+row in the `job` table, claimed by a runner with a lease and `SKIP LOCKED`, so
+every instance can run one side by side. `JOBS=off` stops an instance's runner;
+the jobs wait for one that runs. A job a service refused (down, busy) is
+retried with exponential backoff; one given up on stays in the table as
+`failed`, with its last error.
+
+The first job is facility geocoding. A facility without coordinates is looked
+up with the US Census Bureau geocoder (US addresses, no key) and then
+OpenStreetMap Nominatim, and its time zone follows from the coordinates unless
+one was set by hand. Nothing leaves the server but the address's street, city,
+state, postal code and country. The public Nominatim allows one request a
+second and asks for a way to reach busy clients: set `GEOCODING_CONTACT` to an
+email address, or `NOMINATIM_URL` to your own instance. `GEOCODING=off` turns
+geocoding off; facilities without coordinates then stay `pending`.
+
+Settings, egress, several instances, the upgrade to migration 0032, and how to
+look at jobs and fix a facility that did not geocode:
+[docs/operations/jobs-and-geocoding.md](docs/operations/jobs-and-geocoding.md).
 
 ### Per-network limits
 
@@ -1093,6 +1145,20 @@ The proxy log is JSON. `request.remote_ip` for those two requests must be
 that machine's IPv4 address and its IPv6 address. A bridge gateway address,
 or the same address for both, means the proxy is not seeing the client.
 Until this check has been run, the client address the limiters key on is not verified.
+
+### Database
+
+The server needs PostgreSQL 13 or later. The compose file runs
+`pgvector/pgvector:pg17`. Migrations run at boot, as the user in
+`DATABASE_URL`, and migration 0031 runs `CREATE EXTENSION IF NOT EXISTS
+pg_trgm` for the facility search indexes. `pg_trgm` ships with PostgreSQL and
+is a trusted extension, so a user that owns the database (or has `CREATE` on
+it) can create it, and the compose setup needs nothing. On a managed database,
+check that `pg_trgm` is allowed before upgrading: Azure Database for PostgreSQL
+needs it added to the `azure.extensions` server parameter; Amazon RDS, Cloud
+SQL and most others allow it by default. If the server's user cannot create
+extensions, have an administrator run `CREATE EXTENSION pg_trgm;` in the
+database first; boot then finds it in place.
 
 ## Development
 

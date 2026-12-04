@@ -14,7 +14,7 @@ export const MAX_TRAILERS = 3;
 
 // Every write to trucks, trailers, truck seats and trailer hitches. Each runs
 // in its caller's transaction, takes the fleet lock first (src/fleet/common.ts),
-// and writes its events last.
+// and queues its events, which are written at commit (src/events/journal.ts).
 
 export type TruckRow = typeof truck.$inferSelect;
 export type TrailerRow = typeof trailer.$inferSelect;
@@ -133,7 +133,7 @@ async function createAsset(
       .returning(),
   )) as (TruckRow | TrailerRow)[];
   if (!row) throw new Error(`create ${kind}: insert returned no row`);
-  await fleetEvent(tx, actor, kind, "created", row.id, { unitNumber: row.unitNumber });
+  fleetEvent(tx, actor, kind, "created", row.id, { unitNumber: row.unitNumber });
   return row;
 }
 
@@ -191,7 +191,7 @@ async function updateAsset(
     | TrailerRow
   )[];
   if (!row) throw new Error(`update ${kind}: update returned no row`);
-  await fleetEvent(tx, actor, kind, "updated", row.id, { changed });
+  fleetEvent(tx, actor, kind, "updated", row.id, { changed });
   return row;
 }
 
@@ -226,7 +226,7 @@ async function deleteAsset(tx: Tx, actor: SignedIn, kind: Kind, id: string): Pro
     throw err;
   }
   if (!gone) return false;
-  await fleetEvent(tx, actor, kind, "deleted", gone.id, { unitNumber: gone.unitNumber });
+  fleetEvent(tx, actor, kind, "deleted", gone.id, { unitNumber: gone.unitNumber });
   return true;
 }
 
@@ -445,7 +445,7 @@ export async function setRoster(
   const others = [...new Set(ending.map((s) => s.truckId).filter((id) => id !== truckId))].sort();
   const crew = await crewOf(tx, [truckId, ...others]);
   for (const id of [truckId, ...others]) {
-    await fleetEvent(tx, actor, "truck", "updated", id, {
+    fleetEvent(tx, actor, "truck", "updated", id, {
       changed: ["driverIds"],
       driverIds: crew.get(id)?.driverIds ?? [],
     });
@@ -528,7 +528,7 @@ export async function setTrailers(
   const others = [...new Set(ending.map((h) => h.truckId).filter((id) => id !== truckId))].sort();
   const crew = await crewOf(tx, [truckId, ...others]);
   for (const id of [truckId, ...others]) {
-    await fleetEvent(tx, actor, "truck", "updated", id, {
+    fleetEvent(tx, actor, "truck", "updated", id, {
       changed: ["trailerIds"],
       trailerIds: crew.get(id)?.trailerIds ?? [],
     });

@@ -272,9 +272,9 @@ Not implemented yet: pruning old keys (spec §14, the maintenance job). Rows sta
 
 ## 7. Event journal
 
-`events` is append-only: triggers reject UPDATE, DELETE, and TRUNCATE (migrations 0006, 0007). An AFTER INSERT trigger sends `pg_notify('olliefms_events', id)`, which Postgres delivers at commit (migration 0004). `writeEvent` (`src/events/journal.ts`) is the only writer.
+`events` is append-only: triggers reject UPDATE, DELETE, and TRUNCATE (migrations 0006, 0007). An AFTER INSERT trigger sends `pg_notify('olliefms_events', id)`, which Postgres delivers at commit (migration 0004). `writeEvent` (`src/events/journal.ts`) is the only writer. Since #19, `writeEvent` in a transaction queues the row, and the transaction inserts it as its last statements, just before COMMIT (a `beforeCommit` hook, `src/db/commit.ts`); given the pool, it writes at once in a transaction of its own.
 
-Per row: Uncommitted → Committed (*terminal*), or Uncommitted → rolled back (the id becomes a permanent gap).
+Per row: Queued (in memory, no id) → Uncommitted (inserted at commit) → Committed (*terminal*), or Queued → dropped when the transaction rolls back before commit (no id is drawn), or Uncommitted → rolled back (the id becomes a permanent gap).
 
 Invariants:
 
@@ -282,7 +282,9 @@ Invariants:
 - **E2.** Ids become visible in increasing order. A reader that has seen id `x` never later sees a committed id `< x`, which makes `id > cursor` a lossless resume (`Last-Event-ID`, `since`, list cursors).
   - Before #15, a bigserial drawn at insert let two writers commit out of id order (F3).
   - Since #15, `writeEvent` takes `pg_advisory_xact_lock(EVENTS_WRITE_LOCK)` before the insert. Event-writing transactions therefore commit in id order.
-  - Cost: event-writing transactions serialize from their first `writeEvent` until commit, so write the event last in an action. Throughput, the unenforced write-last rule, and a lock-free alternative are on #19.
+  - Since #19, the lock is taken at commit, not at `writeEvent`: a transaction's queued events and notifications are inserted, in the order queued, after its own work, under one lock taken just before them (`writeInIdOrder`). Writers serialize only over those inserts and the COMMIT. A writer holding the lock waits on nothing but its commit, so the lock is never part of a deadlock, and `writeEvent` may be called anywhere in a transaction. Before, the lock was held from the first `writeEvent` until commit, and an action that wrote its event before taking a row lock could deadlock with one that did the reverse.
+  - A nested transaction (savepoint) refuses `writeEvent` and `createNotification`: rolling back the savepoint could not take the queued row back.
+  - Decided on #19: the global lock stays (ordering by a post-commit sequencer, or a transaction-id visibility horizon, were the alternatives). The horizon needs cursors ordered by transaction id, not event id: a lower event id can belong to a transaction with a higher id that commits later. High-volume telemetry (vehicle positions) is not written to the journal.
 - **E3.** An event is written only when a handler calls `writeEvent`. Sign-in, device enrol, unlock, rotate and revoke, credential revoke and the admin CLI write no events.
 - **E4.** An event's visibility is decided per entity kind (`registerEventVisibility`). An unregistered kind is visible to no one. Production registers none yet (tracked on #7).
 - **E5.** For an access token (either mode), `actor_id` is the principal id and `actor_kind` is its label for that request (`service` when `sub` equals the client id, otherwise `user`). For a device, `actor_kind` is `device` and `actor_id` its principal id (the device id); who sat in the truck is for the domain row that accepts the device's action to record. None of these sets `on_behalf_of_user_id`. Rows written by a legacy session (before #18) have `actor_kind = 'user'` and the principal id, as a token's do. `apikey` is a legacy `actor_kind`: rows written before API keys were removed keep it, with the key id in `actor_id` and the principal id in `on_behalf_of_user_id` (the column keeps its name within API major 1). Nothing writes that kind now, and those rows are served as written (E1). Neither id column has a foreign key. A built-in principal has its user's id, so older rows name the same principal.
@@ -335,7 +337,7 @@ On an access token (either mode, section 13) the stream ends at the token's `exp
 
 | From | Event | To |
 | --- | --- | --- |
-| (none) | request (not HEAD) | Subscribed → Replaying (when a cursor is given) or Draining |
+| (none) | request (not HEAD) | Subscribed → Replaying (from the cursor, or from the source's highest id with an id-only start frame when none is given) |
 | (none) | request with an access token at or past `exp` | (none): 401 `invalid_token` |
 | Replaying | empty or short page | Draining (or Ended if the buffer overflowed) |
 | Replaying | full page that sent a visible id | Ended (client resumes from that id) |
@@ -350,7 +352,7 @@ Invariants:
 
 - **T1.** No live frame is written after the buffer overflowed, so `Last-Event-ID` never moves past a row the stream dropped.
 - **T2.** Each event id is written at most once per stream.
-- **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. A stream opened without a cursor that has not written a frame gives its client nothing to resume from, so it still loses the gap's events (#19).
+- **T3.** A stream never stays Live after missing events it cannot redeliver. Since #15, a bus gap ends it. Since #19, a stream opened without a cursor reads the highest id its source has (after subscribing), replays after it, and sends it as an id-only frame (`id: N`, no data): at once when the live buffer is empty, otherwise after the buffer is written. Its client therefore always has a `Last-Event-ID` to resume from. The id may be a row the caller cannot see; it reveals only how far ids have reached, as a list cursor already does. Before #19 such a stream lost the gap's events. A `since` or `Last-Event-ID` of 0 now replays from the start; before, 0 meant no replay.
 - **T4.** A stream ends within one heartbeat of its principal losing access through its credential or its principal's status, and at its token's `exp` at the latest. A change of scopes is not seen before `exp` (since #18; a legacy session's stream used to end on one). No query is added per event.
 
 Known and tracked on #12: heartbeat checks can overlap when the database is slow, and paging through hidden rows has no cap per request.
@@ -868,7 +870,7 @@ Per row: Uncommitted → Unread (committed, `read_at` null) → Read (`read_at` 
 
 | From | Event | To |
 | --- | --- | --- |
-| (none) | `createNotification(tx, …)` in the causing write's transaction | Uncommitted |
+| (none) | `createNotification(tx, …)` in the causing write's transaction | Queued (inserted, Uncommitted, at that transaction's commit) |
 | Uncommitted | that transaction commits | Unread (delivered on the recipient's streams) |
 | Uncommitted | that transaction rolls back | (none) |
 | Unread | `POST /v1/notifications/{id}/read` by the recipient | Read |
@@ -877,7 +879,7 @@ Per row: Uncommitted → Unread (committed, `read_at` null) → Read (`read_at` 
 Invariants:
 
 - **O1.** A notification exists only if its causing write committed. `createNotification` refuses to run outside a transaction.
-- **O2.** Ids become visible in increasing order, as events do (E2): `createNotification` takes `EVENTS_WRITE_LOCK` before its insert, held until commit, so call it last, just before `writeEvent` (the lock is reentrant within the transaction).
+- **O2.** Ids become visible in increasing order, as events do (E2): `createNotification` queues its row like `writeEvent`, and the transaction inserts it at commit under `EVENTS_WRITE_LOCK` (since #19; before, it took the lock at the call and had to come last). It returns nothing: the row does not exist until commit.
 - **O3.** A principal reaches only its own notifications, on every path: the list, mark-read (another's is 404), the stream's live frames and its `Last-Event-ID` replay (`src/policy/notifications.ts`). There is no scope for any particular notification, and the truck-device bundle holds no `notifications:*`, so a device is refused by the routes' scope gate.
 - **O4.** Marking read writes no event and is the only change a row sees. Rows are not deleted. Mark-read refuses `Idempotency-Key` (400): it is idempotent by itself and records nothing for a replay.
 - **O5.** Ids come from one sequence shared by every recipient, as event ids do. A recipient can count other principals' notifications from the gaps between its own ids; the ids reveal nothing else about them.

@@ -1,9 +1,10 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
 import { isSignedIn } from "../../src/core/auth/principal.js";
 import { ALL_SCOPES, SCOPE } from "../../src/core/auth/scopes.js";
 import type { Db } from "../../src/db/client.js";
+import { beforeCommit } from "../../src/db/commit.js";
 import { events, notification } from "../../src/db/schema/index.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { EVENTS_WRITE_LOCK, writeEvent } from "../../src/events/journal.js";
@@ -55,34 +56,42 @@ async function person(username: string, role: "driver" | "dispatcher" | "owner")
 
 class Refused extends Error {}
 
-// The id the last produce() drew, whether or not it committed.
-let lastDrawn = 0;
+// The cause of the last produce(), whether or not it committed.
+let lastCause = "";
+let causes = 0;
 
-// The tests' stand-in for a causing write: a notification, then the write's
-// event last, in one transaction. fail rolls the whole write back.
+// The tests' stand-in for a causing write: a notification and the write's
+// event, in one transaction, both inserted at its commit. fail rolls the whole
+// write back. Returns the committed notification, read back by its cause.
 async function produce(recipient: string, opts: { type?: string; fail?: boolean } = {}) {
+  const cause = `c-${++causes}`;
+  lastCause = cause;
   try {
-    return await t.db.transaction(async (tx) => {
-      const row = await createNotification(tx, {
+    await t.db.transaction(async (tx) => {
+      createNotification(tx, {
         recipient,
         type: opts.type ?? "test.caused",
-        entity: { kind: "testcause", id: "c-1" },
+        entity: { kind: "testcause", id: cause },
         payload: { note: "from the test producer" },
       });
-      lastDrawn = row.id;
-      await writeEvent(tx, {
+      writeEvent(tx, {
         type: "testcause.written",
         entityKind: "testcause",
-        entityId: String(row.id),
+        entityId: cause,
         actor: { kind: "system" },
       });
       if (opts.fail) throw new Refused("the causing write failed");
-      return row;
     });
   } catch (err) {
     if (err instanceof Refused) return null;
     throw err;
   }
+  const [row] = await t.db
+    .select()
+    .from(notification)
+    .where(and(eq(notification.entityKind, "testcause"), eq(notification.entityId, cause)));
+  if (!row) throw new Error(`no notification for ${cause}`);
+  return row;
 }
 
 const json = async <T>(res: Response) => (await res.json()) as T;
@@ -114,7 +123,8 @@ async function readStream(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let text = "";
-  const idsOf = () => [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+  // Frames that carry a notification; a no-cursor stream's id-only start frame is not one.
+  const idsOf = () => [...text.matchAll(/^id: (\d+)\nevent:/gm)].map((m) => Number(m[1]));
   const deadline = Date.now() + budgetMs;
   try {
     for (;;) {
@@ -155,9 +165,9 @@ const notificationsFor = (principalId: string) =>
 describe("createNotification", () => {
   it("refuses to run outside a transaction", async () => {
     const driver = await person("nt.pool", "driver");
-    await expect(
+    expect(() =>
       createNotification(t.db as Db, { recipient: driver.principalId, type: "test.caused" }),
-    ).rejects.toThrow(/transaction/);
+    ).toThrow(/transaction/);
     expect(await notificationsFor(driver.principalId)).toEqual([]);
   });
 
@@ -165,18 +175,17 @@ describe("createNotification", () => {
     const driver = await person("nt.rollback", "driver");
     const res = await openStream(driver.headers);
     expect(await produce(driver.principalId, { fail: true })).toBeNull();
-    const rolledBack = lastDrawn;
-    expect(rolledBack).toBeGreaterThan(0);
+    const rolledBack = lastCause;
     const kept = await produce(driver.principalId);
     if (!kept) throw new Error("no notification");
     const read = await readStream(res, 2_000, (ids) => ids.includes(kept.id));
     expect(read.ids).toEqual([kept.id]);
-    // The rolled-back row drew an id, and neither it nor its causing write committed.
+    // Neither the rolled-back notification nor its causing write committed.
     expect((await notificationsFor(driver.principalId)).map((n) => n.id)).toEqual([kept.id]);
-    expect(await t.db.select().from(notification).where(eq(notification.id, rolledBack))).toEqual([]);
+    expect(await t.db.select().from(notification).where(eq(notification.entityId, rolledBack))).toEqual([]);
     const caused = await t.db.select().from(events).where(eq(events.entityKind, "testcause"));
-    expect(caused.map((e) => e.entityId)).toContain(String(kept.id));
-    expect(caused.map((e) => e.entityId)).not.toContain(String(rolledBack));
+    expect(caused.map((e) => e.entityId)).toContain(kept.entityId);
+    expect(caused.map((e) => e.entityId)).not.toContain(rolledBack);
   });
 
   it("commits notifications in id order: a later writer waits for an earlier one to commit", async () => {
@@ -186,25 +195,25 @@ describe("createNotification", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let firstId = 0;
     let firstInserted!: () => void;
     const inserted = new Promise<void>((resolve) => {
       firstInserted = resolve;
     });
-    // The first writer draws its id and holds its transaction open.
+    // The first writer's row is inserted at commit; a hook queued after it
+    // holds the transaction open between that insert and COMMIT.
     const first = t.db.transaction(async (tx) => {
-      const row = await createNotification(tx, { recipient: driver.principalId, type: "test.first" });
-      firstId = row.id;
-      firstInserted();
-      await held;
-      return row;
+      createNotification(tx, { recipient: driver.principalId, type: "test.first" });
+      beforeCommit(tx, async () => {
+        firstInserted();
+        await held;
+      });
     });
     await inserted;
     // The second writer starts while the first is open, and must not commit
     // ahead of it: a reader at its id would skip the first one forever.
-    const second = t.db.transaction((tx) =>
-      createNotification(tx, { recipient: driver.principalId, type: "test.second" }),
-    );
+    const second = t.db.transaction(async (tx) => {
+      createNotification(tx, { recipient: driver.principalId, type: "test.second" });
+    });
     await expect
       .poll(
         async () =>
@@ -218,8 +227,11 @@ describe("createNotification", () => {
       .toBe("1");
     expect(await notificationsFor(driver.principalId)).toEqual([]);
     release();
-    const [a, b] = await Promise.all([first, second]);
-    expect(a.id).toBe(firstId);
+    await Promise.all([first, second]);
+    const rows = await notificationsFor(driver.principalId);
+    const a = rows.find((r) => r.type === "test.first");
+    const b = rows.find((r) => r.type === "test.second");
+    if (!a || !b) throw new Error("missing rows");
     expect(b.id).toBeGreaterThan(a.id);
     const read = await readStream(res, 2_000, (ids) => ids.length >= 2);
     expect(read.ids).toEqual([a.id, b.id]);
@@ -240,9 +252,9 @@ describe("the events lock and the id", () => {
       await holder.query("begin");
       await holder.query("select pg_advisory_xact_lock($1::bigint)", [EVENTS_WRITE_LOCK]);
       const before = await seq();
-      const waiting = t.db.transaction((tx) =>
-        createNotification(tx, { recipient: driver.principalId, type: "test.lockfirst" }),
-      );
+      const waiting = t.db.transaction(async (tx) => {
+        createNotification(tx, { recipient: driver.principalId, type: "test.lockfirst" });
+      });
       await expect
         .poll(
           async () =>
@@ -258,8 +270,9 @@ describe("the events lock and the id", () => {
       // could commit after a higher one.
       expect(await seq()).toBe(before);
       await holder.query("commit");
-      const row = await waiting;
-      expect(row.recipientPrincipalId).toBe(driver.principalId);
+      await waiting;
+      const [row] = await notificationsFor(driver.principalId);
+      expect(row?.type).toBe("test.lockfirst");
     } finally {
       await holder.query("rollback").catch(() => {});
       holder.release();
@@ -330,13 +343,13 @@ describe("the bus", () => {
     // Subscribed before anything is written, so a leaked row would reach it.
     await expect.poll(() => t.eventBus.subscriberCount(), { timeout: 2_000 }).toBe(baseline + 1);
     // A notification whose entity kind the events stream would show, then an event marker.
-    await t.db.transaction((tx) =>
+    await t.db.transaction(async (tx) => {
       createNotification(tx, {
         recipient: owner.principalId,
         type: "nt.crossed",
         entity: { kind: "nt-cross", id: "n-1" },
-      }),
-    );
+      });
+    });
     await writeEvent(t.db, {
       type: "nt.marker",
       entityKind: "nt-cross",
@@ -378,7 +391,7 @@ describe("own notifications only", () => {
       id: mine,
       type: "test.caused",
       entityKind: "testcause",
-      entityId: "c-1",
+      entityId: expect.stringMatching(/^c-\d+$/),
       payload: { note: "from the test producer" },
       createdAt: expect.any(String),
       readAt: null,

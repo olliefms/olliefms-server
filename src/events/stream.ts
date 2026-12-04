@@ -1,5 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, eq, gt, type SQL } from "drizzle-orm";
+import { and, eq, gt, max, type SQL } from "drizzle-orm";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
@@ -124,6 +124,13 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
             .where(and(gt(events.id, after), ...entityConds(f)))
             .orderBy(events.id)
             .limit(limit),
+        head: async () => {
+          const [row] = await deps.db
+            .select({ top: max(events.id) })
+            .from(events)
+            .where(and(...entityConds(f)));
+          return row?.top ?? 0;
+        },
         visible: (e) => matches(f, e) && eventVisibleTo(principal, e),
         frame,
       }),

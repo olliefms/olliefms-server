@@ -12,7 +12,7 @@ import type { FacilityAddress } from "../policy/facilities.js";
 import { lockTerminals } from "../terminals/store.js";
 
 // Every write to the facility table. Each runs in its caller's transaction and
-// writes its event last.
+// queues its events, which are written at commit.
 
 export type FacilityRow = typeof facility.$inferSelect;
 
@@ -136,7 +136,7 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
     .returning();
   if (!row) throw new Error("createFacility: insert returned no row");
   if (row.geocodeStatus === "pending") await queueGeocode(tx, row.id);
-  await event(tx, actor, "facility.created", row.id, { name: row.name });
+  event(tx, actor, "facility.created", row.id, { name: row.name });
   return row;
 }
 
@@ -253,7 +253,7 @@ export async function updateFacility(
   if (!row) throw new Error("updateFacility: update returned no row");
   if (where?.geocodeStatus === "pending") await queueGeocode(tx, row.id);
   await handOnTimeZone(tx, actor, id, next.timezone);
-  await event(tx, actor, "facility.updated", row.id, { changed });
+  event(tx, actor, "facility.updated", row.id, { changed });
   return row;
 }
 
@@ -273,7 +273,7 @@ async function handOnTimeZone(
     .where(and(eq(terminal.facilityId, id), ne(terminal.timezone, timezone)))
     .returning({ id: terminal.id });
   for (const t of following) {
-    await writeEvent(tx, {
+    writeEvent(tx, {
       type: "terminal.updated",
       entityKind: "terminal",
       entityId: t.id,
@@ -323,7 +323,7 @@ export async function regeocodeFacility(
   if (!Object.keys(next).length) return before;
   const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
   if (!row) throw new Error("regeocodeFacility: update returned no row");
-  await event(tx, actor, "facility.updated", row.id, { changed: changedNames(next) });
+  event(tx, actor, "facility.updated", row.id, { changed: changedNames(next) });
   return row;
 }
 
@@ -355,7 +355,7 @@ export async function applyGeocode(
   };
   await tx.update(facility).set(next).where(eq(facility.id, id));
   await handOnTimeZone(tx, { kind: "system" }, id, next.timezone);
-  await event(tx, { kind: "system" }, "facility.updated", id, { changed: changedNames(next) });
+  event(tx, { kind: "system" }, "facility.updated", id, { changed: changedNames(next) });
   return true;
 }
 
@@ -373,7 +373,7 @@ export async function deleteFacility(tx: Tx, actor: SignedIn, id: string): Promi
     throw err;
   }
   if (!gone) return false;
-  await event(tx, actor, "facility.deleted", gone.id, { name: gone.name });
+  event(tx, actor, "facility.deleted", gone.id, { name: gone.name });
   return true;
 }
 

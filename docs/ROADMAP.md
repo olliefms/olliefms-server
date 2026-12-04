@@ -20,8 +20,8 @@ Last updated 2026-12-04.
 | Item | What | Issues slotted in |
 |---|---|---|
 | R21 | Loads (customer orders, revenue-side rates) | #20's rule that a partial update leaves every other field unchanged (v2 lost a load's miles when its stop notes changed) |
-| R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining. #19: decide here (see below) |
-| R23 | Check calls and positions | #19 must be decided and built before this lands |
+| R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining |
+| R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands |
 | R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20) |
 | R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening |
 
@@ -32,13 +32,15 @@ Those numbers are the old repository's issues.
 
 ## Notes on the slotted issues
 
-- **#19, event write lock.** Every event write (`writeEvent`, and
-  `createNotification` in `src/notifications/create.ts`) takes the global
-  `EVENTS_WRITE_LOCK` until commit, so event-writing transactions run one at a
-  time. Positions (R23) will be the busiest writer by far, so the choice
-  between keeping the lock and a reader-side visibility horizon is made during
-  R22 and built before R23. The no-cursor stream gap in the same issue goes
-  with it.
+- **#19, event write lock.** Decided 2026-12-04: keep the global
+  `EVENTS_WRITE_LOCK` (ids stay the resume cursor and become visible in
+  order), but buffer events and notifications and write them automatically at
+  the end of the transaction, so the lock covers only those final inserts and
+  the commit, and the "write the event last" deadlock cannot happen. The
+  xid8 visibility horizon from the issue was rejected (a lower id can carry a
+  higher xid, so it would need two-part cursors). Positions (R23) go in their
+  own table rather than the journal, which keeps the journal's write rate low.
+  The change is being built separately and must merge before R23.
 - **#20, stops.** Stops do not exist yet, so per-stop labels and in-place
   editing are designed into R22 from the start rather than added later.
 - **#5, driver resources.** Needs the blob store (R24); the "documents for

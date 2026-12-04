@@ -1,7 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, asc, eq, gt, isNull, lte, type SQL, sql } from "drizzle-orm";
 import type { Db, Tx } from "../../db/client.js";
-import { device, deviceCredential, type PrincipalStatus, principal } from "../../db/schema/index.js";
+import { device, deviceCredential, type PrincipalStatus, principal, truck } from "../../db/schema/index.js";
+import { assetUnavailable } from "../../http/problems.js";
 import { UUID_RE, uuidv7 } from "../../ids.js";
 import { setStatus } from "./directory.js";
 import { DEVICE_ISSUER } from "./provisioning.js";
@@ -14,7 +15,10 @@ import { isScope, type Scope } from "./scopes.js";
 // revoke, a rotation or a principal disable is seen on the next one.
 //
 // Locks, in the order every writer takes them: the device's principal row,
-// then its device row. Unlock holds the principal row FOR SHARE, so a disable or
+// then its device row. Enrolment first holds its truck's row FOR SHARE, so an
+// archive (which takes it FOR UPDATE and then looks for unrevoked devices)
+// waits for an enrolment in flight, and an enrolment that comes second sees the
+// truck archived. Unlock holds the principal row FOR SHARE, so a disable or
 // revoke waits for an unlock in flight, and an unlock that comes second sees it.
 
 export const DEVICE_TOKEN_PREFIX = "olldv_";
@@ -97,11 +101,20 @@ export async function listDevices(
 
 // Enrols a device and creates its principal, in the caller's transaction.
 // scopes is the concrete list to store; the caller has checked the enroller
-// covers every one. The secret is returned once and never stored.
+// covers every one. The truck must exist and not be archived (409
+// asset-unavailable); one out of service may still get a device. The secret is
+// returned once and never stored.
 export async function enrolDevice(
   tx: Tx,
   input: { truckId: string; name: string; scopes: readonly Scope[]; enrolledBy: string },
 ): Promise<{ device: DeviceWithStatus; secret: string }> {
+  const [owner] = await tx
+    .select({ archivedAt: truck.archivedAt })
+    .from(truck)
+    .where(eq(truck.id, input.truckId))
+    .for("share");
+  if (!owner) throw assetUnavailable(`No truck has the id ${input.truckId}`);
+  if (owner.archivedAt !== null) throw assetUnavailable("The truck is archived; restore it first");
   const id = uuidv7();
   const secret = newDeviceSecret();
   await tx.insert(principal).values({

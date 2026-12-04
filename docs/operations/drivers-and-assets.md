@@ -29,6 +29,14 @@ their accounts. The migration only adds; existing terminals keep working with no
 pay rates set. Stop servers running the older version before migrating, as
 usual.
 
+Migration 0034 makes each device's `truckId` point at a real truck. Devices
+enrolled before it could name any id, so for each truck id that no truck has,
+the migration makes a stand-in truck with unit number `unknown-<id>` and a note
+saying so: active while one of its devices is not revoked, archived otherwise.
+No device is changed or lost. After upgrading, look for them with
+`GET /v1/trucks?q=unknown-&archived=any`: give each active one its real unit
+number and details, or revoke its devices and archive it. It adds no setting.
+
 ## Setting up
 
 1. Create at least one terminal first (`POST /v1/terminals`). The first one is
@@ -110,12 +118,12 @@ never carry a value.
   driver (`archived: true`). A seated driver cannot be archived (409
   `driver-in-use`). An archived driver's account no longer reaches the
   driver's records under `:self` scopes; restoring the driver restores that.
-- **A unit is sold or scrapped**: clear its roster and trailers (a truck), or
-  drop it from its truck (a trailer), then archive it. One in use is 409
-  `asset-in-use`.
+- **A unit is sold or scrapped**: clear its roster and trailers and revoke its
+  devices (a truck), or drop it from its truck (a trailer), then archive it.
+  One in use is 409 `asset-in-use`.
 - **A record made by mistake**: `DELETE` works (`drivers:delete` or
   `assets:delete`, owners and fleet managers) only while it has no history: no
-  seat, no hitch and, later, no trip. Otherwise 409
+  seat, no hitch, no device (even a revoked one) and, later, no trip. Otherwise 409
   `driver-in-use` or `asset-in-use`: archive it instead.
 - **Retiring a terminal**: move or archive the drivers, trucks and trailers
   based there first; otherwise 409 `terminal-in-use`.
@@ -125,8 +133,15 @@ never carry a value.
 A truck device's `GET /v1/me` lists the drivers seated in its truck now.
 Actions a device posts in later releases are credited to the drivers seated at
 that moment, from the seat history, so a roster change never rewrites who did
-what. Enrolment does not yet check that `truckId` names a truck in the trucks
-table; enrol with the id of a truck you created.
+what.
+
+Enrolment (`POST /v1/devices`) needs the id of a truck that exists and is not
+archived; otherwise it is 409 `asset-unavailable` and nothing is written. A
+truck that is out of service can still get a device. While a truck has a
+device that is not revoked it cannot be archived (409 `asset-in-use`): revoke
+the device first (`POST /v1/devices/{id}/revoke` or `olliefms device revoke`).
+A device whose principal is only disabled still counts, since it can be enabled
+again.
 
 ## Looking at the data
 

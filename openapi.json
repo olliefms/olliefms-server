@@ -1402,7 +1402,7 @@
           },
           "archived": {
             "type": "boolean",
-            "description": "true archives it, false restores it. A truck with drivers seated or trailers hooked, or a trailer hooked to a truck, cannot be archived (409 asset-in-use)."
+            "description": "true archives it, false restores it. A truck with drivers seated, trailers hooked or a device not revoked, or a trailer hooked to a truck, cannot be archived (409 asset-in-use)."
           }
         },
         "additionalProperties": false
@@ -1728,7 +1728,7 @@
           },
           "archived": {
             "type": "boolean",
-            "description": "true archives it, false restores it. A truck with drivers seated or trailers hooked, or a trailer hooked to a truck, cannot be archived (409 asset-in-use)."
+            "description": "true archives it, false restores it. A truck with drivers seated, trailers hooked or a device not revoked, or a trailer hooked to a truck, cannot be archived (409 asset-in-use)."
           }
         },
         "additionalProperties": false
@@ -5522,7 +5522,7 @@
         "tags": ["devices"],
         "operationId": "devices.enrol",
         "summary": "Enrol a device for a truck",
-        "description": "Creates the device and its principal. The device holds the truck-device scopes, each of which the caller must hold (a plain scope covers its :self form). A device cannot enrol another. An Idempotency-Key is refused with 400: the response holds a secret, which is never stored for a replay.",
+        "description": "Creates the device and its principal, for an existing truck that is not archived. The device holds the truck-device scopes, each of which the caller must hold (a plain scope covers its :self form). A device cannot enrol another. An Idempotency-Key is refused with 400: the response holds a secret, which is never stored for a replay.",
         "requestBody": {
           "required": true,
           "content": {
@@ -5629,6 +5629,31 @@
           },
           "403": {
             "description": "insufficient_scope naming the first scope missing, or a device (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No such truck, or the truck is archived (asset-unavailable)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12684,7 +12709,7 @@
         "tags": ["trucks"],
         "operationId": "trucks.delete",
         "summary": "Delete a truck",
-        "description": "For a truck created by mistake: one with history (a seat, a hitch, later a trip) is refused (409 asset-in-use), and should be archived instead. Accepts Idempotency-Key.",
+        "description": "For a truck created by mistake: one with history (a seat, a hitch, a device, later a trip) is refused (409 asset-in-use), and should be archived instead. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {

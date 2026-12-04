@@ -533,7 +533,7 @@ describe("scopes", () => {
 
   it("refuses a truck device on every route: its bundle holds no notifications scope", async () => {
     const owner = await person("nt.device.owner", "owner");
-    const { device, secret } = await enrol(t.app, owner.headers);
+    const { device, secret } = await enrol(t, owner.headers);
     const { headers } = await unlock(t.app, device.id, secret);
     // Even one addressed to the device's own principal.
     const row = await produce(device.id);

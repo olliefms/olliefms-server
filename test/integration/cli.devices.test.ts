@@ -10,7 +10,7 @@ import { uuidv7 } from "../../src/ids.js";
 import { LocalIssuer } from "../auth-matrix/localIssuer.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, SECRETS } from "../helpers/cli.js";
-import { enrol, sha256Hex, unlock, unlockRequest } from "../helpers/devices.js";
+import { enrol, seedTruck, sha256Hex, unlock, unlockRequest } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -33,10 +33,10 @@ afterAll(async () => {
 
 describe("olliefms device list", () => {
   it("lists devices with their truck and status, filtered by truck, never a secret or hash", async () => {
-    const truck = uuidv7();
-    const a = await enrol(t.app, ownerH, { truckId: truck, name: "alpha" });
-    const b = await enrol(t.app, ownerH, { truckId: truck, name: "bravo" });
-    const other = await enrol(t.app, ownerH, { truckId: uuidv7(), name: "other" });
+    const truck = await seedTruck(t.db);
+    const a = await enrol(t, ownerH, { truckId: truck, name: "alpha" });
+    const b = await enrol(t, ownerH, { truckId: truck, name: "bravo" });
+    const other = await enrol(t, ownerH, { truckId: await seedTruck(t.db), name: "other" });
     await t.app.request(`/v1/devices/${b.device.id}/revoke`, { method: "POST", headers: ownerH });
     const run = await cli(t, ["device", "list", "--truck", truck, "--json"]);
     expect(run.code).toBe(0);
@@ -67,7 +67,7 @@ describe("olliefms device list", () => {
 
 describe("olliefms device revoke", () => {
   it("revokes, deletes credentials and disables the principal, audited, with no event", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     const { headers } = await unlock(t.app, device.id, secret);
     const { result, rows } = await auditDuring(t, () => cli(t, ["device", "revoke", device.id, "--json"]));
     expect(result.code).toBe(0);
@@ -90,7 +90,7 @@ describe("olliefms device revoke", () => {
   });
 
   it("is idempotent and keeps the first revocation time", async () => {
-    const { device } = await enrol(t.app, ownerH);
+    const { device } = await enrol(t, ownerH);
     expect((await cli(t, ["device", "revoke", device.id])).code).toBe(0);
     const [first] = await t.db.select().from(deviceTable).where(eq(deviceTable.id, device.id));
     expect((await cli(t, ["device", "revoke", device.id])).code).toBe(0);
@@ -99,7 +99,7 @@ describe("olliefms device revoke", () => {
   });
 
   it("works with an external issuer", async () => {
-    const { device } = await enrol(t.app, ownerH);
+    const { device } = await enrol(t, ownerH);
     const run = await cli(t, ["device", "revoke", device.id], { env: { OIDC_ISSUER: local.issuer } });
     expect(run.code).toBe(0);
   });

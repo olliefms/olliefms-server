@@ -6,7 +6,7 @@ import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/aut
 import { principal as principalTable, user as userTable } from "../../src/db/schema/index.js";
 import { roleScopes } from "../../src/idp/roles.js";
 import { type TestApp, testApp } from "../helpers/app.js";
-import { enrol, unlock } from "../helpers/devices.js";
+import { enrol, seedTruck, unlock } from "../helpers/devices.js";
 import { createUser, onWire } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
 
@@ -190,7 +190,8 @@ describe("/v1/me details", () => {
     await createUser(t, { username: "dev.enroller", password: PASSWORD, roles: ["owner"] });
     const user = await accessTokenFor(t, "dev.enroller");
     const truckId = "00000000-0000-7000-8000-0000000000aa";
-    const { device, secret } = await enrol(t.app, user.headers, { truckId, name: "tablet" });
+    await seedTruck(t.db, { id: truckId });
+    const { device, secret } = await enrol(t, user.headers, { truckId, name: "tablet" });
     const { token, expiresAt } = await unlock(t.app, device.id, secret);
     expect(await me(t, bearer(token))).toEqual({
       id: device.id,

@@ -324,7 +324,7 @@ device holds a 256-bit secret.
 
 | Route | Scope | What it does |
 | --- | --- | --- |
-| `POST /v1/devices` | `devices:write` | Enrol `{truckId, name}`. Answers 201 `{device, secret}`; the secret is shown this once. |
+| `POST /v1/devices` | `devices:write` | Enrol `{truckId, name}` for a truck that exists and is not archived (409 `asset-unavailable` otherwise). Answers 201 `{device, secret}`; the secret is shown this once. A truck with a device not revoked cannot be archived. |
 | `GET /v1/devices` | `devices:read` | List, ordered by id, `limit` and `cursor` paged, filtered by `truckId`. |
 | `GET /v1/devices/{id}` | `devices:read` | One device. |
 | `POST /v1/devices/{id}/rotate-secret` | `devices:write` | A new secret, shown once. The old one stops unlocking and every bearer stops working. 409 `device-revoked` for a revoked device. |

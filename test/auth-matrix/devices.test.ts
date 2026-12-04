@@ -44,6 +44,9 @@ afterAll(async () => {
   await t?.stop();
 });
 
+// The external-mode app with the database that holds its trucks.
+const onExt = () => ({ app: ext, db: t.db });
+
 let subjects = 0;
 async function tokenFor(scopes: readonly Scope[]) {
   const subject = `person-${++subjects}`;
@@ -57,7 +60,7 @@ async function tokenFor(scopes: readonly Scope[]) {
 describe("device credentials with an external issuer", () => {
   it("lets a token principal with devices:write and the bundle enrol, and the device then works", async () => {
     const headers = await tokenFor([SCOPE.devicesWrite, SCOPE.devicesRead, ...TRUCK_DEVICE_SCOPES]);
-    const { device, secret } = await enrol(ext, headers);
+    const { device, secret } = await enrol(onExt(), headers);
     const { headers: deviceH } = await unlock(ext, device.id, secret);
     const who = await ext.request("/v1/me", { headers: deviceH });
     expect(who.status).toBe(200);
@@ -75,19 +78,22 @@ describe("device credentials with an external issuer", () => {
 
   it("refuses a token without part of the bundle, naming the first missing scope", async () => {
     const headers = await tokenFor([SCOPE.devicesWrite, SCOPE.meRead]);
-    const res = await enrolRequest(ext, headers);
+    const res = await enrolRequest(onExt(), headers);
     expect(res.status).toBe(403);
     expect(((await res.json()) as { requiredScope: string }).requiredScope).toBe("olliefms:trips:read:self");
   });
 
   it("refuses a token without devices:write", async () => {
-    const res = await enrolRequest(ext, await tokenFor([SCOPE.devicesRead, ...TRUCK_DEVICE_SCOPES]));
+    const res = await enrolRequest(onExt(), await tokenFor([SCOPE.devicesRead, ...TRUCK_DEVICE_SCOPES]));
     expect(res.status).toBe(403);
     expect(((await res.json()) as { requiredScope: string }).requiredScope).toBe("olliefms:devices:write");
   });
 
   it("unlocks with the secret alone, whatever bearer is sent, and refuses an unknown olldv_", async () => {
-    const { device, secret } = await enrol(ext, await tokenFor([SCOPE.devicesWrite, ...TRUCK_DEVICE_SCOPES]));
+    const { device, secret } = await enrol(
+      onExt(),
+      await tokenFor([SCOPE.devicesWrite, ...TRUCK_DEVICE_SCOPES]),
+    );
     for (const authorization of ["Bearer a.b.c", "Bearer olldv_x", "Basic abc"]) {
       expect((await unlockRequest(ext, device.id, { secret }, { authorization })).status).toBe(200);
     }

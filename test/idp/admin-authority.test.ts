@@ -7,6 +7,7 @@ import { entitledScopes, type Role } from "../../src/idp/roles.js";
 import { uuidv7 } from "../../src/ids.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { SECRETS } from "../helpers/cli.js";
+import { seedTruck } from "../helpers/devices.js";
 import { createUser, onWire } from "../helpers/fixtures.js";
 import { closeGate, GATE_FUNCTION, oauthKit } from "../helpers/oauth.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -187,7 +188,7 @@ describe("a demoted fleet manager's old token", () => {
     const victim = await make("vin", ["driver"]);
     const old = await tokenFor(fay, ["fleet_manager"]);
     // While it holds the role, the token works.
-    const enrolled = await call("POST", "/v1/devices", old, { truckId: uuidv7(), name: "cab" });
+    const enrolled = await call("POST", "/v1/devices", old, { truckId: await seedTruck(t.db), name: "cab" });
     expect(enrolled.status).toBe(201);
     const deviceId = (enrolled.body.device as Json).id as string;
     expect((await setRoles(fay, ["driver"], bea)).status).toBe(200);

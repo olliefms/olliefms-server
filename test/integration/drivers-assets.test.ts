@@ -384,7 +384,7 @@ describe("rosters and trailers", () => {
   });
 
   it("shows a truck device the drivers seated in its truck", async () => {
-    const { device, secret } = await enrol(t.app, owner, { truckId: truckA.id, name: "Cab A" });
+    const { device, secret } = await enrol(t, owner, { truckId: truckA.id, name: "Cab A" });
     const { token } = await unlock(t.app, device.id, secret);
     const me = await ok(send({ authorization: `Bearer ${token}` }, "GET", "/v1/me"));
     expect(me).toMatchObject({ truck: { id: truckA.id }, roster: [{ driverProfileId: d1.id }] });

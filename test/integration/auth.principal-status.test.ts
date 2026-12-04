@@ -43,7 +43,7 @@ async function account(username: string) {
   const { headers } = await accessTokenFor(t, username);
   const narrowed = (await accessTokenFor(t, username, ["events:read"])).headers;
   await addPasskey(id);
-  const enrolled = await enrol(t.app, headers);
+  const enrolled = await enrol(t, headers);
   const deviceHeaders = (await unlock(t.app, enrolled.device.id, enrolled.secret)).headers;
   return { id, username, headers, narrowed, deviceHeaders };
 }
@@ -104,7 +104,7 @@ describe("disabling the principal", () => {
         expect(((await res.json()) as { type: string }).type).toBe(`${PROBLEM}principal_disabled`);
       }
     }
-    expect((await enrolRequest(t.app, a.headers)).status).toBe(403);
+    expect((await enrolRequest(t, a.headers)).status).toBe(403);
     // A device belongs to its truck, not to whoever enrolled it.
     expect((await get("/v1/me", a.deviceHeaders)).status).toBe(200);
 
@@ -112,7 +112,7 @@ describe("disabling the principal", () => {
     for (const headers of credentials) {
       expect((await get("/v1/me", headers)).status).toBe(200);
     }
-    expect((await enrolRequest(t.app, a.headers)).status).toBe(201);
+    expect((await enrolRequest(t, a.headers)).status).toBe(201);
   });
 
   it.each(["token", "narrowed token"] as const)(
@@ -145,10 +145,10 @@ describe("disabling the user alone", () => {
     const a = await account("cut.user");
     await userOnly(a.id, false);
     await expect(accessTokenFor(t, a.username)).rejects.toThrow(/denied/);
-    expect((await enrolRequest(t.app, a.headers)).status).toBe(403);
+    expect((await enrolRequest(t, a.headers)).status).toBe(403);
     expect((await get("/v1/me", a.headers)).status).toBe(200);
     await userOnly(a.id, true);
-    expect((await enrolRequest(t.app, a.headers)).status).toBe(201);
+    expect((await enrolRequest(t, a.headers)).status).toBe(201);
   });
 });
 

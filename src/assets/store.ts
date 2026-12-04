@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { driver, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
+import { device, driver, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
 import { defaultTerminalId, fleetEvent, lockFleet, terminalFor } from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { assetInUse, assetUnavailable, driverUnavailable, nameTaken, Problem } from "../http/problems.js";
@@ -195,8 +195,10 @@ async function updateAsset(
   return row;
 }
 
-// A truck with a driver seated or a trailer hooked, or a trailer hooked to a
-// truck, is in use and is not archived.
+// A truck with a driver seated, a trailer hooked or an unrevoked device, or a
+// trailer hooked to a truck, is in use and is not archived. The caller holds
+// the truck's row FOR UPDATE, so no device can be enrolled for it meanwhile
+// (src/core/auth/devices.ts).
 async function assertIdle(tx: Tx, kind: Kind, id: string) {
   if (kind === "truck") {
     const crew = await crewOf(tx, [id]);
@@ -206,6 +208,12 @@ async function assertIdle(tx: Tx, kind: Kind, id: string) {
         "The truck has drivers seated or trailers hooked; clear its roster and trailers first",
       );
     }
+    const [live] = await tx
+      .select({ id: device.id })
+      .from(device)
+      .where(and(eq(device.truckId, id), isNull(device.revokedAt)))
+      .limit(1);
+    if (live) throw assetInUse("The truck has devices that are not revoked; revoke them first");
     return;
   }
   if ((await hookedTo(tx, [id])).get(id)) {
@@ -221,7 +229,10 @@ async function deleteAsset(tx: Tx, actor: SignedIn, kind: Kind, id: string): Pro
     [gone] = await tx.delete(t).where(eq(t.id, id)).returning({ id: t.id, unitNumber: t.unitNumber });
   } catch (err) {
     if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
-      throw assetInUse(`The ${label(kind)} has history (a seat, a hitch or a trip); archive it instead`);
+      const deviceNote = kind === "truck" ? ", a device" : "";
+      throw assetInUse(
+        `The ${label(kind)} has history (a seat, a hitch${deviceNote} or a trip); archive it instead`,
+      );
     }
     throw err;
   }

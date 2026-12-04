@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { check, index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
+import { truck } from "./asset.js";
 import { principal } from "./principal.js";
 
 // A truck-bound device. Its id is its principal's id (kind and issuer device,
@@ -12,8 +13,11 @@ export const device = pgTable(
     id: uuid("id")
       .primaryKey()
       .references(() => principal.id),
-    // The truck the device belongs to. A plain id until trucks exist.
-    truckId: uuid("truck_id").notNull(),
+    // The truck the device belongs to. Enrolment needs an active truck, and a
+    // truck with an unrevoked device cannot be archived (src/assets/store.ts).
+    truckId: uuid("truck_id")
+      .notNull()
+      .references(() => truck.id),
     name: text("name").notNull(),
     // SHA-256 of the device secret, hex. The secret itself is never stored.
     secretHash: text("secret_hash").notNull(),

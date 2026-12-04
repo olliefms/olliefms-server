@@ -1,0 +1,568 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
+import { SCOPE } from "../core/auth/scopes.js";
+import type { AppDeps } from "../core/http/deps.js";
+import type { Tx } from "../db/client.js";
+import { TRAILER_OWNERSHIPS, TRAILER_TYPES } from "../db/schema/index.js";
+import {
+  authorityFor,
+  caller,
+  IDEMPOTENT,
+  idField,
+  idOf,
+  keyResponses,
+  optionalLine,
+  regionCode,
+} from "../fleet/http.js";
+import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
+import { replayOrRun } from "../http/idempotency.js";
+import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { notFound } from "../http/problems.js";
+import { canReadAsset, presentTrailer, presentTruck } from "../policy/assets.js";
+import { classifyRoute } from "../policy/credentials.js";
+import {
+  createTrailer,
+  createTruck,
+  deleteTrailer,
+  deleteTruck,
+  findTrailer,
+  findTruck,
+  listTrailers,
+  listTrucks,
+  MAX_SEATED,
+  MAX_TRAILERS,
+  setRoster,
+  setTrailers,
+  updateTrailer,
+  updateTruck,
+} from "./store.js";
+
+// Trucks and trailers over HTTP: list, read, create, update and delete, and a
+// truck's roster (the drivers seated in it) and trailers (what it pulls). An
+// asset no longer used is archived; delete is for one created by mistake,
+// before any history.
+
+const assetOut = {
+  id: z.string(),
+  unitNumber: z.string().openapi({ description: "The fleet's own number for it" }),
+  terminalId: z.string().nullable().openapi({ description: "The home terminal" }),
+  year: z.number().int().nullable(),
+  make: z.string().nullable(),
+  vin: z.string().nullable(),
+  plate: z.string().nullable(),
+  plateState: z.string().nullable(),
+  notes: z.string().nullable(),
+  outOfService: z.boolean().openapi({ description: "Not to be dispatched (a breakdown, an inspection)" }),
+  outOfServiceAt: z.string().datetime().nullable(),
+  outOfServiceReason: z.string().nullable(),
+  archived: z.boolean(),
+  archivedAt: z.string().datetime().nullable(),
+  createdBy: z.string().openapi({ description: "The principal that created it" }),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+};
+
+const Truck = z
+  .object({
+    ...assetOut,
+    model: z.string().nullable(),
+    driverIds: z.array(z.string()).openapi({
+      description: `The drivers seated in it now, none, one, or a team of ${MAX_SEATED}: in the order they were seated, and drivers seated together in id order`,
+    }),
+    trailerIds: z.array(z.string()).openapi({ description: "The trailers hooked to it now, front to back" }),
+  })
+  .openapi("Truck");
+
+const Trailer = z
+  .object({
+    ...assetOut,
+    type: z.enum(TRAILER_TYPES),
+    lengthFeet: z.number().nullable(),
+    ownership: z.enum(TRAILER_OWNERSHIPS).openapi({
+      description:
+        "fleet: the fleet's own, owned or leased. carrier: another carrier's, on interchange. customer: a " +
+        "shipper's pool trailer. other: anyone else's.",
+    }),
+    ownerName: z.string().nullable().openapi({ description: "Whose it is, when it is not the fleet's" }),
+    truckId: z.string().nullable().openapi({ description: "The truck it is hooked to now" }),
+  })
+  .openapi("Trailer");
+
+const VIN = z
+  .string()
+  .trim()
+  .regex(/^[A-HJ-NPR-Za-hj-npr-z0-9]{1,17}$/, "must be at most 17 letters and digits, without I, O or Q")
+  .transform((v) => v.toUpperCase())
+  .nullable();
+
+const assetIn = {
+  terminalId: idField
+    .nullable()
+    .openapi({ description: "An active terminal's id (409 terminal-unavailable otherwise)" }),
+  year: z.number().int().min(1900).max(2100).nullable(),
+  make: optionalLine(100),
+  vin: VIN,
+  plate: optionalLine(20),
+  plateState: regionCode,
+  notes: multiLine(10_000).nullable(),
+  outOfService: z.boolean().openapi({ description: "true: out of service from now; false: back in service" }),
+  outOfServiceReason: optionalLine(500).openapi({
+    description: "Why it is out of service; needs outOfService",
+  }),
+};
+const unitNumber = singleLine(50).openapi({
+  description: "Unique among active trucks (or trailers), ignoring case (409 name-taken)",
+});
+
+const TruckCreate = z
+  .object({
+    unitNumber,
+    model: optionalLine(100).optional(),
+    terminalId: assetIn.terminalId.optional(),
+    year: assetIn.year.optional(),
+    make: assetIn.make.optional(),
+    vin: assetIn.vin.optional(),
+    plate: assetIn.plate.optional(),
+    plateState: assetIn.plateState.optional(),
+    notes: assetIn.notes.optional(),
+    outOfService: assetIn.outOfService.optional(),
+    outOfServiceReason: assetIn.outOfServiceReason.optional(),
+  })
+  .strict()
+  .openapi("TruckCreate");
+
+const archived = z
+  .boolean()
+  .optional()
+  .openapi({
+    description:
+      "true archives it, false restores it. A truck with drivers seated or trailers hooked, or a trailer hooked " +
+      "to a truck, cannot be archived (409 asset-in-use).",
+  });
+
+const TruckPatch = TruckCreate.partial().extend({ archived }).strict().openapi("TruckPatch");
+
+const trailerType = z.enum(TRAILER_TYPES);
+const ownership = z.enum(TRAILER_OWNERSHIPS);
+
+const TrailerCreate = z
+  .object({
+    unitNumber,
+    type: trailerType,
+    lengthFeet: z.number().gt(0).max(100).nullable().optional(),
+    ownership: ownership.optional().openapi({ description: "fleet when left out" }),
+    ownerName: optionalLine(200).optional(),
+    terminalId: assetIn.terminalId.optional(),
+    year: assetIn.year.optional(),
+    make: assetIn.make.optional(),
+    vin: assetIn.vin.optional(),
+    plate: assetIn.plate.optional(),
+    plateState: assetIn.plateState.optional(),
+    notes: assetIn.notes.optional(),
+    outOfService: assetIn.outOfService.optional(),
+    outOfServiceReason: assetIn.outOfServiceReason.optional(),
+  })
+  .strict()
+  .openapi("TrailerCreate");
+
+const TrailerPatch = TrailerCreate.partial().extend({ archived }).strict().openapi("TrailerPatch");
+
+const RosterBody = z
+  .object({
+    driverIds: z
+      .array(idField)
+      .max(MAX_SEATED)
+      .openapi({
+        description:
+          `Every driver to be seated, none to ${MAX_SEATED}. A driver seated in another truck moves to this one; ` +
+          "a driver left out is unseated.",
+      }),
+  })
+  .strict()
+  .openapi("TruckRoster");
+
+const TrailersBody = z
+  .object({
+    trailerIds: z
+      .array(idField)
+      .max(MAX_TRAILERS)
+      .openapi({
+        description:
+          `Every trailer to be hooked, front to back, none to ${MAX_TRAILERS}. A trailer hooked to another truck ` +
+          "moves to this one; a trailer left out is dropped.",
+      }),
+  })
+  .strict()
+  .openapi("TruckTrailers");
+
+const outOfServiceFilter = z
+  .enum(["true", "false"])
+  .transform((v) => v === "true")
+  .optional()
+  .openapi({ description: "true: out of service only; false: in service only" });
+
+const listQuery = listParamsSchema.extend({
+  archived: archivedFilter,
+  q: singleLine(100)
+    .optional()
+    .openapi({ description: "Text found in the unit number, VIN or plate, ignoring case" }),
+  terminalId: idField.optional().openapi({ description: "Only assets based at this terminal" }),
+  outOfService: outOfServiceFilter,
+});
+const TrailerListQuery = listQuery.extend({ type: trailerType.optional() });
+const AssetId = z.object({ id: z.string() });
+
+const read = { kind: "scoped", scopes: [SCOPE.assetsRead] } as const;
+const write = { kind: "scoped", scopes: [SCOPE.assetsWrite] } as const;
+const remove = { kind: "scoped", scopes: [SCOPE.assetsDelete] } as const;
+const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
+const listOf = <T extends z.ZodTypeAny>(item: T) =>
+  z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+
+const writeConflicts =
+  "Another active one has the unit number (name-taken), the terminal is missing or archived " +
+  "(terminal-unavailable), or idempotency-in-progress";
+
+type Thing = "truck" | "trailer";
+const things = (t: Thing) => `${t}s`;
+
+function crudRoutes<
+  Out extends z.ZodTypeAny,
+  Create extends z.ZodTypeAny,
+  Patch extends z.ZodTypeAny,
+  Q extends z.ZodObject,
+>(t: Thing, schemas: { out: Out; create: Create; patch: Patch; query: Q }) {
+  const base = `/v1/${things(t)}`;
+  const tag = [things(t)];
+  const missing = problemResponse(`No such ${t} (not-found)`);
+  return {
+    list: classifyRoute(
+      createRoute({
+        method: "get",
+        path: base,
+        tags: tag,
+        operationId: `${things(t)}.list`,
+        summary: `List ${things(t)}, oldest first`,
+        middleware: [requireScope(SCOPE.assetsRead)],
+        request: { query: schemas.query },
+        responses: {
+          200: { description: `${things(t)}`, content: json(listOf(schemas.out)) },
+          400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+        },
+      }),
+      read,
+    ),
+    get: classifyRoute(
+      createRoute({
+        method: "get",
+        path: `${base}/{id}`,
+        tags: tag,
+        operationId: `${things(t)}.get`,
+        summary: `Read one ${t}`,
+        middleware: [requireScope(SCOPE.assetsRead)],
+        request: { params: AssetId },
+        responses: { 200: { description: `The ${t}`, content: json(schemas.out) }, 404: missing },
+      }),
+      read,
+    ),
+    create: classifyRoute(
+      createRoute({
+        method: "post",
+        path: base,
+        tags: tag,
+        operationId: `${things(t)}.create`,
+        summary: `Create a ${t}`,
+        description: `With no terminalId, it is based at the default terminal, if there is one. ${IDEMPOTENT}`,
+        middleware: [requireScope(SCOPE.assetsWrite)],
+        request: { body: { content: json(schemas.create), required: true } },
+        responses: {
+          201: { description: `The new ${t}`, content: json(schemas.out) },
+          400: problemResponse("An invalid field (validation)"),
+          409: problemResponse(writeConflicts),
+          ...keyResponses,
+        },
+      }),
+      write,
+    ),
+    update: classifyRoute(
+      createRoute({
+        method: "patch",
+        path: `${base}/{id}`,
+        tags: tag,
+        operationId: `${things(t)}.update`,
+        summary: `Change a ${t}`,
+        description:
+          "Only the fields given change; null clears an optional one. A patch that changes nothing writes " +
+          `nothing and answers with the ${t}. ${IDEMPOTENT}`,
+        middleware: [requireScope(SCOPE.assetsWrite)],
+        request: { params: AssetId, body: { content: json(schemas.patch), required: true } },
+        responses: {
+          200: { description: `The ${t} as it is now`, content: json(schemas.out) },
+          400: problemResponse("An invalid field (validation)"),
+          404: missing,
+          409: problemResponse(`It is in use and cannot be archived (asset-in-use), ${writeConflicts}`),
+          ...keyResponses,
+        },
+      }),
+      write,
+    ),
+    delete: classifyRoute(
+      createRoute({
+        method: "delete",
+        path: `${base}/{id}`,
+        tags: tag,
+        operationId: `${things(t)}.delete`,
+        summary: `Delete a ${t}`,
+        description:
+          `For a ${t} created by mistake: one with history (a seat, a hitch, later a trip) is ` +
+          `refused (409 asset-in-use), and should be archived instead. ${IDEMPOTENT}`,
+        middleware: [requireScope(SCOPE.assetsDelete)],
+        request: { params: AssetId },
+        responses: {
+          204: { description: "Deleted" },
+          404: missing,
+          409: problemResponse("It has history (asset-in-use), or idempotency-in-progress"),
+          ...keyResponses,
+        },
+      }),
+      remove,
+    ),
+  };
+}
+
+const truckRoutes = crudRoutes("truck", {
+  out: Truck,
+  create: TruckCreate,
+  patch: TruckPatch,
+  query: listQuery,
+});
+const trailerRoutes = crudRoutes("trailer", {
+  out: Trailer,
+  create: TrailerCreate,
+  patch: TrailerPatch,
+  query: TrailerListQuery,
+});
+
+const crewRoute = (what: "roster" | "trailers", body: z.ZodTypeAny, summary: string, description: string) =>
+  classifyRoute(
+    createRoute({
+      method: "put",
+      path: `/v1/trucks/{id}/${what}`,
+      tags: ["trucks"],
+      operationId: `trucks.${what === "roster" ? "setRoster" : "setTrailers"}`,
+      summary,
+      description: `${description} ${IDEMPOTENT}`,
+      middleware: [requireScope(SCOPE.assetsWrite)],
+      request: { params: AssetId, body: { content: json(body), required: true } },
+      responses: {
+        200: { description: "The truck as it is now", content: json(Truck) },
+        400: problemResponse("An invalid field (validation)"),
+        404: problemResponse("No such truck (not-found)"),
+        409: problemResponse(
+          what === "roster"
+            ? "The truck is archived (asset-unavailable), a driver is missing or archived (driver-unavailable), " +
+                "or idempotency-in-progress"
+            : "The truck or a trailer is missing or archived (asset-unavailable), or idempotency-in-progress",
+        ),
+        ...keyResponses,
+      },
+    }),
+    write,
+  );
+
+const rosterRoute = crewRoute(
+  "roster",
+  RosterBody,
+  "Seat drivers in a truck",
+  "Sets who is seated in the truck now: nobody, one driver, or a team. Each change is kept as history (from " +
+    "when to when each driver sat in it), and a truck device's actions are credited to the drivers seated at " +
+    "the time. A driver who stays seated keeps their seat.",
+);
+
+const trailersRoute = crewRoute(
+  "trailers",
+  TrailersBody,
+  "Hook trailers to a truck",
+  "Sets the trailers the truck pulls now, front to back. Each change is kept as history. A trailer that stays " +
+    "in the same place keeps its hitch.",
+);
+
+type TruckBody = z.infer<typeof Truck>;
+type TrailerBody = z.infer<typeof Trailer>;
+
+export function mountAssetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  const noSuch = (t: Thing) => notFound(`${t === "truck" ? "Truck" : "Trailer"} not found`);
+
+  // A write in one transaction with the caller's authority now, under an
+  // Idempotency-Key when one is given.
+  const run = async <T>(
+    c: Parameters<Parameters<typeof app.openapi>[1]>[0],
+    scope: typeof SCOPE.assetsWrite | typeof SCOPE.assetsDelete,
+    method: string,
+    path: string,
+    fn: (tx: Tx, current: SignedIn) => Promise<{ status: number; body: unknown }>,
+  ) => {
+    const p = caller(c);
+    const authority = authorityFor(deps, c, p, scope);
+    return (await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      method,
+      path,
+      fn,
+      authority.config,
+      authority.current,
+    )) as { status: number; body: T };
+  };
+
+  app.openapi(truckRoutes.list, async (c) => {
+    const p = caller(c);
+    const { limit, cursor, ...q } = c.req.valid("query");
+    const rows = await listTrucks(deps.db, {
+      limit,
+      ...q,
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
+    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentTruck(p, row) as TruckBody), nextCursor }, 200);
+  });
+
+  app.openapi(truckRoutes.get, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const row = id && canReadAsset(p) ? await findTruck(deps.db, id) : undefined;
+    if (!row) throw noSuch("truck");
+    return c.json(presentTruck(p, row) as TruckBody, 200);
+  });
+
+  app.openapi(truckRoutes.create, async (c) => {
+    const input = c.req.valid("json");
+    const { status, body } = await run<TruckBody>(
+      c,
+      SCOPE.assetsWrite,
+      "POST",
+      "/v1/trucks",
+      async (tx, current) => ({
+        status: 201,
+        body: presentTruck(current, await createTruck(tx, current, input)),
+      }),
+    );
+    return c.json(body, status as 201);
+  });
+
+  app.openapi(truckRoutes.update, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const patch = c.req.valid("json");
+    const path = id === null ? c.req.path : `/v1/trucks/${id}`;
+    const { status, body } = await run<TruckBody>(
+      c,
+      SCOPE.assetsWrite,
+      "PATCH",
+      path,
+      async (tx, current) => {
+        const row = id === null ? undefined : await updateTruck(tx, current, id, patch);
+        if (!row) throw noSuch("truck");
+        return { status: 200, body: presentTruck(current, row) };
+      },
+    );
+    return c.json(body, status as 200);
+  });
+
+  app.openapi(truckRoutes.delete, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const path = id === null ? c.req.path : `/v1/trucks/${id}`;
+    await run(c, SCOPE.assetsDelete, "DELETE", path, async (tx, current) => {
+      if (id === null || !(await deleteTruck(tx, current, id))) throw noSuch("truck");
+      return { status: 204, body: {} };
+    });
+    return c.body(null, 204);
+  });
+
+  app.openapi(rosterRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const { driverIds } = c.req.valid("json") as z.infer<typeof RosterBody>;
+    const path = id === null ? c.req.path : `/v1/trucks/${id}/roster`;
+    const { status, body } = await run<TruckBody>(c, SCOPE.assetsWrite, "PUT", path, async (tx, current) => {
+      const row = id === null ? undefined : await setRoster(tx, current, id, driverIds);
+      if (!row) throw noSuch("truck");
+      return { status: 200, body: presentTruck(current, row) };
+    });
+    return c.json(body, status as 200);
+  });
+
+  app.openapi(trailersRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const { trailerIds } = c.req.valid("json") as z.infer<typeof TrailersBody>;
+    const path = id === null ? c.req.path : `/v1/trucks/${id}/trailers`;
+    const { status, body } = await run<TruckBody>(c, SCOPE.assetsWrite, "PUT", path, async (tx, current) => {
+      const row = id === null ? undefined : await setTrailers(tx, current, id, trailerIds);
+      if (!row) throw noSuch("truck");
+      return { status: 200, body: presentTruck(current, row) };
+    });
+    return c.json(body, status as 200);
+  });
+
+  app.openapi(trailerRoutes.list, async (c) => {
+    const p = caller(c);
+    const { limit, cursor, ...q } = c.req.valid("query");
+    const rows = await listTrailers(deps.db, {
+      limit,
+      ...q,
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
+    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentTrailer(p, row) as TrailerBody), nextCursor }, 200);
+  });
+
+  app.openapi(trailerRoutes.get, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const row = id && canReadAsset(p) ? await findTrailer(deps.db, id) : undefined;
+    if (!row) throw noSuch("trailer");
+    return c.json(presentTrailer(p, row) as TrailerBody, 200);
+  });
+
+  app.openapi(trailerRoutes.create, async (c) => {
+    const input = c.req.valid("json");
+    const { status, body } = await run<TrailerBody>(
+      c,
+      SCOPE.assetsWrite,
+      "POST",
+      "/v1/trailers",
+      async (tx, current) => ({
+        status: 201,
+        body: presentTrailer(current, await createTrailer(tx, current, input)),
+      }),
+    );
+    return c.json(body, status as 201);
+  });
+
+  app.openapi(trailerRoutes.update, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const patch = c.req.valid("json");
+    const path = id === null ? c.req.path : `/v1/trailers/${id}`;
+    const { status, body } = await run<TrailerBody>(
+      c,
+      SCOPE.assetsWrite,
+      "PATCH",
+      path,
+      async (tx, current) => {
+        const row = id === null ? undefined : await updateTrailer(tx, current, id, patch);
+        if (!row) throw noSuch("trailer");
+        return { status: 200, body: presentTrailer(current, row) };
+      },
+    );
+    return c.json(body, status as 200);
+  });
+
+  app.openapi(trailerRoutes.delete, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const path = id === null ? c.req.path : `/v1/trailers/${id}`;
+    await run(c, SCOPE.assetsDelete, "DELETE", path, async (tx, current) => {
+      if (id === null || !(await deleteTrailer(tx, current, id))) throw noSuch("trailer");
+      return { status: 204, body: {} };
+    });
+    return c.body(null, 204);
+  });
+}

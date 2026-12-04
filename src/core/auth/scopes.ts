@@ -138,9 +138,8 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.meRead]: {
     description: "Own principal details and driver profile, or a truck device's truck and roster",
     reach: "own",
-    reserved: "R25",
   },
-  [SCOPE.meWrite]: { description: "Edit own preferences and profile fields", reach: "own", reserved: "R25" },
+  [SCOPE.meWrite]: { description: "Edit own preferences and profile fields", reach: "own" },
   [SCOPE.notificationsRead]: {
     description: "List own notifications and read the own notifications stream",
     reach: "own",
@@ -215,12 +214,10 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.payRead]: {
     description: "Unmask driver-side pay rates and pay fields",
     reach: "field",
-    reserved: "BACKFILL #396",
   },
   [SCOPE.payWrite]: {
     description: "Set driver-side pay rates and pay fields",
     reach: "field",
-    reserved: "BACKFILL #396",
   },
   [SCOPE.revenueSettlementsRead]: {
     description: "List and read customer receivables and payments received",
@@ -283,27 +280,23 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   },
 
   // Drivers, assets and positions
-  [SCOPE.driversRead]: { description: "Read driver profiles", reach: "all", reserved: "R20" },
+  [SCOPE.driversRead]: { description: "Read driver profiles", reach: "all" },
   [SCOPE.driversWrite]: {
-    description: "Create and update driver profiles; attach and detach equipment",
+    description: "Create and update driver profiles",
     reach: "all",
-    reserved: "R20",
   },
   [SCOPE.driversDelete]: {
     description: "Hard-delete a driver profile that has no history",
     reach: "all",
-    reserved: "R20",
   },
-  [SCOPE.assetsRead]: { description: "Read trucks and trailers", reach: "all", reserved: "R20" },
+  [SCOPE.assetsRead]: { description: "Read trucks and trailers", reach: "all" },
   [SCOPE.assetsWrite]: {
-    description: "Create and update trucks and trailers; attach equipment; set a truck's seated roster",
+    description: "Create and update trucks and trailers; set a truck's seated roster and hooked trailers",
     reach: "all",
-    reserved: "R20",
   },
   [SCOPE.assetsDelete]: {
     description: "Hard-delete a truck or trailer that has no history",
     reach: "all",
-    reserved: "R20",
   },
   [SCOPE.positionsRead]: { description: "Read vehicle and driver positions", reach: "all", reserved: "R23" },
   [SCOPE.positionsWrite]: {

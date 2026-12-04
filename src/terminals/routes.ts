@@ -11,6 +11,7 @@ import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { notFound } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
+import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadTerminal, presentTerminal } from "../policy/terminals.js";
 import { createTerminal, findTerminal, listTerminals, updateTerminal } from "./store.js";
@@ -29,6 +30,10 @@ const Terminal = z
         "An IANA time zone name. Pay periods follow it. At a facility that has a time zone, it is the facility's.",
     }),
     notes: z.string().nullable(),
+    payRates: PayRatesSchema.optional().openapi({
+      description:
+        "The pay rates of drivers based here, where a driver sets none of their own. Shown with pay:read only.",
+    }),
     isDefault: z.boolean().openapi({
       description: "The terminal a new driver or asset gets when none is named. Exactly one once any exists.",
     }),
@@ -62,6 +67,9 @@ const CreateBody = z
     isDefault: z.boolean().optional().openapi({
       description: "Make it the default. The first terminal is the default whatever this says.",
     }),
+    payRates: PayRatesPatchSchema.optional().openapi({
+      description: "Needs pay:write as well (403 insufficient_scope otherwise). Only the rates given change.",
+    }),
   })
   .strict()
   .openapi("TerminalCreate");
@@ -82,8 +90,16 @@ const PatchBody = z
           "true makes it the default, and the one that was stops being it. false is refused on the default " +
           "(409 default-terminal): make another the default instead.",
       }),
-    archived: z.boolean().optional().openapi({
-      description: "true archives it, false restores it. The default terminal cannot be archived.",
+    archived: z
+      .boolean()
+      .optional()
+      .openapi({
+        description:
+          "true archives it, false restores it. The default terminal cannot be archived, nor one that active " +
+          "drivers, trucks or trailers are based at (409 terminal-in-use).",
+      }),
+    payRates: PayRatesPatchSchema.optional().openapi({
+      description: "Needs pay:write as well (403 insufficient_scope otherwise). Only the rates given change.",
     }),
   })
   .strict()
@@ -187,7 +203,7 @@ const updateRoute = classifyRoute(
       404: missing,
       409: problemResponse(
         "Another terminal has the name (name-taken), the change would leave no default or archive the " +
-          "default (default-terminal), the facility is missing or archived (facility-unavailable), the time " +
+          "default (default-terminal), active drivers or assets are based at it (terminal-in-use), the facility is missing or archived (facility-unavailable), the time " +
           "zone differs from the facility's (timezone-mismatch), or idempotency-in-progress",
       ),
       413: payloadTooLargeResponse("1 MiB"),
@@ -254,6 +270,7 @@ export function mountTerminalRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       "POST",
       "/v1/terminals",
       async (tx, current) => {
+        if (input.payRates) assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
         const row = await createTerminal(tx, current, input);
         return { status: 201, body: presentTerminal(current, row) };
       },
@@ -275,6 +292,7 @@ export function mountTerminalRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       "PATCH",
       id === null ? c.req.path : `/v1/terminals/${id}`,
       async (tx, current) => {
+        if (patch.payRates) assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
         const row = id === null ? undefined : await updateTerminal(tx, current, id, patch);
         if (!row) throw noSuchTerminal();
         return { status: 200, body: presentTerminal(current, row) };

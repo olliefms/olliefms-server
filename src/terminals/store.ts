@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { facility, terminal } from "../db/schema/index.js";
+import { driver, facility, terminal, trailer, truck } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
@@ -9,8 +9,10 @@ import {
   facilityUnavailable,
   nameTaken,
   Problem,
+  terminalInUse,
   timezoneMismatch,
 } from "../http/problems.js";
+import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 
 // Every write to the terminal table, except the time zone a facility hands on
 // to the terminals at it (src/facilities/store.ts). Each runs in its caller's
@@ -24,6 +26,7 @@ export type TerminalInput = {
   timezone?: string | undefined;
   notes?: string | null | undefined;
   isDefault?: boolean | undefined;
+  payRates?: PayRatesPatch | undefined;
 };
 
 export type TerminalPatch = { [K in keyof TerminalInput]?: TerminalInput[K] | undefined } & {
@@ -113,6 +116,24 @@ function timezoneFor(asked: string | undefined, facilityTimezone: string | null,
   return zone;
 }
 
+// An active driver, truck or trailer based at a terminal keeps it from being
+// archived. Their writes share lock the terminal row this transaction holds
+// for update, so none slips past.
+async function assertNothingBasedAt(tx: Tx, id: string) {
+  for (const [table, what] of [
+    [driver, "drivers"],
+    [truck, "trucks"],
+    [trailer, "trailers"],
+  ] as const) {
+    const [based] = await tx
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.terminalId, id), isNull(table.archivedAt)))
+      .limit(1);
+    if (based) throw terminalInUse(`Active ${what} are based at this terminal; move or archive them first`);
+  }
+}
+
 const event = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Record<string, unknown>) =>
   writeEvent(tx, { type, entityKind: "terminal", entityId: id, actor, payload });
 
@@ -125,6 +146,7 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
   const [current] = await tx.select({ id: terminal.id }).from(terminal).where(eq(terminal.isDefault, true));
   const isDefault = input.isDefault === true || !current;
   const replaced = isDefault ? await clearDefault(tx) : null;
+  const { set: rates } = payRateChanges(null, input.payRates);
   const [row] = await guardName(
     tx
       .insert(terminal)
@@ -134,6 +156,7 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
         timezone,
         notes: input.notes ?? null,
         isDefault,
+        ...rates,
         createdBy: actor.principalId,
       })
       .returning(),
@@ -180,8 +203,16 @@ export async function updateTerminal(
   if (timezone !== before.timezone) next.timezone = timezone;
   if (patch.notes !== undefined && patch.notes !== before.notes) next.notes = patch.notes;
   if (isDefault !== before.isDefault) next.isDefault = isDefault;
-  if (archived !== (before.archivedAt !== null)) next.archivedAt = archived ? now : null;
-  const changed = Object.keys(next).map((key) => (key === "archivedAt" ? "archived" : key));
+  if (archived !== (before.archivedAt !== null)) {
+    if (archived) await assertNothingBasedAt(tx, id);
+    next.archivedAt = archived ? now : null;
+  }
+  const rates = payRateChanges(before, patch.payRates);
+  Object.assign(next, rates.set);
+  const changed = Object.keys(next)
+    .filter((key) => !(rates.changed as string[]).includes(key))
+    .map((key) => (key === "archivedAt" ? "archived" : key));
+  if (rates.changed.length) changed.push("payRates");
   if (!changed.length) return before;
   // A change of case alone is the same name to the index, and allowed.
   if (next.name !== undefined) await assertNameFree(tx, next.name, id);

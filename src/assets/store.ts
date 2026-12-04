@@ -1,0 +1,554 @@
+import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import type { SignedIn } from "../core/auth/principal.js";
+import type { Tx } from "../db/client.js";
+import { driver, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
+import { defaultTerminalId, fleetEvent, lockFleet, terminalFor } from "../fleet/common.js";
+import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { assetInUse, assetUnavailable, driverUnavailable, nameTaken, Problem } from "../http/problems.js";
+
+const invalid = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
+
+// A truck seats one driver or a team of two, and pulls at most three trailers.
+export const MAX_SEATED = 2;
+export const MAX_TRAILERS = 3;
+
+// Every write to trucks, trailers, truck seats and trailer hitches. Each runs
+// in its caller's transaction, takes the fleet lock first (src/fleet/common.ts),
+// and writes its events last.
+
+export type TruckRow = typeof truck.$inferSelect;
+export type TrailerRow = typeof trailer.$inferSelect;
+
+// A truck with who is seated in it and what is hooked to it now.
+export type TruckWithCrew = TruckRow & { driverIds: string[]; trailerIds: string[] };
+// A trailer with the truck it is hooked to now, if any.
+export type TrailerWithTruck = TrailerRow & { truckId: string | null };
+
+type Kind = "truck" | "trailer";
+type AssetTable = typeof truck | typeof trailer;
+const tableOf = (kind: Kind): AssetTable => (kind === "truck" ? truck : trailer);
+
+// Columns any caller of assets:write may set; terminalId, outOfService and
+// archived have rules of their own.
+const COMMON = ["unitNumber", "year", "make", "vin", "plate", "plateState", "notes"] as const;
+const TRUCK_ONLY = ["model"] as const;
+const TRAILER_ONLY = ["type", "lengthFeet", "ownership", "ownerName"] as const;
+
+export type AssetInput = {
+  unitNumber: string;
+  terminalId?: string | null | undefined;
+  year?: number | null | undefined;
+  make?: string | null | undefined;
+  vin?: string | null | undefined;
+  plate?: string | null | undefined;
+  plateState?: string | null | undefined;
+  notes?: string | null | undefined;
+  // true: out of service from now, with the reason if given; false: in service.
+  outOfService?: boolean | undefined;
+  outOfServiceReason?: string | null | undefined;
+};
+export type TruckInput = AssetInput & { model?: string | null | undefined };
+export type TrailerInput = AssetInput & {
+  type: string;
+  lengthFeet?: number | null | undefined;
+  ownership?: string | undefined;
+  ownerName?: string | null | undefined;
+};
+type Patch<T> = { [K in keyof T]?: T[K] | undefined } & { archived?: boolean | undefined };
+export type TruckPatch = Patch<TruckInput>;
+export type TrailerPatch = Patch<TrailerInput>;
+
+const label = (kind: Kind) => (kind === "truck" ? "truck" : "trailer");
+
+const unitTaken = (kind: Kind) => nameTaken(`Another active ${label(kind)} has this unit number`);
+
+async function guardUnit<T>(kind: Kind, write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } catch (err) {
+    const { code, constraint } = pgErrorOf(err);
+    if (code === UNIQUE_VIOLATION && constraint === `${kind}_unit_number_active`) throw unitTaken(kind);
+    throw err;
+  }
+}
+
+// Checked before the write so the transaction is not spoiled; the partial
+// unique index still decides a race. Only active records hold their number.
+async function assertUnitFree(tx: Tx, kind: Kind, unitNumber: string, except?: string) {
+  const t = tableOf(kind);
+  const [clash] = await tx
+    .select({ id: t.id })
+    .from(t)
+    .where(
+      and(
+        eq(sql`lower(${t.unitNumber})`, unitNumber.toLowerCase()),
+        isNull(t.archivedAt),
+        except ? ne(t.id, except) : undefined,
+      ),
+    )
+    .limit(1);
+  if (clash) throw unitTaken(kind);
+}
+
+function plainValues(kind: Kind, input: TruckInput | TrailerInput) {
+  const keys = [...COMMON, ...(kind === "truck" ? TRUCK_ONLY : TRAILER_ONLY)];
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    const value = (input as Record<string, unknown>)[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+async function createAsset(
+  tx: Tx,
+  actor: SignedIn,
+  kind: Kind,
+  input: TruckInput | TrailerInput,
+  now: Date,
+): Promise<TruckRow | TrailerRow> {
+  await lockFleet(tx);
+  await assertUnitFree(tx, kind, input.unitNumber);
+  const terminalId =
+    input.terminalId === undefined
+      ? await defaultTerminalId(tx)
+      : await terminalFor(tx, input.terminalId, true);
+  const outOfService = input.outOfService === true;
+  if (!outOfService && input.outOfServiceReason) {
+    throw invalid("outOfServiceReason needs outOfService: true");
+  }
+  const t = tableOf(kind);
+  const [row] = (await guardUnit(
+    kind,
+    tx
+      .insert(t)
+      .values({
+        ...plainValues(kind, input),
+        unitNumber: input.unitNumber,
+        terminalId,
+        outOfServiceAt: outOfService ? now : null,
+        outOfServiceReason: outOfService ? (input.outOfServiceReason ?? null) : null,
+        createdBy: actor.principalId,
+      } as typeof truck.$inferInsert & typeof trailer.$inferInsert)
+      .returning(),
+  )) as (TruckRow | TrailerRow)[];
+  if (!row) throw new Error(`create ${kind}: insert returned no row`);
+  await fleetEvent(tx, actor, kind, "created", row.id, { unitNumber: row.unitNumber });
+  return row;
+}
+
+async function updateAsset(
+  tx: Tx,
+  actor: SignedIn,
+  kind: Kind,
+  id: string,
+  patch: TruckPatch | TrailerPatch,
+  now: Date,
+): Promise<TruckRow | TrailerRow | undefined> {
+  await lockFleet(tx);
+  const t = tableOf(kind);
+  const [before] = (await tx.select().from(t).where(eq(t.id, id)).for("update")) as (TruckRow | TrailerRow)[];
+  if (!before) return undefined;
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(plainValues(kind, patch as TruckInput | TrailerInput))) {
+    if (value !== (before as Record<string, unknown>)[key]) next[key] = value;
+  }
+  const archived = patch.archived ?? before.archivedAt !== null;
+  const restoring = !archived && before.archivedAt !== null;
+  if (archived !== (before.archivedAt !== null)) {
+    if (archived) await assertIdle(tx, kind, id);
+    next.archivedAt = archived ? now : null;
+  }
+  const terminalId = patch.terminalId === undefined ? before.terminalId : patch.terminalId;
+  const moving = terminalId !== before.terminalId;
+  if (terminalId !== null && (moving || restoring)) await terminalFor(tx, terminalId, true);
+  if (moving) next.terminalId = terminalId;
+
+  const wasOut = before.outOfServiceAt !== null;
+  const out = patch.outOfService ?? wasOut;
+  if (out !== wasOut) {
+    next.outOfServiceAt = out ? now : null;
+    if (!out) next.outOfServiceReason = null;
+  }
+  if (patch.outOfServiceReason !== undefined) {
+    if (!out && patch.outOfServiceReason !== null) {
+      throw invalid(`An in-service ${label(kind)} has no out-of-service reason`);
+    }
+    if (patch.outOfServiceReason !== before.outOfServiceReason)
+      next.outOfServiceReason = patch.outOfServiceReason;
+  }
+  if (out && !wasOut && patch.outOfServiceReason === undefined && before.outOfServiceReason !== null) {
+    next.outOfServiceReason = null;
+  }
+  const changed = Object.keys(next)
+    .map((key) => (key === "archivedAt" ? "archived" : key === "outOfServiceAt" ? "outOfService" : key))
+    .filter((key, i, all) => all.indexOf(key) === i);
+  if (!changed.length) return before;
+  const unitNumber = (next.unitNumber as string | undefined) ?? (restoring ? before.unitNumber : undefined);
+  if (unitNumber !== undefined && !archived) await assertUnitFree(tx, kind, unitNumber, id);
+  const [row] = (await guardUnit(kind, tx.update(t).set(next).where(eq(t.id, id)).returning())) as (
+    | TruckRow
+    | TrailerRow
+  )[];
+  if (!row) throw new Error(`update ${kind}: update returned no row`);
+  await fleetEvent(tx, actor, kind, "updated", row.id, { changed });
+  return row;
+}
+
+// A truck with a driver seated or a trailer hooked, or a trailer hooked to a
+// truck, is in use and is not archived.
+async function assertIdle(tx: Tx, kind: Kind, id: string) {
+  if (kind === "truck") {
+    const crew = await crewOf(tx, [id]);
+    const { driverIds, trailerIds } = crew.get(id) ?? { driverIds: [], trailerIds: [] };
+    if (driverIds.length || trailerIds.length) {
+      throw assetInUse(
+        "The truck has drivers seated or trailers hooked; clear its roster and trailers first",
+      );
+    }
+    return;
+  }
+  if ((await hookedTo(tx, [id])).get(id)) {
+    throw assetInUse("The trailer is hooked to a truck; drop it first");
+  }
+}
+
+async function deleteAsset(tx: Tx, actor: SignedIn, kind: Kind, id: string): Promise<boolean> {
+  await lockFleet(tx);
+  const t = tableOf(kind);
+  let gone: { id: string; unitNumber: string } | undefined;
+  try {
+    [gone] = await tx.delete(t).where(eq(t.id, id)).returning({ id: t.id, unitNumber: t.unitNumber });
+  } catch (err) {
+    if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
+      throw assetInUse(`The ${label(kind)} has history (a seat, a hitch or a trip); archive it instead`);
+    }
+    throw err;
+  }
+  if (!gone) return false;
+  await fleetEvent(tx, actor, kind, "deleted", gone.id, { unitNumber: gone.unitNumber });
+  return true;
+}
+
+// Who is seated in each truck and what is hooked to it now. Trailers come
+// front to back.
+async function crewOf(db: Pick<Tx, "select">, truckIds: string[]) {
+  const out = new Map<string, { driverIds: string[]; trailerIds: string[] }>();
+  if (!truckIds.length) return out;
+  for (const id of truckIds) out.set(id, { driverIds: [], trailerIds: [] });
+  const seats = await db
+    .select({ truckId: truckSeat.truckId, driverId: truckSeat.driverId })
+    .from(truckSeat)
+    .where(and(inArray(truckSeat.truckId, truckIds), isNull(truckSeat.unseatedAt)))
+    .orderBy(asc(truckSeat.seatedAt), asc(truckSeat.driverId));
+  for (const s of seats) out.get(s.truckId)?.driverIds.push(s.driverId);
+  const hitches = await db
+    .select({ truckId: trailerHitch.truckId, trailerId: trailerHitch.trailerId })
+    .from(trailerHitch)
+    .where(and(inArray(trailerHitch.truckId, truckIds), isNull(trailerHitch.droppedAt)))
+    .orderBy(asc(trailerHitch.position));
+  for (const h of hitches) out.get(h.truckId)?.trailerIds.push(h.trailerId);
+  return out;
+}
+
+async function hookedTo(db: Pick<Tx, "select">, trailerIds: string[]) {
+  const out = new Map<string, string>();
+  if (!trailerIds.length) return out;
+  const rows = await db
+    .select({ trailerId: trailerHitch.trailerId, truckId: trailerHitch.truckId })
+    .from(trailerHitch)
+    .where(and(inArray(trailerHitch.trailerId, trailerIds), isNull(trailerHitch.droppedAt)));
+  for (const r of rows) out.set(r.trailerId, r.truckId);
+  return out;
+}
+
+const withCrew = async (db: Pick<Tx, "select">, rows: TruckRow[]): Promise<TruckWithCrew[]> => {
+  const crew = await crewOf(
+    db,
+    rows.map((r) => r.id),
+  );
+  return rows.map((r) => ({ ...r, ...(crew.get(r.id) ?? { driverIds: [], trailerIds: [] }) }));
+};
+
+const withTruck = async (db: Pick<Tx, "select">, rows: TrailerRow[]): Promise<TrailerWithTruck[]> => {
+  const hooked = await hookedTo(
+    db,
+    rows.map((r) => r.id),
+  );
+  return rows.map((r) => ({ ...r, truckId: hooked.get(r.id) ?? null }));
+};
+
+const one = async <T>(rows: Promise<T[]>) => (await rows)[0];
+
+export const createTruck = async (tx: Tx, actor: SignedIn, input: TruckInput, now = new Date()) =>
+  (await withCrew(tx, [(await createAsset(tx, actor, "truck", input, now)) as TruckRow]))[0] as TruckWithCrew;
+
+export async function updateTruck(tx: Tx, actor: SignedIn, id: string, patch: TruckPatch, now = new Date()) {
+  const row = (await updateAsset(tx, actor, "truck", id, patch, now)) as TruckRow | undefined;
+  return row ? one(withCrew(tx, [row])) : undefined;
+}
+
+export const deleteTruck = (tx: Tx, actor: SignedIn, id: string) => deleteAsset(tx, actor, "truck", id);
+
+export const createTrailer = async (tx: Tx, actor: SignedIn, input: TrailerInput, now = new Date()) =>
+  (
+    await withTruck(tx, [(await createAsset(tx, actor, "trailer", input, now)) as TrailerRow])
+  )[0] as TrailerWithTruck;
+
+export async function updateTrailer(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  patch: TrailerPatch,
+  now = new Date(),
+) {
+  const row = (await updateAsset(tx, actor, "trailer", id, patch, now)) as TrailerRow | undefined;
+  return row ? one(withTruck(tx, [row])) : undefined;
+}
+
+export const deleteTrailer = (tx: Tx, actor: SignedIn, id: string) => deleteAsset(tx, actor, "trailer", id);
+
+export async function findTruck(db: Pick<Tx, "select">, id: string) {
+  const [row] = await db.select().from(truck).where(eq(truck.id, id));
+  return row ? one(withCrew(db, [row])) : undefined;
+}
+
+export async function findTrailer(db: Pick<Tx, "select">, id: string) {
+  const [row] = await db.select().from(trailer).where(eq(trailer.id, id));
+  return row ? one(withTruck(db, [row])) : undefined;
+}
+
+// A LIKE pattern that matches the text given anywhere, literally.
+const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+
+export type AssetListQuery = {
+  limit: number;
+  after?: string | undefined;
+  archived: "false" | "true" | "any";
+  q?: string | undefined;
+  terminalId?: string | undefined;
+  outOfService?: boolean | undefined;
+};
+
+function assetFilter(t: AssetTable, q: AssetListQuery) {
+  return and(
+    q.archived === "false" ? isNull(t.archivedAt) : undefined,
+    q.archived === "true" ? isNotNull(t.archivedAt) : undefined,
+    q.q
+      ? or(
+          ilike(t.unitNumber, containing(q.q)),
+          ilike(t.vin, containing(q.q)),
+          ilike(t.plate, containing(q.q)),
+        )
+      : undefined,
+    q.terminalId ? eq(t.terminalId, q.terminalId) : undefined,
+    q.outOfService === true ? isNotNull(t.outOfServiceAt) : undefined,
+    q.outOfService === false ? isNull(t.outOfServiceAt) : undefined,
+    q.after ? gt(t.id, q.after) : undefined,
+  );
+}
+
+export async function listTrucks(db: Pick<Tx, "select">, q: AssetListQuery) {
+  const rows = await db
+    .select()
+    .from(truck)
+    .where(assetFilter(truck, q))
+    .orderBy(asc(truck.id))
+    .limit(q.limit + 1);
+  return withCrew(db, rows);
+}
+
+export async function listTrailers(
+  db: Pick<Tx, "select">,
+  q: AssetListQuery & { type?: string | undefined },
+) {
+  const rows = await db
+    .select()
+    .from(trailer)
+    .where(and(assetFilter(trailer, q), q.type ? eq(trailer.type, q.type) : undefined))
+    .orderBy(asc(trailer.id))
+    .limit(q.limit + 1);
+  return withTruck(db, rows);
+}
+
+// The truck, locked for update, or undefined when there is none.
+async function lockTruck(tx: Tx, id: string) {
+  const [row] = await tx.select().from(truck).where(eq(truck.id, id)).for("update");
+  return row;
+}
+
+// Sets who is seated in a truck: one driver, a team of two, or nobody. A
+// driver seated in another truck moves to this one. A seat that does not
+// change is left as it is, so its seatedAt keeps its first moment. undefined
+// when there is no such truck.
+export async function setRoster(
+  tx: Tx,
+  actor: SignedIn,
+  truckId: string,
+  driverIds: string[],
+  now = new Date(),
+): Promise<TruckWithCrew | undefined> {
+  await lockFleet(tx);
+  const row = await lockTruck(tx, truckId);
+  if (!row) return undefined;
+  const wanted = [...new Set(driverIds)];
+  if (wanted.length > MAX_SEATED) throw invalid(`A truck seats at most ${MAX_SEATED} drivers`);
+  if (wanted.length && row.archivedAt !== null) {
+    throw assetUnavailable("The truck is archived; restore it first");
+  }
+  if (wanted.length) {
+    const found = await tx
+      .select({ id: driver.id, archivedAt: driver.archivedAt })
+      .from(driver)
+      .where(inArray(driver.id, wanted))
+      .for("update");
+    for (const id of wanted) {
+      const d = found.find((f) => f.id === id);
+      if (!d) throw driverUnavailable(`No driver has the id ${id}`);
+      if (d.archivedAt !== null) throw driverUnavailable(`The driver ${id} is archived; restore them first`);
+    }
+  }
+  const seated = await tx
+    .select()
+    .from(truckSeat)
+    .where(
+      and(
+        isNull(truckSeat.unseatedAt),
+        wanted.length
+          ? or(eq(truckSeat.truckId, truckId), inArray(truckSeat.driverId, wanted))
+          : eq(truckSeat.truckId, truckId),
+      ),
+    );
+  const ending = seated.filter((s) => !(s.truckId === truckId && wanted.includes(s.driverId)));
+  const staying = new Set(
+    seated.filter((s) => s.truckId === truckId && wanted.includes(s.driverId)).map((s) => s.driverId),
+  );
+  const adding = wanted.filter((id) => !staying.has(id));
+  if (!ending.length && !adding.length) return one(withCrew(tx, [row]));
+  if (ending.length) {
+    await tx
+      .update(truckSeat)
+      .set({ unseatedAt: now, unseatedBy: actor.principalId })
+      .where(
+        inArray(
+          truckSeat.id,
+          ending.map((s) => s.id),
+        ),
+      );
+  }
+  if (adding.length) {
+    await tx
+      .insert(truckSeat)
+      .values(adding.map((driverId) => ({ truckId, driverId, seatedAt: now, seatedBy: actor.principalId })));
+  }
+  // Each truck whose roster changed, this one first, then the trucks drivers left.
+  const others = [...new Set(ending.map((s) => s.truckId).filter((id) => id !== truckId))].sort();
+  const crew = await crewOf(tx, [truckId, ...others]);
+  for (const id of [truckId, ...others]) {
+    await fleetEvent(tx, actor, "truck", "updated", id, {
+      changed: ["driverIds"],
+      driverIds: crew.get(id)?.driverIds ?? [],
+    });
+  }
+  return { ...row, ...(crew.get(truckId) ?? { driverIds: [], trailerIds: [] }) };
+}
+
+// Sets the trailers hooked to a truck, front to back. A trailer hooked to
+// another truck moves to this one. A trailer that stays in the same place
+// keeps its hitch; one that changes place gets a new one. undefined when there
+// is no such truck.
+export async function setTrailers(
+  tx: Tx,
+  actor: SignedIn,
+  truckId: string,
+  trailerIds: string[],
+  now = new Date(),
+): Promise<TruckWithCrew | undefined> {
+  await lockFleet(tx);
+  const row = await lockTruck(tx, truckId);
+  if (!row) return undefined;
+  const wanted = [...new Set(trailerIds)];
+  if (wanted.length > MAX_TRAILERS) throw invalid(`A truck pulls at most ${MAX_TRAILERS} trailers`);
+  if (wanted.length && row.archivedAt !== null) {
+    throw assetUnavailable("The truck is archived; restore it first");
+  }
+  if (wanted.length) {
+    const found = await tx
+      .select({ id: trailer.id, archivedAt: trailer.archivedAt })
+      .from(trailer)
+      .where(inArray(trailer.id, wanted))
+      .for("update");
+    for (const id of wanted) {
+      const t = found.find((f) => f.id === id);
+      if (!t) throw assetUnavailable(`No trailer has the id ${id}`);
+      if (t.archivedAt !== null) throw assetUnavailable(`The trailer ${id} is archived; restore it first`);
+    }
+  }
+  const hooked = await tx
+    .select()
+    .from(trailerHitch)
+    .where(
+      and(
+        isNull(trailerHitch.droppedAt),
+        wanted.length
+          ? or(eq(trailerHitch.truckId, truckId), inArray(trailerHitch.trailerId, wanted))
+          : eq(trailerHitch.truckId, truckId),
+      ),
+    );
+  const keeps = (h: (typeof hooked)[number]) =>
+    h.truckId === truckId && wanted.indexOf(h.trailerId) === h.position;
+  const ending = hooked.filter((h) => !keeps(h));
+  const kept = new Set(hooked.filter(keeps).map((h) => h.trailerId));
+  const adding = wanted
+    .map((trailerId, position) => ({ trailerId, position }))
+    .filter((a) => !kept.has(a.trailerId));
+  if (!ending.length && !adding.length) return one(withCrew(tx, [row]));
+  if (ending.length) {
+    await tx
+      .update(trailerHitch)
+      .set({ droppedAt: now, droppedBy: actor.principalId })
+      .where(
+        inArray(
+          trailerHitch.id,
+          ending.map((h) => h.id),
+        ),
+      );
+  }
+  if (adding.length) {
+    await tx.insert(trailerHitch).values(
+      adding.map((a) => ({
+        truckId,
+        trailerId: a.trailerId,
+        position: a.position,
+        hookedAt: now,
+        hookedBy: actor.principalId,
+      })),
+    );
+  }
+  const others = [...new Set(ending.map((h) => h.truckId).filter((id) => id !== truckId))].sort();
+  const crew = await crewOf(tx, [truckId, ...others]);
+  for (const id of [truckId, ...others]) {
+    await fleetEvent(tx, actor, "truck", "updated", id, {
+      changed: ["trailerIds"],
+      trailerIds: crew.get(id)?.trailerIds ?? [],
+    });
+  }
+  return { ...row, ...(crew.get(truckId) ?? { driverIds: [], trailerIds: [] }) };
+}
+
+// Who was seated in a truck at a moment: the drivers a device's action is
+// credited to (R22 to R24).
+export async function rosterAt(db: Pick<Tx, "select">, truckId: string, at: Date): Promise<string[]> {
+  const rows = await db
+    .select({ driverId: truckSeat.driverId })
+    .from(truckSeat)
+    .where(
+      and(
+        eq(truckSeat.truckId, truckId),
+        sql`${truckSeat.seatedAt} <= ${at.toISOString()}`,
+        or(isNull(truckSeat.unseatedAt), sql`${truckSeat.unseatedAt} > ${at.toISOString()}`),
+      ),
+    )
+    .orderBy(asc(truckSeat.seatedAt), asc(truckSeat.driverId));
+  return rows.map((r) => r.driverId);
+}

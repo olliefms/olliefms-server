@@ -19,8 +19,8 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `system:admin` | `olliefms:system:admin` | instance | O | in use | Instance settings, key rotation, OAuth clients, owner transfer, dataset maintenance, and disabling or enabling an owner |
 | `users:read` | `olliefms:users:read` | all | O F | in use | List and read principals and built-in IdP users |
 | `users:write` | `olliefms:users:write` | all | O F | in use | Disable and enable principals; manage built-in IdP users |
-| `me:read` | `olliefms:me:read` | own | O F D V T | reserved: R25 | Own principal details and driver profile, or a truck device's truck and roster |
-| `me:write` | `olliefms:me:write` | own | O F D V | reserved: R25 | Edit own preferences and profile fields |
+| `me:read` | `olliefms:me:read` | own | O F D V T | in use | Own principal details and driver profile, or a truck device's truck and roster |
+| `me:write` | `olliefms:me:write` | own | O F D V | in use | Edit own preferences and profile fields |
 | `notifications:read` | `olliefms:notifications:read` | own | O F D V | in use | List own notifications and read the own notifications stream |
 | `notifications:write` | `olliefms:notifications:write` | own | O F D V | in use | Mark own notifications read |
 | `devices:read` | `olliefms:devices:read` | all | O F D | in use | List enrolled truck devices, their truck and status |
@@ -38,8 +38,8 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `rates:write` | `olliefms:rates:write` | field | O F D | reserved: R21 | Set revenue-side rate and line items on a load |
 | `customers:read` | `olliefms:customers:read` | all | O F D | reserved: R21 | List and read customers |
 | `customers:write` | `olliefms:customers:write` | all | O F D | reserved: R21 | Create and update customers |
-| `pay:read` | `olliefms:pay:read` | field | O F | reserved: BACKFILL #396 | Unmask driver-side pay rates and pay fields |
-| `pay:write` | `olliefms:pay:write` | field | O F | reserved: BACKFILL #396 | Set driver-side pay rates and pay fields |
+| `pay:read` | `olliefms:pay:read` | field | O F | in use | Unmask driver-side pay rates and pay fields |
+| `pay:write` | `olliefms:pay:write` | field | O F | in use | Set driver-side pay rates and pay fields |
 | `revenue-settlements:read` | `olliefms:revenue-settlements:read` | all | O F | reserved: BACKFILL #396 | List and read customer receivables and payments received |
 | `revenue-settlements:write` | `olliefms:revenue-settlements:write` | all | O F | reserved: BACKFILL #396 | Create and adjust receivables; record and apply payments received |
 | `driver-settlements:read` | `olliefms:driver-settlements:read` | all | O F | reserved: BACKFILL #396 | List and read driver settlements and statements |
@@ -57,12 +57,12 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `check-calls:read:self` | `olliefms:check-calls:read:self` | own | O F V T | reserved: R23 | Read check calls of own trips |
 | `check-calls:write` | `olliefms:check-calls:write` | all | O F D | reserved: R23 | Record a check call on any trip |
 | `check-calls:write:self` | `olliefms:check-calls:write:self` | own | O F V T | reserved: R23 | Record a check call on an own trip |
-| `drivers:read` | `olliefms:drivers:read` | all | O F D | reserved: R20 | Read driver profiles |
-| `drivers:write` | `olliefms:drivers:write` | all | O F D | reserved: R20 | Create and update driver profiles; attach and detach equipment |
-| `drivers:delete` | `olliefms:drivers:delete` | all | O F | reserved: R20 | Hard-delete a driver profile that has no history |
-| `assets:read` | `olliefms:assets:read` | all | O F D | reserved: R20 | Read trucks and trailers |
-| `assets:write` | `olliefms:assets:write` | all | O F D | reserved: R20 | Create and update trucks and trailers; attach equipment; set a truck's seated roster |
-| `assets:delete` | `olliefms:assets:delete` | all | O F | reserved: R20 | Hard-delete a truck or trailer that has no history |
+| `drivers:read` | `olliefms:drivers:read` | all | O F D | in use | Read driver profiles |
+| `drivers:write` | `olliefms:drivers:write` | all | O F D | in use | Create and update driver profiles |
+| `drivers:delete` | `olliefms:drivers:delete` | all | O F | in use | Hard-delete a driver profile that has no history |
+| `assets:read` | `olliefms:assets:read` | all | O F D | in use | Read trucks and trailers |
+| `assets:write` | `olliefms:assets:write` | all | O F D | in use | Create and update trucks and trailers; set a truck's seated roster and hooked trailers |
+| `assets:delete` | `olliefms:assets:delete` | all | O F | in use | Hard-delete a truck or trailer that has no history |
 | `positions:read` | `olliefms:positions:read` | all | O F D | reserved: R23 | Read vehicle and driver positions |
 | `positions:write` | `olliefms:positions:write` | all | - | reserved: R23; service accounts only | Ingest positions from a telematics integration |
 | `positions:write:self` | `olliefms:positions:write:self` | own | O F V T | reserved: R23 | Report own position, or the position of a truck device's truck |

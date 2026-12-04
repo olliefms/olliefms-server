@@ -2,14 +2,15 @@ import { sql } from "drizzle-orm";
 import { boolean, check, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { facility } from "./facility.js";
+import { payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 
-// A home base the fleet runs from. Drivers and assets will name one (R20), and
-// its time zone sets their pay periods. Its location, when known, is a
-// facility, so the yard has one address and a trip home stops at a facility
-// like any other. Never deleted: a terminal no longer used is archived. At most one terminal is the default,
-// and the default is never archived. src/terminals/store.ts is the code that
-// writes it.
+// A home base the fleet runs from. Drivers and assets name one, its time zone
+// sets their pay periods, and its pay rates are its drivers' defaults. Its
+// location, when known, is a facility, so the yard has one address and a trip
+// home stops at a facility like any other. Never deleted: a terminal no longer
+// used is archived. At most one terminal is the default, and the default is
+// never archived. src/terminals/store.ts is the code that writes it.
 export const terminal = pgTable(
   "terminal",
   {
@@ -21,6 +22,9 @@ export const terminal = pgTable(
     // An IANA time zone name, checked by the route. Pay periods follow it.
     timezone: text("timezone").notNull(),
     notes: text("notes"),
+    // The pay rates of the drivers based here, where a driver sets none of
+    // their own. Null: not set, and a trip that needs it cannot be priced.
+    ...payRateColumns(),
     isDefault: boolean("is_default").notNull().default(false),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
@@ -37,5 +41,6 @@ export const terminal = pgTable(
     uniqueIndex("terminal_name_unique").on(sql`lower(${table.name})`),
     uniqueIndex("terminal_one_default").on(table.isDefault).where(sql`${table.isDefault}`),
     check("terminal_default_not_archived", sql`not (${table.isDefault} and ${table.archivedAt} is not null)`),
+    check("terminal_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
   ],
 );

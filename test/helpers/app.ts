@@ -2,6 +2,7 @@ import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
 import type { RateLimiter } from "../../src/core/http/limiter.js";
+import { driverProfileIdFor } from "../../src/drivers/store.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { type AuthServer, createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
@@ -50,7 +51,8 @@ export async function testApp(
     ...(builtin ? { builtin } : {}),
     config,
     version: "test",
-    driverProfileIdFor: options.driverProfileIdFor ?? (async () => null),
+    driverProfileIdFor:
+      options.driverProfileIdFor ?? ((principalId) => driverProfileIdFor(t.db, principalId)),
     eventBus,
     notificationBus: eventBus.notifications,
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),

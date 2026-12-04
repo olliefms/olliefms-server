@@ -180,6 +180,21 @@ export const facilityInUse = (detail = "Something still refers to this facility;
 export const timezoneMismatch = (detail: string) => new Problem(409, "timezone-mismatch", "Conflict", detail);
 export const facilityUnavailable = (detail: string) =>
   new Problem(409, "facility-unavailable", "Conflict", detail);
+export const terminalInUse = (detail: string) => new Problem(409, "terminal-in-use", "Conflict", detail);
+export const terminalUnavailable = (detail: string) =>
+  new Problem(409, "terminal-unavailable", "Conflict", detail);
+// A driver, truck or trailer that has history (a seat, a hitch, later a trip)
+// or is in use now. Archive it instead, or end what it is in first.
+export const driverInUse = (detail: string) => new Problem(409, "driver-in-use", "Conflict", detail);
+export const assetInUse = (detail: string) => new Problem(409, "asset-in-use", "Conflict", detail);
+// A driver, truck or trailer that is missing or archived, named by a write.
+export const driverUnavailable = (detail: string) =>
+  new Problem(409, "driver-unavailable", "Conflict", detail);
+export const assetUnavailable = (detail: string) => new Problem(409, "asset-unavailable", "Conflict", detail);
+// A principal that cannot be linked to a driver: missing, a device, or linked
+// to another driver.
+export const principalUnavailable = (detail: string) =>
+  new Problem(409, "principal-unavailable", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

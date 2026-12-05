@@ -135,25 +135,23 @@ async function readAllSse(
 
 describe("events", () => {
   it("writes a journal row and lists it", async () => {
-    const e = await t.db.transaction((tx) =>
-      writeEvent(tx, {
-        type: "widget.poked",
-        entityKind: "widget",
-        entityId: "w1",
-        actor: {
-          kind: "token",
-          principalId: ownerId,
-          label: "user" as const,
-          issuer: "builtin",
-          subject: ownerId,
-          clientId: "client",
-          displayName: "owner",
-          scopes: [SCOPE.systemAdmin],
-          expiresAt: new Date(Date.now() + 3_600_000),
-        },
-        payload: { times: 2 },
-      }),
-    );
+    const e = await writeEvent(t.db, {
+      type: "widget.poked",
+      entityKind: "widget",
+      entityId: "w1",
+      actor: {
+        kind: "token",
+        principalId: ownerId,
+        label: "user" as const,
+        issuer: "builtin",
+        subject: ownerId,
+        clientId: "client",
+        displayName: "owner",
+        scopes: [SCOPE.systemAdmin],
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+      payload: { times: 2 },
+    });
     expect(e.id).toBeGreaterThan(0);
     const list = await (await t.app.request("/v1/events?entityKind=widget", { headers: ownerH })).json();
     expect(list.items[0]).toMatchObject({
@@ -169,24 +167,22 @@ describe("events", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/event-stream");
     const pending = readSseUntil(res, (frame) => (frame.data as { entityId?: string }).entityId === "w9");
-    await t.db.transaction((tx) =>
-      writeEvent(tx, {
-        type: "widget.poked",
-        entityKind: "widget",
-        entityId: "w9",
-        actor: {
-          kind: "token",
-          principalId: ownerId,
-          label: "user" as const,
-          issuer: "builtin",
-          subject: ownerId,
-          clientId: "client",
-          displayName: "owner",
-          scopes: [SCOPE.systemAdmin],
-          expiresAt: new Date(Date.now() + 3_600_000),
-        },
-      }),
-    );
+    await writeEvent(t.db, {
+      type: "widget.poked",
+      entityKind: "widget",
+      entityId: "w9",
+      actor: {
+        kind: "token",
+        principalId: ownerId,
+        label: "user" as const,
+        issuer: "builtin",
+        subject: ownerId,
+        clientId: "client",
+        displayName: "owner",
+        scopes: [SCOPE.systemAdmin],
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+    });
     const frame = await pending;
     expect(frame.event).toBe("widget.poked");
     expect(frame.data).toMatchObject({ entityKind: "widget", entityId: "w9", actorKind: "user" });
@@ -197,46 +193,42 @@ describe("events", () => {
     const res = await t.app.request("/v1/events/stream?entityKind=widget", { headers: dispatcherH });
     expect(res.status).toBe(200);
     const pending = readOneSse(res, 1500).catch((e) => e);
-    await t.db.transaction((tx) =>
-      writeEvent(tx, {
-        type: "widget.poked",
-        entityKind: "widget",
-        entityId: "w10",
-        actor: {
-          kind: "token",
-          principalId: ownerId,
-          label: "user" as const,
-          issuer: "builtin",
-          subject: ownerId,
-          clientId: "client",
-          displayName: "owner",
-          scopes: [SCOPE.systemAdmin],
-          expiresAt: new Date(Date.now() + 3_600_000),
-        },
-      }),
-    );
+    await writeEvent(t.db, {
+      type: "widget.poked",
+      entityKind: "widget",
+      entityId: "w10",
+      actor: {
+        kind: "token",
+        principalId: ownerId,
+        label: "user" as const,
+        issuer: "builtin",
+        subject: ownerId,
+        clientId: "client",
+        displayName: "owner",
+        scopes: [SCOPE.systemAdmin],
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+    });
     expect(await pending).toBeInstanceOf(Error);
   });
 
   it("rejects UPDATE and DELETE on events (append-only)", async () => {
-    const e = await t.db.transaction((tx) =>
-      writeEvent(tx, {
-        type: "widget.poked",
-        entityKind: "widget",
-        entityId: "w-append-only",
-        actor: {
-          kind: "token",
-          principalId: ownerId,
-          label: "user" as const,
-          issuer: "builtin",
-          subject: ownerId,
-          clientId: "client",
-          displayName: "owner",
-          scopes: [SCOPE.systemAdmin],
-          expiresAt: new Date(Date.now() + 3_600_000),
-        },
-      }),
-    );
+    const e = await writeEvent(t.db, {
+      type: "widget.poked",
+      entityKind: "widget",
+      entityId: "w-append-only",
+      actor: {
+        kind: "token",
+        principalId: ownerId,
+        label: "user" as const,
+        issuer: "builtin",
+        subject: ownerId,
+        clientId: "client",
+        displayName: "owner",
+        scopes: [SCOPE.systemAdmin],
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+    });
     await expect(t.pool.query("update events set type = $1 where id = $2", ["x", e.id])).rejects.toThrow();
     await expect(t.pool.query("delete from events where id = $1", [e.id])).rejects.toThrow();
   });
@@ -257,12 +249,18 @@ describe("events", () => {
       scopes: [SCOPE.systemAdmin],
       expiresAt: new Date(Date.now() + 3_600_000),
     };
-    const e1 = await t.db.transaction((tx) =>
-      writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-replay-1", actor }),
-    );
-    const e2 = await t.db.transaction((tx) =>
-      writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-replay-2", actor }),
-    );
+    const e1 = await writeEvent(t.db, {
+      type: "widget.poked",
+      entityKind: "widget",
+      entityId: "w-replay-1",
+      actor,
+    });
+    const e2 = await writeEvent(t.db, {
+      type: "widget.poked",
+      entityKind: "widget",
+      entityId: "w-replay-2",
+      actor,
+    });
     const res = await t.app.request("/v1/events/stream?entityKind=widget", {
       headers: { ...ownerH, "last-event-id": String(e1.id) },
     });
@@ -284,11 +282,9 @@ describe("events", () => {
       scopes: [SCOPE.systemAdmin],
       expiresAt: new Date(Date.now() + 3_600_000),
     };
-    await t.db.transaction((tx) => writeEvent(tx, { type: "m1", entityKind: "mixed", entityId: "a", actor }));
-    await t.db.transaction((tx) =>
-      writeEvent(tx, { type: "m2", entityKind: "mixed", entityId: "hidden", actor }),
-    );
-    await t.db.transaction((tx) => writeEvent(tx, { type: "m3", entityKind: "mixed", entityId: "b", actor }));
+    await writeEvent(t.db, { type: "m1", entityKind: "mixed", entityId: "a", actor });
+    await writeEvent(t.db, { type: "m2", entityKind: "mixed", entityId: "hidden", actor });
+    await writeEvent(t.db, { type: "m3", entityKind: "mixed", entityId: "b", actor });
     const list = await (
       await t.app.request("/v1/events?entityKind=mixed&limit=2", { headers: ownerH })
     ).json();
@@ -308,15 +304,21 @@ describe("events", () => {
       scopes: [SCOPE.systemAdmin],
       expiresAt: new Date(Date.now() + 3_600_000),
     };
-    const e1 = await t.db.transaction((tx) =>
-      writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-race-1", actor }),
-    );
+    const e1 = await writeEvent(t.db, {
+      type: "widget.poked",
+      entityKind: "widget",
+      entityId: "w-race-1",
+      actor,
+    });
     const streamPromise = t.app.request("/v1/events/stream?entityKind=widget", {
       headers: { ...ownerH, "last-event-id": String(e1.id) },
     });
-    const e2 = await t.db.transaction((tx) =>
-      writeEvent(tx, { type: "widget.poked", entityKind: "widget", entityId: "w-race-2", actor }),
-    );
+    const e2 = await writeEvent(t.db, {
+      type: "widget.poked",
+      entityKind: "widget",
+      entityId: "w-race-2",
+      actor,
+    });
     const res = await streamPromise;
     const frames = await readAllSse(res, 2000);
     const idsForE2 = frames.filter((f) => f.id === String(e2.id));
@@ -344,14 +346,12 @@ describe("events", () => {
       }, 5000);
       expect(reconnected).toBe(true);
 
-      const e = await t.db.transaction((tx) =>
-        writeEvent(tx, {
-          type: "widget.poked",
-          entityKind: "widget",
-          entityId: "w-reconnect",
-          actor: { kind: "system" },
-        }),
-      );
+      const e = await writeEvent(t.db, {
+        type: "widget.poked",
+        entityKind: "widget",
+        entityId: "w-reconnect",
+        actor: { kind: "system" },
+      });
 
       const delivered = await waitFor(() => received.includes(e.id), 5000);
       expect(delivered).toBe(true);
@@ -377,12 +377,18 @@ describe("events", () => {
       scopes: [SCOPE.systemAdmin],
       expiresAt: new Date(Date.now() + 3_600_000),
     };
-    const before = await t.db.transaction((tx) =>
-      writeEvent(tx, { type: "mark.set", entityKind: "sincelist", entityId: "before", actor }),
-    );
-    const after = await t.db.transaction((tx) =>
-      writeEvent(tx, { type: "mark.set", entityKind: "sincelist", entityId: "after", actor }),
-    );
+    const before = await writeEvent(t.db, {
+      type: "mark.set",
+      entityKind: "sincelist",
+      entityId: "before",
+      actor,
+    });
+    const after = await writeEvent(t.db, {
+      type: "mark.set",
+      entityKind: "sincelist",
+      entityId: "after",
+      actor,
+    });
     const list = await (
       await t.app.request(`/v1/events?entityKind=sincelist&since=${before.id}`, { headers: ownerH })
     ).json();

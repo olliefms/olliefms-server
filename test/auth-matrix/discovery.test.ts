@@ -614,8 +614,15 @@ describe("CORS", () => {
       expect(res.status).toBe(200);
       expect(corsHeaders(res)).toEqual([]);
       const reader = res.body?.getReader();
-      const chunk = await reader?.read();
-      expect(new TextDecoder().decode(chunk?.value)).toContain(": keepalive");
+      const dec = new TextDecoder();
+      // The no-cursor start frame (`id: N`) comes first, then heartbeats.
+      let text = "";
+      while (reader && !text.includes(": keepalive")) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        text += dec.decode(chunk.value, { stream: true });
+      }
+      expect(text).toContain(": keepalive");
       await reader?.cancel();
     },
   );

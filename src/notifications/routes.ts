@@ -1,5 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, eq, gt, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, max, type SQL, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import {
   isSignedIn,
@@ -174,6 +174,13 @@ export function notificationSource(
         .where(and(gt(notification.id, after), notificationReach(principal)))
         .orderBy(notification.id)
         .limit(limit),
+    head: async () => {
+      const [row] = await deps.db
+        .select({ top: max(notification.id) })
+        .from(notification)
+        .where(notificationReach(principal));
+      return row?.top ?? 0;
+    },
     visible: (row) => notificationVisibleTo(principal, row),
     frame,
   };

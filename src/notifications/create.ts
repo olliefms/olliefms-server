@@ -1,8 +1,7 @@
-import { sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
 import { notification } from "../db/schema/index.js";
-import { EVENTS_WRITE_LOCK } from "../events/journal.js";
+import { writeInIdOrder } from "../events/journal.js";
 
 export type NotificationRow = typeof notification.$inferSelect;
 
@@ -20,27 +19,26 @@ export type NewNotification = {
 // the pool: a notification of its own would outlive a failed cause.
 //
 // The id is the notifications stream's cursor, so an id must never become
-// visible after a higher one. It takes the events write lock, held to commit,
-// so notification-writing transactions commit in id order, the same as events
-// (src/events/journal.ts). The lock is reentrant within the transaction, and
-// writers serialize from it until commit: call this last, just before
-// writeEvent.
-export async function createNotification(tx: Db, n: NewNotification): Promise<NotificationRow> {
+// visible after a higher one. Like an event, the row is queued and inserted at
+// commit under the events write lock (writeInIdOrder, src/events/journal.ts),
+// so notification-writing transactions commit in id order. Nothing is
+// returned: the row does not exist until then. Call it anywhere in the
+// transaction.
+export function createNotification(tx: Db, n: NewNotification): void {
   if (!(tx instanceof PgTransaction)) {
     throw new Error("createNotification runs only inside the causing write's transaction");
   }
-  await tx.execute(sql`select pg_advisory_xact_lock(${EVENTS_WRITE_LOCK}::bigint)`);
-  const rows = await tx
-    .insert(notification)
-    .values({
-      recipientPrincipalId: n.recipient,
-      type: n.type,
-      entityKind: n.entity?.kind ?? null,
-      entityId: n.entity?.id ?? null,
-      payload: n.payload ?? {},
-    })
-    .returning();
-  const row = rows[0];
-  if (!row) throw new Error("createNotification: insert returned no row");
-  return row;
+  writeInIdOrder(tx as Tx, async (t) => {
+    const rows = await t
+      .insert(notification)
+      .values({
+        recipientPrincipalId: n.recipient,
+        type: n.type,
+        entityKind: n.entity?.kind ?? null,
+        entityId: n.entity?.id ?? null,
+        payload: n.payload ?? {},
+      })
+      .returning({ id: notification.id });
+    if (!rows[0]) throw new Error("createNotification: insert returned no row");
+  });
 }

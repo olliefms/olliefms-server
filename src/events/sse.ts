@@ -131,6 +131,10 @@ export function serveStream<R extends { id: number }>(
     const expired = () => Date.now() >= expiresAt;
     let buffering = true;
     let stop = false;
+    // A no-cursor stream's start id, once its start frame is out. Rows at or
+    // below it precede the stream, and one arriving late is not written: it
+    // would move Last-Event-ID back behind the start frame.
+    let floor = 0;
     // Tracks every id already delivered. Live rows arrive in id order, but
     // the buffer and the replay overlap, so membership, not a high-water
     // mark, decides whether a row still needs to go out.
@@ -140,7 +144,7 @@ export function serveStream<R extends { id: number }>(
     const unsubscribe = src.bus.subscribe(
       (r) => {
         // A row after exp is not sent, so Last-Event-ID stays before it.
-        if (stop || expired() || !src.visible(r)) return;
+        if (stop || expired() || !src.visible(r) || r.id <= floor) return;
         if (buffering) {
           if (buffered.length >= LIVE_BUFFER_LIMIT) {
             bufferOverflow = true;
@@ -238,19 +242,26 @@ export function serveStream<R extends { id: number }>(
       // an id-only frame (no data, so no event is dispatched, but the
       // client's Last-Event-ID is set), so a stream that ends before its first
       // event (a bus gap, an expiry) still gives its client a place to resume
-      // from (#19). A row with a lower id committed before the subscription,
-      // or is in the live buffer: when the buffer is empty the frame goes out
-      // at once, otherwise once the buffer has been written. The id may be a
-      // row this caller cannot see; it says only how far the ids have reached,
-      // as a list cursor does.
+      // from (#19). Buffered rows at or below it are written first, so every
+      // id the stream sends is higher than the one before, and the frame goes
+      // out before the replay. The id may be a row this caller cannot see; it
+      // says only how far the ids have reached, as a list cursor does.
       let cursor = lastId ?? 0;
-      // Set while the start frame waits for the buffer to be written.
-      let startPending: number | undefined;
       if (lastId === undefined) {
-        cursor = await src.head();
+        const start = await src.head();
         if (stop) return;
-        if (buffered.length === 0) await stream.write(`id: ${cursor}\n\n`);
-        else startPending = cursor;
+        cursor = start;
+        const early = buffered.filter((r) => r.id <= start);
+        const later = buffered.filter((r) => r.id > start);
+        buffered.length = 0;
+        buffered.push(...later);
+        for (const r of early) {
+          if (stop) break;
+          if (delivered.add(r.id)) await writeFrame(stream, r);
+        }
+        if (stop) return;
+        floor = start;
+        await stream.write(`id: ${start}\n\n`);
       }
       if (!stop) {
         let firstPage = true;
@@ -301,18 +312,11 @@ export function serveStream<R extends { id: number }>(
       }
 
       buffering = false;
-      let lastWritten = 0;
       for (const r of buffered) {
         if (stop) break;
-        if (delivered.add(r.id)) {
-          await writeFrame(stream, r);
-          lastWritten = r.id;
-        }
+        if (r.id > floor && delivered.add(r.id)) await writeFrame(stream, r);
       }
       buffered.length = 0;
-      if (startPending !== undefined && lastWritten < startPending && !stop) {
-        await stream.write(`id: ${startPending}\n\n`);
-      }
       replayed = true;
     } finally {
       if (!replayed) end();

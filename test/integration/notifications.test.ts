@@ -465,6 +465,35 @@ describe("own notifications only", () => {
   });
 });
 
+describe("a stream with no cursor", () => {
+  it("starts at the caller's own highest id, and replays nothing before it", async () => {
+    const owner = await person("nt.start", "dispatcher");
+    const other = await person("nt.start.other", "dispatcher");
+    const own = await produce(owner.principalId);
+    // Someone else's, with a higher id: the start is the caller's own head.
+    const theirs = await produce(other.principalId);
+    if (!own || !theirs) throw new Error("no notification");
+    expect(theirs.id).toBeGreaterThan(own.id);
+    const res = await openStream(owner.headers);
+    const read = await readStream(res, 1_000);
+    expect(read.text.startsWith(`id: ${own.id}\n\n`)).toBe(true);
+    expect(read.ids).toEqual([]);
+  });
+
+  it("starts at 0 for a caller with none, which resumes from the start", async () => {
+    const empty = await person("nt.start.empty", "dispatcher");
+    const res = await openStream(empty.headers);
+    const read = await readStream(res, 1_000);
+    expect(read.text.startsWith("id: 0\n\n")).toBe(true);
+    const first = await produce(empty.principalId);
+    if (!first) throw new Error("no notification");
+    const resumed = await readStream(await openStream(empty.headers, 0), 2_000, (ids) =>
+      ids.includes(first.id),
+    );
+    expect(resumed.ids).toEqual([first.id]);
+  });
+});
+
 describe("the stream's replay query", () => {
   it("filters to the caller in SQL, before visible() sees a row", async () => {
     const a = await person("nt.sql.a", "driver");

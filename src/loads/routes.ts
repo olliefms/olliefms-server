@@ -1,0 +1,724 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Context } from "hono";
+import { assertStillHolds } from "../core/auth/authority.js";
+import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
+import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import type { AppDeps } from "../core/http/deps.js";
+import type { Tx } from "../db/client.js";
+import {
+  CANCEL_REASONS,
+  LOAD_KINDS,
+  LOAD_STATUSES,
+  RATE_ITEM_TYPES,
+  SERVICE_TYPES,
+  STOP_TYPES,
+  TRAILER_TYPES,
+} from "../db/schema/index.js";
+import {
+  authorityFor,
+  caller,
+  IDEMPOTENT,
+  idField,
+  idOf,
+  keyResponses,
+  optionalLine,
+} from "../fleet/http.js";
+import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
+import { replayOrRun } from "../http/idempotency.js";
+import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { notFound } from "../http/problems.js";
+import { classifyRoute } from "../policy/credentials.js";
+import { canReadLoad, loadReach, presentLoad } from "../policy/loads.js";
+import {
+  cancelLoad,
+  createLoad,
+  deleteLoad,
+  findLoad,
+  invoiceLoad,
+  type LoadRecord,
+  listLoads,
+  reinstateLoad,
+  updateLoad,
+  updateStop,
+  voidInvoice,
+} from "./store.js";
+import { APPOINTMENT_FORMAT } from "./time.js";
+
+// Loads over HTTP: list, read, create, change and delete; change one planned
+// stop in place; cancel and reinstate; invoice and void the invoice. Every
+// PATCH changes only the fields it names (issue #20).
+
+const Stop = z
+  .object({
+    id: z.string().openapi({ description: "Stable through every edit of the stop" }),
+    position: z.number().int().openapi({ description: "1 is the first stop" }),
+    type: z.enum(STOP_TYPES),
+    serviceType: z.enum(SERVICE_TYPES).nullable().openapi({ description: "Null: not known yet" }),
+    facility: z.object({ id: z.string(), name: z.string(), city: z.string(), state: z.string() }),
+    timezone: z.string().openapi({ description: "The IANA time zone the appointment is shown in" }),
+    appointmentStart: z.string().openapi({
+      description: "Local time in the stop's time zone, with its offset",
+      example: "2026-12-04T15:00:00-06:00",
+    }),
+    appointmentEnd: z
+      .string()
+      .nullable()
+      .openapi({ description: "The end of a window; null for a set time" }),
+    reference: z.string().nullable().openapi({ description: "Pickup or delivery number" }),
+    notes: z.string().nullable(),
+  })
+  .openapi("LoadStop");
+
+const RateItem = z
+  .object({
+    id: z.string(),
+    type: z.enum(RATE_ITEM_TYPES),
+    description: z.string().nullable(),
+    amount: z.number().openapi({ description: "In the fleet's currency; negative for a deduction" }),
+  })
+  .openapi("LoadRateItem");
+
+const Load = z
+  .object({
+    id: z.string(),
+    loadNumber: z.string(),
+    status: z.enum(LOAD_STATUSES).openapi({
+      description:
+        "open, cancelled or invoiced. Whether it is assigned, dispatched or delivered is the trips' to say (R22).",
+    }),
+    kind: z.enum(LOAD_KINDS).openapi({
+      description:
+        "freight moves between stops; administrative is billing with nothing to move, and has no stops",
+    }),
+    customer: z
+      .object({ id: z.string(), name: z.string() })
+      .openapi({ description: "Who the load is billed to" }),
+    customerRef: z.string().nullable().openapi({ description: "The customer's reference for the load" }),
+    commodity: z.string().nullable(),
+    weightLbs: z.number().int().nullable(),
+    pieceCount: z.number().int().nullable(),
+    equipmentType: z
+      .enum(TRAILER_TYPES)
+      .nullable()
+      .openapi({ description: "The trailer type the load needs" }),
+    miles: z.number().nullable().openapi({ description: "As entered; nothing recomputes it" }),
+    specialInstructions: z.string().nullable().openapi({ description: "For the driver" }),
+    notes: z.string().nullable().openapi({ description: "For the office only" }),
+    tags: z.array(z.string()),
+    stops: z.array(Stop).openapi({ description: "The planned pickups and deliveries, in order" }),
+    rateItems: z
+      .array(RateItem)
+      .optional()
+      .openapi({ description: "What the customer pays. With rates:read only." }),
+    rateTotal: z.number().optional().openapi({ description: "The sum of rateItems. With rates:read only." }),
+    cancellation: z
+      .object({
+        reason: z.enum(CANCEL_REASONS),
+        note: z.string().nullable(),
+        cancelledAt: z.string().datetime(),
+        cancelledBy: z.string(),
+      })
+      .nullable(),
+    invoice: z
+      .object({
+        invoiceNumber: z.string().nullable(),
+        invoicedOn: z.string().openapi({ description: "The invoice date, YYYY-MM-DD" }),
+        invoicedAt: z.string().datetime(),
+        invoicedBy: z.string(),
+      })
+      .nullable(),
+    createdBy: z.string().openapi({ description: "The principal that created it" }),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .openapi("Load");
+
+const appointmentIn = z
+  .string()
+  .max(40)
+  .openapi({ description: `A local time in the stop's time zone, or with an offset: ${APPOINTMENT_FORMAT}` });
+
+const stopFields = {
+  type: z.enum(STOP_TYPES),
+  serviceType: z.enum(SERVICE_TYPES).nullable().openapi({
+    description: "pickup: pre_loaded, live_load or relay; delivery: live_unload, drop_and_hook or relay",
+  }),
+  facilityId: idField.openapi({
+    description: "A facility; a newly named one must be active (409 facility-unavailable)",
+  }),
+  timezone: timeZone.openapi({
+    description:
+      "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed " +
+      "when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
+  }),
+  appointmentStart: appointmentIn,
+  appointmentEnd: appointmentIn.nullable(),
+  reference: optionalLine(100),
+  notes: multiLine(10_000).nullable(),
+};
+
+const NewStop = z
+  .object({
+    type: stopFields.type,
+    serviceType: stopFields.serviceType.optional(),
+    facilityId: stopFields.facilityId,
+    timezone: stopFields.timezone.optional(),
+    appointmentStart: stopFields.appointmentStart,
+    appointmentEnd: stopFields.appointmentEnd.optional(),
+    reference: stopFields.reference.optional(),
+    notes: stopFields.notes.optional(),
+  })
+  .strict()
+  .openapi("LoadStopCreate");
+
+const StopEditFields = {
+  type: stopFields.type.optional(),
+  serviceType: stopFields.serviceType.optional(),
+  facilityId: stopFields.facilityId.optional(),
+  timezone: stopFields.timezone.optional(),
+  appointmentStart: stopFields.appointmentStart.optional(),
+  appointmentEnd: stopFields.appointmentEnd.optional(),
+  reference: stopFields.reference.optional(),
+  notes: stopFields.notes.optional(),
+};
+
+const StopPatch = z.object(StopEditFields).strict().openapi("LoadStopPatch");
+
+const StopListEntry = z
+  .object({
+    id: idField.optional().openapi({
+      description: "An existing stop of this load: only the fields given change. Left out: a new stop.",
+    }),
+    ...StopEditFields,
+  })
+  .strict()
+  .openapi("LoadStopEntry");
+
+const MAX_AMOUNT = 999_999_999.99;
+const twoPlaces = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
+const RateItemIn = z
+  .object({
+    type: z.enum(RATE_ITEM_TYPES),
+    description: optionalLine(200).optional(),
+    amount: z
+      .number()
+      .min(-MAX_AMOUNT)
+      .max(MAX_AMOUNT)
+      .refine(twoPlaces, "at most two decimal places")
+      .openapi({ example: 2068.05 }),
+  })
+  .strict()
+  .openapi("LoadRateItemInput");
+
+const tags = z
+  .array(singleLine(64))
+  .max(50)
+  .transform((list) => [...new Set(list.map((t) => t.toLowerCase()))])
+  .openapi({ description: "Stored lowercase, each once, in the order given" });
+
+const loadFields = {
+  loadNumber: singleLine(64).openapi({
+    description: "Unique per customer among loads not cancelled, ignoring case (409 load-number-taken)",
+  }),
+  customerId: idField.openapi({ description: "An active customer (409 customer-unavailable otherwise)" }),
+  kind: z.enum(LOAD_KINDS),
+  customerRef: optionalLine(100),
+  commodity: optionalLine(200),
+  weightLbs: z.number().int().min(0).max(1_000_000).nullable(),
+  pieceCount: z.number().int().min(0).max(1_000_000).nullable(),
+  equipmentType: z.enum(TRAILER_TYPES).nullable(),
+  miles: z
+    .number()
+    .min(0)
+    .max(9_999_999)
+    .refine((n) => Math.abs(Math.round(n * 10) - n * 10) < 1e-6, "at most one decimal place")
+    .nullable(),
+  specialInstructions: multiLine(10_000).nullable(),
+  notes: multiLine(10_000).nullable(),
+  tags,
+  rateItems: z.array(RateItemIn).max(100).openapi({
+    description: "The whole list, replacing any before. Needs rates:write as well (403 insufficient_scope).",
+  }),
+};
+
+const CreateBody = z
+  .object({
+    loadNumber: loadFields.loadNumber.optional().openapi({
+      description: "Left out: the next LD-<year>-<n>. Unique per customer among loads not cancelled.",
+    }),
+    customerId: loadFields.customerId,
+    kind: loadFields.kind.optional().openapi({ description: "freight when left out" }),
+    customerRef: loadFields.customerRef.optional(),
+    commodity: loadFields.commodity.optional(),
+    weightLbs: loadFields.weightLbs.optional(),
+    pieceCount: loadFields.pieceCount.optional(),
+    equipmentType: loadFields.equipmentType.optional(),
+    miles: loadFields.miles.optional(),
+    specialInstructions: loadFields.specialInstructions.optional(),
+    notes: loadFields.notes.optional(),
+    tags: loadFields.tags.optional(),
+    stops: z.array(NewStop).max(50).optional(),
+    rateItems: loadFields.rateItems.optional(),
+  })
+  .strict()
+  .refine((b) => b.kind !== "administrative" || !b.stops?.length, {
+    message: "an administrative load has no stops",
+    path: ["stops"],
+  })
+  .openapi("LoadCreate");
+
+const PatchBody = z
+  .object({
+    loadNumber: loadFields.loadNumber.optional(),
+    customerId: loadFields.customerId.optional(),
+    kind: loadFields.kind.optional(),
+    customerRef: loadFields.customerRef.optional(),
+    commodity: loadFields.commodity.optional(),
+    weightLbs: loadFields.weightLbs.optional(),
+    pieceCount: loadFields.pieceCount.optional(),
+    equipmentType: loadFields.equipmentType.optional(),
+    miles: loadFields.miles.optional(),
+    specialInstructions: loadFields.specialInstructions.optional(),
+    notes: loadFields.notes.optional(),
+    tags: loadFields.tags.optional(),
+    stops: z
+      .array(StopListEntry)
+      .max(50)
+      .optional()
+      .openapi({
+        description:
+          "The whole list of stops, in order: an entry with an id edits that stop (only the fields it names), " +
+          "one without is a new stop, and a stop left out is removed. To change one stop, PATCH " +
+          "/v1/loads/{id}/stops/{stopId} instead.",
+      }),
+    rateItems: loadFields.rateItems.optional(),
+  })
+  .strict()
+  .openapi("LoadPatch");
+
+const CancelBody = z
+  .object({
+    reason: z.enum(CANCEL_REASONS),
+    note: multiLine(2_000).nullable().optional().openapi({ description: "Needed for reason other" }),
+  })
+  .strict()
+  .refine((b) => b.reason !== "other" || (b.note ?? null) !== null, {
+    message: "reason other needs a note",
+    path: ["note"],
+  })
+  .openapi("LoadCancellation");
+
+const InvoiceBody = z
+  .object({
+    invoiceNumber: optionalLine(64).optional(),
+    invoicedOn: z.string().date().optional().openapi({
+      description:
+        "The invoice date, YYYY-MM-DD. Left out: as before, or today in the default terminal's time zone",
+    }),
+  })
+  .strict()
+  .openapi("LoadInvoice");
+
+const ListQuery = listParamsSchema.extend({
+  status: z.enum(LOAD_STATUSES).optional(),
+  customerId: idField.optional(),
+  facilityId: idField.optional().openapi({ description: "Only loads with a stop at this facility" }),
+  tag: singleLine(64)
+    .transform((t) => t.toLowerCase())
+    .optional()
+    .openapi({ description: "Only loads with this tag" }),
+  q: singleLine(200).optional().openapi({
+    description: "Text found anywhere in the load number or the customer's reference, ignoring case",
+  }),
+});
+const LoadId = z.object({ id: z.string() });
+const StopId = z.object({ id: z.string(), stopId: z.string() });
+
+const scoped = (scope: Scope) => ({ kind: "scoped", scopes: [scope] }) as const;
+const missing = problemResponse("No such load (not-found)");
+const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
+const loadAnswer = (description: string) => ({ description, content: json(Load) });
+
+const writeConflicts =
+  "The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived " +
+  "or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), " +
+  "an administrative load would have stops (load-has-stops), or idempotency-in-progress";
+
+const listRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/loads",
+    tags: ["loads"],
+    operationId: "loads.list",
+    summary: "List loads, oldest first",
+    middleware: [requireScope(SCOPE.loadsRead)],
+    request: { query: ListQuery },
+    responses: {
+      200: {
+        description: "Loads",
+        content: json(z.object({ items: z.array(Load), nextCursor: z.string().nullable() })),
+      },
+      400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+    },
+  }),
+  scoped(SCOPE.loadsRead),
+);
+
+const getRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/loads/{id}",
+    tags: ["loads"],
+    operationId: "loads.get",
+    summary: "Read one load",
+    middleware: [requireScope(SCOPE.loadsRead)],
+    request: { params: LoadId },
+    responses: { 200: loadAnswer("The load"), 404: missing },
+  }),
+  scoped(SCOPE.loadsRead),
+);
+
+const createLoadRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/loads",
+    tags: ["loads"],
+    operationId: "loads.create",
+    summary: "Create a load",
+    description: `With its planned stops and revenue lines, if known. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsWrite)],
+    request: { body: { content: json(CreateBody), required: true } },
+    responses: {
+      201: loadAnswer("The new load"),
+      400: problemResponse("An invalid field or appointment time (validation)"),
+      403: problemResponse("rateItems given without rates:write (insufficient_scope)"),
+      409: problemResponse(writeConflicts),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.loadsWrite),
+);
+
+const updateRoute = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/loads/{id}",
+    tags: ["loads"],
+    operationId: "loads.update",
+    summary: "Change a load",
+    description:
+      "Only the fields given change: nothing else is recomputed or cleared. null clears an optional field. " +
+      "An invoiced load takes changes to notes and tags only (409 load-invoiced). A patch that changes nothing " +
+      `writes nothing and answers with the load. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsWrite)],
+    request: { params: LoadId, body: { content: json(PatchBody), required: true } },
+    responses: {
+      200: loadAnswer("The load as it is now"),
+      400: problemResponse("An invalid field, appointment time or stop id (validation)"),
+      403: problemResponse("rateItems given without rates:write (insufficient_scope)"),
+      404: missing,
+      409: problemResponse(`The load is invoiced (load-invoiced), ${writeConflicts}`),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.loadsWrite),
+);
+
+const updateStopRoute = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/loads/{id}/stops/{stopId}",
+    tags: ["loads"],
+    operationId: "loads.updateStop",
+    summary: "Change one planned stop",
+    description:
+      "Only the fields given change, on this stop alone; the load's other fields and stops stay as they are. " +
+      `${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsWrite)],
+    request: { params: StopId, body: { content: json(StopPatch), required: true } },
+    responses: {
+      200: loadAnswer("The load as it is now"),
+      400: problemResponse("An invalid field or appointment time (validation)"),
+      404: problemResponse("No such load, or the load has no such stop (not-found)"),
+      409: problemResponse(`The load is invoiced (load-invoiced), ${writeConflicts}`),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.loadsWrite),
+);
+
+const deleteRoute = classifyRoute(
+  createRoute({
+    method: "delete",
+    path: "/v1/loads/{id}",
+    tags: ["loads"],
+    operationId: "loads.delete",
+    summary: "Delete a load",
+    description: `For a load entered by mistake; an invoiced one is refused (409 load-invoiced). ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsDelete)],
+    request: { params: LoadId },
+    responses: {
+      204: { description: "Deleted" },
+      404: missing,
+      409: problemResponse("The load is invoiced (load-invoiced), or idempotency-in-progress"),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.loadsDelete),
+);
+
+const cancelRoute = classifyRoute(
+  createRoute({
+    method: "put",
+    path: "/v1/loads/{id}/cancellation",
+    tags: ["loads"],
+    operationId: "loads.cancel",
+    summary: "Cancel a load, or change why",
+    description:
+      "tonu (truck ordered, not used) is a reason like the others; a load cancelled as a TONU can still be " +
+      "invoiced, for the TONU fee. An invoiced load is refused (409 load-invoiced). The load's other fields, " +
+      `revenue lines included, stay as they are. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsCancel)],
+    request: { params: LoadId, body: { content: json(CancelBody), required: true } },
+    responses: {
+      200: loadAnswer("The load as it is now"),
+      400: problemResponse("An invalid reason, or reason other without a note (validation)"),
+      404: missing,
+      409: problemResponse("The load is invoiced (load-invoiced), or idempotency-in-progress"),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.loadsCancel),
+);
+
+const reinstateRoute = classifyRoute(
+  createRoute({
+    method: "delete",
+    path: "/v1/loads/{id}/cancellation",
+    tags: ["loads"],
+    operationId: "loads.reinstate",
+    summary: "Reinstate a cancelled load",
+    description:
+      "The load is open again. A load that is not cancelled is left as it is. Refused for an invoiced load " +
+      `(409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsCancel)],
+    request: { params: LoadId },
+    responses: {
+      200: loadAnswer("The load as it is now"),
+      404: missing,
+      409: problemResponse("load-invoiced, load-number-taken, or idempotency-in-progress"),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.loadsCancel),
+);
+
+const invoiceRoute = classifyRoute(
+  createRoute({
+    method: "put",
+    path: "/v1/loads/{id}/invoice",
+    tags: ["loads"],
+    operationId: "loads.invoice",
+    summary: "Mark a load invoiced, or correct its invoice",
+    description:
+      "An invoiced load is closed: only its notes and tags change until the invoice is voided. A cancelled load " +
+      `is invoiced only when it was cancelled as a TONU (409 load-cancelled otherwise). ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsInvoice)],
+    request: { params: LoadId, body: { content: json(InvoiceBody), required: true } },
+    responses: {
+      200: loadAnswer("The load as it is now"),
+      400: problemResponse("An invalid field (validation)"),
+      404: missing,
+      409: problemResponse(
+        "The load is cancelled, not as a TONU (load-cancelled), or idempotency-in-progress",
+      ),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.loadsInvoice),
+);
+
+const voidRoute = classifyRoute(
+  createRoute({
+    method: "delete",
+    path: "/v1/loads/{id}/invoice",
+    tags: ["loads"],
+    operationId: "loads.voidInvoice",
+    summary: "Void a load's invoice",
+    description:
+      "The load is open again, or cancelled again if it was a TONU. A load not invoiced is left as it is. " +
+      IDEMPOTENT,
+    middleware: [requireScope(SCOPE.loadsInvoice)],
+    request: { params: LoadId },
+    responses: {
+      200: loadAnswer("The load as it is now"),
+      404: missing,
+      409: problemResponse("idempotency-in-progress"),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.loadsInvoice),
+);
+
+const noSuchLoad = () => notFound("Load not found");
+type LoadBody = z.infer<typeof Load>;
+
+export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  // One write to one load, as the caller is now, under its Idempotency-Key.
+  const write = async (
+    c: Context<PrincipalEnv>,
+    scope: Scope,
+    method: string,
+    path: string,
+    run: (tx: Tx, current: SignedIn) => Promise<LoadRecord | undefined>,
+  ) => {
+    const p = caller(c);
+    const authority = authorityFor(deps, c, p, scope);
+    const { body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      method,
+      path,
+      async (tx, current) => {
+        const row = await run(tx, current);
+        if (!row) throw noSuchLoad();
+        return { status: 200, body: presentLoad(current, row) };
+      },
+      authority.config,
+      authority.current,
+    );
+    return body as LoadBody;
+  };
+  const loadPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
+    id === null ? c.req.path : `/v1/loads/${id}${suffix}`;
+
+  app.openapi(listRoute, async (c) => {
+    const p = caller(c);
+    const { limit, cursor, status, customerId, facilityId, tag, q } = c.req.valid("query");
+    // Own reach matches no load until trips exist.
+    const rows =
+      loadReach(p).kind === "all"
+        ? await listLoads(deps.db, {
+            limit,
+            status,
+            customerId,
+            facilityId,
+            tag,
+            q,
+            ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+          })
+        : [];
+    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentLoad(p, row) as LoadBody), nextCursor }, 200);
+  });
+
+  app.openapi(getRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const row = id && canReadLoad(p) ? await findLoad(deps.db, id) : undefined;
+    if (!row) throw noSuchLoad();
+    return c.json(presentLoad(p, row) as LoadBody, 200);
+  });
+
+  app.openapi(createLoadRoute, async (c) => {
+    const p = caller(c);
+    const input = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.loadsWrite);
+    const { status, body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "POST",
+      "/v1/loads",
+      async (tx, current) => {
+        if (input.rateItems) assertStillHolds(current, SCOPE.ratesWrite, c.get("scopePrefix"));
+        const row = await createLoad(tx, current, input);
+        return { status: 201, body: presentLoad(current, row) };
+      },
+      authority.config,
+      authority.current,
+    );
+    return c.json(body as LoadBody, status as 201);
+  });
+
+  app.openapi(updateRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const patch = c.req.valid("json");
+    const body = await write(c, SCOPE.loadsWrite, "PATCH", loadPath(c, id), async (tx, current) => {
+      if (patch.rateItems) assertStillHolds(current, SCOPE.ratesWrite, c.get("scopePrefix"));
+      return id === null ? undefined : updateLoad(tx, current, id, patch);
+    });
+    return c.json(body, 200);
+  });
+
+  app.openapi(updateStopRoute, async (c) => {
+    const params = c.req.valid("param");
+    const id = idOf(params.id);
+    const stopId = idOf(params.stopId);
+    const edit = c.req.valid("json");
+    const path = id === null || stopId === null ? c.req.path : `/v1/loads/${id}/stops/${stopId}`;
+    const body = await write(c, SCOPE.loadsWrite, "PATCH", path, async (tx, current) =>
+      id === null || stopId === null ? undefined : updateStop(tx, current, id, stopId, edit),
+    );
+    return c.json(body, 200);
+  });
+
+  app.openapi(deleteRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const authority = authorityFor(deps, c, p, SCOPE.loadsDelete);
+    await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "DELETE",
+      loadPath(c, id),
+      async (tx, current) => {
+        if (id === null || !(await deleteLoad(tx, current, id))) throw noSuchLoad();
+        return { status: 204, body: {} };
+      },
+      authority.config,
+      authority.current,
+    );
+    return c.body(null, 204);
+  });
+
+  app.openapi(cancelRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const input = c.req.valid("json");
+    const body = await write(c, SCOPE.loadsCancel, "PUT", loadPath(c, id, "/cancellation"), (tx, current) =>
+      id === null ? Promise.resolve(undefined) : cancelLoad(tx, current, id, input),
+    );
+    return c.json(body, 200);
+  });
+
+  app.openapi(reinstateRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const body = await write(
+      c,
+      SCOPE.loadsCancel,
+      "DELETE",
+      loadPath(c, id, "/cancellation"),
+      (tx, current) => (id === null ? Promise.resolve(undefined) : reinstateLoad(tx, current, id)),
+    );
+    return c.json(body, 200);
+  });
+
+  app.openapi(invoiceRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const input = c.req.valid("json");
+    const body = await write(c, SCOPE.loadsInvoice, "PUT", loadPath(c, id, "/invoice"), (tx, current) =>
+      id === null ? Promise.resolve(undefined) : invoiceLoad(tx, current, id, input),
+    );
+    return c.json(body, 200);
+  });
+
+  app.openapi(voidRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const body = await write(c, SCOPE.loadsInvoice, "DELETE", loadPath(c, id, "/invoice"), (tx, current) =>
+      id === null ? Promise.resolve(undefined) : voidInvoice(tx, current, id),
+    );
+    return c.json(body, 200);
+  });
+}

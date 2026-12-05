@@ -30,6 +30,7 @@ import { mountDevices } from "./core/http/devices.js";
 import { noteRefusal, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
+import { mountCustomerRoutes } from "./customers/routes.js";
 import { mountDriverRoutes } from "./drivers/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
@@ -44,6 +45,7 @@ import {
   unauthenticated,
   validation,
 } from "./http/problems.js";
+import { mountLoadRoutes } from "./loads/routes.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
 import {
   assertRoutesClassified,
@@ -297,6 +299,8 @@ export function buildApp(deps: AppDeps) {
   mountFacilityRoutes(app, bound);
   mountDriverRoutes(app, bound);
   mountAssetRoutes(app, bound);
+  mountCustomerRoutes(app, bound);
+  mountLoadRoutes(app, bound);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

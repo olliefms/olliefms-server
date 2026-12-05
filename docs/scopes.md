@@ -28,16 +28,16 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `events:read` | `olliefms:events:read` | per-event | O F D | in use | The event list and stream, each event still filtered by policy |
 | `webhooks:read` | `olliefms:webhooks:read` | all | O F | reserved: post-parity | List webhook subscriptions and delivery logs |
 | `webhooks:write` | `olliefms:webhooks:write` | all | O F | reserved: post-parity | Create, change and delete webhook subscriptions |
-| `loads:read` | `olliefms:loads:read` | all | O F D | reserved: R21 | List and read loads with their planned stops and customer; rate fields masked |
-| `loads:read:self` | `olliefms:loads:read:self` | own | - | reserved: R21; held by nobody | Read loads on a trip assigned to the caller; rate fields masked |
-| `loads:write` | `olliefms:loads:write` | all | O F D | reserved: R21 | Create and update loads, including their planned pickup and delivery stops |
-| `loads:delete` | `olliefms:loads:delete` | all | O F | reserved: R21 | Hard-delete a load that has no history |
-| `loads:invoice` | `olliefms:loads:invoice` | all | O F D | reserved: R21 | Mark a load invoiced |
-| `loads:cancel` | `olliefms:loads:cancel` | all | O F D | reserved: R21 | Cancel a load, with a required reason |
-| `rates:read` | `olliefms:rates:read` | field | O F D | reserved: R21 | Unmask revenue-side rates, line items and customer pricing on readable loads |
-| `rates:write` | `olliefms:rates:write` | field | O F D | reserved: R21 | Set revenue-side rate and line items on a load |
-| `customers:read` | `olliefms:customers:read` | all | O F D | reserved: R21 | List and read customers |
-| `customers:write` | `olliefms:customers:write` | all | O F D | reserved: R21 | Create and update customers |
+| `loads:read` | `olliefms:loads:read` | all | O F D | in use | List and read loads with their planned stops and customer; rate fields masked |
+| `loads:read:self` | `olliefms:loads:read:self` | own | - | reserved: R22; held by nobody | Read loads on a trip assigned to the caller; rate fields masked |
+| `loads:write` | `olliefms:loads:write` | all | O F D | in use | Create and update loads, including their planned pickup and delivery stops |
+| `loads:delete` | `olliefms:loads:delete` | all | O F | in use | Hard-delete a load that is not invoiced |
+| `loads:invoice` | `olliefms:loads:invoice` | all | O F D | in use | Mark a load invoiced, correct or void its invoice |
+| `loads:cancel` | `olliefms:loads:cancel` | all | O F D | in use | Cancel a load with a required reason, or reinstate it |
+| `rates:read` | `olliefms:rates:read` | field | O F D | in use | Unmask revenue-side line items and their total on readable loads |
+| `rates:write` | `olliefms:rates:write` | field | O F D | in use | Set revenue-side line items on a load |
+| `customers:read` | `olliefms:customers:read` | all | O F D | in use | List and read customers |
+| `customers:write` | `olliefms:customers:write` | all | O F D | in use | Create and update customers |
 | `pay:read` | `olliefms:pay:read` | field | O F | in use | Unmask driver-side pay rates and pay fields |
 | `pay:write` | `olliefms:pay:write` | field | O F | in use | Set driver-side pay rates and pay fields |
 | `revenue-settlements:read` | `olliefms:revenue-settlements:read` | all | O F | reserved: BACKFILL #396 | List and read customer receivables and payments received |

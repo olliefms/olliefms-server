@@ -108,7 +108,9 @@ network's recent `invalid_client` and `invalid_grant` answers used up their own 
 HTML page, and device unlock as problem+json `too-many-requests`. Cache an access token until its `exp` rather than
 fetching one per call. An event stream opened with an access token ends when the token expires, and opening one with a token
 at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect with a new token and
-`Last-Event-ID`.
+`Last-Event-ID`. A stream opened with no `since` and no `Last-Event-ID` first sends an id-only frame (`id: N`, no
+data) carrying where it starts, so even a stream that ends before its first event can be resumed without loss;
+an EventSource does this for you. `since=0` replays from the start.
 
 ## Truck devices
 

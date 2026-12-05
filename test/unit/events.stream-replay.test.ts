@@ -125,6 +125,17 @@ function mount(state: QueryState, eventBus: Bus, principal: Principal = SESSION)
         orderBy() {
           return builder;
         },
+        // A no-cursor stream's starting id: the highest id there is, awaited
+        // with no limit().
+        // biome-ignore lint/suspicious/noThenProperty: stands in for drizzle's awaitable query
+        then(resolve: (rows: { top: number }[]) => unknown, reject: (err: unknown) => unknown) {
+          if (table !== "events")
+            return Promise.reject(new Error(`unexpected head table ${table}`)).catch(reject);
+          return Promise.resolve([{ top: Math.max(0, ...state.rows.map((r) => r.id)) }]).then(
+            resolve,
+            reject,
+          );
+        },
         // Both replay and the principal check await the limit() call.
         limit() {
           if (table === "principal") {

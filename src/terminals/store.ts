@@ -16,7 +16,7 @@ import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 
 // Every write to the terminal table, except the time zone a facility hands on
 // to the terminals at it (src/facilities/store.ts). Each runs in its caller's
-// transaction and writes its events last.
+// transaction and queues its events, which are written at commit.
 
 export type TerminalRow = typeof terminal.$inferSelect;
 
@@ -162,8 +162,8 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
       .returning(),
   );
   if (!row) throw new Error("createTerminal: insert returned no row");
-  if (replaced) await event(tx, actor, "terminal.updated", replaced, { changed: ["isDefault"] });
-  await event(tx, actor, "terminal.created", row.id, { name: row.name, isDefault: row.isDefault });
+  if (replaced) event(tx, actor, "terminal.updated", replaced, { changed: ["isDefault"] });
+  event(tx, actor, "terminal.created", row.id, { name: row.name, isDefault: row.isDefault });
   return row;
 }
 
@@ -219,8 +219,8 @@ export async function updateTerminal(
   const replaced = next.isDefault ? await clearDefault(tx, id) : null;
   const [row] = await guardName(tx.update(terminal).set(next).where(eq(terminal.id, id)).returning());
   if (!row) throw new Error("updateTerminal: update returned no row");
-  if (replaced) await event(tx, actor, "terminal.updated", replaced, { changed: ["isDefault"] });
-  await event(tx, actor, "terminal.updated", row.id, { changed });
+  if (replaced) event(tx, actor, "terminal.updated", replaced, { changed: ["isDefault"] });
+  event(tx, actor, "terminal.updated", row.id, { changed });
   return row;
 }
 

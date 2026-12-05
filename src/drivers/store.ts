@@ -9,7 +9,7 @@ import { driverInUse, principalUnavailable } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 
 // Every write to the driver table. Each runs in its caller's transaction,
-// takes the fleet lock first, and writes its events last. Seats are written by
+// takes the fleet lock first, and queues its events, written at commit. Seats are written by
 // src/assets/store.ts.
 
 export type DriverRow = typeof driver.$inferSelect;
@@ -146,7 +146,7 @@ export async function createDriver(
       .returning(),
   );
   if (!row) throw new Error("createDriver: insert returned no row");
-  await fleetEvent(tx, actor, DRIVER_KIND, "created", row.id, { name: row.name });
+  fleetEvent(tx, actor, DRIVER_KIND, "created", row.id, { name: row.name });
   return { ...row, truckId: null };
 }
 
@@ -200,7 +200,7 @@ export async function updateDriver(
   if (!changed.length) return { ...before, truckId };
   const [row] = await guardLink(tx.update(driver).set(next).where(eq(driver.id, id)).returning());
   if (!row) throw new Error("updateDriver: update returned no row");
-  await fleetEvent(tx, actor, DRIVER_KIND, "updated", row.id, { changed });
+  fleetEvent(tx, actor, DRIVER_KIND, "updated", row.id, { changed });
   return { ...row, truckId };
 }
 
@@ -218,7 +218,7 @@ export async function deleteDriver(tx: Tx, actor: SignedIn, id: string): Promise
     throw err;
   }
   if (!gone) return false;
-  await fleetEvent(tx, actor, DRIVER_KIND, "deleted", gone.id, { name: gone.name });
+  fleetEvent(tx, actor, DRIVER_KIND, "deleted", gone.id, { name: gone.name });
   return true;
 }
 

@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Principal } from "../core/auth/principal.js";
-import type { Db } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
+import { beforeCommit } from "../db/commit.js";
 import { events } from "../db/schema/index.js";
 
 export type EventRow = typeof events.$inferSelect;
@@ -34,21 +35,55 @@ function actorColumns(actor: NewEvent["actor"]) {
 // must never become visible after a higher one. A bigserial is drawn at insert
 // and committed whenever its transaction ends, so two writers could otherwise
 // commit out of id order and a reader at the higher id would skip the lower one
-// forever. This lock is held from the insert to the end of the outer
-// transaction, which makes event-writing transactions commit in id order.
-// Writers serialize from their first event until commit: write the event last.
+// forever. This lock is held from the insert to the end of the transaction,
+// which makes event-writing transactions commit in id order. Notifications,
+// whose ids are their stream's cursor, take the same lock (src/notifications/create.ts).
+//
+// The lock is taken only at commit (writeInIdOrder): an event or notification
+// written inside a transaction is queued and inserted after the transaction's
+// own work, just before COMMIT. Writers therefore serialize only over those
+// inserts and the commit, and a writer holding the lock never waits on a row
+// another writer holds, so the lock cannot deadlock (#19).
 export const EVENTS_WRITE_LOCK = 0x6f6c6c6965;
 
-export async function writeEvent(db: Db, e: NewEvent): Promise<EventRow> {
-  // The lock must outlive the insert, so it needs a transaction: the caller's,
-  // or one of its own when the caller passed the pool.
-  if (db instanceof PgTransaction) return lockAndInsert(db, e);
-  return db.transaction((tx) => lockAndInsert(tx, e));
+const takeLock = (tx: Db) => tx.execute(sql`select pg_advisory_xact_lock(${EVENTS_WRITE_LOCK}::bigint)`);
+
+type OrderedInsert = (tx: Tx) => Promise<unknown>;
+
+const queued = new WeakMap<object, OrderedInsert[]>();
+
+// Queues an insert into a table whose ids are a cursor (events, notification),
+// to run at the end of tx under EVENTS_WRITE_LOCK, in the order queued. tx must
+// come from db.transaction on a createDb database (src/db/commit.ts).
+export function writeInIdOrder(tx: Tx, insert: OrderedInsert): void {
+  let list = queued.get(tx);
+  if (!list) {
+    const mine: OrderedInsert[] = [];
+    beforeCommit(tx, async () => {
+      queued.delete(tx);
+      await takeLock(tx);
+      for (const run of mine) await run(tx);
+    });
+    queued.set(tx, mine);
+    list = mine;
+  }
+  list.push(insert);
 }
 
-async function lockAndInsert(tx: Db, e: NewEvent): Promise<EventRow> {
-  await tx.execute(sql`select pg_advisory_xact_lock(${EVENTS_WRITE_LOCK}::bigint)`);
-  return insertEvent(tx, e);
+// In a transaction, the event is queued and written at its commit, so nothing
+// is returned: the row does not exist yet, and a rollback leaves none. Given
+// the pool, it is written at once in a transaction of its own and returned.
+export function writeEvent(tx: Tx, e: NewEvent): void;
+export function writeEvent(db: Db, e: NewEvent): Promise<EventRow>;
+export function writeEvent(db: Db | Tx, e: NewEvent): void | Promise<EventRow> {
+  if (db instanceof PgTransaction) {
+    writeInIdOrder(db as Tx, (tx) => insertEvent(tx, e));
+    return;
+  }
+  return db.transaction(async (tx) => {
+    await takeLock(tx);
+    return insertEvent(tx, e);
+  });
 }
 
 async function insertEvent(tx: Db, e: NewEvent): Promise<EventRow> {

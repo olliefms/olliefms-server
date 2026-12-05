@@ -5,7 +5,7 @@ catalog in `docs/adr/0001-auth.md` (section 4.2) names these items in its
 "First enforced" column; this file is the plan, the ADR is the authority on
 scopes. Update this file when an item merges or an issue is slotted.
 
-Last updated 2026-12-04.
+Last updated 2026-12-05.
 
 ## Done
 
@@ -14,12 +14,12 @@ Last updated 2026-12-04.
 | Platform | Scopes and principals, external OIDC and the built-in authorization server, admin CLI and API, truck devices, event journal and SSE, notification storage and SSE, per-network rate limiter, job runner | #21, #23 |
 | R19 | Terminals and facilities, facility geocoding | #23, #24 |
 | R20 | Drivers, trucks, trailers, seats and hitches, pay rates; driver declarations and self-service profile (#22) | #25 |
+| R21 | Customers, loads, planned stops and revenue lines; #20's partial-update rule | #30 |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R21 | Loads (customer orders, revenue-side rates) | #20's rule that a partial update leaves every other field unchanged (v2 lost a load's miles when its stop notes changed) |
 | R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining |
 | R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands |
 | R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20) |

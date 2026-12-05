@@ -32,7 +32,7 @@ import { parseAppointment } from "./time.js";
 
 // Every write to a load, its stops and its revenue lines. Each runs in its
 // caller's transaction, locks the load row first (or creates it), and writes
-// its one event last. A partial update changes exactly the fields it names:
+// its one event, which the journal writes at commit. A partial update changes exactly the fields it names:
 // nothing is recomputed or cleared as a side effect (issue #20), and a stop
 // keeps its id through every edit.
 
@@ -411,7 +411,7 @@ export async function createLoad(
   if (!row) throw new Error("createLoad: insert returned no row");
   if (input.stops?.length) await writeStops(tx, row.id, input.stops, new Map());
   if (input.rateItems?.length) await writeRateItems(tx, row.id, input.rateItems);
-  await loadEvent(tx, actor, "created", row.id, { loadNumber: row.loadNumber });
+  loadEvent(tx, actor, "created", row.id, { loadNumber: row.loadNumber });
   return (await findLoad(tx, row.id)) as LoadRecord;
 }
 
@@ -505,7 +505,7 @@ export async function updateLoad(
     // Only stops or revenue lines changed: the load's updatedAt still moves.
     await tx.update(load).set({ updatedAt: new Date() }).where(eq(load.id, id));
   }
-  await loadEvent(tx, actor, "updated", id, { changed });
+  loadEvent(tx, actor, "updated", id, { changed });
   return findLoad(tx, id);
 }
 
@@ -570,7 +570,7 @@ export async function cancelLoad(
       ...(fresh ? { cancelledAt: now, cancelledBy: actor.principalId } : {}),
     })
     .where(eq(load.id, id));
-  await loadEvent(tx, actor, "updated", id, {
+  loadEvent(tx, actor, "updated", id, {
     changed: fresh ? ["status", "cancellation"] : ["cancellation"],
   });
   return findLoad(tx, id);
@@ -588,7 +588,7 @@ export async function reinstateLoad(tx: Tx, actor: SignedIn, id: string): Promis
       .set({ cancelledAt: null, cancelledBy: null, cancelReason: null, cancelNote: null })
       .where(eq(load.id, id)),
   );
-  await loadEvent(tx, actor, "updated", id, { changed: ["status", "cancellation"] });
+  loadEvent(tx, actor, "updated", id, { changed: ["status", "cancellation"] });
   return findLoad(tx, id);
 }
 
@@ -630,7 +630,7 @@ export async function invoiceLoad(
       ...(fresh ? { invoicedAt: now, invoicedBy: actor.principalId } : {}),
     })
     .where(eq(load.id, id));
-  await loadEvent(tx, actor, "updated", id, { changed: fresh ? ["status", "invoice"] : ["invoice"] });
+  loadEvent(tx, actor, "updated", id, { changed: fresh ? ["status", "invoice"] : ["invoice"] });
   return findLoad(tx, id);
 }
 
@@ -643,7 +643,7 @@ export async function voidInvoice(tx: Tx, actor: SignedIn, id: string): Promise<
     .update(load)
     .set({ invoicedAt: null, invoicedBy: null, invoiceNumber: null, invoicedOn: null })
     .where(eq(load.id, id));
-  await loadEvent(tx, actor, "updated", id, { changed: ["status", "invoice"] });
+  loadEvent(tx, actor, "updated", id, { changed: ["status", "invoice"] });
   return findLoad(tx, id);
 }
 
@@ -653,7 +653,7 @@ export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<b
   if (!before) return false;
   if (before.invoicedAt !== null) throw loadInvoiced("The load is invoiced; it cannot be deleted");
   await tx.delete(load).where(eq(load.id, id));
-  await loadEvent(tx, actor, "deleted", id, { loadNumber: before.loadNumber });
+  loadEvent(tx, actor, "deleted", id, { loadNumber: before.loadNumber });
   return true;
 }
 

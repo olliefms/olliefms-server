@@ -8,7 +8,7 @@ import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { customerUnavailable, nameTaken } from "../http/problems.js";
 
 // Every write to the customer table. Each runs in its caller's transaction
-// and writes its event last. Names are unique among active customers, ignoring
+// and queues its one event, which the journal writes at commit. Names are unique among active customers, ignoring
 // case; the unique index decides, and its refusal is 409 name-taken.
 
 export const CUSTOMER_KIND = "customer" as const;
@@ -92,7 +92,7 @@ export async function createCustomer(tx: Tx, actor: SignedIn, input: CustomerInp
       .returning(),
   );
   if (!row) throw new Error("createCustomer: insert returned no row");
-  await customerEvent(tx, actor, "created", row.id, { name: row.name });
+  customerEvent(tx, actor, "created", row.id, { name: row.name });
   return row;
 }
 
@@ -130,7 +130,7 @@ export async function updateCustomer(
   if (!changed.length) return before;
   const [row] = await guardName(tx.update(customer).set(next).where(eq(customer.id, id)).returning());
   if (!row) throw new Error("updateCustomer: update returned no row");
-  await customerEvent(tx, actor, "updated", row.id, { changed });
+  customerEvent(tx, actor, "updated", row.id, { changed });
   return row;
 }
 

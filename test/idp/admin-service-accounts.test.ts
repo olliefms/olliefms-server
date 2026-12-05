@@ -178,7 +178,7 @@ describe("POST /v1/idp/clients with kind service", () => {
     const res = await create({ name: "F", scopes: ["trips:read"] }, fleet);
     expect(res.status).toBe(403);
     expect(res.body.requiredScope).toBe("olliefms:system:admin");
-    const enrolled = await enrol(t.app, owner);
+    const enrolled = await enrol(t, owner);
     const device = (await unlock(t.app, enrolled.device.id, enrolled.secret)).headers;
     expect((await create({ name: "D", scopes: ["trips:read"] }, device)).status).toBe(403);
   });

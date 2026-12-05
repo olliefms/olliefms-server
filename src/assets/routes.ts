@@ -136,7 +136,7 @@ const archived = z
   .optional()
   .openapi({
     description:
-      "true archives it, false restores it. A truck with drivers seated or trailers hooked, or a trailer hooked " +
+      "true archives it, false restores it. A truck with drivers seated, trailers hooked or a device not revoked, or a trailer hooked " +
       "to a truck, cannot be archived (409 asset-in-use).",
   });
 
@@ -314,7 +314,7 @@ function crudRoutes<
         operationId: `${things(t)}.delete`,
         summary: `Delete a ${t}`,
         description:
-          `For a ${t} created by mistake: one with history (a seat, a hitch, later a trip) is ` +
+          `For a ${t} created by mistake: one with history (a seat, a hitch, ${t === "truck" ? "a device, " : ""}later a trip) is ` +
           `refused (409 asset-in-use), and should be archived instead. ${IDEMPOTENT}`,
         middleware: [requireScope(SCOPE.assetsDelete)],
         request: { params: AssetId },

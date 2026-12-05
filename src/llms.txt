@@ -113,8 +113,9 @@ at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect wit
 ## Truck devices
 
 Listed as `auth.device-credentials`, in both modes. A device belongs to a truck, not to a person. A caller with
-`devices:write` (owner or fleet manager; never a device) enrols one with POST /v1/devices `{truckId, name}`; the
-caller must hold every scope of the truck-device bundle, and the device gets exactly that bundle. The response
+`devices:write` (owner or fleet manager; never a device) enrols one with POST /v1/devices `{truckId, name}`, for a
+truck that exists and is not archived (409 `asset-unavailable` otherwise); the caller must hold every scope of the
+truck-device bundle, and the device gets exactly that bundle. The response
 shows the device secret once, and POST /v1/devices/{id}/rotate-secret shows a new one once; neither accepts
 `Idempotency-Key` (400). GET /v1/devices (cursor pages, `truckId` filter) and GET /v1/devices/{id} need
 `devices:read` and never show a secret. POST /v1/devices/{id}/revoke (`devices:write`) is final and idempotent.
@@ -208,7 +209,8 @@ tanker, hopper, dump, container_chassis, car_hauler, other), `lengthFeet?`, `own
 carrier, customer or other) and `ownerName?` instead of `model`. A unit number is unique among active trucks (and
 among active trailers) ignoring case: 409 `name-taken`. `outOfService: true` marks it out of service from now,
 with an optional reason; `false` clears both. DELETE (`assets:delete`, owner and fleet manager) answers 204; one
-with history (a seat, a hitch, later a trip) is 409 `asset-in-use`.
+with history (a seat, a hitch, a truck's device, later a trip) is 409 `asset-in-use`. A truck with drivers seated,
+trailers hooked or a device not revoked cannot be archived (409 `asset-in-use`).
 
 PUT /v1/trucks/{id}/roster `{driverIds}` seats drivers in a truck: none, one or a team of two. It sets the whole
 roster: a driver seated in another truck moves here, and one left out is unseated. PUT /v1/trucks/{id}/trailers

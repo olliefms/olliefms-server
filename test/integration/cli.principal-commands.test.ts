@@ -8,6 +8,7 @@ import {
   deviceCredential,
   device as deviceTable,
   principal as principalTable,
+  truck as truckTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
 import { uuidv7 } from "../../src/ids.js";
@@ -43,6 +44,7 @@ beforeEach(async () => {
   await removeAllUsers(t);
   await t.db.delete(deviceCredential);
   await t.db.delete(deviceTable);
+  await t.db.delete(truckTable);
   await t.db.delete(principalTable);
   local.discovery = "ok";
   local.jwks = "ok";

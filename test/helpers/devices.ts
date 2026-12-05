@@ -11,6 +11,24 @@ export const DEVICE_SECRET_SHAPE = /^[A-Za-z0-9_-]{43}$/;
 export const DEVICE_TOKEN_SHAPE = /^olldv_[A-Za-z0-9_-]{43}$/;
 
 type App = { request: (path: string, init?: RequestInit, env?: unknown) => Response | Promise<Response> };
+// What enrolment needs: the app, and its database to hold the truck.
+type Harness = { app: App; db: Db };
+
+// A truck written straight to the database, for a device to belong to. Its
+// creator is createdBy, or else the first principal there is.
+export async function seedTruck(
+  db: Db,
+  options: { id?: string; createdBy?: string; archived?: boolean } = {},
+) {
+  const id = options.id ?? uuidv7();
+  const creator = options.createdBy
+    ? sql`${options.createdBy}::uuid`
+    : sql`(select id from principal order by id limit 1)`;
+  await db.execute(sql`
+    insert into truck (id, unit_number, created_by, archived_at)
+    values (${id}, ${`T-${id}`}, ${creator}, ${options.archived ? sql`now()` : null})`);
+  return id;
+}
 
 export type Enrolled = {
   device: {
@@ -28,11 +46,13 @@ export type Enrolled = {
   secret: string;
 };
 
-export function enrolRequest(
-  app: App,
+// With no body, enrols "Cab tablet" for a new truck.
+export async function enrolRequest(
+  { app, db }: Harness,
   headers: Record<string, string>,
-  body: Record<string, unknown> = { truckId: uuidv7(), name: "Cab tablet" },
+  body?: Record<string, unknown>,
 ) {
+  body ??= { truckId: await seedTruck(db), name: "Cab tablet" };
   return app.request("/v1/devices", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json" },
@@ -41,11 +61,11 @@ export function enrolRequest(
 }
 
 export async function enrol(
-  app: App,
+  harness: Harness,
   headers: Record<string, string>,
   body?: Record<string, unknown>,
 ): Promise<Enrolled> {
-  const res = await enrolRequest(app, headers, body);
+  const res = await enrolRequest(harness, headers, body);
   if (res.status !== 201) throw new Error(`enrol failed: ${res.status} ${await res.text()}`);
   return (await res.json()) as Enrolled;
 }
@@ -85,9 +105,9 @@ export async function seedDevice(
 ) {
   const id = uuidv7();
   const secret = randomBytes(32).toString("base64url");
-  const truckId = options.truckId ?? uuidv7();
   const name = options.name ?? "Seeded tablet";
   const scopes = [...(options.scopes ?? TRUCK_DEVICE_SCOPES)];
+  const truckId = options.truckId ?? (await seedTruck(db, { createdBy: options.enrolledBy }));
   await db.transaction(async (tx) => {
     await tx.execute(sql`
       insert into principal (id, kind, issuer, subject, status, display_name)

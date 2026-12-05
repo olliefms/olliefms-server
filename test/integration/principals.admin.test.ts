@@ -13,6 +13,7 @@ import {
   idempotencyKeys,
   principal as principalTable,
   session as sessionTable,
+  truck as truckTable,
   user as userTable,
 } from "../../src/db/schema/index.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
@@ -106,6 +107,7 @@ beforeEach(async () => {
   await removeAllUsers(t);
   await t.db.delete(deviceCredential);
   await t.db.delete(deviceTable);
+  await t.db.delete(truckTable);
   await t.db.delete(principalTable);
   await t.db.delete(idempotencyKeys);
 });
@@ -150,7 +152,7 @@ const narrowedTo = async (username: string, scopes: Scope[]) =>
 
 // A truck device the caller enrols, unlocked.
 async function device(headers: Headers_) {
-  const { device: row, secret } = await enrol(t.app, headers);
+  const { device: row, secret } = await enrol(t, headers);
   return { id: row.id, secret, headers: (await unlock(t.app, row.id, secret)).headers };
 }
 

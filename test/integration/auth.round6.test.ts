@@ -43,7 +43,7 @@ async function failureCount(key: string): Promise<number | null> {
 describe("device unlock and the sign-in limiter", () => {
   it("keeps a password failure from blocking unlock, and unlock writes no limiter row", async () => {
     await createUser(t, { username: "m1.owner", password: PASSWORD, roles: ["owner"] });
-    const { device, secret } = await enrol(t.app, (await accessTokenFor(t, "m1.owner")).headers);
+    const { device, secret } = await enrol(t, (await accessTokenFor(t, "m1.owner")).headers);
     expect((await attempt("m1.owner", "nope", "127.0.113.2")).status).toBe(401);
     expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "127.0.113.3")).status).toBe(
       401,
@@ -58,7 +58,7 @@ describe("device unlock and the sign-in limiter", () => {
 
   it("keeps a wrong device secret from blocking sign-in", async () => {
     await createUser(t, { username: "m1.pin", password: PASSWORD, roles: ["owner"] });
-    const { device } = await enrol(t.app, (await accessTokenFor(t, "m1.pin")).headers);
+    const { device } = await enrol(t, (await accessTokenFor(t, "m1.pin")).headers);
     expect((await post(`/v1/devices/${device.id}/unlock`, { secret: "wrong" }, "127.0.113.5")).status).toBe(
       401,
     );

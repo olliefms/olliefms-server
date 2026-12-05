@@ -25,6 +25,7 @@ import {
   enrolRequest,
   seedCredential,
   seedDevice,
+  seedTruck,
   sha256Hex,
   unlock,
   unlockRequest,
@@ -121,8 +122,8 @@ const deviceCount = async () => (await t.db.select().from(deviceTable)).length;
 
 describe("enrolling a device", () => {
   it("enrols for a truck: the secret once, its hash stored, the truck bundle and a device principal", async () => {
-    const truckId = uuidv7();
-    const res = await enrolRequest(t.app, ownerH, { truckId, name: "Cab tablet" });
+    const truckId = await seedTruck(t.db);
+    const res = await enrolRequest(t, ownerH, { truckId, name: "Cab tablet" });
     expect(res.status).toBe(201);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as { device: Record<string, unknown>; secret: string };
@@ -156,7 +157,7 @@ describe("enrolling a device", () => {
 
   it("lets a fleet manager enrol", async () => {
     const fleet = await person(["fleet_manager"]);
-    expect((await enrolRequest(t.app, fleet.headers)).status).toBe(201);
+    expect((await enrolRequest(t, fleet.headers)).status).toBe(201);
   });
 
   it.each([["dispatcher"], ["driver"]] as const)(
@@ -164,7 +165,7 @@ describe("enrolling a device", () => {
     async (role) => {
       const caller = await person([role]);
       const before = await deviceCount();
-      const body = await problem(await enrolRequest(t.app, caller.headers), 403, "insufficient_scope");
+      const body = await problem(await enrolRequest(t, caller.headers), 403, "insufficient_scope");
       expect(body.requiredScope).toBe("olliefms:devices:write");
       expect(await deviceCount()).toBe(before);
     },
@@ -175,11 +176,11 @@ describe("enrolling a device", () => {
     const partial = TRUCK_DEVICE_SCOPES.filter((s) => s !== SCOPE.stopsReadSelf);
     const caller = await person([], [SCOPE.devicesWrite, ...partial]);
     const before = await deviceCount();
-    const body = await problem(await enrolRequest(t.app, caller.headers), 403, "insufficient_scope");
+    const body = await problem(await enrolRequest(t, caller.headers), 403, "insufficient_scope");
     expect(body.requiredScope).toBe("olliefms:stops:read:self");
     expect(await deviceCount()).toBe(before);
     const none = await person([], [SCOPE.devicesWrite]);
-    const first = await problem(await enrolRequest(t.app, none.headers), 403, "insufficient_scope");
+    const first = await problem(await enrolRequest(t, none.headers), 403, "insufficient_scope");
     expect(first.requiredScope).toBe("olliefms:me:read");
   });
 
@@ -197,14 +198,14 @@ describe("enrolling a device", () => {
       SCOPE.blobsWrite,
     ];
     const caller = await person([], plain);
-    const res = await enrolRequest(t.app, caller.headers);
+    const res = await enrolRequest(t, caller.headers);
     expect(res.status).toBe(201);
     expect(((await res.json()) as { device: { scopes: string[] } }).device.scopes).toEqual(BUNDLE_WIRE);
   });
 
   it("bounds a narrowed session by what it narrowed to", async () => {
     const narrowed = await person(["owner"], undefined, [SCOPE.devicesWrite, SCOPE.meRead]);
-    const body = await problem(await enrolRequest(t.app, narrowed.headers), 403, "insufficient_scope");
+    const body = await problem(await enrolRequest(t, narrowed.headers), 403, "insufficient_scope");
     expect(body.requiredScope).toBe("olliefms:trips:read:self");
   });
 
@@ -231,19 +232,106 @@ describe("enrolling a device", () => {
     [{ name: "tablet" }],
   ])("rejects the body %j with 400 and enrols nothing", async (body) => {
     const before = await deviceCount();
-    await problem(await enrolRequest(t.app, ownerH, body), 400, "validation");
+    await problem(await enrolRequest(t, ownerH, body), 400, "validation");
     expect(await deviceCount()).toBe(before);
   });
 
   it("is refused to anyone signed out", async () => {
-    expect((await enrolRequest(t.app, {})).status).toBe(401);
+    expect((await enrolRequest(t, {})).status).toBe(401);
+  });
+});
+
+describe("a device's truck", () => {
+  const patchTruck = (id: string, body: Record<string, unknown>) =>
+    t.app.request(`/v1/trucks/${id}`, {
+      method: "PATCH",
+      headers: { ...ownerH, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("must exist: an unknown truck is refused with 409 asset-unavailable and nothing is written", async () => {
+    const before = await deviceCount();
+    const principals = (await t.db.select().from(principalTable)).length;
+    const body = await problem(
+      await enrolRequest(t, ownerH, { truckId: uuidv7(), name: "tablet" }),
+      409,
+      "asset-unavailable",
+    );
+    expect(body.detail).toMatch(/^No truck has the id /);
+    expect(await deviceCount()).toBe(before);
+    expect((await t.db.select().from(principalTable)).length).toBe(principals);
+    const [row] = await t.db
+      .select()
+      .from(adminAudit)
+      .where(eq(adminAudit.command, "device enrol"))
+      .orderBy(sql`${adminAudit.id} desc`)
+      .limit(1);
+    expect(row).toMatchObject({ result: "refused", detail: { refusal: "asset-unavailable" } });
+  });
+
+  it("must not be archived, but may be out of service", async () => {
+    const archived = await seedTruck(t.db, { archived: true });
+    const body = await problem(
+      await enrolRequest(t, ownerH, { truckId: archived, name: "tablet" }),
+      409,
+      "asset-unavailable",
+    );
+    expect(body.detail).toBe("The truck is archived; restore it first");
+    expect((await patchTruck(archived, { archived: false })).status).toBe(200);
+    expect((await enrolRequest(t, ownerH, { truckId: archived, name: "tablet" })).status).toBe(201);
+
+    const inShop = await seedTruck(t.db);
+    expect((await patchTruck(inShop, { outOfService: true, outOfServiceReason: "brakes" })).status).toBe(200);
+    expect((await enrolRequest(t, ownerH, { truckId: inShop, name: "tablet" })).status).toBe(201);
+  });
+
+  it("takes the truck id in any case", async () => {
+    const truckId = await seedTruck(t.db);
+    const { device } = await enrol(t, ownerH, { truckId: truckId.toUpperCase(), name: "tablet" });
+    expect(device.truckId).toBe(truckId);
+  });
+
+  it("cannot be archived while one of its devices is unrevoked, and can once they are revoked", async () => {
+    const truckId = await seedTruck(t.db);
+    const a = await enrol(t, ownerH, { truckId, name: "a" });
+    const b = await enrol(t, ownerH, { truckId, name: "b" });
+    await post(`/v1/devices/${a.device.id}/revoke`, ownerH);
+    const body = await problem(await patchTruck(truckId, { archived: true }), 409, "asset-in-use");
+    expect(body.detail).toBe("The truck has devices that are not revoked; revoke them first");
+    await post(`/v1/devices/${b.device.id}/revoke`, ownerH);
+    expect((await patchTruck(truckId, { archived: true })).status).toBe(200);
+  });
+
+  it("counts a device whose principal is disabled as unrevoked: it could be enabled again", async () => {
+    const truckId = await seedTruck(t.db);
+    const { device } = await enrol(t, ownerH, { truckId, name: "a" });
+    await t.db.update(principalTable).set({ status: "disabled" }).where(eq(principalTable.id, device.id));
+    await problem(await patchTruck(truckId, { archived: true }), 409, "asset-in-use");
+  });
+
+  it("cannot be deleted once it has had a device, even a revoked one", async () => {
+    const truckId = await seedTruck(t.db);
+    const { device } = await enrol(t, ownerH, { truckId, name: "a" });
+    await post(`/v1/devices/${device.id}/revoke`, ownerH);
+    const res = await t.app.request(`/v1/trucks/${truckId}`, { method: "DELETE", headers: ownerH });
+    const body = await problem(res, 409, "asset-in-use");
+    expect(body.detail).toBe(
+      "The truck has history (a seat, a hitch, a device or a trip); archive it instead",
+    );
+  });
+
+  it("is enforced by the database: a device row cannot name a missing truck", async () => {
+    const { device } = await enrol(t, ownerH);
+    await expect(
+      t.db.update(deviceTable).set({ truckId: uuidv7() }).where(eq(deviceTable.id, device.id)),
+    ).rejects.toMatchObject({ cause: { code: "23503" } });
   });
 });
 
 describe("unlocking a device", () => {
   it("exchanges the secret for a short olldv_ bearer that resolves to the device", async () => {
-    const truckId = uuidv7();
-    const { device, secret } = await enrol(t.app, ownerH, { truckId, name: "Unit 12" });
+    const truckId = await seedTruck(t.db);
+    const { device, secret } = await enrol(t, ownerH, { truckId, name: "Unit 12" });
     const started = Date.now();
     const res = await unlockRequest(t.app, device.id, { secret });
     expect(res.status).toBe(200);
@@ -278,17 +366,17 @@ describe("unlocking a device", () => {
   });
 
   it("has no PIN: a body with any other field is refused with 400", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     await problem(await unlockRequest(t.app, device.id, { secret, pin: "4821" }), 400, "validation");
     await problem(await unlockRequest(t.app, device.id, {}), 400, "validation");
     expect((await unlockRequest(t.app, device.id, "not json")).status).toBe(400);
   });
 
   it("answers unknown, wrong, revoked and disabled alike, with one 401", async () => {
-    const good = await enrol(t.app, ownerH);
-    const revoked = await enrol(t.app, ownerH);
+    const good = await enrol(t, ownerH);
+    const revoked = await enrol(t, ownerH);
     expect((await post(`/v1/devices/${revoked.device.id}/revoke`, ownerH)).status).toBe(200);
-    const disabled = await enrol(t.app, ownerH);
+    const disabled = await enrol(t, ownerH);
     expect((await post(`/v1/principals/${disabled.device.id}/disable`, ownerH)).status).toBe(200);
     const cases: Array<[string, string]> = [
       [uuidv7(), good.secret],
@@ -321,7 +409,7 @@ describe("unlocking a device", () => {
   });
 
   it("has no lockout: many wrong secrets in a row leave the right one working and no limiter row", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     for (let i = 0; i < 25; i++) {
       expect((await unlockRequest(t.app, device.id, { secret: `wrong-${i}` })).status).toBe(401);
     }
@@ -330,7 +418,7 @@ describe("unlocking a device", () => {
   });
 
   it("ignores any bearer it is sent", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     for (const authorization of [
       "Bearer olldv_garbage",
       "Bearer olld_garbage",
@@ -342,14 +430,14 @@ describe("unlocking a device", () => {
   });
 
   it("caps the body as the other public auth routes do", async () => {
-    const { device } = await enrol(t.app, ownerH);
+    const { device } = await enrol(t, ownerH);
     const res = await unlockRequest(t.app, device.id, { secret: "x".repeat(70 * 1024) });
     await problem(res, 413, "payload-too-large");
   });
 
   it("prunes the device's expired credentials, and only its own", async () => {
-    const a = await enrol(t.app, ownerH);
-    const b = await enrol(t.app, ownerH);
+    const a = await enrol(t, ownerH);
+    const b = await enrol(t, ownerH);
     await seedCredential(t.db, a.device.id, new Date(Date.now() - 1000));
     const live = await seedCredential(t.db, a.device.id, new Date(Date.now() + 60_000));
     await seedCredential(t.db, b.device.id, new Date(Date.now() - 1000));
@@ -366,7 +454,7 @@ describe("unlocking a device", () => {
 
 describe("a device bearer", () => {
   it("is refused with 401 invalid_token when unknown, expired, or not olldv_", async () => {
-    const { device } = await enrol(t.app, ownerH);
+    const { device } = await enrol(t, ownerH);
     const expired = await seedCredential(t.db, device.id, new Date(Date.now() - 1));
     for (const headers of [
       expired.headers,
@@ -382,7 +470,7 @@ describe("a device bearer", () => {
   });
 
   it("holds exactly its stored scopes: every other scoped route is 403", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     const { headers } = await unlock(t.app, device.id, secret);
     for (const [path, scope] of [
       ["/v1/events", "events:read"],
@@ -399,9 +487,9 @@ describe("a device bearer", () => {
   });
 
   it("can never enrol, rotate or revoke, even holding devices:write", async () => {
-    const real = await enrol(t.app, ownerH);
+    const real = await enrol(t, ownerH);
     const realH = (await unlock(t.app, real.device.id, real.secret)).headers;
-    await problem(await enrolRequest(t.app, realH), 403, "insufficient_scope");
+    await problem(await enrolRequest(t, realH), 403, "insufficient_scope");
     // A device row that claims the management scopes: the kind refuses it.
     const forged = await seedDevice(t.db, {
       enrolledBy: ownerId,
@@ -409,7 +497,7 @@ describe("a device bearer", () => {
     });
     const forgedH = (await unlock(t.app, forged.id, forged.secret)).headers;
     const before = await deviceCount();
-    await problem(await enrolRequest(t.app, forgedH), 403, "forbidden");
+    await problem(await enrolRequest(t, forgedH), 403, "forbidden");
     expect(await deviceCount()).toBe(before);
     await problem(await post(`/v1/devices/${real.device.id}/rotate-secret`, forgedH), 403, "forbidden");
     await problem(await post(`/v1/devices/${real.device.id}/revoke`, forgedH), 403, "forbidden");
@@ -430,7 +518,7 @@ describe("a device bearer", () => {
   });
 
   it("keys idempotency by principal, records the truck, writes events as the device", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     const headers = { ...(await unlock(t.app, device.id, secret)).headers, "idempotency-key": "k-device" };
     const touch = () =>
       post("/v1/notes/n1/touch", headers, { body: "{}", headers: { "content-type": "application/json" } });
@@ -452,7 +540,10 @@ describe("a device bearer", () => {
     });
     expect((await touch()).status).toBe(200);
     // The same principal on another truck may not see what was recorded.
-    await t.db.update(deviceTable).set({ truckId: uuidv7() }).where(eq(deviceTable.id, device.id));
+    await t.db
+      .update(deviceTable)
+      .set({ truckId: await seedTruck(t.db) })
+      .where(eq(deviceTable.id, device.id));
     await problem(await touch(), 422, "idempotency-mismatch");
     expect((await t.db.select().from(events).where(eq(events.entityId, "n1"))).length).toBe(1);
   });
@@ -461,9 +552,9 @@ describe("a device bearer", () => {
 describe("reading devices", () => {
   it("lists with devices:read, by cursor and truck, and never shows a secret or hash", async () => {
     const dispatcher = await person(["dispatcher"]);
-    const truckId = uuidv7();
-    const one = await enrol(t.app, ownerH, { truckId, name: "first" });
-    const two = await enrol(t.app, ownerH, { truckId, name: "second" });
+    const truckId = await seedTruck(t.db);
+    const one = await enrol(t, ownerH, { truckId, name: "first" });
+    const two = await enrol(t, ownerH, { truckId, name: "second" });
     await unlock(t.app, one.device.id, one.secret);
     const res = await get(`/v1/devices?truckId=${truckId}&limit=1`, dispatcher.headers);
     expect(res.status).toBe(200);
@@ -508,7 +599,7 @@ describe("reading devices", () => {
 
 describe("rotating a device's secret", () => {
   it("shows the new secret once, ends the old secret and every credential", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     const old = await unlock(t.app, device.id, secret);
     const res = await post(`/v1/devices/${device.id}/rotate-secret`, ownerH);
     expect(res.status).toBe(200);
@@ -523,7 +614,7 @@ describe("rotating a device's secret", () => {
   });
 
   it("refuses a revoked device, an Idempotency-Key, a dispatcher and an unknown id", async () => {
-    const { device } = await enrol(t.app, ownerH);
+    const { device } = await enrol(t, ownerH);
     await problem(
       await post(`/v1/devices/${device.id}/rotate-secret`, { ...ownerH, "idempotency-key": "k-rot" }),
       400,
@@ -545,7 +636,7 @@ describe("rotating a device's secret", () => {
 
 describe("revoking a device", () => {
   it("revokes, deletes its credentials and disables its principal at once, idempotently", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     const { headers } = await unlock(t.app, device.id, secret);
     const res = await post(`/v1/devices/${device.id}/revoke`, ownerH);
     expect(res.status).toBe(200);
@@ -565,7 +656,7 @@ describe("revoking a device", () => {
   });
 
   it("cannot be undone by enabling the device's principal", async () => {
-    const { device } = await enrol(t.app, ownerH);
+    const { device } = await enrol(t, ownerH);
     await post(`/v1/devices/${device.id}/revoke`, ownerH);
     await problem(await post(`/v1/principals/${device.id}/enable`, ownerH), 409, "device-revoked");
     const [principal] = await t.db.select().from(principalTable).where(eq(principalTable.id, device.id));
@@ -573,7 +664,7 @@ describe("revoking a device", () => {
   });
 
   it("is refused to a dispatcher and answers 404 for an unknown id", async () => {
-    const { device } = await enrol(t.app, ownerH);
+    const { device } = await enrol(t, ownerH);
     const dispatcher = await person(["dispatcher"]);
     await problem(
       await post(`/v1/devices/${device.id}/revoke`, dispatcher.headers),
@@ -592,7 +683,7 @@ describe("unlocks racing a cut-off", () => {
     ["rotation", (id: string) => post(`/v1/devices/${id}/rotate-secret`, ownerH)],
     ["disable", (id: string) => post(`/v1/principals/${id}/disable`, ownerH)],
   ])("leaves no live bearer after a %s that races unlocks", async (_name, cut) => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     const unlocks = Array.from({ length: 12 }, () => unlockRequest(t.app, device.id, { secret }));
     const [cutRes, ...answers] = await Promise.all([cut(device.id), ...unlocks]);
     expect(cutRes.status).toBe(200);
@@ -612,7 +703,7 @@ describe("unlocks racing a cut-off", () => {
 
 describe("disabling a device's principal", () => {
   it("cuts the device off at once, deletes its credentials, and enabling it needs a new unlock", async () => {
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     const { headers } = await unlock(t.app, device.id, secret);
     const res = await post(`/v1/principals/${device.id}/disable`, ownerH);
     expect(res.status).toBe(200);
@@ -628,7 +719,7 @@ describe("disabling a device's principal", () => {
 describe("what device management records", () => {
   it("writes an admin_audit row per call, with no secret and no event", async () => {
     const eventsBefore = (await t.db.select().from(events)).length;
-    const { device, secret } = await enrol(t.app, ownerH);
+    const { device, secret } = await enrol(t, ownerH);
     const rotated = (await (await post(`/v1/devices/${device.id}/rotate-secret`, ownerH)).json()) as {
       secret: string;
     };
@@ -667,7 +758,7 @@ describe("the legacy device sessions", () => {
   });
 
   it("lists no device in a user's credentials", async () => {
-    await enrol(t.app, ownerH);
+    await enrol(t, ownerH);
     const res = await get(`/v1/users/${ownerId}/credentials`, ownerH);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { items: Array<{ kind: string }> };

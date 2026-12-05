@@ -239,6 +239,13 @@
       "when": 1796337616038,
       "tag": "0033_drivers_assets",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796419592826,
+      "tag": "0034_device_truck_fk",
+      "breakpoints": true
     }
   ]
 }

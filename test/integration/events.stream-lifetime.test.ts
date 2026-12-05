@@ -349,7 +349,7 @@ describe("SSE streams end when the principal is revoked", () => {
 
   it("refuses the truck bundle the events stream: it holds no events:read", async () => {
     const owner = await user("sse.device.bundle");
-    const { device, secret } = await enrol(t.app, owner.headers);
+    const { device, secret } = await enrol(t, owner.headers);
     const { headers } = await unlock(t.app, device.id, secret);
     const res = await t.app.request("/v1/events/stream", { headers });
     expect(res.status).toBe(403);

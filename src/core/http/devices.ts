@@ -118,7 +118,7 @@ const enrolRoute = classifyRoute(
     operationId: "devices.enrol",
     summary: "Enrol a device for a truck",
     description:
-      "Creates the device and its principal. The device holds the truck-device scopes, each of which the " +
+      "Creates the device and its principal, for an existing truck that is not archived. The device holds the truck-device scopes, each of which the " +
       `caller must hold (a plain scope covers its :self form). A device cannot enrol another. ${NO_IDEMPOTENCY}`,
     middleware: [requireScope(SCOPE.devicesWrite), refuseKey()],
     request: { body: { content: { "application/json": { schema: EnrolBody } }, required: true } },
@@ -126,6 +126,7 @@ const enrolRoute = classifyRoute(
       201: { description: "Enrolled", content: { "application/json": { schema: WithSecret } } },
       400: problemResponse("A bad body, or an Idempotency-Key (validation)"),
       403: problemResponse("insufficient_scope naming the first scope missing, or a device (forbidden)"),
+      409: problemResponse("No such truck, or the truck is archived (asset-unavailable)"),
       413: payloadTooLargeResponse("1 MiB"),
     },
   }),

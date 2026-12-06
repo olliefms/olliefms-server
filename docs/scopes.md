@@ -29,7 +29,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `webhooks:read` | `olliefms:webhooks:read` | all | O F | reserved: post-parity | List webhook subscriptions and delivery logs |
 | `webhooks:write` | `olliefms:webhooks:write` | all | O F | reserved: post-parity | Create, change and delete webhook subscriptions |
 | `loads:read` | `olliefms:loads:read` | all | O F D | in use | List and read loads with their planned stops and customer; rate fields masked |
-| `loads:read:self` | `olliefms:loads:read:self` | own | - | reserved: R22; held by nobody | Read loads on a trip assigned to the caller; rate fields masked |
+| `loads:read:self` | `olliefms:loads:read:self` | own | O F V T | in use | Read the load number and special instructions of loads on the caller's own trips |
 | `loads:write` | `olliefms:loads:write` | all | O F D | in use | Create and update loads, including their planned pickup and delivery stops |
 | `loads:delete` | `olliefms:loads:delete` | all | O F | in use | Hard-delete an open load (not cancelled or invoiced) |
 | `loads:invoice` | `olliefms:loads:invoice` | all | O F D | in use | Mark a load invoiced, correct or void its invoice |
@@ -45,14 +45,14 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `driver-settlements:read` | `olliefms:driver-settlements:read` | all | O F | reserved: BACKFILL #396 | List and read driver settlements and statements |
 | `driver-settlements:write` | `olliefms:driver-settlements:write` | all | O F | reserved: BACKFILL #396 | Create, adjust and close driver settlements; pay an approved driver-paid toll |
 | `driver-settlements:read:self` | `olliefms:driver-settlements:read:self` | own | O F V | reserved: BACKFILL #396 | Read own settlements and statements only, with no rate fields |
-| `trips:read` | `olliefms:trips:read` | all | O F D | reserved: R22 | List and read every trip |
-| `trips:read:self` | `olliefms:trips:read:self` | own | O F V T | reserved: R22 | List and read own trips |
-| `trips:write` | `olliefms:trips:write` | all | O F D | reserved: R22 | Create and edit trips and run lifecycle actions |
-| `trips:delete` | `olliefms:trips:delete` | all | O F | reserved: R22 | Hard-delete a trip that has no history |
-| `stops:read` | `olliefms:stops:read` | all | O F D | reserved: R22 | Read trip stops, with facility details |
-| `stops:read:self` | `olliefms:stops:read:self` | own | O F V T | reserved: R22 | Read the stops of own trips |
-| `stops:write` | `olliefms:stops:write` | all | O F D | reserved: R22 | Edit, add and remove stops on any trip, including planned and actual times and ETA |
-| `stops:write:self` | `olliefms:stops:write:self` | own | O F V T | reserved: R22 | Write only actual arrival, actual departure and ETA on own trips' stops |
+| `trips:read` | `olliefms:trips:read` | all | O F D | in use | List and read every trip |
+| `trips:read:self` | `olliefms:trips:read:self` | own | O F V T | in use | List and read own trips |
+| `trips:write` | `olliefms:trips:write` | all | O F D | in use | Create and edit trips and run lifecycle actions |
+| `trips:delete` | `olliefms:trips:delete` | all | O F | in use | Hard-delete a trip that has no history |
+| `stops:read` | `olliefms:stops:read` | all | O F D | in use | Read trip stops, with facility details |
+| `stops:read:self` | `olliefms:stops:read:self` | own | O F V T | in use | Read the stops of own trips |
+| `stops:write` | `olliefms:stops:write` | all | O F D | in use | Edit, add and remove stops on any trip, including planned and actual times and ETA |
+| `stops:write:self` | `olliefms:stops:write:self` | own | O F V T | in use | Write only actual arrival, actual departure and ETA on own trips' stops |
 | `check-calls:read` | `olliefms:check-calls:read` | all | O F D | reserved: R23 | Read check calls |
 | `check-calls:read:self` | `olliefms:check-calls:read:self` | own | O F V T | reserved: R23 | Read check calls of own trips |
 | `check-calls:write` | `olliefms:check-calls:write` | all | O F D | reserved: R23 | Record a check call on any trip |
@@ -85,7 +85,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `maintenance:read` | `olliefms:maintenance:read` | all | O F D | reserved: R25 | Read maintenance records |
 | `maintenance:write` | `olliefms:maintenance:write` | all | O F D | reserved: R25 | Create and update maintenance records |
 | `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | reserved: R25 | Delete a maintenance record |
-| `compliance:read` | `olliefms:compliance:read` | all | O F D | reserved: BACKFILL #399 | Read permits and insurance records |
+| `compliance:read` | `olliefms:compliance:read` | all | O F D | in use | Unmask a driver's date of birth and licence number; read permits and insurance records |
 | `compliance:write` | `olliefms:compliance:write` | all | O F | reserved: BACKFILL #399 | Create and update permits and insurance records |
 | `fuel:read` | `olliefms:fuel:read` | all | O F D | reserved: BACKFILL #397 | Read fuel purchases and IFTA reports |
 | `fuel:write` | `olliefms:fuel:write` | all | O F D | reserved: BACKFILL #397 | Create and update fuel purchases |

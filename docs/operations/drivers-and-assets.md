@@ -74,6 +74,15 @@ Who may change each field of a driver profile:
 | `medicalCardExpiresOn`, `hiredOn`, `dateOfBirth` | the fleet |
 | `payRates` | the fleet, with `pay:write` |
 
+`dateOfBirth` and `licenseNumber` identify the person, so they are shown only
+to callers holding `compliance:read` (owners, fleet managers and dispatchers in
+the built-in roles) and to the driver on their own profile. Anyone else with
+`drivers:read`, such as a dispatch board's service account, gets driver
+answers without those two fields. Grant `compliance:read` to a service account
+or external role only if it needs them. Setting them still needs only
+`drivers:write`; the answer to that write leaves them out for a caller without
+`compliance:read`.
+
 "The fleet" means anyone with `drivers:write`: owners, fleet managers and
 dispatchers. A driver changes their own fields through `PATCH /v1/me/driver`
 while signed in with the account linked to their profile (setting up, step 4);
@@ -93,13 +102,17 @@ change to it is a code change and shows in the API description.
 ## Pay rates
 
 The rates are: pay per loaded mile, per empty (deadhead) mile, per service stop
-beyond the first two of a trip, per hour of detention, and the free minutes at
-a stop before detention starts. Money keeps up to four decimal places exactly
+beyond the first two of a trip, per hour of detention, the free minutes at
+a stop before detention starts, the minutes a truck may be late for its
+appointment and still earn detention there (`lateGraceMinutes`), and a flat
+amount for a trip cancelled as a TONU (`tonuPay`). The last two came with R22
+and are null on existing terminals and drivers until set. Money keeps up to four decimal places exactly
 (0.525 a mile is stored as 0.5250).
 
 A terminal's rates are the defaults for drivers based there. A driver's own rate
 replaces the terminal's for that one field only; a rate left null on the driver
-falls back to the terminal. A trip will be able to override both. A rate that is
+falls back to the terminal. A trip can override both (R22,
+`docs/operations/trips.md`). A rate that is
 null on the trip, the driver and the terminal is unset, and pay for it cannot be
 worked out, so set every rate on every terminal that has drivers.
 
@@ -120,6 +133,10 @@ itself stores them, so anyone with database access sees them.
   driver (`archived: true`). A seated driver cannot be archived (409
   `driver-in-use`). An archived driver's account no longer reaches the
   driver's records under `:self` scopes; restoring the driver restores that.
+  Archiving does not disable the account: it can still sign in and sees its
+  own notifications. Disable it as well (`olliefms user disable <user>`, or
+  `POST /v1/principals/{id}/disable` with the driver's `principalId`, which
+  needs `users:write`), and enable it again if the driver comes back.
 - **A unit is sold or scrapped**: clear its roster and trailers and revoke its
   devices (a truck), or drop it from its truck (a trailer), then archive it.
   One in use is 409 `asset-in-use`.

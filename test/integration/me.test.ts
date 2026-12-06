@@ -128,7 +128,7 @@ describe.each([
       description: SCOPE_CATALOG[SCOPE.eventsRead].description,
       status: "active",
     });
-    expect(entry(SCOPE.tripsRead)?.status).toBe("reserved");
+    expect(entry(SCOPE.checkCallsRead)?.status).toBe("reserved");
     expect(entry(SCOPE.hosRead)?.status).toBe("backlog");
     expect(text).not.toMatch(/reserved:|BACKFILL|post-parity/);
   });

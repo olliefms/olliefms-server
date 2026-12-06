@@ -19,7 +19,7 @@ const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions"];
 
 type Published = { scopes: string[] };
 const wire = (scope: Scope) => toWire(scope, DEFAULT_SCOPE_PREFIX);
-const any = (scope: Scope): Published => ({ scopes: [wire(scope)] });
+const any = (...scopes: Scope[]): Published => ({ scopes: scopes.map(wire) });
 
 const SCOPED_OPERATIONS: Record<string, Published> = {
   "GET /v1/events": any(SCOPE.eventsRead),
@@ -64,9 +64,9 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "POST /v1/customers": any(SCOPE.customersWrite),
   "GET /v1/customers/{id}": any(SCOPE.customersRead),
   "PATCH /v1/customers/{id}": any(SCOPE.customersWrite),
-  "GET /v1/loads": any(SCOPE.loadsRead),
+  "GET /v1/loads": any(SCOPE.loadsRead, SCOPE.loadsReadSelf),
   "POST /v1/loads": any(SCOPE.loadsWrite),
-  "GET /v1/loads/{id}": any(SCOPE.loadsRead),
+  "GET /v1/loads/{id}": any(SCOPE.loadsRead, SCOPE.loadsReadSelf),
   "PATCH /v1/loads/{id}": any(SCOPE.loadsWrite),
   "DELETE /v1/loads/{id}": any(SCOPE.loadsDelete),
   "PATCH /v1/loads/{id}/stops/{stopId}": any(SCOPE.loadsWrite),
@@ -74,6 +74,19 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "DELETE /v1/loads/{id}/cancellation": any(SCOPE.loadsCancel),
   "PUT /v1/loads/{id}/invoice": any(SCOPE.loadsInvoice),
   "DELETE /v1/loads/{id}/invoice": any(SCOPE.loadsInvoice),
+  "GET /v1/trips": any(SCOPE.tripsRead, SCOPE.tripsReadSelf),
+  "POST /v1/trips": any(SCOPE.tripsWrite),
+  "GET /v1/trips/{id}": any(SCOPE.tripsRead, SCOPE.tripsReadSelf),
+  "PATCH /v1/trips/{id}": any(SCOPE.tripsWrite),
+  "DELETE /v1/trips/{id}": any(SCOPE.tripsDelete),
+  "GET /v1/trips/{id}/stops": any(SCOPE.stopsRead, SCOPE.stopsReadSelf),
+  "PATCH /v1/trips/{id}/stops/{stopId}": any(SCOPE.stopsWrite, SCOPE.stopsWriteSelf),
+  "PUT /v1/trips/{id}/dispatch": any(SCOPE.tripsWrite),
+  "DELETE /v1/trips/{id}/dispatch": any(SCOPE.tripsWrite),
+  "PUT /v1/trips/{id}/cancellation": any(SCOPE.tripsWrite),
+  "DELETE /v1/trips/{id}/cancellation": any(SCOPE.tripsWrite),
+  "PUT /v1/trips/{id}/completion": any(SCOPE.tripsWrite),
+  "DELETE /v1/trips/{id}/completion": any(SCOPE.tripsWrite),
   "DELETE /v1/users/{id}/credentials/{credId}": any(SCOPE.usersWrite),
   "GET /v1/users/{id}/credentials": any(SCOPE.usersRead),
   "GET /v1/idp/clients": any(SCOPE.systemAdmin),

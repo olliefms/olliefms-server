@@ -6,6 +6,7 @@ import { changePayload } from "../events/changes.js";
 import { defaultTerminalId, fleetEvent, lockFleet, terminalFor } from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { assetInUse, assetUnavailable, driverUnavailable, nameTaken, Problem } from "../http/problems.js";
+import { openTripOf } from "../trips/inUse.js";
 
 const invalid = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
 
@@ -196,11 +197,15 @@ async function updateAsset(
   return row;
 }
 
-// A truck with a driver seated, a trailer hooked or an unrevoked device, or a
-// trailer hooked to a truck, is in use and is not archived. The caller holds
+// A truck with a driver seated, a trailer hooked or an unrevoked device, a
+// trailer hooked to a truck, or either named on a trip not completed or
+// cancelled (src/trips/inUse.ts), is in use and is not archived. The caller holds
 // the truck's row FOR UPDATE, so no device can be enrolled for it meanwhile
 // (src/core/auth/devices.ts).
 async function assertIdle(tx: Tx, kind: Kind, id: string) {
+  const onTrip = await openTripOf(tx, kind === "truck" ? { truckId: id } : { trailerId: id });
+  if (onTrip)
+    throw assetInUse(`The ${label(kind)} is on trip ${onTrip}, which is not completed or cancelled`);
   if (kind === "truck") {
     const crew = await crewOf(tx, [id]);
     const { driverIds, trailerIds } = crew.get(id) ?? { driverIds: [], trailerIds: [] };
@@ -244,7 +249,7 @@ async function deleteAsset(tx: Tx, actor: SignedIn, kind: Kind, id: string): Pro
 
 // Who is seated in each truck and what is hooked to it now. Trailers come
 // front to back.
-async function crewOf(db: Pick<Tx, "select">, truckIds: string[]) {
+export async function crewOf(db: Pick<Tx, "select">, truckIds: string[]) {
   const out = new Map<string, { driverIds: string[]; trailerIds: string[] }>();
   if (!truckIds.length) return out;
   for (const id of truckIds) out.set(id, { driverIds: [], trailerIds: [] });

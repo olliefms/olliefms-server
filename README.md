@@ -422,6 +422,7 @@ by role:
 | Create and change them, seat drivers, hook trailers | yes | yes | yes | no |
 | Delete them (only before they have any history) | yes | yes | no | no |
 | See and set pay rates (drivers' and terminals') | yes | yes | no | no |
+| See drivers' date of birth and licence number (`compliance:read`) | yes | yes | yes | own only |
 | See their own driver profile, change its driver-editable fields | - | - | - | yes |
 
 A truck seats one driver or a team of two (`PUT /v1/trucks/{id}/roster`) and
@@ -445,8 +446,16 @@ shows the driver their profile and lists the fields they may edit in
 `editableFields`, so an app can tell which to offer. The list is one constant
 in the code (`src/drivers/editable.ts`) and is not a setting.
 
+A driver's date of birth and licence number are shown only to callers holding
+`compliance:read` (owners, fleet managers and dispatchers), and to the driver
+on their own profile. A service account or external identity provider token
+with `drivers:read` alone gets drivers without them.
+
 Archive drivers and equipment you no longer use; delete is only for a record
-created by mistake that has no history. Writes are checked against the
+created by mistake that has no history. Archiving a driver does not disable
+their user account: it reaches none of the driver's records, but it can still
+sign in. When someone leaves, disable their account too (`olliefms user
+disable <user>`, or `POST /v1/principals/{id}/disable`). Writes are checked against the
 caller's account as it is now, as for terminals. This feature adds no setting.
 
 ## Customers and loads
@@ -459,22 +468,29 @@ the admin guide. Who may do what, by role:
 | | Owner | Fleet manager | Dispatcher | Driver |
 |---|---|---|---|---|
 | Read and change customers and loads | yes | yes | yes | no |
+| See the load number and driver instructions of loads on own trips | yes | yes | yes | yes |
 | See and set revenue lines (`rates:read`, `rates:write`) | yes | yes | yes | no |
 | Cancel and reinstate loads; invoice and void | yes | yes | yes | no |
-| Delete loads (not once invoiced) | yes | yes | no | no |
+| Delete loads (not once invoiced, nor once on a trip) | yes | yes | no | no |
 
-A load's status is open, cancelled or invoiced. Whether it is assigned,
-dispatched or delivered will come from its trips (R22), so it can never
-disagree with them. A TONU (truck ordered, not used) is a cancellation reason;
+A load's status is open, cancelled or invoiced. Whether it is on a trip and
+when it was delivered come from its trips (each stop shows the trip carrying
+it and the actual times there, and the load shows `deliveredAt`), so they can
+never disagree. A TONU (truck ordered, not used) is a cancellation reason;
 a load cancelled as a TONU can still be invoiced for the TONU fee. An
 administrative load can be invoiced any time. A freight load is invoiced once
-it is delivered; deliveries are recorded on trips, so until trips arrive (R22)
-an open freight load cannot be invoiced. An invoiced load is closed except for
-its notes and tags until the invoice is voided.
+every delivery stop has been departed on a trip. An invoiced load is closed
+except for its notes and tags until the invoice is voided. A load a trip still
+carries cannot be cancelled until that trip is cancelled or its stops are
+taken off it.
 
 Every change to a load changes only the fields it names. Changing a stop's
 notes, for instance, never touches the load's miles or its other stops, and a
-stop keeps its id through every edit. Appointment times are kept in each
+stop keeps its id through every edit. Revenue lines work the same way: an
+edit names lines by id, and a line keeps its id through edits, cancelling and
+reinstating. Reinstating a cancelled load whose lines were replaced while it
+was cancelled (by a TONU fee, say) puts the booked lines back, so it needs
+`rates:write` as well as `loads:cancel`. Appointment times are kept in each
 stop's time zone, the facility's by default, so a pickup in Texas and a
 delivery in Georgia show their local times.
 
@@ -484,6 +500,45 @@ tendered again under its number. Customers are archived, never deleted; an
 archived one keeps its loads and gets no new ones. Writes are checked against
 the caller's account as it is now, as for terminals. This feature adds no
 setting.
+
+## Trips
+
+A trip is one run of a truck and its driver (or team) through a list of stops
+(`/v1/trips`). A trip stop is either one of a load's planned stops, so one trip
+can carry several loads and one load can be relayed across trips, or a stop of
+the trip's own (relay, empty move, fuel, terminal, maintenance, waypoint). The
+load keeps the plan; the trip stop records what happened: ETA, arrival,
+departure, or that it was skipped. `src/llms.txt` has the API detail and
+`docs/operations/trips.md` the admin guide. Who may do what, by role:
+
+| | Owner | Fleet manager | Dispatcher | Driver or truck device |
+|---|---|---|---|---|
+| Read every trip and its stops | yes | yes | yes | own trips only |
+| Create and change trips, change stops, dispatch, cancel, complete | yes | yes | yes | no |
+| Record ETA, arrival and departure at stops | yes | yes | yes | own trips only |
+| See and set trip pay rates and pay (`pay:read`, `pay:write`) | yes | yes | no | no |
+| Delete a trip never dispatched | yes | yes | no | no |
+
+A trip's status follows from what has been recorded: planned, assigned (a
+truck and a driver), dispatched, in transit (the first pickup departed),
+delivered (every stop departed or skipped), completed (closed by the office)
+or cancelled. A TONU is a trip cancelled with reason `tonu` after dispatch,
+before the truck has left any stop; it does not cancel the load, which is cancelled as a
+TONU on its own. A trip that names the trip before it (`previousTripId`) is
+dispatched by itself when that trip delivers, if it has the same truck or
+driver. The stop list can be edited in place at any time: stops already
+reached stay first, and the rest can be added, removed, reordered, relabelled
+or skipped. Miles are entered by hand, and pay is worked out per driver from
+the trip's, else the driver's, else the terminal's rates; detention counts at
+pickups and deliveries from the later of arrival and appointment, and a TONU
+pays a flat `tonuPay` with no loaded miles. A truck later than
+`lateGraceMinutes` for its appointment earns no detention there. Set
+`tonuPay` and `lateGraceMinutes` on each terminal after upgrading. Rates are
+copied onto a trip when it is dispatched, so a later raise never reprices it.
+A stop's appointment can be left to be scheduled; a trip is dispatched once
+its first stop is booked. A driver or truck
+on a dispatched or moving trip cannot go out on another, and one on any open
+trip cannot be archived. This feature adds no setting.
 
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
@@ -1235,7 +1290,7 @@ Until this check has been run, the client address the limiters key on is not ver
 The server needs PostgreSQL 13 or later. The compose file runs
 `pgvector/pgvector:pg17`. Migrations run at boot, as the user in
 `DATABASE_URL`, and migration 0031 runs `CREATE EXTENSION IF NOT EXISTS
-pg_trgm` for the facility search indexes. `pg_trgm` ships with PostgreSQL and
+pg_trgm` for the facility search indexes (customer and load search use it too). `pg_trgm` ships with PostgreSQL and
 is a trusted extension, so a user that owns the database (or has `CREATE` on
 it) can create it, and the compose setup needs nothing. On a managed database,
 check that `pg_trgm` is allowed before upgrading: Azure Database for PostgreSQL

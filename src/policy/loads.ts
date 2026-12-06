@@ -1,4 +1,5 @@
 import type { SignedIn } from "../core/auth/principal.js";
+import type { RecordOwners } from "../core/auth/reach.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import { registerChangeView } from "../events/changes.js";
@@ -11,8 +12,9 @@ import { scopeMask } from "./scopeMask.js";
 // Who may see and change loads, and what of a load is shown. loads:read sees
 // the load with its customer's id and name and its planned stops; the revenue
 // lines and their total need rates:read as well, and setting them needs
-// rates:write. loads:read:self is reserved: until trips (R22) there is no load
-// a driver or truck is on, so it reaches none.
+// rates:write. loads:read:self reaches the loads with a stop on one of the
+// caller's trips (not cancelled), and shows only what the driver needs: the
+// load number and the special instructions (ADR 0001 section 10.2).
 
 export type StopView = {
   id: string;
@@ -21,10 +23,18 @@ export type StopView = {
   serviceType: string | null;
   facility: { id: string; name: string; city: string; state: string };
   timezone: string;
-  appointmentStart: string;
+  appointmentKind: string;
+  appointmentStart: string | null;
   appointmentEnd: string | null;
   reference: string | null;
+  label: string | null;
   notes: string | null;
+  trip: {
+    id: string;
+    tripNumber: string;
+    actualArrival: string | null;
+    actualDeparture: string | null;
+  } | null;
 };
 
 export type RateItemView = { id: string; type: string; description: string | null; amount: number };
@@ -44,6 +54,7 @@ export type LoadView = {
   specialInstructions: string | null;
   notes: string | null;
   tags: string[];
+  deliveredAt: string | null;
   stops: StopView[];
   rateItems: RateItemView[];
   rateTotal: number;
@@ -75,6 +86,7 @@ const BASE = fields<LoadView>()(
   "specialInstructions",
   "notes",
   "tags",
+  "deliveredAt",
   "stops",
   "cancellation",
   "invoice",
@@ -83,16 +95,22 @@ const BASE = fields<LoadView>()(
   "updatedAt",
 );
 const RATES = fields<LoadView>()("rateItems", "rateTotal", "bookedRateItems");
+const DRIVER_FACING = fields<LoadView>()("id", "loadNumber", "specialInstructions");
 const NOTHING = fields<LoadView>()();
 
 export const loadFieldMask = (p: SignedIn) =>
-  covers(p.scopes, SCOPE.loadsRead) || covers(p.scopes, SCOPE.loadsWrite)
+  hasScope(p.scopes, SCOPE.loadsRead) || hasScope(p.scopes, SCOPE.loadsWrite)
     ? scopeMask(p.scopes, BASE, [{ scope: SCOPE.ratesRead, fields: RATES }])
-    : NOTHING;
+    : covers(p.scopes, SCOPE.loadsReadSelf)
+      ? DRIVER_FACING
+      : NOTHING;
 
 export const loadReach = (p: SignedIn) => reachOf(p, SCOPE.loadsRead);
-// No load belongs to anyone until trips do, so own reach matches none.
-export const canReadLoad = (p: SignedIn) => inReach(loadReach(p), { driverProfileIds: [], truckId: null });
+// owners: the drivers and truck of each trip, not cancelled, with a stop on the load.
+export const canReadLoad = (p: SignedIn, owners: readonly RecordOwners[]) => {
+  const reach = loadReach(p);
+  return reach.kind === "all" || owners.some((o) => inReach(reach, o));
+};
 
 function viewOf(row: LoadRecord): LoadView {
   const lineView = (r: LoadRecord["rateItems"][number]) => ({
@@ -118,6 +136,7 @@ function viewOf(row: LoadRecord): LoadView {
     specialInstructions: row.specialInstructions,
     notes: row.notes,
     tags: row.tags,
+    deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
     stops: row.stops.map((s) => ({
       id: s.id,
       position: s.position,
@@ -125,10 +144,20 @@ function viewOf(row: LoadRecord): LoadView {
       serviceType: s.serviceType,
       facility: { id: s.facilityId, name: s.facilityName, city: s.facilityCity, state: s.facilityState },
       timezone: s.timezone,
-      appointmentStart: formatInZone(s.appointmentStart, s.timezone),
+      appointmentKind: s.appointmentKind,
+      appointmentStart: s.appointmentStart ? formatInZone(s.appointmentStart, s.timezone) : null,
       appointmentEnd: s.appointmentEnd ? formatInZone(s.appointmentEnd, s.timezone) : null,
       reference: s.reference,
+      label: s.label,
       notes: s.notes,
+      trip: s.trip
+        ? {
+            id: s.trip.tripId,
+            tripNumber: s.trip.tripNumber,
+            actualArrival: s.trip.actualArrival ? formatInZone(s.trip.actualArrival, s.timezone) : null,
+            actualDeparture: s.trip.actualDeparture ? formatInZone(s.trip.actualDeparture, s.timezone) : null,
+          }
+        : null,
     })),
     rateItems,
     rateTotal: totalCents / 100,
@@ -159,9 +188,9 @@ function viewOf(row: LoadRecord): LoadView {
 
 export const presentLoad = (p: SignedIn, row: LoadRecord) => present(internal(viewOf(row)), loadFieldMask(p));
 
-// A load's events go to whoever may read loads. Their payloads carry old and
-// new values (src/events/changes.ts) masked like the load, so revenue lines
-// still need rates:read.
+// A load's events go to whoever may read every load. Their payloads carry
+// old and new values (src/events/changes.ts) masked like the load, so revenue
+// lines still need rates:read.
 registerEventVisibility(LOAD_KIND, (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.loadsRead));
 registerChangeView<LoadRecord>(LOAD_KIND, {
   view: viewOf,

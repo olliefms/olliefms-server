@@ -24,8 +24,10 @@ export type ChangeView<Row> = {
   // The record as the API shows it, every field present (no mask applied).
   view: (row: Row) => View;
   // The view fields a reader of this kind's events may see. Only called for a
-  // reader the kind's event visibility already let through.
-  mask: (p: Principal) => ReadonlySet<string>;
+  // reader the kind's event visibility already let through. payload is the
+  // event's own, for a kind whose mask depends on the record (a trip's on its
+  // drivers and truck, which its events name as payload.owners).
+  mask: (p: Principal, payload: Record<string, unknown>) => ReadonlySet<string>;
   // A changed name that is not itself a view field: the view fields it stands
   // for. One field gives that field's value; several give an object of them.
   // A name is shown only when the reader sees every field it stands for.
@@ -78,7 +80,7 @@ const isView = (v: unknown): v is View => typeof v === "object" && v !== null &&
 export function presentEventPayload(p: Principal, entityKind: string, payload: unknown): unknown {
   if (!isView(payload) || (!isView(payload.before) && !isView(payload.after))) return payload;
   const spec = byKind.get(entityKind);
-  const shown = spec ? spec.mask(p) : new Set<string>();
+  const shown = spec ? spec.mask(p, payload) : new Set<string>();
   const keep = (values: unknown) => {
     if (!isView(values)) return values;
     const out: View = {};

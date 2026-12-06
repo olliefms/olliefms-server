@@ -260,6 +260,20 @@
       "when": 1796556263320,
       "tag": "0036_loads_customers",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796564229188,
+      "tag": "0037_trips",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796566278537,
+      "tag": "0038_load_search_trgm",
+      "breakpoints": true
     }
   ]
 }

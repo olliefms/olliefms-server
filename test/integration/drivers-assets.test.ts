@@ -224,11 +224,40 @@ describe("the driver's own profile", () => {
     );
   });
 
+  it("shows date of birth and licence number only with compliance:read", async () => {
+    const d = await newDriver("Ida Identity", {
+      licenseNumber: "D1234567",
+      licenseState: "TN",
+      dateOfBirth: "1990-02-14",
+    });
+    await createUser(t, {
+      username: "da-board",
+      password: PASSWORD,
+      roles: [],
+      extraScopes: [SCOPE.driversRead],
+    });
+    const board = (await accessTokenFor(t, "da-board")).headers;
+    const seen = await ok(send(board, "GET", `/v1/drivers/${d.id}`));
+    expect(seen).not.toHaveProperty("dateOfBirth");
+    expect(seen).not.toHaveProperty("licenseNumber");
+    expect(seen).toMatchObject({ licenseState: "TN" });
+    const listed = (await ok(send(board, "GET", "/v1/drivers?q=Ida"))).items as Rec[];
+    expect(listed[0]).not.toHaveProperty("dateOfBirth");
+    // Owners, fleet managers and dispatchers hold compliance:read.
+    expect(await ok(send(dispatcher, "GET", `/v1/drivers/${d.id}`))).toMatchObject({
+      licenseNumber: "D1234567",
+      dateOfBirth: "1990-02-14",
+    });
+  });
+
   it("lets a linked driver read their profile and change only the driver-editable fields", async () => {
     const mine = await ok(send(driverUser, "GET", "/v1/me/driver"));
     expect(mine.name).toBe("Linked Lou");
     expect(mine.editableFields).toEqual(["phone", "email", "hasPet", "smokes"]);
     expect(mine).not.toHaveProperty("payRates");
+    // A driver sees their own identity details without compliance:read.
+    expect(mine).toHaveProperty("dateOfBirth");
+    expect(mine).toHaveProperty("licenseNumber");
     const declared = await ok(
       send(driverUser, "PATCH", "/v1/me/driver", { hasPet: true, smokes: false, phone: "555-0199" }),
     );

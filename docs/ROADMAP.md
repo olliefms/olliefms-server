@@ -15,12 +15,12 @@ Last updated 2026-12-06.
 | R19 | Terminals and facilities, facility geocoding | #23, #24 |
 | R20 | Drivers, trucks, trailers, seats and hitches, pay rates; driver declarations and self-service profile (#22) | #25 |
 | R21 | Customers, loads, planned stops and revenue lines; #20's partial-update rule | #30 |
+| R22 | Trips and trip stops (actuals, ETA, skips, labels), dispatch, TONU, completion, chained auto-dispatch and trip pay; freight loads invoiceable once every delivery stop is completed; `loads:read:self`; #20's stop editing; review D1 (pay frozen at dispatch) and D4 (stops before the appointment is booked); the trips review's detention, cancelled-trip and TONU pay rules | #32 |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20); freight loads become invoiceable once every delivery stop is completed (R21 refuses them until then) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining. Review D1: resolved pay frozen on the trip at dispatch. Review D4: a stop may exist before its appointment is booked, with an appointment status. Trips review: detention from the later of arrival and appointment, at pickups, deliveries and relays only; a cancelled trip pays no loaded miles, plus a flat TONU pay rate; team pay documented as each driver's share (all in PR #32) |
 | R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands. Review D7: a geofence radius per facility for automatic arrive and depart |
 | R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20). Review D3: documents a customer requires before an invoice is released |
 | R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Review D6 and the trips review: warnings at dispatch and expiry notifications for licence, medical card, inspection and registration dates. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
@@ -53,7 +53,7 @@ they land before R22 merges or alongside it rather than waiting for a release.
 
 | Item | What | Where |
 |---|---|---|
-| Fixes | Reinstating a load needs `rates:write` when it changes the lines; revenue lines keep stable ids; load numbers count by the fleet's year; trigram indexes for load search; driver date of birth and licence number shown only with `compliance:read`; archiving a driver says their account still signs in | In progress |
+| Fixes | Reinstating a load needs `rates:write` when it changes the lines; revenue lines keep stable ids; load numbers count by the fleet's year; trigram indexes for load search; driver date of birth and licence number shown only with `compliance:read`; archiving a driver says their account still signs in | #33 |
 | D2, D3 | Invoice as its own record (unique number, due date, bill-to frozen at invoicing, voids kept); customer payment terms, credit limit shown and never enforced, MC and DOT numbers, invoice emails | In progress, before R22 opens freight invoicing |
 | D5, D6, D8, D9, D10 | Driver classification and truck ownership; inspection and registration dates on trucks and trailers, driver termination date; the facility a trailer was dropped at; roster changes backdated up to 7 days; billing and safety roles, with an option to disable a driver's account on archive | In progress |
 | D7 | A provisional time zone for a new facility from its state when the state has one zone, so it can go on a load before geocoding answers (a third `timezone_source` value) | Not started; small, any time |
@@ -71,8 +71,10 @@ they land before R22 merges or alongside it rather than waiting for a release.
   higher xid, so it would need two-part cursors). Positions (R23) go in their
   own table rather than the journal, which keeps the journal's write rate low.
   The change is being built separately and must merge before R23.
-- **#20, stops.** Stops do not exist yet, so per-stop labels and in-place
-  editing are designed into R22 from the start rather than added later.
+- **#20, stops.** Built in R22: per-stop label override on load and trip
+  stops, and in-place editing (add, remove, reorder, skip) of a trip's stops
+  that keeps stops already reached as a fixed prefix and never breaks the
+  trip's chain link.
 - **#5, driver resources.** Needs the blob store (R24); the "documents for
   whoever drives this truck" rule reads the R20 seat history.
 - **#4, webhooks.** Jim (2026-12-04): R25 delivery must include registering

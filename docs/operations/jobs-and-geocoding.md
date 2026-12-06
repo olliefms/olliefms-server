@@ -82,9 +82,13 @@ set by hand. A `PATCH` with `lat: null, lng: null` does the same. A changed
 address without new coordinates is geocoded automatically.
 
 Time zones: a facility's `timezone` follows its coordinates
-(`timezoneSource: coordinates`) unless someone set it (`manual`). Near a time
-zone border the lookup can be wrong by a few kilometres; set it by hand there.
-`PATCH` with `timezone: null` hands it back to the coordinates.
+(`timezoneSource: coordinates`) unless someone set it (`manual`). Without
+coordinates yet, a facility in a US state, DC or territory that lies in a
+single zone takes that zone (`state`), so it can go on a load at once; a
+split state, such as Texas or Florida, gets none until geocoding answers (see
+docs/operations/positions-and-check-calls.md). Near a time zone border the
+lookup can be wrong by a few kilometres; set it by hand there. `PATCH` with
+`timezone: null` hands it back to the coordinates (or the state).
 
 ## Looking at jobs
 

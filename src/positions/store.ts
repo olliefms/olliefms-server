@@ -1,0 +1,192 @@
+import { and, asc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import type { SignedIn } from "../core/auth/principal.js";
+import type { Db, Tx } from "../db/client.js";
+import { driver, type PositionSource, position, truck, truckSeat } from "../db/schema/index.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import { assetUnavailable, driverUnavailable } from "../http/problems.js";
+
+// Every write to the position table, and its reads. Positions never go in the
+// event journal (issue #19) and write no event: a write here is one insert,
+// and the geofence is judged afterwards by a job (src/positions/geofence.ts).
+
+export type PositionRow = typeof position.$inferSelect;
+
+export type PositionPoint = {
+  recordedAt: Date;
+  lat: number;
+  lng: number;
+  accuracyMeters?: number | null | undefined;
+  headingDegrees?: number | null | undefined;
+  speedMph?: number | null | undefined;
+  odometerMiles?: number | null | undefined;
+  truckId: string | null;
+  driverId: string | null;
+};
+
+export type RecordedPositions = {
+  accepted: number;
+  duplicates: number;
+  // The trucks and drivers whose new points were stored, for the geofence.
+  points: Array<Pick<PositionRow, "truckId" | "driverId" | "recordedAt" | "lat" | "lng">>;
+};
+
+// The truck a driver sat in at each moment, from the seat history. Null where
+// they sat in none.
+async function seatsOf(db: Pick<Tx, "select">, driverId: string, times: Date[]): Promise<(string | null)[]> {
+  if (!times.length) return [];
+  const first = new Date(Math.min(...times.map((t) => t.getTime())));
+  const last = new Date(Math.max(...times.map((t) => t.getTime())));
+  const seats = await db
+    .select({ truckId: truckSeat.truckId, from: truckSeat.seatedAt, to: truckSeat.unseatedAt })
+    .from(truckSeat)
+    .where(
+      and(
+        eq(truckSeat.driverId, driverId),
+        lte(truckSeat.seatedAt, last),
+        or(isNull(truckSeat.unseatedAt), gt(truckSeat.unseatedAt, first)),
+      ),
+    );
+  return times.map((t) => seats.find((s) => s.from <= t && (s.to === null || s.to > t))?.truckId ?? null);
+}
+
+// Stores the points. A point the same sender already sent for the same moment
+// is a duplicate and ignored, so a batch sent again adds nothing. Points older
+// than ones already held are stored too: a device that was offline sends its
+// backlog late. A driver's own points name the truck they sat in then.
+export async function recordPositions(
+  tx: Tx,
+  actor: SignedIn,
+  source: PositionSource,
+  given: PositionPoint[],
+): Promise<RecordedPositions> {
+  if (!given.length) return { accepted: 0, duplicates: 0, points: [] };
+  let points = given;
+  if (source === DRIVER_KIND) {
+    const driverId = given[0]?.driverId as string;
+    const seats = await seatsOf(
+      tx,
+      driverId,
+      given.map((p) => p.recordedAt),
+    );
+    points = given.map((p, i) => ({ ...p, truckId: seats[i] ?? null }));
+  }
+  if (source === "integration") {
+    const truckIds = [...new Set(points.map((p) => p.truckId).filter((v): v is string => v !== null))];
+    const driverIds = [...new Set(points.map((p) => p.driverId).filter((v): v is string => v !== null))];
+    if (truckIds.length) {
+      const found = await tx.select({ id: truck.id }).from(truck).where(inArray(truck.id, truckIds));
+      if (found.length !== truckIds.length)
+        throw assetUnavailable("No truck has one of these truckId values");
+    }
+    if (driverIds.length) {
+      const found = await tx.select({ id: driver.id }).from(driver).where(inArray(driver.id, driverIds));
+      if (found.length !== driverIds.length)
+        throw driverUnavailable("No driver has one of these driverId values");
+    }
+  }
+  const rows = await tx
+    .insert(position)
+    .values(
+      points.map((p) => ({
+        truckId: p.truckId,
+        driverId: p.driverId,
+        recordedAt: p.recordedAt,
+        lat: p.lat,
+        lng: p.lng,
+        accuracyMeters: p.accuracyMeters ?? null,
+        headingDegrees: p.headingDegrees ?? null,
+        speedMph: p.speedMph ?? null,
+        odometerMiles: p.odometerMiles == null ? null : p.odometerMiles.toFixed(1),
+        source,
+        reportedBy: actor.principalId,
+      })),
+    )
+    .onConflictDoNothing({ target: [position.reportedBy, position.recordedAt] })
+    .returning({
+      truckId: position.truckId,
+      driverId: position.driverId,
+      recordedAt: position.recordedAt,
+      lat: position.lat,
+      lng: position.lng,
+    });
+  return { accepted: rows.length, duplicates: points.length - rows.length, points: rows };
+}
+
+export type PositionQuery = {
+  limit: number;
+  truckId?: string | undefined;
+  driverId?: string | undefined;
+  from?: Date | undefined;
+  to?: Date | undefined;
+  after?: { at: Date; id: number } | undefined;
+};
+
+// A truck's or a driver's points in time order, oldest first.
+export function listPositions(db: Pick<Tx, "select">, q: PositionQuery) {
+  const conditions: (SQL | undefined)[] = [
+    q.truckId ? eq(position.truckId, q.truckId) : undefined,
+    q.driverId ? eq(position.driverId, q.driverId) : undefined,
+    q.from ? gte(position.recordedAt, q.from) : undefined,
+    q.to ? lte(position.recordedAt, q.to) : undefined,
+    q.after
+      ? or(
+          gt(position.recordedAt, q.after.at),
+          and(eq(position.recordedAt, q.after.at), gt(position.id, q.after.id)),
+        )
+      : undefined,
+  ];
+  return db
+    .select()
+    .from(position)
+    .where(and(...conditions))
+    .orderBy(asc(position.recordedAt), asc(position.id))
+    .limit(q.limit + 1);
+}
+
+// The newest point of each active truck (or of the trucks named), for a fleet
+// map. A truck that never reported is left out.
+export async function latestTruckPositions(db: Pick<Tx, "execute">, truckIds?: string[]) {
+  const only = truckIds?.length
+    ? sql`and t.id in (${sql.join(
+        truckIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      )})`
+    : sql`and t.archived_at is null`;
+  const result = await db.execute(sql`
+    select t.id as truck_id, t.unit_number, p.*
+    from ${truck} t
+    cross join lateral (
+      select id, driver_id, recorded_at, received_at, lat, lng, accuracy_meters, heading_degrees,
+             speed_mph, odometer_miles, source
+      from ${position} where truck_id = t.id
+      order by recorded_at desc, id desc limit 1
+    ) p
+    where true ${only}
+    order by t.unit_number`);
+  return result.rows as Array<{
+    truck_id: string;
+    unit_number: string;
+    id: number | string;
+    driver_id: string | null;
+    recorded_at: Date | string;
+    received_at: Date | string;
+    lat: number;
+    lng: number;
+    accuracy_meters: number | null;
+    heading_degrees: number | null;
+    speed_mph: number | null;
+    odometer_miles: string | null;
+    source: PositionSource;
+  }>;
+}
+
+// Deletes up to batch points recorded before cutoff, oldest first. Returns
+// how many went.
+export async function prunePositions(db: Db, cutoff: Date, batch: number): Promise<number> {
+  const result = await db.execute(sql`
+    delete from ${position} where id in (
+      select id from ${position} where recorded_at < ${cutoff.toISOString()}
+      order by recorded_at limit ${batch}
+    )`);
+  return result.rowCount ?? 0;
+}

@@ -552,8 +552,12 @@
           },
           "timezoneSource": {
             "type": ["string", "null"],
-            "enum": ["manual", "coordinates", null],
-            "description": "manual: set by hand, and kept. coordinates: looked up from lat and lng, and again whenever they change. Null exactly when timezone is."
+            "enum": ["manual", "coordinates", "state", null],
+            "description": "manual: set by hand, and kept. coordinates: looked up from lat and lng, and again whenever they change. state: provisional, the one zone of the address's state, until coordinates give one (only US states, DC and territories that lie in a single zone). Null exactly when timezone is."
+          },
+          "geofenceRadiusMeters": {
+            "type": ["integer", "null"],
+            "description": "The geofence around the coordinates for automatic stop arrival and departure, in metres. Null: the instance default (GEOFENCE_RADIUS_METERS)."
           },
           "notes": {
             "type": ["string", "null"]
@@ -616,6 +620,7 @@
           "geocode",
           "timezone",
           "timezoneSource",
+          "geofenceRadiusMeters",
           "notes",
           "tags",
           "contacts",
@@ -698,8 +703,14 @@
           "timezone": {
             "type": ["string", "null"],
             "maxLength": 64,
-            "description": "Set by hand. Left out or null: looked up from the coordinates once there are any",
+            "description": "Set by hand. Left out or null: looked up from the coordinates once there are any, and until then the state's zone when the state has only one",
             "example": "America/Chicago"
+          },
+          "geofenceRadiusMeters": {
+            "type": ["integer", "null"],
+            "minimum": 50,
+            "maximum": 5000,
+            "description": "In metres, 50 to 5000; null uses the instance default"
           },
           "notes": {
             "type": ["string", "null"],
@@ -825,8 +836,14 @@
           "timezone": {
             "type": ["string", "null"],
             "maxLength": 64,
-            "description": "Set by hand. null goes back to the zone at the coordinates",
+            "description": "Set by hand. null goes back to the zone at the coordinates (or the state's, until there are any)",
             "example": "America/Chicago"
+          },
+          "geofenceRadiusMeters": {
+            "type": ["integer", "null"],
+            "minimum": 50,
+            "maximum": 5000,
+            "description": "In metres, 50 to 5000; null uses the instance default"
           },
           "notes": {
             "type": ["string", "null"],
@@ -3776,6 +3793,24 @@
           "dwellMinutes": {
             "type": ["integer", "null"],
             "description": "From arrival to departure"
+          },
+          "arrivalSource": {
+            "type": ["string", "null"],
+            "enum": ["manual", "geofence", null],
+            "description": "Who set actualArrival: a person (manual) or the facility's geofence; null without one"
+          },
+          "departureSource": {
+            "type": ["string", "null"],
+            "enum": ["manual", "geofence", null],
+            "description": "As arrivalSource, for actualDeparture"
+          },
+          "geofencePaused": {
+            "type": "boolean",
+            "description": "The geofence leaves this stop's times alone. Set when a person clears an actual time; stops:write turns it back off."
+          },
+          "runningLateMinutes": {
+            "type": ["integer", "null"],
+            "description": "Not reached yet and the ETA is past the end of the appointment window (or the set time) by this many minutes; null otherwise"
           }
         },
         "required": [
@@ -3797,7 +3832,11 @@
           "actualDeparture",
           "skipped",
           "lateMinutes",
-          "dwellMinutes"
+          "dwellMinutes",
+          "arrivalSource",
+          "departureSource",
+          "geofencePaused",
+          "runningLateMinutes"
         ]
       },
       "TripCreate": {
@@ -4004,6 +4043,10 @@
           "skipped": {
             "type": "boolean",
             "description": "Passed by on purpose; only a stop not reached"
+          },
+          "geofencePaused": {
+            "type": "boolean",
+            "description": "false lets the facility geofence fill this stop's empty times again; true keeps it off. Needs stops:write"
           }
         },
         "additionalProperties": false
@@ -4036,6 +4079,311 @@
         },
         "required": ["reason"],
         "additionalProperties": false
+      },
+      "CheckCall": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tripId": {
+            "type": "string"
+          },
+          "tripStopId": {
+            "type": ["string", "null"],
+            "description": "The stop the ETA is for: the trip's next stop when the call was made, unless named"
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "description": "One of the trip's drivers"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the report was true"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["en_route", "at_stop", "delayed", "issue", "other"]
+          },
+          "delayReason": {
+            "type": ["string", "null"],
+            "enum": [
+              "traffic",
+              "weather",
+              "breakdown",
+              "shipper_receiver",
+              "driver",
+              "hours_of_service",
+              "other",
+              null
+            ]
+          },
+          "lat": {
+            "type": ["number", "null"]
+          },
+          "lng": {
+            "type": ["number", "null"]
+          },
+          "location": {
+            "type": ["string", "null"],
+            "description": "Where, in words"
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "eta": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The ETA reported, also written to the stop"
+          },
+          "temperature": {
+            "$ref": "#/components/schemas/CheckCallTemperature"
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "The principal that recorded it"
+          },
+          "onBehalfOf": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string"
+            },
+            "description": "A truck device's call: the drivers seated at recordedAt"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "tripId",
+          "tripStopId",
+          "driverId",
+          "recordedAt",
+          "status",
+          "delayReason",
+          "lat",
+          "lng",
+          "location",
+          "notes",
+          "eta",
+          "temperature",
+          "createdBy",
+          "onBehalfOf",
+          "createdAt"
+        ]
+      },
+      "CheckCallTemperature": {
+        "type": ["object", "null"],
+        "properties": {
+          "unit": {
+            "type": "string",
+            "enum": ["F", "C"]
+          },
+          "setpoint": {
+            "type": ["number", "null"],
+            "minimum": -100,
+            "maximum": 200
+          },
+          "return": {
+            "type": ["number", "null"],
+            "minimum": -100,
+            "maximum": 200
+          }
+        },
+        "required": ["unit", "setpoint", "return"],
+        "description": "A reefer's set-point and return temperature"
+      },
+      "CheckCallCreate": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["en_route", "at_stop", "delayed", "issue", "other"],
+            "description": "en_route: driving to the next stop. at_stop: at a stop. delayed: behind schedule (give delayReason). issue: something needs the office."
+          },
+          "delayReason": {
+            "type": ["string", "null"],
+            "enum": [
+              "traffic",
+              "weather",
+              "breakdown",
+              "shipper_receiver",
+              "driver",
+              "hours_of_service",
+              "other",
+              null
+            ],
+            "description": "Only with status delayed"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the report was true; now when left out. Not more than 15 minutes ahead"
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "One of the trip's drivers. A driver's own call is theirs when left out"
+          },
+          "tripStopId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "The stop it is about; the first stop not yet departed or skipped when left out"
+          },
+          "lat": {
+            "type": ["number", "null"],
+            "minimum": -90,
+            "maximum": 90
+          },
+          "lng": {
+            "type": ["number", "null"],
+            "minimum": -180,
+            "maximum": 180
+          },
+          "location": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 4000
+          },
+          "eta": {
+            "type": ["string", "null"],
+            "description": "The ETA at the stop, also written to it: local time in the stop's zone, or with an offset (a date and time such as 2026-12-04T15:00 (in the stop's time zone) or 2026-12-04T15:00:00-06:00)"
+          },
+          "temperature": {
+            "$ref": "#/components/schemas/CheckCallTemperature"
+          }
+        },
+        "required": ["status"],
+        "additionalProperties": false
+      },
+      "PositionBatch": {
+        "type": "object",
+        "properties": {
+          "positions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "recordedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "When the point was taken; not more than 15 minutes ahead of the server"
+                },
+                "lat": {
+                  "type": "number",
+                  "minimum": -90,
+                  "maximum": 90
+                },
+                "lng": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                "accuracyMeters": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 100000
+                },
+                "headingDegrees": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "exclusiveMaximum": 360
+                },
+                "speedMph": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "odometerMiles": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 99999999
+                },
+                "truckId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+                  "description": "positions:write only: the truck the point is for"
+                },
+                "driverId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+                  "description": "positions:write only: the driver the point is for"
+                }
+              },
+              "required": ["recordedAt", "lat", "lng"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 1000
+          }
+        },
+        "required": ["positions"],
+        "additionalProperties": false
+      },
+      "Position": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "truckId": {
+            "type": ["string", "null"]
+          },
+          "driverId": {
+            "type": ["string", "null"]
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
+          },
+          "accuracyMeters": {
+            "type": ["number", "null"]
+          },
+          "headingDegrees": {
+            "type": ["number", "null"]
+          },
+          "speedMph": {
+            "type": ["number", "null"]
+          },
+          "odometerMiles": {
+            "type": ["number", "null"]
+          },
+          "source": {
+            "type": "string",
+            "enum": ["device", "driver", "integration"],
+            "description": "device: a truck device; driver: a driver's own app; integration: a telematics service account"
+          }
+        },
+        "required": [
+          "id",
+          "truckId",
+          "driverId",
+          "recordedAt",
+          "receivedAt",
+          "lat",
+          "lng",
+          "accuracyMeters",
+          "headingDegrees",
+          "speedMph",
+          "odometerMiles",
+          "source"
+        ]
       }
     },
     "parameters": {},
@@ -23543,6 +23891,1136 @@
           }
         ],
         "x-required-scopes": ["olliefms:trips:write"]
+      }
+    },
+    "/v1/trips/{id}/check-calls": {
+      "post": {
+        "tags": ["check calls"],
+        "operationId": "checkCalls.create",
+        "summary": "Record a check call on a trip",
+        "description": "On a dispatched or moving trip. check-calls:write:self records on the caller's own trips only. An eta is written to the stop as well (the trip's own event says so). Check calls are never changed or deleted. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckCallCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The check call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckCall"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, time, driver or stop (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip, or not the caller's (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A trip not dispatched or moving (trip-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:check-calls:write"]
+          },
+          {
+            "oidc": ["olliefms:check-calls:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:check-calls:write", "olliefms:check-calls:write:self"]
+      }
+    },
+    "/v1/check-calls": {
+      "get": {
+        "tags": ["check calls"],
+        "operationId": "checkCalls.list",
+        "summary": "List check calls, oldest first",
+        "description": "With check-calls:read:self, only those of the caller's own trips.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "tripId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Only those written after this, for polling"
+            },
+            "required": false,
+            "description": "Only those written after this, for polling",
+            "name": "since",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Check calls",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/CheckCall"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:check-calls:read"]
+          },
+          {
+            "oidc": ["olliefms:check-calls:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:check-calls:read", "olliefms:check-calls:read:self"]
+      }
+    },
+    "/v1/check-calls/{id}": {
+      "get": {
+        "tags": ["check calls"],
+        "operationId": "checkCalls.get",
+        "summary": "Read one check call",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The check call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckCall"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such check call (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:check-calls:read"]
+          },
+          {
+            "oidc": ["olliefms:check-calls:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:check-calls:read", "olliefms:check-calls:read:self"]
+      }
+    },
+    "/v1/positions": {
+      "post": {
+        "tags": ["positions"],
+        "operationId": "positions.send",
+        "summary": "Send positions, up to 1,000 at a time",
+        "description": "positions:write:self sends the caller's own: a truck device's truck, or a driver's own position (with the truck they were seated in then). positions:write (telematics service accounts) names truckId or driverId on every point. A point the same sender already sent for the same recordedAt is ignored, so a batch can be sent again safely; older points than ones already held are kept. Points inside a trip's current stop's geofence can record its arrival and departure a moment later (GEOFENCE).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PositionBatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How many were stored, and how many were repeats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": {
+                      "type": "integer"
+                    },
+                    "duplicates": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": ["accepted", "duplicates"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid point (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No truck or driver has an id given (asset-unavailable, driver-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A :self caller named a truck or driver, a caller with no driver profile or device, or a positions:write point naming neither (position-subject); or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:positions:write"]
+          },
+          {
+            "oidc": ["olliefms:positions:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:positions:write", "olliefms:positions:write:self"]
+      },
+      "get": {
+        "tags": ["positions"],
+        "operationId": "positions.list",
+        "summary": "A truck's or a driver's positions, oldest first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "driverId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 500
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Positions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Position"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:positions:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:positions:read"]
+      }
+    },
+    "/v1/positions/latest": {
+      "get": {
+        "tags": ["positions"],
+        "operationId": "positions.latest",
+        "summary": "The latest position of every active truck",
+        "description": "For a fleet map. A truck that never reported is left out.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "description": "Only this truck"
+            },
+            "required": false,
+            "description": "Only this truck",
+            "name": "truckId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One entry per truck",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "truck": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "unitNumber": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["id", "unitNumber"]
+                          },
+                          "position": {
+                            "$ref": "#/components/schemas/Position"
+                          }
+                        },
+                        "required": ["truck", "position"]
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:positions:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:positions:read"]
       }
     }
   },

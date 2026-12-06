@@ -288,6 +288,13 @@
       "when": 1796568439850,
       "tag": "0040_invoices_billing_terms",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796575270409,
+      "tag": "0041_positions_check_calls",
+      "breakpoints": true
     }
   ]
 }

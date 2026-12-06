@@ -248,7 +248,10 @@ matched: fix the address or set coordinates) or `failed` (the geocoders could no
 `lng` given are kept as `manual`, both or neither; null for both clears them and geocodes again, and a new address
 without them clears the old coordinates. POST /v1/facilities/{id}/geocode (`facilities:write`, 202) forgets the
 coordinates and geocodes the address again. Without a `timezone` given, it is looked up from the coordinates and
-follows them (`timezoneSource` `coordinates`); one given is kept (`manual`), and null hands it back. Tags are stored
+follows them (`timezoneSource` `coordinates`); one given is kept (`manual`), and null hands it back. Until there are
+coordinates, a facility in a US state, DC or territory lying in one zone takes that zone (`state`); a split state
+(TX, FL, ...) or another country has none until geocoding answers. `geofenceRadiusMeters` (50 to 5000, null for the
+instance default) is the circle used for automatic stop arrival and departure. Tags are stored
 lowercase, each once; a contact is `{name?, role?, phone?, email?, notes?}` with at least one set. DELETE
 /v1/facilities/{id} (`facilities:delete`, owner and fleet manager) answers 204; a facility something refers to (a
 terminal or a load's stop) is 409 `facility-in-use` and should be archived instead. An active terminal's facility
@@ -345,12 +348,14 @@ cancelled carries, 409 `load-stop-on-trip`) or `{kind, facilityId, timezone?, ap
 with `kind` relay, empty_move, fuel, terminal, maintenance or waypoint; either may have `label` (shown in place of
 the facility's name, over the load stop's) and `notes`. Stops up to the last one reached stay first, in order (409
 `stop-order`); the rest may change freely on any open trip. PATCH /v1/trips/{id}/stops/{stopId} `{…plan fields, eta?,
-actualArrival?, actualDeparture?, skipped?}` changes one stop and needs `stops:write`, or `stops:write:self` on an own
+actualArrival?, actualDeparture?, skipped?, geofencePaused?}` changes one stop and needs `stops:write`, or `stops:write:self` on an own
 trip, which may give only `eta`, `actualArrival` and `actualDeparture` (anything else: 403 naming `stops:write`).
 Times are local to the stop or with an offset. An arrival waits for every earlier stop to be departed or skipped (409
 `stop-order`); actual times need a dispatched trip (409 `trip-state`) and at most 15 minutes ahead of now (400).
 Stops answer `type`, `name` (label, else the load stop's label, else the facility's name), `appointmentStart`,
-`appointmentEnd`, the actuals, `skipped`, `lateMinutes` and `dwellMinutes` (null when a side is missing), and `load`
+`appointmentEnd`, the actuals, `skipped`, `lateMinutes` and `dwellMinutes` (null when a side is missing),
+`arrivalSource`/`departureSource` (`manual` or `geofence`), `geofencePaused`, `runningLateMinutes` (not reached yet
+and the ETA past the window's end), and `load`
 `{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`; `unscheduled` for a load stop still
 to be scheduled. A trip answers `unscheduledStops`; dispatch is refused while its first stop is unscheduled (409
 `stop-unscheduled`).
@@ -377,6 +382,38 @@ set), `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), and `total` (nu
 trip; `truckId`, `driverId`/`coDriverId` and `trailerIds` values are the trip's `truck`, `drivers` and `trailers`; an
 auto-dispatch names the delivered trip as `afterTrip`; a stop write names `stopId`; a device's write carries `onBehalfOf`, the drivers seated at that moment, or `unattributed`)
 and `trip.deleted`, shown to `trips:read` and to `trips:read:self` holders the event's `payload.owners` names.
+
+## Positions
+
+POST /v1/positions `{positions: [{recordedAt, lat, lng, accuracyMeters?, headingDegrees?, speedMph?, odometerMiles?,
+truckId?, driverId?}]}` (1 to 1000 points) answers `{accepted, duplicates}`. With `positions:write:self` the points are
+the caller's own: a truck device's truck, or a driver's driver profile (the server adds the truck they were seated in
+at each point); naming `truckId` or `driverId` then is 422 `position-subject`, as is a caller with no driver profile.
+`positions:write` (service accounts only) names `truckId` or `driverId` on every point (409 `asset-unavailable` or
+`driver-unavailable` for an unknown one). A point the same sender already sent for the same `recordedAt` is a duplicate
+and ignored; older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
+no events. GET /v1/positions `{truckId | driverId, from?, to?, limit? (max 1000), cursor?}` (oldest first) and GET
+/v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position}`) need `positions:read`.
+
+A truck on a dispatched or moving trip whose points stay inside its current stop's facility geofence (the facility's
+`geofenceRadiusMeters`, else GEOFENCE_RADIUS_METERS) for GEOFENCE_DWELL_SECONDS records the stop's arrival at the
+first point inside, and, staying outside 1.2 times the radius as long, its departure at the first point outside, a
+moment later, as a `trip.updated` event by the system with `source: "geofence"`. Only empty times are filled; a stop
+whose time a person cleared is `geofencePaused` until PATCH sets it false (`stops:write`). GEOFENCE=arrival records
+arrivals only, off neither.
+
+## Check calls
+
+POST /v1/trips/{id}/check-calls `{status, delayReason?, recordedAt?, driverId?, tripStopId?, lat?, lng?, location?,
+notes?, eta?, temperature?}` (201) needs `check-calls:write`, or `check-calls:write:self` on an own trip (else 404), on
+a dispatched or moving trip (409 `trip-state`). `status` is en_route, at_stop, delayed, issue or other; `delayReason`
+(traffic, weather, breakdown, shipper_receiver, driver, hours_of_service, other) only with delayed. `driverId` must be
+one of the trip's drivers (a driver's own call is theirs when left out). `tripStopId` defaults to the first stop not
+departed or skipped; an `eta` (stop-local or with an offset) is written to that stop too. `temperature` is `{unit F|C,
+setpoint, return}`. A device's call carries `onBehalfOf`, the drivers seated at `recordedAt`. Check calls never change.
+GET /v1/check-calls `{tripId?, since?, cursor?, limit?}` (oldest first) and GET /v1/check-calls/{id} need
+`check-calls:read`, or `check-calls:read:self` for the caller's own trips. Each writes `check_call.created` with
+`tripId`, `status`, `delayReason`, `tripStopId`, `eta` and `owners`, shown to whoever reaches the trip's check calls.
 
 ## Invoices
 

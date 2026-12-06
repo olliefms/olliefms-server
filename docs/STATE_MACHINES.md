@@ -35,6 +35,9 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 25. [Customer](#25-customer)
 26. [Load](#26-load)
 27. [Trip](#27-trip)
+28. [Invoice](#28-invoice)
+29. [Check call](#29-check-call)
+30. [Position and geofence](#30-position-and-geofence)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -964,7 +967,7 @@ Invariants:
 - **G2.** A `pending` facility has a queued or running `facility.geocode` job, except with `GEOCODING=off`, when its jobs wait unclaimed. One queued job per facility at most (dedupe key `facility.geocode:<id>`): queueing again runs it now with its attempts reset.
 - **G3.** A job's answer is written only while the facility is `pending` and its line 1, city, state, postal code and country are those the geocoder was asked, under a row lock; otherwise it is dropped. Coordinates set by hand are never overwritten by a late answer. Giving up marks the facility `failed` only when no newer job for it is queued (J3).
 - **G4.** No match is `not_found` only when every covering provider answered; a provider that was down makes the attempt retryable instead. `not_found` and `failed` are not retried by themselves: a new address, cleared coordinates or `POST …/geocode` queues again.
-- **G5.** `timezone_source` is `manual` (set by hand, kept through any coordinate change) or `coordinates` (the zone at `lat`/`lng`, looked up again whenever they change, cleared with them), and null exactly when `timezone` is (CHECK `facility_timezone_source`). `timezone: null` in a PATCH hands the zone back to the coordinates.
+- **G5.** `timezone_source` is `manual` (set by hand, kept through any coordinate change), `coordinates` (the zone at `lat`/`lng`, looked up again whenever they change) or, since migration 0041, `state` (no coordinates: the one zone of the address's state, for US states, DC and territories lying in a single zone; `src/geocoding/stateZones.ts`), and null exactly when `timezone` is (CHECK `facility_timezone_source`). Precedence on every write: manual, else coordinates, else state, else none; so coordinates cleared or not found fall back to the state's zone, and a new address recomputes it. `timezone: null` in a PATCH hands the zone back. A load stop copies the zone when written and keeps it (section 26), which is why a split state gets no provisional zone.
 - **G6.** A geocode result writes one `facility.updated` with `payload.changed` naming `coordinates`, `geocode` and `timezone` as they changed.
 
 Migration `0032` marks existing coordinates and time zones `manual`, and queues a geocode for each facility without coordinates.
@@ -1187,6 +1190,9 @@ Invariants:
 - **TR11.** Pay rates are the trip's own (`pay:write` to set), each resolved for each driver as the trip's, else the driver's, else the driver's terminal's. At dispatch (and auto-dispatch, and for a driver added to a dispatched trip) each driver's driver-else-terminal rates are copied to `trip_pay_snapshot`; from then on the trip resolves the trip's own rate, else the snapshot, so later driver or terminal rate changes never reprice it. Undispatch drops the snapshot; cancel and reinstate keep it. Pay is worked out per driver on the whole trip: loaded and deadhead miles (entered by hand, never recomputed) at their rates, service stops (pickups, deliveries, relays, empty moves, not skipped) beyond the first two at the extra-stop fee, and at each service stop the time from the later of arrival and appointment start to departure, beyond the free dwell time, at the detention rate; a stop arrived at more than `lateGraceMinutes` after its appointment (window end) pays no detention, and a late stop with no grace set makes detention null. A cancelled trip pays no loaded miles and no extra stops; one cancelled as `tonu` adds the flat `tonuPay`. Shown with `pay:read` only.
 - **TR12.** Each create, change and delete writes one event (`trip.created`, `trip.updated` with `payload.changed`, `payload.before` and `payload.after` (E8), `trip.deleted`), with `payload.owners` naming the drivers and truck after the write; a stop write names `stopId`. An auto-dispatch writes its own `trip.updated` (`changed: ["status", "dispatch"]`, `afterTrip`: the trip that delivered). Events go to `trips:read`, and to `trips:read:self` holders who are among the owners. Old and new values are masked like the trip for that reader, judged on `payload.owners`: office notes need `trips:read`, pay rates `pay:read`, stops the stop reach; `truckId`, `driverId`, `coDriverId` and `trailerIds` carry the trip's `truck`, `drivers` and `trailers`, and stops are shown without their load stop's reference and notes.
 
+- **TR13.** Since migration 0041 each actual time has a source (`arrival_source`, `departure_source`: `manual` or `geofence`, set exactly when the time is; CHECK `trip_stop_actual_sources`). A person's write sets `manual`; clearing a time sets `geofence_paused`, which only `PATCH …/stops/{stopId}` `geofencePaused: false` (`stops:write`) clears. The geofence (section 30) writes only through `applyGeofenceTimes`, as the system, under the same locks as any trip write: only on a dispatched or in-transit trip, only the current stop (the first neither departed nor skipped), only when not paused, only into empty times, and a departure only after an arrival and not before it; anything else writes nothing, so a repeated job is harmless. A delivery it causes auto-dispatches like any other, with `dispatched_by` the delivered trip's dispatcher. Its `trip.updated` has actor `system` and `payload.source: "geofence"`.
+- **TR14.** `runningLateMinutes` is never stored: on every read, a stop not arrived at or skipped whose `eta` is past its appointment window's end (or its start) shows the minutes.
+
 ## 28. Invoice
 
 Since migration 0040. One `invoice` row per bill sent, for exactly one load (`load_id`), with its lines in `invoice_line` (deleted only with it, which never happens). `created_by` references `principal.id`. Every write goes through `src/invoices/store.ts`, which locks the load row for update first and the invoice row second, the order every load write uses. Explicit: `invoice.status`, a generated column (`void` when `voided_at` is set, else `paid` when `paid_on` is, else `issued`). Overdue is not stored: an issued invoice whose `due_on` is before the fleet's today (the default terminal's date) answers `overdue: true`.
@@ -1215,3 +1221,45 @@ Invariants:
 - **I6.** An invoice is never deleted, so a load an invoice ever named is kept (`deleteLoad` refuses it, 409 `load-invoiced`, and the foreign key backs it).
 - **I7.** Invoices are read with `loads:read` at reach `all` (a `:self` holder reaches none); `lines` and `total` need `rates:read`. Writes need `loads:invoice`.
 - **I8.** Each issue, correction, payment change and void writes one `invoice.created` or `invoice.updated` (with `payload.changed`: `status` for a void, `status` and `payment` when payment is recorded or taken off, `payment` for a new date, or the corrected fields), shown to `loads:read`, and a `load.updated` for the load when its view changes (section 26, L10). `payload.before` and `payload.after` carry old and new values (E8); invoice lines and total among them are answered only to `rates:read`, as on the invoice.
+
+## 29. Check call
+
+Since R23 (migration 0041). One `check_call` row per status report on a trip. Written only by `recordCheckCall` (`src/checkCalls/store.ts`). A log: no state, never updated or deleted (a mistake is corrected by a later call). `trip_stop_id` is set null if that stop is later removed from the trip.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/trips/{id}/check-calls` (`check-calls:write`, or `:self` on an own trip) [trip dispatched or in transit] | Recorded |
+| (none) | the same on any other trip status | refused, 409 `trip-state` |
+| (none) | the same on a trip outside the caller's reach | refused, 404 |
+
+Invariants:
+
+- **CC1.** Status is one of en_route, at_stop, delayed, issue, other; a `delay_reason` only with delayed (CHECKs `check_call_status_known`, `check_call_delay_reason`). Coordinates paired and in range; a temperature unit exactly when a reading is given.
+- **CC2.** `driver_id` is one of the trip's drivers at the time of the call; a driver's own call is theirs when none is named. A truck device's call stores `on_behalf_of`, the drivers seated at `recorded_at` (ADR 0001), empty and flagged `unattributed` in the event when none were.
+- **CC3.** `recorded_at` is at most 15 minutes ahead of the server. `trip_stop_id` defaults to the first stop neither departed nor skipped. An `eta` is written to that stop first through `updateTripStop` (its own `trip.updated`), so the call takes `FLEET_WRITE_LOCK` before the trip row; without one, the trip row is share locked.
+- **CC4.** Each call writes one `check_call.created` event with `tripId`, `status`, `delayReason`, `tripStopId`, `eta` and `payload.owners` (the trip's drivers and truck), shown to `check-calls:read` and to `check-calls:read:self` holders among the owners.
+
+## 30. Position and geofence
+
+Since R23 (migration 0041). One `position` row per point a sender reports, for a truck, a driver, or both (CHECK `position_subject`). Written only by `recordPositions` (`src/positions/store.ts`); deleted only by the `positions.prune` job. Never in the event journal (#19): a position write inserts rows and, at most, queues jobs.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/positions` (`positions:write` or `:self`) | Stored, or ignored when its sender already sent one for that `recorded_at` (unique `position_reported_once`) |
+| Stored | `positions.prune` [older than `POSITION_RETENTION_DAYS`, which is not 0] | Deleted |
+
+Geofence, per trip stop (implicit: the stop's actual times and `geofence_paused`):
+
+| From | Event | To |
+| --- | --- | --- |
+| Current stop, no arrival, not paused | points inside the radius spanning at least `GEOFENCE_DWELL_SECONDS` (`trip.geofence` job) | Arrived at the first such point's time (`arrival_source` geofence) |
+| Current stop, arrived, no departure, not paused, `GEOFENCE=on` | points beyond 1.2 times the radius spanning the dwell time, after the arrival | Departed at the first such point's time (`departure_source` geofence); the next stop becomes current |
+| Any | a person sets a time | that time, `manual` (never overwritten by the geofence) |
+| A stop with a time | a person clears it | the time empty, `geofence_paused` |
+
+Invariants:
+
+- **P1.** A `positions:write:self` point is the caller's own: a device's truck, or a driver's profile with the truck they were seated in at `recorded_at` from the seat history; naming a truck or driver is 422 `position-subject`. A `positions:write` point names its truck or driver (which must exist).
+- **P2.** Points are in range, not (0, 0), and at most 15 minutes ahead of the server. Points older than ones held are stored; order is by `recorded_at`.
+- **P3.** A position write never takes `FLEET_WRITE_LOCK`. It queues `trip.geofence` (dedupe key `trip.geofence:<trip id>`) only for a trip whose current stop its new points could change: a point inside before an arrival, or outside after one. The job reads up to 48 hours of the truck's points (a trip with no truck: its driver's) from the previous stop's departure or the dispatch, and writes through `applyGeofenceTimes` (TR13), going on through at most 10 stops while a backlog covers them.
+- **P4.** `positions.prune` is queued at boot (dedupe key `positions.prune`) when retention is not 0, deletes 10,000 oldest rows past retention per run, and queues itself again at once while there were that many, else a day later.

@@ -261,13 +261,12 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
     description: "Write only actual arrival, actual departure and ETA on own trips' stops",
     reach: "own",
   },
-  [SCOPE.checkCallsRead]: { description: "Read check calls", reach: "all", reserved: "R23" },
-  [SCOPE.checkCallsReadSelf]: { description: "Read check calls of own trips", reach: "own", reserved: "R23" },
-  [SCOPE.checkCallsWrite]: { description: "Record a check call on any trip", reach: "all", reserved: "R23" },
+  [SCOPE.checkCallsRead]: { description: "Read check calls", reach: "all" },
+  [SCOPE.checkCallsReadSelf]: { description: "Read check calls of own trips", reach: "own" },
+  [SCOPE.checkCallsWrite]: { description: "Record a check call on any trip", reach: "all" },
   [SCOPE.checkCallsWriteSelf]: {
     description: "Record a check call on an own trip",
     reach: "own",
-    reserved: "R23",
   },
 
   // Drivers, assets and positions
@@ -289,17 +288,15 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
     description: "Hard-delete a truck or trailer that has no history",
     reach: "all",
   },
-  [SCOPE.positionsRead]: { description: "Read vehicle and driver positions", reach: "all", reserved: "R23" },
+  [SCOPE.positionsRead]: { description: "Read vehicle and driver positions", reach: "all" },
   [SCOPE.positionsWrite]: {
     description: "Ingest positions from a telematics integration",
     reach: "all",
-    reserved: "R23",
     serviceAccountsOnly: true,
   },
   [SCOPE.positionsWriteSelf]: {
     description: "Report own position, or the position of a truck device's truck",
     reach: "own",
-    reserved: "R23",
   },
 
   // Facilities and terminals

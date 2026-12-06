@@ -563,6 +563,33 @@ function geocodingConfig(env: NodeJS.ProcessEnv) {
   };
 }
 
+// A whole number in a range, or the default when unset.
+function wholeIn(name: string, value: string | undefined, min: number, max: number, def: number): number {
+  if (!isSet(value)) return def;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max)
+    return fail(name, `must be a whole number from ${min} to ${max}`);
+  return n;
+}
+
+export const GEOFENCE_MODES = ["on", "arrival", "off"] as const;
+export type GeofenceMode = (typeof GEOFENCE_MODES)[number];
+
+// Positions and the facility geofence (src/positions/). GEOFENCE: on fills
+// arrivals and departures, arrival only arrivals, off neither.
+// POSITION_RETENTION_DAYS 0 keeps positions for ever.
+function positionsConfig(env: NodeJS.ProcessEnv) {
+  const mode = isSet(env.GEOFENCE) ? (env.GEOFENCE as string) : "on";
+  if (!(GEOFENCE_MODES as readonly string[]).includes(mode)) fail("GEOFENCE", "must be on, arrival or off");
+  return {
+    geofence: mode as GeofenceMode,
+    geofenceRadiusMeters: wholeIn("GEOFENCE_RADIUS_METERS", env.GEOFENCE_RADIUS_METERS, 50, 5000, 400),
+    geofenceDwellSeconds: wholeIn("GEOFENCE_DWELL_SECONDS", env.GEOFENCE_DWELL_SECONDS, 0, 3600, 120),
+    retentionDays: wholeIn("POSITION_RETENTION_DAYS", env.POSITION_RETENTION_DAYS, 0, 36500, 180),
+  };
+}
+export type PositionsConfig = ReturnType<typeof positionsConfig>;
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -610,5 +637,6 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     // instance's runner stopped: jobs wait for an instance that runs one.
     jobs: onOff("JOBS", env.JOBS),
     geocoding: geocodingConfig(env),
+    positions: positionsConfig(env),
   };
 }

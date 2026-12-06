@@ -1,6 +1,7 @@
 import { type SQL, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  boolean,
   check,
   index,
   integer,
@@ -47,6 +48,10 @@ export type TripStatus = (typeof TRIP_STATUSES)[number];
 // relay: freight handed over or taken on between trips (a cross-dock).
 // empty_move: an empty trailer picked up or dropped. waypoint: somewhere the
 // truck must pass or wait where nothing is serviced (a hold).
+// Who set a stop's actual arrival or departure.
+export const ACTUAL_SOURCES = ["manual", "geofence"] as const;
+export type ActualSource = (typeof ACTUAL_SOURCES)[number];
+
 export const TRIP_STOP_KINDS = [
   "relay",
   "empty_move",
@@ -234,6 +239,13 @@ export const tripStop = pgTable(
     actualDeparture: timestamp("actual_departure", { withTimezone: true }),
     // Passed by on purpose: it does not hold up the stops after it.
     skippedAt: timestamp("skipped_at", { withTimezone: true }),
+    // Who set each actual time: a person (manual) or the facility's geofence.
+    // Set exactly when the time is.
+    arrivalSource: text("arrival_source", { enum: ACTUAL_SOURCES }),
+    departureSource: text("departure_source", { enum: ACTUAL_SOURCES }),
+    // Set when a person clears an actual time: the geofence then leaves this
+    // stop alone until someone turns it back on.
+    geofencePaused: boolean("geofence_paused").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -261,6 +273,13 @@ export const tripStop = pgTable(
       "trip_stop_actuals",
       sql`(${table.actualDeparture} is null or (${table.actualArrival} is not null and ${table.actualDeparture} >= ${table.actualArrival}))
         and (${table.skippedAt} is null or ${table.actualArrival} is null)`,
+    ),
+    check(
+      "trip_stop_actual_sources",
+      sql`(${table.actualArrival} is null) = (${table.arrivalSource} is null)
+        and (${table.actualDeparture} is null) = (${table.departureSource} is null)
+        and coalesce(${table.arrivalSource} in ('manual', 'geofence'), true)
+        and coalesce(${table.departureSource} in ('manual', 'geofence'), true)`,
     ),
   ],
 );

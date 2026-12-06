@@ -103,8 +103,9 @@ describe("facilities", () => {
       lat: null,
       lng: null,
       geocode: { status: "pending" },
-      timezone: null,
-      timezoneSource: null,
+      // Provisional until geocoding answers: Virginia lies in one zone (review D7).
+      timezone: "America/New_York",
+      timezoneSource: "state",
       tags: [],
       contacts: [],
     });

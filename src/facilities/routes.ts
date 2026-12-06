@@ -5,7 +5,7 @@ import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import type { FacilityContact } from "../db/schema/index.js";
+import { type FacilityContact, TIMEZONE_SOURCES } from "../db/schema/index.js";
 import { archivedFilter, multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
@@ -108,12 +108,22 @@ const Facility = z
       .openapi("FacilityGeocode"),
     timezone: z.string().nullable().openapi({ description: "An IANA time zone name" }),
     timezoneSource: z
-      .enum(["manual", "coordinates"])
+      .enum(TIMEZONE_SOURCES)
       .nullable()
       .openapi({
         description:
           "manual: set by hand, and kept. coordinates: looked up from lat and lng, and again whenever they " +
-          "change. Null exactly when timezone is.",
+          "change. state: provisional, the one zone of the address's state, until coordinates give one (only " +
+          "US states, DC and territories that lie in a single zone). Null exactly when timezone is.",
+      }),
+    geofenceRadiusMeters: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({
+        description:
+          "The geofence around the coordinates for automatic stop arrival and departure, in metres. Null: the " +
+          "instance default (GEOFENCE_RADIUS_METERS).",
       }),
     notes: z.string().nullable(),
     tags: z.array(z.string()),
@@ -135,6 +145,9 @@ const Facility = z
   .openapi("Facility");
 
 const lat = z.number().min(-90).max(90);
+const geofenceRadius = z.number().int().min(50).max(5000).nullable().openapi({
+  description: "In metres, 50 to 5000; null uses the instance default",
+});
 const lng = z.number().min(-180).max(180);
 const tags = z
   .array(singleLine(64))
@@ -154,9 +167,15 @@ const CreateBody = z
     address: AddressInput,
     lat: lat.optional(),
     lng: lng.optional(),
-    timezone: timeZone.nullable().optional().openapi({
-      description: "Set by hand. Left out or null: looked up from the coordinates once there are any",
-    }),
+    timezone: timeZone
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "Set by hand. Left out or null: looked up from the coordinates once there are any, and until then " +
+          "the state's zone when the state has only one",
+      }),
+    geofenceRadiusMeters: geofenceRadius.optional(),
     notes: notes.optional(),
     tags: tags.optional(),
     contacts: contacts.optional(),
@@ -178,8 +197,10 @@ const PatchBody = z
     }),
     lng: lng.nullable().optional(),
     timezone: timeZone.nullable().optional().openapi({
-      description: "Set by hand. null goes back to the zone at the coordinates",
+      description:
+        "Set by hand. null goes back to the zone at the coordinates (or the state's, until there are any)",
     }),
+    geofenceRadiusMeters: geofenceRadius.optional(),
     notes: notes.optional(),
     tags: tags.optional().openapi({ description: "Replaces the list" }),
     contacts: contacts.optional().openapi({ description: "Replaces the list" }),

@@ -71,7 +71,7 @@ describe("scope catalog", () => {
       [/^pay:/, undefined],
       [/^(revenue-settlements|driver-settlements):/, "BACKFILL #396"],
       [/^(trips|stops):/, undefined],
-      [/^(check-calls|positions):/, "R23"],
+      [/^(check-calls|positions):/, undefined],
       [/^(drivers|assets):/, undefined],
       [/^(facilities|terminals):/, undefined],
       [/^blobs:/, "R24"],

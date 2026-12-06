@@ -1,16 +1,33 @@
-import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { device, driver, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
-import { defaultTerminalId, fleetEvent, lockFleet, terminalFor } from "../fleet/common.js";
+import { device, driver, facility, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
+import { isTerminated } from "../drivers/store.js";
+import { defaultTerminalId, fleetEvent, fleetToday, lockFleet, terminalFor } from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
-import { assetInUse, assetUnavailable, driverUnavailable, nameTaken, Problem } from "../http/problems.js";
+import {
+  assetInUse,
+  assetUnavailable,
+  driverUnavailable,
+  facilityUnavailable,
+  nameTaken,
+  Problem,
+  rosterHistoryConflict,
+} from "../http/problems.js";
 
 const invalid = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
 
 // A truck seats one driver or a team of two, and pulls at most three trailers.
 export const MAX_SEATED = 2;
 export const MAX_TRAILERS = 3;
+
+// How far back a seat or hitch change may take effect, so a change entered
+// late (the driver swapped trucks yesterday) credits the right drivers.
+export const MAX_BACKDATE_DAYS = 7;
+const MAX_BACKDATE_MS = MAX_BACKDATE_DAYS * 24 * 60 * 60 * 1000;
+// A time a little ahead of the server's clock (the client's clock is fast) is
+// taken as now.
+const CLOCK_SKEW_MS = 60 * 1000;
 
 // Every write to trucks, trailers, truck seats and trailer hitches. Each runs
 // in its caller's transaction, takes the fleet lock first (src/fleet/common.ts),
@@ -21,8 +38,13 @@ export type TrailerRow = typeof trailer.$inferSelect;
 
 // A truck with who is seated in it and what is hooked to it now.
 export type TruckWithCrew = TruckRow & { driverIds: string[]; trailerIds: string[] };
-// A trailer with the truck it is hooked to now, if any.
-export type TrailerWithTruck = TrailerRow & { truckId: string | null };
+// A trailer with the truck it is hooked to now, if any, and while it is not
+// hooked, when and where it was last dropped.
+export type TrailerWithTruck = TrailerRow & {
+  truckId: string | null;
+  droppedAt: Date | null;
+  droppedFacilityId: string | null;
+};
 
 type Kind = "truck" | "trailer";
 type AssetTable = typeof truck | typeof trailer;
@@ -30,8 +52,18 @@ const tableOf = (kind: Kind): AssetTable => (kind === "truck" ? truck : trailer)
 
 // Columns any caller of assets:write may set; terminalId, outOfService and
 // archived have rules of their own.
-const COMMON = ["unitNumber", "year", "make", "vin", "plate", "plateState", "notes"] as const;
-const TRUCK_ONLY = ["model"] as const;
+const COMMON = [
+  "unitNumber",
+  "year",
+  "make",
+  "vin",
+  "plate",
+  "plateState",
+  "notes",
+  "inspectionDueOn",
+  "registrationExpiresOn",
+] as const;
+const TRUCK_ONLY = ["model", "ownership", "ownerName"] as const;
 const TRAILER_ONLY = ["type", "lengthFeet", "ownership", "ownerName"] as const;
 
 export type AssetInput = {
@@ -43,11 +75,17 @@ export type AssetInput = {
   plate?: string | null | undefined;
   plateState?: string | null | undefined;
   notes?: string | null | undefined;
+  inspectionDueOn?: string | null | undefined;
+  registrationExpiresOn?: string | null | undefined;
   // true: out of service from now, with the reason if given; false: in service.
   outOfService?: boolean | undefined;
   outOfServiceReason?: string | null | undefined;
 };
-export type TruckInput = AssetInput & { model?: string | null | undefined };
+export type TruckInput = AssetInput & {
+  model?: string | null | undefined;
+  ownership?: string | undefined;
+  ownerName?: string | null | undefined;
+};
 export type TrailerInput = AssetInput & {
   type: string;
   lengthFeet?: number | null | undefined;
@@ -281,12 +319,41 @@ const withCrew = async (db: Pick<Tx, "select">, rows: TruckRow[]): Promise<Truck
   return rows.map((r) => ({ ...r, ...(crew.get(r.id) ?? { driverIds: [], trailerIds: [] }) }));
 };
 
+// Each trailer's latest hitch, current or ended. A backdated change never
+// starts before a trailer's last recorded change, so the latest hooked is the
+// latest of all.
+async function lastHitchOf(db: Pick<Tx, "select">, trailerIds: string[]) {
+  const out = new Map<string, typeof trailerHitch.$inferSelect>();
+  if (!trailerIds.length) return out;
+  const rows = await db
+    .select()
+    .from(trailerHitch)
+    .where(
+      and(
+        inArray(trailerHitch.trailerId, trailerIds),
+        sql`${trailerHitch.id} = (select h.id from trailer_hitch h where h.trailer_id = "trailer_hitch"."trailer_id"
+          order by h.hooked_at desc, h.id desc limit 1)`,
+      ),
+    );
+  for (const r of rows) out.set(r.trailerId, r);
+  return out;
+}
+
 const withTruck = async (db: Pick<Tx, "select">, rows: TrailerRow[]): Promise<TrailerWithTruck[]> => {
-  const hooked = await hookedTo(
+  const last = await lastHitchOf(
     db,
     rows.map((r) => r.id),
   );
-  return rows.map((r) => ({ ...r, truckId: hooked.get(r.id) ?? null }));
+  return rows.map((r) => {
+    const h = last.get(r.id);
+    const hooked = h !== undefined && h.droppedAt === null;
+    return {
+      ...r,
+      truckId: hooked ? h.truckId : null,
+      droppedAt: !hooked && h ? h.droppedAt : null,
+      droppedFacilityId: !hooked && h ? h.droppedFacilityId : null,
+    };
+  });
 };
 
 const one = async <T>(rows: Promise<T[]>) => (await rows)[0];
@@ -339,6 +406,8 @@ export type AssetListQuery = {
   q?: string | undefined;
   terminalId?: string | undefined;
   outOfService?: boolean | undefined;
+  // Inspection due or registration running out on or before this date.
+  complianceDueBy?: string | undefined;
 };
 
 function assetFilter(t: AssetTable, q: AssetListQuery) {
@@ -355,15 +424,21 @@ function assetFilter(t: AssetTable, q: AssetListQuery) {
     q.terminalId ? eq(t.terminalId, q.terminalId) : undefined,
     q.outOfService === true ? isNotNull(t.outOfServiceAt) : undefined,
     q.outOfService === false ? isNull(t.outOfServiceAt) : undefined,
+    q.complianceDueBy
+      ? or(lte(t.inspectionDueOn, q.complianceDueBy), lte(t.registrationExpiresOn, q.complianceDueBy))
+      : undefined,
     q.after ? gt(t.id, q.after) : undefined,
   );
 }
 
-export async function listTrucks(db: Pick<Tx, "select">, q: AssetListQuery) {
+export async function listTrucks(
+  db: Pick<Tx, "select">,
+  q: AssetListQuery & { ownership?: string | undefined },
+) {
   const rows = await db
     .select()
     .from(truck)
-    .where(assetFilter(truck, q))
+    .where(and(assetFilter(truck, q), q.ownership ? eq(truck.ownership, q.ownership) : undefined))
     .orderBy(asc(truck.id))
     .limit(q.limit + 1);
   return withCrew(db, rows);
@@ -371,12 +446,21 @@ export async function listTrucks(db: Pick<Tx, "select">, q: AssetListQuery) {
 
 export async function listTrailers(
   db: Pick<Tx, "select">,
-  q: AssetListQuery & { type?: string | undefined },
+  q: AssetListQuery & { type?: string | undefined; droppedFacilityId?: string | undefined },
 ) {
+  // Spelled out with table names, as drizzle leaves subquery columns unqualified.
+  const droppedAt = sql`(select h.dropped_facility_id from trailer_hitch h where h.trailer_id = trailer.id
+    order by h.hooked_at desc, h.id desc limit 1)`;
   const rows = await db
     .select()
     .from(trailer)
-    .where(and(assetFilter(trailer, q), q.type ? eq(trailer.type, q.type) : undefined))
+    .where(
+      and(
+        assetFilter(trailer, q),
+        q.type ? eq(trailer.type, q.type) : undefined,
+        q.droppedFacilityId ? sql`${droppedAt} = ${q.droppedFacilityId}` : undefined,
+      ),
+    )
     .orderBy(asc(trailer.id))
     .limit(q.limit + 1);
   return withTruck(db, rows);
@@ -388,6 +472,40 @@ async function lockTruck(tx: Tx, id: string) {
   return row;
 }
 
+// When a seat or hitch change takes effect: now, or a time given up to
+// MAX_BACKDATE_DAYS back. A time in the future is refused, but one a little
+// ahead (a fast client clock) is taken as now.
+export function effectiveTime(given: Date | undefined, now: Date): Date {
+  if (given === undefined) return now;
+  if (given.getTime() > now.getTime() + CLOCK_SKEW_MS) throw invalid("effectiveAt cannot be in the future");
+  if (given.getTime() < now.getTime() - MAX_BACKDATE_MS) {
+    throw invalid(`effectiveAt can be at most ${MAX_BACKDATE_DAYS} days back`);
+  }
+  return given.getTime() > now.getTime() ? now : given;
+}
+
+// The latest moment any of these seats or hitches started or ended.
+const lastChange = (rows: { start: Date; end: Date | null }[]) =>
+  rows.reduce<Date | null>((latest, r) => {
+    const t = r.end && r.end > r.start ? r.end : r.start;
+    return latest === null || t > latest ? t : latest;
+  }, null);
+
+// A change backdated to `at` may not reach before a change already recorded:
+// that would rewrite history around it (a driver in two trucks at once).
+function assertAfterHistory(at: Date, latest: Date | null, what: string) {
+  if (latest !== null && at < latest) {
+    throw rosterHistoryConflict(
+      `effectiveAt is before the last recorded change to ${what} (${latest.toISOString()})`,
+    );
+  }
+}
+
+export type CrewOptions = {
+  // When the change took effect; now when left out (see effectiveTime).
+  effectiveAt?: Date | undefined;
+};
+
 // Sets who is seated in a truck: one driver, a team of two, or nobody. A
 // driver seated in another truck moves to this one. A seat that does not
 // change is left as it is, so its seatedAt keeps its first moment. undefined
@@ -397,8 +515,10 @@ export async function setRoster(
   actor: SignedIn,
   truckId: string,
   driverIds: string[],
+  options: CrewOptions = {},
   now = new Date(),
 ): Promise<TruckWithCrew | undefined> {
+  const at = effectiveTime(options.effectiveAt, now);
   await lockFleet(tx);
   const row = await lockTruck(tx, truckId);
   if (!row) return undefined;
@@ -409,37 +529,44 @@ export async function setRoster(
   }
   if (wanted.length) {
     const found = await tx
-      .select({ id: driver.id, archivedAt: driver.archivedAt })
+      .select({ id: driver.id, archivedAt: driver.archivedAt, terminatedOn: driver.terminatedOn })
       .from(driver)
       .where(inArray(driver.id, wanted))
       .for("update");
+    const fleetDate = found.some((d) => d.terminatedOn !== null) ? await fleetToday(tx, at) : "";
     for (const id of wanted) {
       const d = found.find((f) => f.id === id);
       if (!d) throw driverUnavailable(`No driver has the id ${id}`);
       if (d.archivedAt !== null) throw driverUnavailable(`The driver ${id} is archived; restore them first`);
+      if (isTerminated(d.terminatedOn, fleetDate)) {
+        throw driverUnavailable(`The driver ${id} was terminated on ${d.terminatedOn}`);
+      }
     }
   }
+  const touched = wanted.length
+    ? or(eq(truckSeat.truckId, truckId), inArray(truckSeat.driverId, wanted))
+    : eq(truckSeat.truckId, truckId);
   const seated = await tx
     .select()
     .from(truckSeat)
-    .where(
-      and(
-        isNull(truckSeat.unseatedAt),
-        wanted.length
-          ? or(eq(truckSeat.truckId, truckId), inArray(truckSeat.driverId, wanted))
-          : eq(truckSeat.truckId, truckId),
-      ),
-    );
+    .where(and(isNull(truckSeat.unseatedAt), touched));
   const ending = seated.filter((s) => !(s.truckId === truckId && wanted.includes(s.driverId)));
   const staying = new Set(
     seated.filter((s) => s.truckId === truckId && wanted.includes(s.driverId)).map((s) => s.driverId),
   );
   const adding = wanted.filter((id) => !staying.has(id));
   if (!ending.length && !adding.length) return one(withCrew(tx, [row]));
+  if (at < now) {
+    const history = await tx
+      .select({ start: truckSeat.seatedAt, end: truckSeat.unseatedAt })
+      .from(truckSeat)
+      .where(touched);
+    assertAfterHistory(at, lastChange(history), "this truck's roster or a driver named");
+  }
   if (ending.length) {
     await tx
       .update(truckSeat)
-      .set({ unseatedAt: now, unseatedBy: actor.principalId })
+      .set({ unseatedAt: at, unseatedBy: actor.principalId })
       .where(
         inArray(
           truckSeat.id,
@@ -450,7 +577,7 @@ export async function setRoster(
   if (adding.length) {
     await tx
       .insert(truckSeat)
-      .values(adding.map((driverId) => ({ truckId, driverId, seatedAt: now, seatedBy: actor.principalId })));
+      .values(adding.map((driverId) => ({ truckId, driverId, seatedAt: at, seatedBy: actor.principalId })));
   }
   // Each truck whose roster changed, this one first, then the trucks drivers left.
   const others = [...new Set(ending.map((s) => s.truckId).filter((id) => id !== truckId))].sort();
@@ -459,10 +586,17 @@ export async function setRoster(
     fleetEvent(tx, actor, "truck", "updated", id, {
       changed: ["driverIds"],
       driverIds: crew.get(id)?.driverIds ?? [],
+      ...(at < now ? { effectiveAt: at.toISOString() } : {}),
     });
   }
   return { ...row, ...(crew.get(truckId) ?? { driverIds: [], trailerIds: [] }) };
 }
+
+export type TrailerOptions = CrewOptions & {
+  // Where the trailers this change drops (left out, not moved to another
+  // truck) were left: an active facility.
+  dropFacilityId?: string | undefined;
+};
 
 // Sets the trailers hooked to a truck, front to back. A trailer hooked to
 // another truck moves to this one. A trailer that stays in the same place
@@ -473,8 +607,10 @@ export async function setTrailers(
   actor: SignedIn,
   truckId: string,
   trailerIds: string[],
+  options: TrailerOptions = {},
   now = new Date(),
 ): Promise<TruckWithCrew | undefined> {
+  const at = effectiveTime(options.effectiveAt, now);
   await lockFleet(tx);
   const row = await lockTruck(tx, truckId);
   if (!row) return undefined;
@@ -495,17 +631,22 @@ export async function setTrailers(
       if (t.archivedAt !== null) throw assetUnavailable(`The trailer ${id} is archived; restore it first`);
     }
   }
+  if (options.dropFacilityId !== undefined) {
+    const [place] = await tx
+      .select({ archivedAt: facility.archivedAt })
+      .from(facility)
+      .where(eq(facility.id, options.dropFacilityId))
+      .for("share");
+    if (!place) throw facilityUnavailable("No facility has this id");
+    if (place.archivedAt !== null) throw facilityUnavailable("The facility is archived; restore it first");
+  }
+  const touched = wanted.length
+    ? or(eq(trailerHitch.truckId, truckId), inArray(trailerHitch.trailerId, wanted))
+    : eq(trailerHitch.truckId, truckId);
   const hooked = await tx
     .select()
     .from(trailerHitch)
-    .where(
-      and(
-        isNull(trailerHitch.droppedAt),
-        wanted.length
-          ? or(eq(trailerHitch.truckId, truckId), inArray(trailerHitch.trailerId, wanted))
-          : eq(trailerHitch.truckId, truckId),
-      ),
-    );
+    .where(and(isNull(trailerHitch.droppedAt), touched));
   const keeps = (h: (typeof hooked)[number]) =>
     h.truckId === truckId && wanted.indexOf(h.trailerId) === h.position;
   const ending = hooked.filter((h) => !keeps(h));
@@ -514,24 +655,38 @@ export async function setTrailers(
     .map((trailerId, position) => ({ trailerId, position }))
     .filter((a) => !kept.has(a.trailerId));
   if (!ending.length && !adding.length) return one(withCrew(tx, [row]));
-  if (ending.length) {
+  if (at < now) {
+    const history = await tx
+      .select({ start: trailerHitch.hookedAt, end: trailerHitch.droppedAt })
+      .from(trailerHitch)
+      .where(touched);
+    assertAfterHistory(at, lastChange(history), "this truck's trailers or a trailer named");
+  }
+  // Dropped: left out of this truck's list, not moved to another place on it
+  // or to another truck.
+  const dropped = ending.filter((h) => h.truckId === truckId && !wanted.includes(h.trailerId));
+  const moved = ending.filter((h) => !dropped.includes(h));
+  const end = async (hitches: typeof ending, droppedFacilityId: string | null) => {
+    if (!hitches.length) return;
     await tx
       .update(trailerHitch)
-      .set({ droppedAt: now, droppedBy: actor.principalId })
+      .set({ droppedAt: at, droppedBy: actor.principalId, droppedFacilityId })
       .where(
         inArray(
           trailerHitch.id,
-          ending.map((h) => h.id),
+          hitches.map((h) => h.id),
         ),
       );
-  }
+  };
+  await end(dropped, options.dropFacilityId ?? null);
+  await end(moved, null);
   if (adding.length) {
     await tx.insert(trailerHitch).values(
       adding.map((a) => ({
         truckId,
         trailerId: a.trailerId,
         position: a.position,
-        hookedAt: now,
+        hookedAt: at,
         hookedBy: actor.principalId,
       })),
     );
@@ -542,6 +697,10 @@ export async function setTrailers(
     fleetEvent(tx, actor, "truck", "updated", id, {
       changed: ["trailerIds"],
       trailerIds: crew.get(id)?.trailerIds ?? [],
+      ...(at < now ? { effectiveAt: at.toISOString() } : {}),
+      ...(id === truckId && dropped.length && options.dropFacilityId
+        ? { droppedFacilityId: options.dropFacilityId }
+        : {}),
     });
   }
   return { ...row, ...(crew.get(truckId) ?? { driverIds: [], trailerIds: [] }) };

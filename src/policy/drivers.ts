@@ -1,6 +1,7 @@
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import type { DriverClassification } from "../db/schema/index.js";
 import type { DriverWithSeat } from "../drivers/store.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
@@ -26,7 +27,9 @@ export type DriverView = {
   cdlClass: string | null;
   cdlEndorsements: string[];
   medicalCardExpiresOn: string | null;
+  classification: DriverClassification;
   hiredOn: string | null;
+  terminatedOn: string | null;
   dateOfBirth: string | null;
   notes: string | null;
   hasPet: boolean | null;
@@ -54,7 +57,9 @@ const BASE = fields<DriverView>()(
   "cdlClass",
   "cdlEndorsements",
   "medicalCardExpiresOn",
+  "classification",
   "hiredOn",
+  "terminatedOn",
   "dateOfBirth",
   "notes",
   "hasPet",
@@ -95,7 +100,9 @@ function viewOf(row: DriverWithSeat): DriverView {
     cdlClass: row.cdlClass,
     cdlEndorsements: row.cdlEndorsements,
     medicalCardExpiresOn: row.medicalCardExpiresOn,
+    classification: row.classification as DriverClassification,
     hiredOn: row.hiredOn,
+    terminatedOn: row.terminatedOn,
     dateOfBirth: row.dateOfBirth,
     notes: row.notes,
     hasPet: row.hasPet,

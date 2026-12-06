@@ -17,9 +17,9 @@ import {
   SERVICE_TYPES_FOR,
   type ServiceType,
   type StopType,
-  terminal,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
+import { fleetToday } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   facilityUnavailable,
@@ -644,15 +644,6 @@ export async function reinstateLoad(tx: Tx, actor: SignedIn, id: string): Promis
 }
 
 export type Invoice = { invoiceNumber?: string | null | undefined; invoicedOn?: string | undefined };
-
-// Today's date where the fleet is: in the default terminal's time zone, or UTC.
-async function fleetToday(tx: Tx, now: Date): Promise<string> {
-  const [home] = await tx
-    .select({ timezone: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  return new Intl.DateTimeFormat("en-CA", { timeZone: home?.timezone ?? "UTC" }).format(now);
-}
 
 // Mark the load invoiced, or correct its invoice number or date. What may be
 // invoiced is what was earned: an administrative load at any time, a load

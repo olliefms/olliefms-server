@@ -10,7 +10,7 @@ export const PREFIX = DEFAULT_SCOPE_PREFIX;
 export const wire = (scope: Scope) => toWire(scope, PREFIX);
 
 // The roles an issuer grants bundles to, as plan §4.3 recommends.
-export const ROLES = ["owner", "fleet_manager", "dispatcher", "driver"] as const;
+export const ROLES = ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"] as const;
 export type Role = (typeof ROLES)[number];
 
 export const bundle = (role: Role): Scope[] => roleScopes(role);

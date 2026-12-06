@@ -4,7 +4,7 @@ import { isScope, SCOPE, type Scope } from "../core/auth/public.js";
 // entitlement (entitledScopes), which the authorization server grants from.
 // Everything past principal resolution reads scopes.
 
-export const ROLES = ["owner", "fleet_manager", "dispatcher", "driver"] as const;
+export const ROLES = ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"] as const;
 export type Role = (typeof ROLES)[number];
 
 // Every scope a person can hold, :self forms included: enrolling a truck device
@@ -140,6 +140,54 @@ const DISPATCHER_SCOPES: readonly Scope[] = [
   SCOPE.scaleTicketsWrite,
 ];
 
+// Accounts receivable: reads loads and the trips that delivered them, invoices
+// them, sets their revenue lines and keeps customers. Dispatchers keep
+// invoicing too, since in a small fleet one person does both.
+const BILLING_SCOPES: readonly Scope[] = [
+  SCOPE.meRead,
+  SCOPE.meWrite,
+  SCOPE.notificationsRead,
+  SCOPE.notificationsWrite,
+  SCOPE.eventsRead,
+  SCOPE.loadsRead,
+  SCOPE.loadsInvoice,
+  SCOPE.ratesRead,
+  SCOPE.ratesWrite,
+  SCOPE.customersRead,
+  SCOPE.customersWrite,
+  SCOPE.revenueSettlementsRead,
+  SCOPE.revenueSettlementsWrite,
+  SCOPE.tripsRead,
+  SCOPE.stopsRead,
+  SCOPE.facilitiesRead,
+  SCOPE.terminalsRead,
+  SCOPE.blobsRead,
+];
+
+// Safety and compliance: driver qualification (licences, medical cards,
+// hiring and termination), equipment inspections and registrations, permits,
+// insurance and maintenance. No loads, rates or pay.
+const SAFETY_SCOPES: readonly Scope[] = [
+  SCOPE.meRead,
+  SCOPE.meWrite,
+  SCOPE.notificationsRead,
+  SCOPE.notificationsWrite,
+  SCOPE.eventsRead,
+  SCOPE.devicesRead,
+  SCOPE.driversRead,
+  SCOPE.driversWrite,
+  SCOPE.assetsRead,
+  SCOPE.assetsWrite,
+  SCOPE.complianceRead,
+  SCOPE.complianceWrite,
+  SCOPE.maintenanceRead,
+  SCOPE.maintenanceWrite,
+  SCOPE.facilitiesRead,
+  SCOPE.terminalsRead,
+  SCOPE.blobsRead,
+  SCOPE.blobsWrite,
+];
+
 const DRIVER_SCOPES: readonly Scope[] = [
   SCOPE.meRead,
   SCOPE.meWrite,
@@ -169,6 +217,8 @@ export function roleScopes(role: string): Scope[] {
   if (role === "owner") return [...OWNER_SCOPES];
   if (role === "fleet_manager") return [...FLEET_MANAGER_SCOPES];
   if (role === "dispatcher") return [...DISPATCHER_SCOPES];
+  if (role === "billing") return [...BILLING_SCOPES];
+  if (role === "safety") return [...SAFETY_SCOPES];
   if (role === "driver") return [...DRIVER_SCOPES];
   return [];
 }

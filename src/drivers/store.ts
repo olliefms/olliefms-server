@@ -2,10 +2,10 @@ import { and, asc, eq, gt, ilike, isNotNull, isNull, ne, sql } from "drizzle-orm
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { driver, principal, truckSeat } from "../db/schema/index.js";
-import { defaultTerminalId, fleetEvent, lockFleet, terminalFor } from "../fleet/common.js";
+import { defaultTerminalId, fleetEvent, fleetToday, lockFleet, terminalFor } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
-import { driverInUse, principalUnavailable } from "../http/problems.js";
+import { driverInUse, Problem, principalUnavailable } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 
 // Every write to the driver table. Each runs in its caller's transaction,
@@ -28,7 +28,9 @@ export type DriverInput = {
   cdlClass?: string | null | undefined;
   cdlEndorsements?: string[] | undefined;
   medicalCardExpiresOn?: string | null | undefined;
+  classification?: string | undefined;
   hiredOn?: string | null | undefined;
+  terminatedOn?: string | null | undefined;
   dateOfBirth?: string | null | undefined;
   notes?: string | null | undefined;
   hasPet?: boolean | null | undefined;
@@ -49,11 +51,27 @@ const PLAIN = [
   "licenseExpiresOn",
   "cdlClass",
   "medicalCardExpiresOn",
+  "classification",
   "hiredOn",
+  "terminatedOn",
   "dateOfBirth",
   "notes",
 ] as const;
 const DECLARED = ["hasPet", "smokes"] as const;
+
+const invalid = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
+
+// A driver whose termination date has come (on or before the fleet's date at
+// that moment) is no longer employed: they cannot be seated, and one seated
+// cannot be given such a date.
+export const isTerminated = (terminatedOn: string | null, fleetDate: string) =>
+  terminatedOn !== null && terminatedOn <= fleetDate;
+
+function assertEmploymentDates(hiredOn: string | null, terminatedOn: string | null) {
+  if (hiredOn !== null && terminatedOn !== null && terminatedOn < hiredOn) {
+    throw invalid("terminatedOn cannot be before hiredOn");
+  }
+}
 
 // A principal a driver may be linked to: an active or disabled user (never a
 // device or service account) that no other driver is linked to.
@@ -120,6 +138,7 @@ export async function createDriver(
     input.terminalId === undefined
       ? await defaultTerminalId(tx)
       : await terminalFor(tx, input.terminalId, true);
+  assertEmploymentDates(input.hiredOn ?? null, input.terminatedOn ?? null);
   const { set: rates } = payRateChanges(null, input.payRates);
   const [row] = await guardLink(
     tx
@@ -136,7 +155,9 @@ export async function createDriver(
         cdlClass: input.cdlClass ?? null,
         cdlEndorsements: input.cdlEndorsements ?? [],
         medicalCardExpiresOn: input.medicalCardExpiresOn ?? null,
+        ...(input.classification !== undefined ? { classification: input.classification } : {}),
         hiredOn: input.hiredOn ?? null,
+        terminatedOn: input.terminatedOn ?? null,
         dateOfBirth: input.dateOfBirth ?? null,
         notes: input.notes ?? null,
         ...declarations(null, input, actor, now),
@@ -178,6 +199,19 @@ export async function updateDriver(
       throw driverInUse("The driver is seated in a truck; take them off its roster first");
     }
     next.archivedAt = archived ? now : null;
+  }
+  if (next.hiredOn !== undefined || next.terminatedOn !== undefined) {
+    const terminatedOn = next.terminatedOn === undefined ? before.terminatedOn : next.terminatedOn;
+    assertEmploymentDates(next.hiredOn === undefined ? before.hiredOn : next.hiredOn, terminatedOn);
+    if (
+      truckId !== null &&
+      next.terminatedOn !== undefined &&
+      isTerminated(terminatedOn, await fleetToday(tx, now))
+    ) {
+      throw driverInUse(
+        "The driver is seated in a truck; take them off its roster before their termination date",
+      );
+    }
   }
   if (patch.principalId !== undefined && patch.principalId !== before.principalId) {
     if (patch.principalId !== null) await assertLinkable(tx, patch.principalId, id);
@@ -243,6 +277,7 @@ export async function listDrivers(
     archived: "false" | "true" | "any";
     q?: string | undefined;
     terminalId?: string | undefined;
+    classification?: string | undefined;
   },
 ): Promise<DriverWithSeat[]> {
   const rows = await db
@@ -254,6 +289,7 @@ export async function listDrivers(
         q.archived === "true" ? isNotNull(driver.archivedAt) : undefined,
         q.q ? ilike(driver.name, containing(q.q)) : undefined,
         q.terminalId ? eq(driver.terminalId, q.terminalId) : undefined,
+        q.classification ? eq(driver.classification, q.classification) : undefined,
         q.after ? gt(driver.id, q.after) : undefined,
       ),
     )

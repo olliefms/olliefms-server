@@ -1,5 +1,5 @@
 {
-  "id": "0920e093-5195-4056-9413-4936e9860a15",
+  "id": "f45bf367-7981-4cef-aaef-beeaf3de01ec",
   "prevId": "c8524dc1-5673-4de0-bdbb-10c065adb608",
   "version": "7",
   "dialect": "postgresql",
@@ -2151,6 +2151,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "late_grace_minutes": {
+          "name": "late_grace_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "tonu_pay": {
           "name": "tonu_pay",
           "type": "numeric(8, 4)",
@@ -2289,6 +2295,10 @@
         "driver_free_dwell_range": {
           "name": "driver_free_dwell_range",
           "value": "\"driver\".\"free_dwell_minutes\" between 0 and 10080"
+        },
+        "driver_late_grace_range": {
+          "name": "driver_late_grace_range",
+          "value": "\"driver\".\"late_grace_minutes\" between 0 and 1440"
         }
       },
       "isRLSEnabled": false
@@ -5232,6 +5242,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "late_grace_minutes": {
+          "name": "late_grace_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "tonu_pay": {
           "name": "tonu_pay",
           "type": "numeric(8, 4)",
@@ -5359,6 +5375,10 @@
         "terminal_free_dwell_range": {
           "name": "terminal_free_dwell_range",
           "value": "\"terminal\".\"free_dwell_minutes\" between 0 and 10080"
+        },
+        "terminal_late_grace_range": {
+          "name": "terminal_late_grace_range",
+          "value": "\"terminal\".\"late_grace_minutes\" between 0 and 1440"
         }
       },
       "isRLSEnabled": false
@@ -5453,6 +5473,12 @@
         },
         "free_dwell_minutes": {
           "name": "free_dwell_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "late_grace_minutes": {
+          "name": "late_grace_minutes",
           "type": "integer",
           "primaryKey": false,
           "notNull": false
@@ -5775,6 +5801,10 @@
         "trip_free_dwell_range": {
           "name": "trip_free_dwell_range",
           "value": "\"trip\".\"free_dwell_minutes\" between 0 and 10080"
+        },
+        "trip_late_grace_range": {
+          "name": "trip_late_grace_range",
+          "value": "\"trip\".\"late_grace_minutes\" between 0 and 1440"
         },
         "trip_dispatch_whole": {
           "name": "trip_dispatch_whole",

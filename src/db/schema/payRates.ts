@@ -10,6 +10,9 @@ export const payRateColumns = () => ({
   extraStopFee: numeric("extra_stop_fee", { precision: 8, scale: 4 }),
   detentionRatePerHour: numeric("detention_rate_per_hour", { precision: 8, scale: 4 }),
   freeDwellMinutes: integer("free_dwell_minutes"),
+  // Minutes after its appointment a truck may arrive and still earn
+  // detention at that stop (R22); later, the stop pays none.
+  lateGraceMinutes: integer("late_grace_minutes"),
   // A flat amount for a trip cancelled as a TONU (R22).
   tonuPay: numeric("tonu_pay", { precision: 8, scale: 4 }),
 });
@@ -20,6 +23,7 @@ export const PAY_RATE_FIELDS = [
   "extraStopFee",
   "detentionRatePerHour",
   "freeDwellMinutes",
+  "lateGraceMinutes",
   "tonuPay",
 ] as const;
 export type PayRateField = (typeof PAY_RATE_FIELDS)[number];

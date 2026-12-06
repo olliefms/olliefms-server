@@ -518,8 +518,9 @@ reached stay first, and the rest can be added, removed, reordered, relabelled
 or skipped. Miles are entered by hand, and pay is worked out per driver from
 the trip's, else the driver's, else the terminal's rates; detention counts at
 pickups and deliveries from the later of arrival and appointment, and a TONU
-pays a flat `tonuPay` with no loaded miles. Set `tonuPay` on each terminal
-after upgrading. A driver or truck
+pays a flat `tonuPay` with no loaded miles. A truck later than
+`lateGraceMinutes` for its appointment earns no detention there. Set
+`tonuPay` and `lateGraceMinutes` on each terminal after upgrading. A driver or truck
 on a dispatched or moving trip cannot go out on another, and one on any open
 trip cannot be archived. This feature adds no setting.
 

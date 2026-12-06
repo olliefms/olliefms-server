@@ -132,7 +132,7 @@ A service account that runs dispatch needs `trips:read`, `trips:write`,
 
 Pay is shown with `pay:read` only, per driver. Each rate
 (`loadedRatePerMile`, `deadheadRatePerMile`, `extraStopFee`,
-`detentionRatePerHour`, `freeDwellMinutes`, `tonuPay`) is the trip's, else the
+`detentionRatePerHour`, `freeDwellMinutes`, `lateGraceMinutes`, `tonuPay`) is the trip's, else the
 driver's, else the driver's terminal's, and the answer says which. While a
 rate it needs is not set, the total is null.
 
@@ -145,7 +145,10 @@ rate it needs is not set, the total is null.
   or waypoint stops. The clock runs from the later of the arrival and the
   appointment start (a truck early for its appointment waits on its own
   time) to the departure, and the first `freeDwellMinutes` are free. A truck
-  that arrives late still earns detention from its arrival.
+  that arrives after its appointment (the window's end, for a window) by no
+  more than `lateGraceMinutes` earns detention from its arrival; later than
+  that, the stop pays none. While a late stop's grace is not set, detention
+  and the total read null.
 - **TONU**: a trip cancelled as a TONU pays the flat `tonuPay`, plus its
   deadhead and the detention at the stop it waited at.
 
@@ -153,9 +156,10 @@ Teams: each of the two drivers is paid at their own resolved rates on the
 whole trip. Set a team's per-mile rate as each driver's share (a $0.70 team
 rate split evenly is $0.35 on each driver), as carriers usually quote it.
 
-Upgrade: migration 0037 adds `tonu_pay` to terminals and drivers, empty. Set
-it on each terminal before relying on TONU pay totals, or a TONU trip's total
-reads null.
+Upgrade: migration 0037 adds `tonu_pay` and `late_grace_minutes` to
+terminals and drivers, empty. Set both on each terminal (for example a TONU
+flat and 15 minutes of grace), or TONU trips and trips with a late stop show
+a null total.
 
 ## Inspecting
 

@@ -264,6 +264,7 @@ const rateColumns = (t: typeof driver | typeof terminal) => ({
   extraStopFee: t.extraStopFee,
   detentionRatePerHour: t.detentionRatePerHour,
   freeDwellMinutes: t.freeDwellMinutes,
+  lateGraceMinutes: t.lateGraceMinutes,
   tonuPay: t.tonuPay,
 });
 

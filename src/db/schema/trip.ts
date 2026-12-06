@@ -132,6 +132,7 @@ export const trip = pgTable(
     check("trip_loaded_miles_range", sql`${table.loadedMiles} >= 0`),
     check("trip_deadhead_miles_range", sql`${table.deadheadMiles} >= 0`),
     check("trip_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
+    check("trip_late_grace_range", sql`${table.lateGraceMinutes} between 0 and 1440`),
     check(
       "trip_dispatch_whole",
       sql`(${table.dispatchedAt} is null) = (${table.dispatchedBy} is null)

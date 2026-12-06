@@ -14,6 +14,7 @@ CREATE TABLE "trip" (
 	"extra_stop_fee" numeric(8, 4),
 	"detention_rate_per_hour" numeric(8, 4),
 	"free_dwell_minutes" integer,
+	"late_grace_minutes" integer,
 	"tonu_pay" numeric(8, 4),
 	"dispatched_at" timestamp with time zone,
 	"dispatched_by" uuid,
@@ -34,6 +35,7 @@ CREATE TABLE "trip" (
 	CONSTRAINT "trip_loaded_miles_range" CHECK ("trip"."loaded_miles" >= 0),
 	CONSTRAINT "trip_deadhead_miles_range" CHECK ("trip"."deadhead_miles" >= 0),
 	CONSTRAINT "trip_free_dwell_range" CHECK ("trip"."free_dwell_minutes" between 0 and 10080),
+	CONSTRAINT "trip_late_grace_range" CHECK ("trip"."late_grace_minutes" between 0 and 1440),
 	CONSTRAINT "trip_dispatch_whole" CHECK (("trip"."dispatched_at" is null) = ("trip"."dispatched_by" is null)
         and ("trip"."dispatched_at" is not null or "trip"."started_at" is null)
         and ("trip"."started_at" is not null or "trip"."delivered_at" is null)
@@ -89,8 +91,10 @@ CREATE TABLE "trip_trailer" (
 	CONSTRAINT "trip_trailer_position_range" CHECK ("trip_trailer"."position" between 0 and 2)
 );
 --> statement-breakpoint
+ALTER TABLE "driver" ADD COLUMN "late_grace_minutes" integer;--> statement-breakpoint
 ALTER TABLE "driver" ADD COLUMN "tonu_pay" numeric(8, 4);--> statement-breakpoint
 ALTER TABLE "load_stop" ADD COLUMN "label" text;--> statement-breakpoint
+ALTER TABLE "terminal" ADD COLUMN "late_grace_minutes" integer;--> statement-breakpoint
 ALTER TABLE "terminal" ADD COLUMN "tonu_pay" numeric(8, 4);--> statement-breakpoint
 ALTER TABLE "trip" ADD CONSTRAINT "trip_truck_id_truck_id_fk" FOREIGN KEY ("truck_id") REFERENCES "public"."truck"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "trip" ADD CONSTRAINT "trip_driver_id_driver_id_fk" FOREIGN KEY ("driver_id") REFERENCES "public"."driver"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -116,4 +120,6 @@ CREATE INDEX "trip_stop_load_stop_idx" ON "trip_stop" USING btree ("load_stop_id
 CREATE INDEX "trip_stop_facility_idx" ON "trip_stop" USING btree ("facility_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "trip_trailer_position" ON "trip_trailer" USING btree ("trip_id","position");--> statement-breakpoint
 CREATE UNIQUE INDEX "trip_trailer_once" ON "trip_trailer" USING btree ("trip_id","trailer_id");--> statement-breakpoint
-CREATE INDEX "trip_trailer_trailer_idx" ON "trip_trailer" USING btree ("trailer_id");
+CREATE INDEX "trip_trailer_trailer_idx" ON "trip_trailer" USING btree ("trailer_id");--> statement-breakpoint
+ALTER TABLE "driver" ADD CONSTRAINT "driver_late_grace_range" CHECK ("driver"."late_grace_minutes" between 0 and 1440);--> statement-breakpoint
+ALTER TABLE "terminal" ADD CONSTRAINT "terminal_late_grace_range" CHECK ("terminal"."late_grace_minutes" between 0 and 1440);

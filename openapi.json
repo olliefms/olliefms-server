@@ -370,6 +370,13 @@
             "description": "Minutes at a stop before detention pay starts",
             "example": 120
           },
+          "lateGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "Minutes after the appointment (its window's end) a truck may arrive and still earn detention at the stop",
+            "example": 15
+          },
           "tonuPay": {
             "type": ["number", "null"],
             "minimum": 0,
@@ -384,6 +391,7 @@
           "extraStopFee",
           "detentionRatePerHour",
           "freeDwellMinutes",
+          "lateGraceMinutes",
           "tonuPay"
         ],
         "description": "The pay rates of drivers based here, where a driver sets none of their own. Shown with pay:read only."
@@ -460,6 +468,13 @@
             "maximum": 10080,
             "description": "Minutes at a stop before detention pay starts",
             "example": 120
+          },
+          "lateGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "Minutes after the appointment (its window's end) a truck may arrive and still earn detention at the stop",
+            "example": 15
           },
           "tonuPay": {
             "type": ["number", "null"],
@@ -2964,6 +2979,19 @@
                 },
                 "required": ["value", "source"]
               },
+              "lateGraceMinutes": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
               "tonuPay": {
                 "type": "object",
                 "properties": {
@@ -2984,6 +3012,7 @@
               "extraStopFee",
               "detentionRatePerHour",
               "freeDwellMinutes",
+              "lateGraceMinutes",
               "tonuPay"
             ]
           },

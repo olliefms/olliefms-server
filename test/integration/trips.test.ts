@@ -536,7 +536,13 @@ describe("trips", () => {
   });
 
   it("works out each driver's pay from the trip, driver and terminal rates", async () => {
-    const l = await newLoad();
+    // Five minutes late for the pickup: within the trip's 15-minute grace.
+    const l = await newLoad({
+      stops: [
+        { type: "pickup", facilityId: fortWorth, appointmentStart: minutesAgo(305) },
+        { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-07T09:00" },
+      ],
+    });
     const { truck } = await rig([dan.id as string]);
     let trip = await loadTrip(l, { truckId: truck.id, loadedMiles: 810, deadheadMiles: 40 });
     await refused(
@@ -545,7 +551,11 @@ describe("trips", () => {
       "insufficient_scope",
     );
     expect(trip.pay).toBeUndefined(); // the dispatcher has no pay:read
-    trip = await ok(send(owner, "PATCH", `/v1/trips/${trip.id}`, { payRates: { deadheadRatePerMile: 0.5 } }));
+    trip = await ok(
+      send(owner, "PATCH", `/v1/trips/${trip.id}`, {
+        payRates: { deadheadRatePerMile: 0.5, lateGraceMinutes: 15 },
+      }),
+    );
     trip = await ok(send(owner, "PUT", `/v1/trips/${trip.id}/dispatch`));
     trip = await ok(
       stop(owner, trip, 0, { actualArrival: minutesAgo(300), actualDeparture: minutesAgo(90) }),
@@ -576,6 +586,7 @@ describe("trips", () => {
             deadheadRatePerMile: 1,
             detentionRatePerHour: 60,
             freeDwellMinutes: 60,
+            lateGraceMinutes: 15,
             tonuPay: 150,
           },
         }),
@@ -614,8 +625,14 @@ describe("trips", () => {
       total: 200,
     });
     trip = await ok(stop(owner, trip, 2, { actualArrival: minutesAgo(30), actualDeparture: minutesAgo(20) }));
-    // A TONU pays the flat, deadhead and the wait; no loaded miles.
-    const l = await newLoad();
+    // A TONU pays the flat, deadhead and the wait; no loaded miles. Five
+    // minutes late is within the grace.
+    const l = await newLoad({
+      stops: [
+        { type: "pickup", facilityId: fortWorth, appointmentStart: minutesAgo(105) },
+        { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-07T09:00" },
+      ],
+    });
     let tonu = await ok(
       send(owner, "POST", "/v1/trips", {
         truckId: (await rig([])).truck.id,
@@ -638,6 +655,35 @@ describe("trips", () => {
       detention: { minutes: 30, amount: 30 },
       tonu: { amount: 150 },
       total: 220,
+    });
+    // An hour late, past the grace: no detention at that stop.
+    const lateLoad = await newLoad({
+      stops: [
+        { type: "pickup", facilityId: fortWorth, appointmentStart: minutesAgo(160) },
+        { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-07T09:00" },
+      ],
+    });
+    let late = await ok(
+      send(owner, "POST", "/v1/trips", {
+        truckId: (await rig([])).truck.id,
+        driverId: (await freshDriver()).id,
+        payRates: { detentionRatePerHour: 60, freeDwellMinutes: 0, lateGraceMinutes: 15 },
+        stops: stopsOf(lateLoad).map((x) => ({ loadStopId: x.id })),
+      }),
+      201,
+    );
+    late = await ok(send(owner, "PUT", `/v1/trips/${late.id}/dispatch`));
+    late = await ok(
+      stop(owner, late, 0, { actualArrival: minutesAgo(100), actualDeparture: minutesAgo(10) }),
+    );
+    expect((late.pay as Array<Record<string, unknown>>)[0]).toMatchObject({
+      detention: { minutes: 0, amount: 0 },
+    });
+    // With no grace set, a late stop's detention is unknown until the rate is.
+    late = await ok(send(owner, "PATCH", `/v1/trips/${late.id}`, { payRates: { lateGraceMinutes: null } }));
+    expect((late.pay as Array<Record<string, unknown>>)[0]).toMatchObject({
+      detention: { minutes: null, amount: null },
+      total: null,
     });
   });
 

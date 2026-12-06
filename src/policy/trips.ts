@@ -170,8 +170,18 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
   const free = rates.freeDwellMinutes.value;
   // Detention is paid at service stops only (not fuel, maintenance and the
   // like), and its clock starts at the appointment for a truck that came early.
+  // A truck later than its appointment (the window's end) by more than the
+  // late grace earns none at that stop; with no grace set, a late stop's
+  // detention can't be told, so the total waits for the rate.
+  const grace = rates.lateGraceMinutes.value;
+  let unknown = false;
   const dwells = serviceStops
     .map((s) => {
+      const late = minutesBetween(s.plannedEnd ?? s.plannedStart, s.actualArrival);
+      if (late !== null && late > 0 && s.actualDeparture) {
+        if (grace === null) unknown = true;
+        else if (late > grace) return 0;
+      }
       const from =
         s.actualArrival && s.plannedStart && s.plannedStart > s.actualArrival
           ? s.plannedStart
@@ -181,7 +191,9 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
     .filter((m): m is number => m !== null)
     .map((m) => Math.max(0, m));
   const detentionMinutes =
-    free === null && dwells.length ? null : dwells.reduce((sum, m) => sum + Math.max(0, m - (free ?? 0)), 0);
+    unknown || (free === null && dwells.length)
+      ? null
+      : dwells.reduce((sum, m) => sum + Math.max(0, m - (free ?? 0)), 0);
   const loadedMiles = row.loadedMiles === null ? null : Number(row.loadedMiles);
   const deadheadMiles = row.deadheadMiles === null ? null : Number(row.deadheadMiles);
   const detentionRate = rates.detentionRatePerHour.value;

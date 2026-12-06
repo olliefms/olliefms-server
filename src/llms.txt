@@ -195,7 +195,7 @@ A driver signed in with their own account uses GET /v1/me/driver (`me:read`) to 
 The change writes `driver.updated` like a fleet edit. Pay rates are shown there only with `pay:read`.
 
 Pay rates `payRates` are `{loadedRatePerMile, deadheadRatePerMile, extraStopFee, detentionRatePerHour,
-freeDwellMinutes, tonuPay}`: money as numbers with at most four decimal places, minutes an integer, null for not set. A
+freeDwellMinutes, lateGraceMinutes, tonuPay}`: money as numbers with at most four decimal places, minutes an integer, null for not set. A
 driver's rate replaces the home terminal's for that field; a trip resolves each as trip, else driver, else
 terminal. They are left out of every answer to a caller without `pay:read`, and a write that gives `payRates`
 needs `pay:write` too (403 `insufficient_scope`). In a PATCH only the rates given change.
@@ -354,7 +354,8 @@ DELETE /v1/trips/{id} (`trips:delete`) answers 204 for a trip never dispatched t
 With `pay:read` a trip answers `payRates` (its own) and `pay`: per driver, each rate with its `source` (trip, driver
 or terminal), loaded and deadhead miles and amounts (loaded 0 on a cancelled trip), extra service stops beyond two
 (none on a cancelled trip), detention at service stops from the later of arrival and appointment start beyond free
-dwell, `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), and `total` (null while a needed rate is unset). Trip events are `trip.created`, `trip.updated` (`payload.changed`; a stop
+dwell (none at a stop reached more than `lateGraceMinutes` after its appointment; null for a late stop with no grace
+set), `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), and `total` (null while a needed rate is unset). Trip events are `trip.created`, `trip.updated` (`payload.changed`; a stop
 write names `stopId`; a device's write carries `onBehalfOf`, the drivers seated at that moment, or `unattributed`)
 and `trip.deleted`, shown to `trips:read` and to `trips:read:self` holders the event's `payload.owners` names.
 

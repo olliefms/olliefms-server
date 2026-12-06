@@ -68,6 +68,13 @@ account or external identity provider that should work with loads needs
   load's miles, its revenue and its other stops as they were. To change one
   stop, use `PATCH /v1/loads/{id}/stops/{stopId}`; to add, remove or reorder
   stops, send the whole `stops` list, naming existing stops by `id`.
+- **Appointment status**: each stop's `appointmentKind` is `to_schedule`
+  (not booked yet; no times), `fcfs` (first come, first served within a
+  window: give the start and end) or `appointment` (a booked time or
+  window). Leave the times out to add a stop still to be scheduled; giving a
+  start later books it. A trip waits to be dispatched until its first stop
+  is booked. A load's first stop must be a pickup, and no delivery may be
+  booked to start before the first pickup (400).
 - **Appointment times**: enter them as local times at the stop
   (`2026-12-04T15:00`), or with an offset. A local time that does not exist or
   happens twice (the night the clocks change) is refused: give it with an

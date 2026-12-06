@@ -234,6 +234,8 @@ export const onAnotherTrip = (detail: string) => new Problem(409, "on-another-tr
 // Stops are worked in order: an arrival waits for every earlier stop to be
 // departed or skipped, and a reached stop keeps its place.
 export const stopOrder = (detail: string) => new Problem(409, "stop-order", "Conflict", detail);
+// A trip whose first stop has no booked appointment yet is not dispatched (R22, D4).
+export const stopUnscheduled = (detail: string) => new Problem(409, "stop-unscheduled", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

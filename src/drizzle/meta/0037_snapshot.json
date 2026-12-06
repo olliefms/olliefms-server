@@ -1,5 +1,5 @@
 {
-  "id": "f45bf367-7981-4cef-aaef-beeaf3de01ec",
+  "id": "4b1f857d-ae5c-4f44-9527-1a5b6ef9a76d",
   "prevId": "c8524dc1-5673-4de0-bdbb-10c065adb608",
   "version": "7",
   "dialect": "postgresql",
@@ -4800,11 +4800,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "appointment_kind": {
+          "name": "appointment_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'appointment'"
+        },
         "appointment_start": {
           "name": "appointment_start",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "appointment_end": {
           "name": "appointment_end",
@@ -4926,6 +4933,14 @@
         "load_stop_service_type_fits": {
           "name": "load_stop_service_type_fits",
           "value": "\"load_stop\".\"service_type\" is null\n        or (\"load_stop\".\"type\" = 'pickup' and \"load_stop\".\"service_type\" in ('pre_loaded', 'live_load', 'relay'))\n        or (\"load_stop\".\"type\" = 'delivery' and \"load_stop\".\"service_type\" in ('live_unload', 'drop_and_hook', 'relay'))"
+        },
+        "load_stop_appointment_kind_known": {
+          "name": "load_stop_appointment_kind_known",
+          "value": "\"load_stop\".\"appointment_kind\" in ('to_schedule', 'fcfs', 'appointment')"
+        },
+        "load_stop_appointment_fits": {
+          "name": "load_stop_appointment_fits",
+          "value": "(\"load_stop\".\"appointment_kind\" = 'to_schedule' and \"load_stop\".\"appointment_start\" is null and \"load_stop\".\"appointment_end\" is null)\n        or (\"load_stop\".\"appointment_kind\" = 'fcfs' and \"load_stop\".\"appointment_start\" is not null and \"load_stop\".\"appointment_end\" is not null)\n        or (\"load_stop\".\"appointment_kind\" = 'appointment' and \"load_stop\".\"appointment_start\" is not null)"
         },
         "load_stop_window_order": {
           "name": "load_stop_window_order",
@@ -5857,6 +5872,137 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.trip_pay_snapshot": {
+      "name": "trip_pay_snapshot",
+      "schema": "",
+      "columns": {
+        "trip_id": {
+          "name": "trip_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "loaded_rate_per_mile": {
+          "name": "loaded_rate_per_mile",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deadhead_rate_per_mile": {
+          "name": "deadhead_rate_per_mile",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "extra_stop_fee": {
+          "name": "extra_stop_fee",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "detention_rate_per_hour": {
+          "name": "detention_rate_per_hour",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "free_dwell_minutes": {
+          "name": "free_dwell_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "late_grace_minutes": {
+          "name": "late_grace_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tonu_pay": {
+          "name": "tonu_pay",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sources": {
+          "name": "sources",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "taken_at": {
+          "name": "taken_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "trip_pay_snapshot_driver_idx": {
+          "name": "trip_pay_snapshot_driver_idx",
+          "columns": [
+            {
+              "expression": "driver_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "trip_pay_snapshot_trip_id_trip_id_fk": {
+          "name": "trip_pay_snapshot_trip_id_trip_id_fk",
+          "tableFrom": "trip_pay_snapshot",
+          "tableTo": "trip",
+          "columnsFrom": [
+            "trip_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "trip_pay_snapshot_driver_id_driver_id_fk": {
+          "name": "trip_pay_snapshot_driver_id_driver_id_fk",
+          "tableFrom": "trip_pay_snapshot",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "trip_pay_snapshot_trip_id_driver_id_pk": {
+          "name": "trip_pay_snapshot_trip_id_driver_id_pk",
+          "columns": [
+            "trip_id",
+            "driver_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

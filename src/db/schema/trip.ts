@@ -4,8 +4,10 @@ import {
   check,
   index,
   integer,
+  jsonb,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -157,6 +159,31 @@ export const trip = pgTable(
 );
 
 // The trailers a trip pulls, front to back.
+// Each driver's pay rates as they resolved (driver, else terminal) when the
+// trip was dispatched, so a later change to a driver's or terminal's rates
+// never reprices a trip already sent. The trip's own rates still override
+// them. Taken at dispatch (and for a driver added to a dispatched trip),
+// dropped at undispatch.
+export const tripPaySnapshot = pgTable(
+  "trip_pay_snapshot",
+  {
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => trip.id, { onDelete: "cascade" }),
+    driverId: uuid("driver_id")
+      .notNull()
+      .references(() => driver.id),
+    ...payRateColumns(),
+    // Where each rate came from, field by field: the driver kind, terminal, or null.
+    sources: jsonb("sources").$type<Record<string, string | null>>().notNull(),
+    takenAt: timestamp("taken_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tripId, table.driverId] }),
+    index("trip_pay_snapshot_driver_idx").on(table.driverId),
+  ],
+);
+
 export const tripTrailer = pgTable(
   "trip_trailer",
   {

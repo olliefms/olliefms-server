@@ -3,6 +3,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { customerFor } from "../customers/store.js";
 import type { Tx } from "../db/client.js";
 import {
+  type AppointmentKind,
   type CancelReason,
   customer,
   facility,
@@ -77,7 +78,8 @@ export type StopFields = {
   serviceType?: ServiceType | null | undefined;
   facilityId: string;
   timezone?: string | undefined;
-  appointmentStart: string;
+  appointmentKind?: AppointmentKind | undefined;
+  appointmentStart?: string | undefined;
   appointmentEnd?: string | null | undefined;
   reference?: string | null | undefined;
   label?: string | null | undefined;
@@ -86,7 +88,8 @@ export type StopFields = {
 // Some of a stop's fields: for an existing stop, only those given change.
 export type StopEdit = { [K in keyof StopFields]?: StopFields[K] | undefined };
 // An entry of a load's stop list: with an id, an edit of that stop; without,
-// a new stop, which needs type, facilityId and appointmentStart.
+// a new stop, which needs type and facilityId, and appointmentStart unless it
+// is to be scheduled.
 export type StopInput = StopEdit & { id?: string | undefined };
 
 export type RateItemInput = { type: RateItemType; description?: string | null | undefined; amount: number };
@@ -216,7 +219,8 @@ type StopValues = {
   serviceType: ServiceType | null;
   facilityId: string;
   timezone: string;
-  appointmentStart: Date;
+  appointmentKind: AppointmentKind;
+  appointmentStart: Date | null;
   appointmentEnd: Date | null;
   reference: string | null;
   label: string | null;
@@ -228,6 +232,7 @@ const STOP_FIELDS = [
   "serviceType",
   "facilityId",
   "timezone",
+  "appointmentKind",
   "appointmentStart",
   "appointmentEnd",
   "reference",
@@ -236,7 +241,14 @@ const STOP_FIELDS = [
 ] as const;
 
 // What a stop a trip has reached keeps (writeStops).
-const REACHED_FIXED = ["type", "facilityId", "timezone", "appointmentStart", "appointmentEnd"] as const;
+const REACHED_FIXED = [
+  "type",
+  "facilityId",
+  "timezone",
+  "appointmentKind",
+  "appointmentStart",
+  "appointmentEnd",
+] as const;
 
 const sameValue = (a: unknown, b: unknown) =>
   a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b;
@@ -261,9 +273,18 @@ async function stopValues(
 ): Promise<StopValues> {
   const facilityId = edit.facilityId ?? before?.facilityId;
   const type = edit.type ?? before?.type;
-  if (!facilityId || !type || (!before && edit.appointmentStart === undefined)) {
-    throw badInput(`stops[${index}]: a new stop needs type, facilityId and appointmentStart`);
+  if (!facilityId || !type) {
+    throw badInput(`stops[${index}]: a new stop needs type and facilityId`);
   }
+  // The kind given; else a booked appointment when a time is given (or the
+  // stop had one), else to be scheduled.
+  const appointmentKind: AppointmentKind =
+    edit.appointmentKind ??
+    (edit.appointmentStart !== undefined
+      ? before?.appointmentKind === "fcfs"
+        ? "fcfs"
+        : "appointment"
+      : (before?.appointmentKind ?? "to_schedule"));
   const place = await facilityOf(tx, facilityId, facilities);
   const newPlace = facilityId !== before?.facilityId;
   if (newPlace && place.archived) {
@@ -283,26 +304,45 @@ async function stopValues(
     before && timezone !== before.timezone
       ? appointment(wallClockIn(at, before.timezone), timezone, field, index)
       : at;
-  const appointmentStart =
-    edit.appointmentStart !== undefined
-      ? appointment(edit.appointmentStart, timezone, "appointmentStart", index)
-      : kept(before?.appointmentStart as Date, "appointmentStart");
-  const appointmentEnd =
-    edit.appointmentEnd === undefined
-      ? before?.appointmentEnd
-        ? kept(before.appointmentEnd, "appointmentEnd")
-        : null
-      : edit.appointmentEnd === null
-        ? null
-        : appointment(edit.appointmentEnd, timezone, "appointmentEnd", index);
-  if (appointmentEnd !== null && appointmentEnd < appointmentStart) {
-    throw badInput(`stops[${index}].appointmentEnd: must not be before appointmentStart`);
+  let appointmentStart: Date | null = null;
+  let appointmentEnd: Date | null = null;
+  if (appointmentKind === "to_schedule") {
+    if ((edit.appointmentStart ?? null) !== null || (edit.appointmentEnd ?? null) !== null) {
+      throw badInput(`stops[${index}]: a stop to be scheduled has no appointment times`);
+    }
+  } else {
+    appointmentStart =
+      edit.appointmentStart !== undefined
+        ? appointment(edit.appointmentStart, timezone, "appointmentStart", index)
+        : before?.appointmentStart
+          ? kept(before.appointmentStart, "appointmentStart")
+          : null;
+    appointmentEnd =
+      edit.appointmentEnd === undefined
+        ? before?.appointmentEnd
+          ? kept(before.appointmentEnd, "appointmentEnd")
+          : null
+        : edit.appointmentEnd === null
+          ? null
+          : appointment(edit.appointmentEnd, timezone, "appointmentEnd", index);
+    if (appointmentStart === null) {
+      throw badInput(`stops[${index}].appointmentStart: needed unless the stop is to be scheduled`);
+    }
+    if (appointmentKind === "fcfs" && appointmentEnd === null) {
+      throw badInput(
+        `stops[${index}].appointmentEnd: a first come, first served stop needs its window's end`,
+      );
+    }
+    if (appointmentEnd !== null && appointmentEnd < appointmentStart) {
+      throw badInput(`stops[${index}].appointmentEnd: must not be before appointmentStart`);
+    }
   }
   return {
     type,
     serviceType,
     facilityId,
     timezone,
+    appointmentKind,
     appointmentStart,
     appointmentEnd,
     reference: edit.reference !== undefined ? edit.reference : (before?.reference ?? null),
@@ -338,6 +378,21 @@ async function writeStops(
     const prior = id === null ? null : (byId.get(id) ?? null);
     const { id: _id, ...edit } = entry;
     planned.push({ id, values: await stopValues(tx, prior, edit, index, facilities) });
+  }
+  // Freight is picked up before it is delivered: the first stop is a pickup,
+  // and no delivery is booked to start before the first pickup.
+  if (planned.length) {
+    const first = planned[0]?.values;
+    if (first?.type !== "pickup") throw badInput("stops[0].type: a load's first stop is a pickup");
+    const firstPickupAt = first.appointmentStart;
+    for (const [index, p] of planned.entries()) {
+      const at = p.values.appointmentStart;
+      if (p.values.type === "delivery" && firstPickupAt && at && at < firstPickupAt) {
+        throw badInput(
+          `stops[${index}].appointmentStart: a delivery starts no earlier than the first pickup`,
+        );
+      }
+    }
   }
   // A stop a trip has reached is history: its type, place and appointment
   // are what the trip's progress and the load's delivery were judged on, and

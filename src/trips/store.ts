@@ -1,4 +1,18 @@
-import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, ne, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notInArray,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { crewOf, rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -8,6 +22,7 @@ import {
   facility,
   load,
   loadStop,
+  PAY_RATE_FIELDS,
   type PayRateField,
   type StopType,
   type TripStatus,
@@ -16,12 +31,14 @@ import {
   trailer,
   trip,
   tripNumberCounter,
+  tripPaySnapshot,
   tripStop,
   tripTrailer,
   truck,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   assetUnavailable,
@@ -33,6 +50,7 @@ import {
   onAnotherTrip,
   Problem,
   stopOrder,
+  stopUnscheduled,
   tripChain,
   tripInUse,
   tripNumberTaken,
@@ -69,6 +87,8 @@ export type TripStopRecord = TripStopRow & {
   zone: string;
   plannedStart: Date | null;
   plannedEnd: Date | null;
+  // A load's stop whose appointment is not booked yet.
+  unscheduled: boolean;
   loadStop: {
     loadId: string;
     loadNumber: string;
@@ -85,6 +105,8 @@ export type TripDriver = {
   name: string;
   rates: PayRateColumns;
   terminalRates: PayRateColumns | null;
+  // The rates as they resolved at dispatch; null before dispatch.
+  snapshot: { rates: PayRateColumns; sources: Record<string, string | null> } | null;
 };
 
 export type TripRecord = TripRow & {
@@ -212,6 +234,7 @@ const stopColumns = {
   loadStopType: loadStop.type,
   loadStopZone: loadStop.timezone,
   loadStopStart: loadStop.appointmentStart,
+  loadStopKind: loadStop.appointmentKind,
   loadStopEnd: loadStop.appointmentEnd,
   loadStopReference: loadStop.reference,
   loadStopLabel: loadStop.label,
@@ -241,6 +264,7 @@ async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripS
     type: (r.loadStopType ?? r.stop.kind) as StopType | TripStopKind,
     place: { id: r.facilityId, name: r.facilityName, city: r.facilityCity, state: r.facilityState },
     zone: (r.stop.timezone ?? r.loadStopZone) as string,
+    unscheduled: r.loadStopKind === "to_schedule",
     plannedStart: r.stop.loadStopId ? r.loadStopStart : r.stop.appointmentStart,
     plannedEnd: r.stop.loadStopId ? r.loadStopEnd : r.stop.appointmentEnd,
     loadStop:
@@ -258,7 +282,7 @@ async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripS
   }));
 }
 
-const rateColumns = (t: typeof driver | typeof terminal) => ({
+const rateColumns = (t: typeof driver | typeof terminal | typeof tripPaySnapshot) => ({
   loadedRatePerMile: t.loadedRatePerMile,
   deadheadRatePerMile: t.deadheadRatePerMile,
   extraStopFee: t.extraStopFee,
@@ -301,10 +325,28 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
     .where(inArray(tripTrailer.tripId, ids))
     .orderBy(asc(tripTrailer.tripId), asc(tripTrailer.position));
   const stops = await stopsOf(db, ids);
-  const driverOf = (id: string | null): TripDriver[] => {
+  const snapshots = await db
+    .select({
+      tripId: tripPaySnapshot.tripId,
+      driverId: tripPaySnapshot.driverId,
+      rates: rateColumns(tripPaySnapshot),
+      sources: tripPaySnapshot.sources,
+    })
+    .from(tripPaySnapshot)
+    .where(inArray(tripPaySnapshot.tripId, ids));
+  const driverOf = (tripId: string, id: string | null): TripDriver[] => {
     const d = id === null ? undefined : drivers.find((x) => x.id === id);
+    const snap = snapshots.find((x) => x.tripId === tripId && x.driverId === id);
     return d
-      ? [{ id: d.id, name: d.name, rates: d.rates, terminalRates: d.terminalId ? d.terminalRates : null }]
+      ? [
+          {
+            id: d.id,
+            name: d.name,
+            rates: d.rates,
+            terminalRates: d.terminalId ? d.terminalRates : null,
+            snapshot: snap ? { rates: snap.rates, sources: snap.sources } : null,
+          },
+        ]
       : [];
   };
   return rows.map((row) => {
@@ -312,7 +354,7 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
     return {
       ...row,
       truck: t ? { id: t.id, unitNumber: t.unitNumber } : null,
-      drivers: [...driverOf(row.driverId), ...driverOf(row.coDriverId)],
+      drivers: [...driverOf(row.id, row.driverId), ...driverOf(row.id, row.coDriverId)],
       trailers: trailers
         .filter((x) => x.tripId === row.id)
         .map((x) => ({ id: x.id, unitNumber: x.unitNumber })),
@@ -474,6 +516,15 @@ async function assertFree(tx: Tx, row: TripRow, trailerIds: string[]) {
 async function assertDispatchable(tx: Tx, row: TripRow) {
   const stops = await stopsOf(tx, [row.id]);
   if (!stops.length) throw tripState("A trip is dispatched with at least one stop");
+  // The driver needs somewhere to go and a time to be there: the first stop
+  // not skipped must be booked. Later stops still to be scheduled are shown
+  // on the trip (unscheduledStops) for the office to book on the way.
+  const first = stops.find((s) => s.skippedAt === null);
+  if (first?.unscheduled) {
+    throw stopUnscheduled(
+      `The first stop (load ${first.loadStop?.loadNumber}) has no appointment yet; book it first`,
+    );
+  }
   for (const s of stops) {
     if (s.loadStop?.loadStatus === "cancelled") {
       throw loadCancelled(`Load ${s.loadStop.loadNumber} is cancelled; take its stops off the trip`);
@@ -852,6 +903,7 @@ async function dispatchNext(tx: Tx, actor: SignedIn, done: TripRow, now: Date) {
     .update(trip)
     .set({ dispatchedAt: now, dispatchedBy: actor.principalId })
     .where(eq(trip.id, candidate.id));
+  await snapshotPay(tx, candidate);
   tripEvent(tx, actor, "updated", candidate, { changed: ["status", "dispatch"], after: done.id });
 }
 
@@ -1055,6 +1107,9 @@ export async function updateTrip(
     : await tx.update(trip).set({ updatedAt: new Date() }).where(eq(trip.id, id)).returning();
   const row = updated as TripRow;
   await writeTrailers(tx, id, trailersBefore, trailersAfter);
+  if (row.dispatchedAt !== null && changed.some((c) => c === "driverId" || c === "coDriverId")) {
+    await snapshotPay(tx, row);
+  }
   if (row.status === "dispatched" || row.status === "in_transit") {
     if (changed.some((c) => ["truckId", "driverId", "coDriverId", "trailerIds"].includes(c))) {
       await activeTruck(tx, row.truckId as string, true);
@@ -1212,6 +1267,46 @@ async function writeActuals(
   return true;
 }
 
+// Copy each driver's resolved rates (driver, else terminal) onto a dispatched
+// trip, for drivers who have none yet, and drop those of drivers no longer on
+// it. A driver keeps the rates of the moment they were first sent.
+async function snapshotPay(tx: Tx, row: TripRow) {
+  const ids = [row.driverId, row.coDriverId].filter((v): v is string => v !== null);
+  await tx
+    .delete(tripPaySnapshot)
+    .where(
+      and(
+        eq(tripPaySnapshot.tripId, row.id),
+        ids.length ? notInArray(tripPaySnapshot.driverId, ids) : undefined,
+      ),
+    );
+  if (!ids.length) return;
+  const found = await tx
+    .select({
+      id: driver.id,
+      rates: rateColumns(driver),
+      terminalId: terminal.id,
+      terminalRates: rateColumns(terminal),
+    })
+    .from(driver)
+    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
+    .where(inArray(driver.id, ids));
+  for (const d of found) {
+    const values: Record<string, unknown> = {};
+    const sources: Record<string, string | null> = {};
+    for (const field of PAY_RATE_FIELDS) {
+      const own = d.rates[field];
+      const fallback = d.terminalId ? d.terminalRates[field] : null;
+      values[field] = own ?? fallback;
+      sources[field] = own !== null ? DRIVER_KIND : fallback !== null ? "terminal" : null;
+    }
+    await tx
+      .insert(tripPaySnapshot)
+      .values({ tripId: row.id, driverId: d.id, ...(values as Partial<PayRateColumns>), sources })
+      .onConflictDoNothing();
+  }
+}
+
 export async function dispatchTrip(tx: Tx, actor: SignedIn, id: string, now = new Date()) {
   const before = await lockTrip(tx, id);
   if (!before) return undefined;
@@ -1224,6 +1319,7 @@ export async function dispatchTrip(tx: Tx, actor: SignedIn, id: string, now = ne
     .set({ dispatchedAt: now, dispatchedBy: actor.principalId })
     .where(eq(trip.id, id))
     .returning()) as TripRow[];
+  await snapshotPay(tx, row as TripRow);
   tripEvent(tx, actor, "updated", row as TripRow, { changed: ["status", "dispatch"] });
   return findTrip(tx, id);
 }
@@ -1241,6 +1337,7 @@ export async function undispatchTrip(tx: Tx, actor: SignedIn, id: string) {
     .limit(1);
   if (reached) throw tripState("A stop has been reached or skipped; clear its times first");
   await tx.update(trip).set({ dispatchedAt: null, dispatchedBy: null }).where(eq(trip.id, id));
+  await tx.delete(tripPaySnapshot).where(eq(tripPaySnapshot.tripId, id));
   tripEvent(tx, actor, "updated", before, { changed: ["status", "dispatch"] });
   return findTrip(tx, id);
 }

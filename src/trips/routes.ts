@@ -69,6 +69,9 @@ const TripStop = z
       description: "The load stop's appointment, or the trip stop's planned time",
     }),
     appointmentEnd: at,
+    unscheduled: z.boolean().openapi({
+      description: "A load's stop whose appointment is still to be scheduled (no times yet)",
+    }),
     load: z
       .object({ id: z.string(), loadNumber: z.string(), specialInstructions: z.string().nullable() })
       .nullable()
@@ -158,6 +161,14 @@ const Trip = z
     dispatch: z.object({ dispatchedAt: z.string().datetime(), dispatchedBy: z.string() }).nullable(),
     startedAt: z.string().datetime().nullable().openapi({ description: "When the freight came aboard" }),
     deliveredAt: z.string().datetime().nullable().openapi({ description: "The last stop's departure" }),
+    unscheduledStops: z
+      .number()
+      .int()
+      .openapi({
+        description:
+          "Stops not skipped whose appointment is still to be scheduled: a warning for the office. Dispatch is " +
+          "refused while the first stop is one (409 stop-unscheduled).",
+      }),
     completion: z.object({ completedAt: z.string().datetime(), completedBy: z.string() }).nullable(),
     cancellation: z
       .object({
@@ -519,7 +530,8 @@ const dispatchRoute = action(
   "Dispatch a trip",
   "An assigned trip with stops goes to its driver. Its truck, drivers and trailers must be active and in " +
     "service and on no other dispatched or moving trip, and its loads not cancelled. A dispatched trip is left as it is.",
-  "Not assigned (trip-state), asset-unavailable, driver-unavailable, on-another-trip, load-cancelled",
+  "Not assigned (trip-state), asset-unavailable, driver-unavailable, on-another-trip, load-cancelled, the first " +
+    "stop not yet scheduled (stop-unscheduled)",
 );
 const undispatchRoute = action(
   "delete",

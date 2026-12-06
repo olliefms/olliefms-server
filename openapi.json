@@ -2210,9 +2210,14 @@
             "type": "string",
             "description": "The IANA time zone the appointment is shown in"
           },
-          "appointmentStart": {
+          "appointmentKind": {
             "type": "string",
-            "description": "Local time in the stop's time zone, with its offset",
+            "enum": ["to_schedule", "fcfs", "appointment"],
+            "description": "to_schedule: not booked yet, no times. fcfs: first come, first served within the window. appointment: a booked time or window"
+          },
+          "appointmentStart": {
+            "type": ["string", "null"],
+            "description": "Local time in the stop's time zone, with its offset; null while to be scheduled",
             "example": "2026-12-04T15:00:00-06:00"
           },
           "appointmentEnd": {
@@ -2258,6 +2263,7 @@
           "serviceType",
           "facility",
           "timezone",
+          "appointmentKind",
           "appointmentStart",
           "appointmentEnd",
           "reference",
@@ -2416,6 +2422,11 @@
             "description": "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
             "example": "America/Chicago"
           },
+          "appointmentKind": {
+            "type": "string",
+            "enum": ["to_schedule", "fcfs", "appointment"],
+            "description": "Left out: appointment when appointmentStart is given (fcfs stays fcfs), else the stop's own, else to_schedule for a new stop. to_schedule clears the times; fcfs needs appointmentEnd."
+          },
           "appointmentStart": {
             "type": "string",
             "maxLength": 40,
@@ -2439,7 +2450,7 @@
             "maxLength": 10000
           }
         },
-        "required": ["type", "facilityId", "appointmentStart"],
+        "required": ["type", "facilityId"],
         "additionalProperties": false
       },
       "LoadRateItemInput": {
@@ -2598,6 +2609,11 @@
             "description": "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
             "example": "America/Chicago"
           },
+          "appointmentKind": {
+            "type": "string",
+            "enum": ["to_schedule", "fcfs", "appointment"],
+            "description": "Left out: appointment when appointmentStart is given (fcfs stays fcfs), else the stop's own, else to_schedule for a new stop. to_schedule clears the times; fcfs needs appointmentEnd."
+          },
           "appointmentStart": {
             "type": "string",
             "maxLength": 40,
@@ -2645,6 +2661,11 @@
             "maxLength": 64,
             "description": "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
             "example": "America/Chicago"
+          },
+          "appointmentKind": {
+            "type": "string",
+            "enum": ["to_schedule", "fcfs", "appointment"],
+            "description": "Left out: appointment when appointmentStart is given (fcfs stays fcfs), else the stop's own, else to_schedule for a new stop. to_schedule clears the times; fcfs needs appointmentEnd."
           },
           "appointmentStart": {
             "type": "string",
@@ -2832,6 +2853,10 @@
             "format": "date-time",
             "description": "The last stop's departure"
           },
+          "unscheduledStops": {
+            "type": "integer",
+            "description": "Stops not skipped whose appointment is still to be scheduled: a warning for the office. Dispatch is refused while the first stop is one (409 stop-unscheduled)."
+          },
           "completion": {
             "type": ["object", "null"],
             "properties": {
@@ -2898,6 +2923,7 @@
           "dispatch",
           "startedAt",
           "deliveredAt",
+          "unscheduledStops",
           "completion",
           "cancellation",
           "createdBy",
@@ -3144,6 +3170,10 @@
             "type": ["string", "null"],
             "description": "Local time in the stop's time zone, with its offset"
           },
+          "unscheduled": {
+            "type": "boolean",
+            "description": "A load's stop whose appointment is still to be scheduled (no times yet)"
+          },
           "load": {
             "type": ["object", "null"],
             "properties": {
@@ -3216,6 +3246,7 @@
           "timezone",
           "appointmentStart",
           "appointmentEnd",
+          "unscheduled",
           "load",
           "loadStop",
           "notes",
@@ -20649,7 +20680,7 @@
             }
           },
           "409": {
-            "description": "Not assigned (trip-state), asset-unavailable, driver-unavailable, on-another-trip, load-cancelled, or idempotency-in-progress",
+            "description": "Not assigned (trip-state), asset-unavailable, driver-unavailable, on-another-trip, load-cancelled, the first stop not yet scheduled (stop-unscheduled), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

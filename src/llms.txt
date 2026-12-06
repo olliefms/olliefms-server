@@ -273,7 +273,10 @@ A PATCH changes only the fields it names: nothing else is recomputed or cleared.
 list in order: an entry with an `id` edits that stop, changing only the fields it gives; one without is a new
 stop; a stop left out is removed. Stop ids stay the same through edits and moves. To change one stop, PATCH
 /v1/loads/{id}/stops/{stopId} with just its fields. A stop is `{type, serviceType?, facilityId, timezone?,
-appointmentStart, appointmentEnd?, reference?, label?, notes?}`: `type` pickup or delivery; `serviceType` pre_loaded,
+appointmentKind?, appointmentStart?, appointmentEnd?, reference?, label?, notes?}`: `appointmentKind` to_schedule (no
+times yet), fcfs (a first come, first served window: start and end) or appointment (a booked time or window); left
+out, appointment when a start is given, else the stop's own, else to_schedule. The first stop is a pickup and no
+delivery starts before the first pickup (400). `type` pickup or delivery; `serviceType` pre_loaded,
 live_load or relay for a pickup, live_unload, drop_and_hook or relay for a delivery, or null for not known;
 `reference` is the pickup or delivery number; `label` is shown to the driver in place of the facility's name. Each
 stop answers `trip`: `{tripId, tripNumber, actualArrival, actualDeparture}` of the trip carrying it, or null. A stop a
@@ -336,7 +339,9 @@ Times are local to the stop or with an offset. An arrival waits for every earlie
 `stop-order`); actual times need a dispatched trip (409 `trip-state`) and at most 15 minutes ahead of now (400).
 Stops answer `type`, `name` (label, else the load stop's label, else the facility's name), `appointmentStart`,
 `appointmentEnd`, the actuals, `skipped`, `lateMinutes` and `dwellMinutes` (null when a side is missing), and `load`
-`{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`.
+`{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`; `unscheduled` for a load stop still
+to be scheduled. A trip answers `unscheduledStops`; dispatch is refused while its first stop is unscheduled (409
+`stop-unscheduled`).
 
 `status` is generated: `assigned` with a truck and a driver; PUT /v1/trips/{id}/dispatch (409 `trip-state` without
 stops or assignment; 409 `on-another-trip` when its truck, drivers or trailers are on another dispatched or in-transit
@@ -351,7 +356,8 @@ at at `releasedAt` (default now). A TONU never cancels the load. DELETE /v1/trip
 DELETE /v1/trips/{id} (`trips:delete`) answers 204 for a trip never dispatched that no trip follows (409
 `trip-in-use`). A write that would leave an invoiced load undelivered is 409 `load-invoiced`.
 
-With `pay:read` a trip answers `payRates` (its own) and `pay`: per driver, each rate with its `source` (trip, driver
+Driver and terminal rates are copied onto the trip at dispatch, so later changes to them never reprice it; the
+trip's own rates still override. With `pay:read` a trip answers `payRates` (its own) and `pay`: per driver, each rate with its `source` (trip, driver
 or terminal), loaded and deadhead miles and amounts (loaded 0 on a cancelled trip), extra service stops beyond two
 (none on a cancelled trip), detention at service stops from the later of arrival and appointment start beyond free
 dwell (none at a stop reached more than `lateGraceMinutes` after its appointment; null for a late stop with no grace

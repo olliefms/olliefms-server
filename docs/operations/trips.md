@@ -92,7 +92,10 @@ A service account that runs dispatch needs `trips:read`, `trips:write`,
   `PATCH /v1/trips/{id}/stops/{stopId}`. Stop ids never change, and the
   trip's chain is not touched.
 - **Dispatching**: `PUT /v1/trips/{id}/dispatch` sends an assigned trip with
-  stops to its driver. Its truck, drivers and trailers must be active, in
+  stops to its driver. Its first stop must have an appointment booked (409
+  `stop-unscheduled`); later stops still to be scheduled show in the trip's
+  `unscheduledStops` and on each stop as `unscheduled`, for the office to
+  book on the way. Its truck, drivers and trailers must be active, in
   service and not on another dispatched or moving trip (409
   `on-another-trip`). `DELETE` on the same path undoes it until a stop is
   reached.
@@ -130,7 +133,10 @@ A service account that runs dispatch needs `trips:read`, `trips:write`,
 
 ## Pay
 
-Pay is shown with `pay:read` only, per driver. Each rate
+Pay is shown with `pay:read` only, per driver. Rates are fixed at dispatch:
+each driver's own (else terminal) rates are copied onto the trip when it is
+dispatched, so a raise entered later never reprices a trip already sent. Set
+a trip's own rate (`payRates` on the trip) to change one after dispatch. Each rate
 (`loadedRatePerMile`, `deadheadRatePerMile`, `extraStopFee`,
 `detentionRatePerHour`, `freeDwellMinutes`, `lateGraceMinutes`, `tonuPay`) is the trip's, else the
 driver's, else the driver's terminal's, and the answer says which. While a

@@ -520,7 +520,10 @@ the trip's, else the driver's, else the terminal's rates; detention counts at
 pickups and deliveries from the later of arrival and appointment, and a TONU
 pays a flat `tonuPay` with no loaded miles. A truck later than
 `lateGraceMinutes` for its appointment earns no detention there. Set
-`tonuPay` and `lateGraceMinutes` on each terminal after upgrading. A driver or truck
+`tonuPay` and `lateGraceMinutes` on each terminal after upgrading. Rates are
+copied onto a trip when it is dispatched, so a later raise never reprices it.
+A stop's appointment can be left to be scheduled; a trip is dispatched once
+its first stop is booked. A driver or truck
 on a dispatched or moving trip cannot go out on another, and one on any open
 trip cannot be archived. This feature adds no setting.
 

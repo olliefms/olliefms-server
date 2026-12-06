@@ -31,6 +31,7 @@ export type TripStopView = {
   timezone: string;
   appointmentStart: string | null;
   appointmentEnd: string | null;
+  unscheduled: boolean;
   load: { id: string; loadNumber: string; specialInstructions: string | null } | null;
   loadStop: { id: string; reference: string | null; label: string | null; notes: string | null } | null;
   notes: string | null;
@@ -69,6 +70,7 @@ export type TripView = {
   payRates: PayRates;
   pay: DriverPayView[];
   stops: TripStopView[];
+  unscheduledStops: number;
   dispatch: { dispatchedAt: string; dispatchedBy: string } | null;
   startedAt: string | null;
   deliveredAt: string | null;
@@ -93,6 +95,7 @@ const BASE = fields<TripView>()(
   "dispatch",
   "startedAt",
   "deliveredAt",
+  "unscheduledStops",
   "completion",
   "cancellation",
   "createdBy",
@@ -150,16 +153,25 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
   const tripRates = payRatesOf(row);
   const driverRates = payRatesOf(d.rates);
   const terminalRates = d.terminalRates ? payRatesOf(d.terminalRates) : null;
+  // Once dispatched, the driver's and terminal's rates are the ones copied
+  // onto the trip then; only the trip's own rates override them.
+  const snapshot = d.snapshot ? payRatesOf(d.snapshot.rates) : null;
   const rates = {} as DriverPayView["rates"];
   for (const field of PAY_RATE_FIELDS) {
     rates[field] =
       tripRates[field] !== null
         ? { value: tripRates[field], source: "trip" }
-        : driverRates[field] !== null
-          ? { value: driverRates[field], source: DRIVER_KIND }
-          : terminalRates && terminalRates[field] !== null
-            ? { value: terminalRates[field], source: "terminal" }
-            : { value: null, source: null };
+        : snapshot && d.snapshot
+          ? {
+              value: snapshot[field],
+              source:
+                snapshot[field] === null ? null : ((d.snapshot.sources[field] ?? null) as Rate["source"]),
+            }
+          : driverRates[field] !== null
+            ? { value: driverRates[field], source: DRIVER_KIND }
+            : terminalRates && terminalRates[field] !== null
+              ? { value: terminalRates[field], source: "terminal" }
+              : { value: null, source: null };
   }
   const cancelled = row.cancelledAt !== null;
   const isTonu = cancelled && row.cancelReason === "tonu";
@@ -230,6 +242,7 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
     facility: s.place,
     timezone: s.zone,
     appointmentStart: at(s.plannedStart),
+    unscheduled: s.unscheduled,
     appointmentEnd: at(s.plannedEnd),
     load: s.loadStop
       ? {
@@ -273,6 +286,7 @@ function viewOf(row: TripRecord, office: boolean): TripView {
     payRates: payRatesOf(row),
     pay: row.drivers.map((d) => payOf(row, d)),
     stops: row.stops.map((s) => stopView(s, office)),
+    unscheduledStops: row.stops.filter((s) => s.unscheduled && s.skippedAt === null).length,
     dispatch:
       row.dispatchedAt && row.dispatchedBy
         ? { dispatchedAt: row.dispatchedAt.toISOString(), dispatchedBy: row.dispatchedBy }

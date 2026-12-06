@@ -22,7 +22,8 @@ export type StopView = {
   serviceType: string | null;
   facility: { id: string; name: string; city: string; state: string };
   timezone: string;
-  appointmentStart: string;
+  appointmentKind: string;
+  appointmentStart: string | null;
   appointmentEnd: string | null;
   reference: string | null;
   label: string | null;
@@ -142,7 +143,8 @@ function viewOf(row: LoadRecord): LoadView {
       serviceType: s.serviceType,
       facility: { id: s.facilityId, name: s.facilityName, city: s.facilityCity, state: s.facilityState },
       timezone: s.timezone,
-      appointmentStart: formatInZone(s.appointmentStart, s.timezone),
+      appointmentKind: s.appointmentKind,
+      appointmentStart: s.appointmentStart ? formatInZone(s.appointmentStart, s.timezone) : null,
       appointmentEnd: s.appointmentEnd ? formatInZone(s.appointmentEnd, s.timezone) : null,
       reference: s.reference,
       label: s.label,

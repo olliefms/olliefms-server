@@ -487,6 +487,83 @@ describe("trips", () => {
     expect(stopsOf(trip)[0]?.appointmentStart).toBe("2026-12-10T08:00:00-05:00");
   });
 
+  it("books appointments later: to be scheduled stops, first come first served, and dispatch waiting on the first", async () => {
+    // A stop to be scheduled has no times; a first come, first served one needs its window.
+    await refused(
+      send(owner, "POST", "/v1/loads", {
+        customerId,
+        stops: [
+          {
+            type: "pickup",
+            facilityId: fortWorth,
+            appointmentKind: "fcfs",
+            appointmentStart: "2026-12-10T08:00",
+          },
+        ],
+      }),
+      400,
+      "validation",
+    );
+    await refused(
+      send(owner, "POST", "/v1/loads", {
+        customerId,
+        stops: [{ type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-10T08:00" }],
+      }),
+      400,
+      "validation",
+    );
+    await refused(
+      send(owner, "POST", "/v1/loads", {
+        customerId,
+        stops: [
+          { type: "pickup", facilityId: fortWorth, appointmentStart: "2026-12-10T08:00" },
+          { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-09T08:00" },
+        ],
+      }),
+      400,
+      "validation",
+    );
+    const l = await ok(
+      send(owner, "POST", "/v1/loads", {
+        customerId,
+        stops: [
+          { type: "pickup", facilityId: fortWorth, appointmentKind: "to_schedule" },
+          { type: "delivery", facilityId: fairburn },
+        ],
+      }),
+      201,
+    );
+    expect(stopsOf(l).map((x) => [x.appointmentKind, x.appointmentStart])).toEqual([
+      ["to_schedule", null],
+      ["to_schedule", null],
+    ]);
+    let trip = await loadTrip(l, { truckId: (await rig([])).truck.id, driverId: (await freshDriver()).id });
+    expect(trip.unscheduledStops).toBe(2);
+    await refused(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`), 409, "stop-unscheduled");
+    // Booking the pickup as a first come, first served window lets it go; the delivery is still a warning.
+    const booked = await ok(
+      send(owner, "PATCH", `/v1/loads/${l.id}/stops/${stopsOf(l)[0]?.id}`, {
+        appointmentKind: "fcfs",
+        appointmentStart: "2026-12-10T08:00",
+        appointmentEnd: "2026-12-10T14:00",
+      }),
+    );
+    expect(stopsOf(booked)[0]).toMatchObject({
+      appointmentKind: "fcfs",
+      appointmentStart: "2026-12-10T08:00:00-06:00",
+    });
+    trip = await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    expect(trip.unscheduledStops).toBe(1);
+    expect(stopsOf(trip).map((x) => x.unscheduled)).toEqual([false, true]);
+    // Giving a time books the delivery.
+    const delivery = await ok(
+      send(owner, "PATCH", `/v1/loads/${l.id}/stops/${stopsOf(l)[1]?.id}`, {
+        appointmentStart: "2026-12-11T09:00",
+      }),
+    );
+    expect(stopsOf(delivery)[1]?.appointmentKind).toBe("appointment");
+  });
+
   it("dispatches the next trip in the chain on delivery, and keeps equipment on one moving trip", async () => {
     const carl = await ok(send(owner, "POST", "/v1/drivers", { name: "Chain Carl" }), 201);
     const { truck } = await rig([carl.id]);
@@ -624,6 +701,19 @@ describe("trips", () => {
       tonu: { amount: 0 },
       total: 200,
     });
+    // A raise after dispatch doesn't reprice the trip; the trip's own rate still does.
+    await ok(send(owner, "PATCH", `/v1/drivers/${driverId}`, { payRates: { loadedRatePerMile: 2 } }));
+    trip = await ok(send(owner, "GET", `/v1/trips/${trip.id}`));
+    expect((trip.pay as Array<Record<string, unknown>>)[0]).toMatchObject({
+      rates: { loadedRatePerMile: { value: 1, source: "driver" } },
+      loaded: { amount: 100 },
+    });
+    trip = await ok(send(owner, "PATCH", `/v1/trips/${trip.id}`, { payRates: { loadedRatePerMile: 1.5 } }));
+    expect((trip.pay as Array<Record<string, unknown>>)[0]).toMatchObject({
+      rates: { loadedRatePerMile: { value: 1.5, source: "trip" } },
+      loaded: { amount: 150 },
+    });
+    await ok(send(owner, "PATCH", `/v1/drivers/${driverId}`, { payRates: { loadedRatePerMile: 1 } }));
     trip = await ok(stop(owner, trip, 2, { actualArrival: minutesAgo(30), actualDeparture: minutesAgo(20) }));
     // A TONU pays the flat, deadhead and the wait; no loaded miles. Five
     // minutes late is within the grace.

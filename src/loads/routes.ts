@@ -7,6 +7,7 @@ import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import {
+  APPOINTMENT_KINDS,
   CANCEL_REASONS,
   LOAD_KINDS,
   LOAD_STATUSES,
@@ -58,8 +59,13 @@ const Stop = z
     serviceType: z.enum(SERVICE_TYPES).nullable().openapi({ description: "Null: not known yet" }),
     facility: z.object({ id: z.string(), name: z.string(), city: z.string(), state: z.string() }),
     timezone: z.string().openapi({ description: "The IANA time zone the appointment is shown in" }),
-    appointmentStart: z.string().openapi({
-      description: "Local time in the stop's time zone, with its offset",
+    appointmentKind: z.enum(APPOINTMENT_KINDS).openapi({
+      description:
+        "to_schedule: not booked yet, no times. fcfs: first come, first served within the window. appointment: " +
+        "a booked time or window",
+    }),
+    appointmentStart: z.string().nullable().openapi({
+      description: "Local time in the stop's time zone, with its offset; null while to be scheduled",
       example: "2026-12-04T15:00:00-06:00",
     }),
     appointmentEnd: z
@@ -181,6 +187,11 @@ const stopFields = {
       "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed " +
       "when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
   }),
+  appointmentKind: z.enum(APPOINTMENT_KINDS).openapi({
+    description:
+      "Left out: appointment when appointmentStart is given (fcfs stays fcfs), else the stop's own, else " +
+      "to_schedule for a new stop. to_schedule clears the times; fcfs needs appointmentEnd.",
+  }),
   appointmentStart: appointmentIn,
   appointmentEnd: appointmentIn.nullable(),
   reference: optionalLine(100),
@@ -194,7 +205,8 @@ const NewStop = z
     serviceType: stopFields.serviceType.optional(),
     facilityId: stopFields.facilityId,
     timezone: stopFields.timezone.optional(),
-    appointmentStart: stopFields.appointmentStart,
+    appointmentKind: stopFields.appointmentKind.optional(),
+    appointmentStart: stopFields.appointmentStart.optional(),
     appointmentEnd: stopFields.appointmentEnd.optional(),
     reference: stopFields.reference.optional(),
     label: stopFields.label.optional(),
@@ -208,6 +220,7 @@ const StopEditFields = {
   serviceType: stopFields.serviceType.optional(),
   facilityId: stopFields.facilityId.optional(),
   timezone: stopFields.timezone.optional(),
+  appointmentKind: stopFields.appointmentKind.optional(),
   appointmentStart: stopFields.appointmentStart.optional(),
   appointmentEnd: stopFields.appointmentEnd.optional(),
   reference: stopFields.reference.optional(),

@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { check, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  check,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { principal } from "./principal.js";
 
@@ -22,9 +32,19 @@ export const customer = pgTable(
     billingState: text("billing_state"),
     billingPostalCode: text("billing_postal_code"),
     billingCountry: text("billing_country"),
-    // Where invoices are emailed, and who to call about them.
-    billingEmail: text("billing_email"),
+    // Where invoices are emailed (lowercase, distinct, in the order given),
+    // and who to call about them.
+    invoiceEmails: text("invoice_emails").array().notNull().default(sql`'{}'::text[]`),
     phone: text("phone"),
+    // Net days: an invoice is due this many days after its date. Null: due on
+    // the invoice date (due on receipt).
+    paymentTermsDays: integer("payment_terms_days"),
+    // How much this customer may owe at once, in the fleet's currency. Shown
+    // against what it owes now; never enforced (null: no limit set).
+    creditLimit: numeric("credit_limit", { precision: 12, scale: 2 }),
+    // The customer's FMCSA docket (MC) and USDOT numbers, digits only.
+    mcNumber: text("mc_number"),
+    dotNumber: text("dot_number"),
     notes: text("notes"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
@@ -47,5 +67,9 @@ export const customer = pgTable(
         and (${table.billingLine1} is not null or (${table.billingLine2} is null and ${table.billingPostalCode} is null))`,
     ),
     check("customer_billing_country_code", sql`${table.billingCountry} ~ '^[A-Z]{2}$'`),
+    check("customer_payment_terms_range", sql`${table.paymentTermsDays} between 0 and 365`),
+    check("customer_credit_limit_range", sql`${table.creditLimit} >= 0`),
+    check("customer_mc_number_digits", sql`${table.mcNumber} ~ '^[0-9]{1,8}$'`),
+    check("customer_dot_number_digits", sql`${table.dotNumber} ~ '^[0-9]{1,8}$'`),
   ],
 );

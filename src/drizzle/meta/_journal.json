@@ -281,6 +281,13 @@
       "when": 1796567157815,
       "tag": "0039_driver_asset_compliance",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796568439850,
+      "tag": "0040_invoices_billing_terms",
+      "breakpoints": true
     }
   ]
 }

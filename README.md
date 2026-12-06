@@ -493,10 +493,11 @@ sign in. When someone leaves, disable their account too (`olliefms user
 disable <user>`, or `POST /v1/principals/{id}/disable`). Writes are checked against the
 caller's account as it is now, as for terminals. This feature adds no setting.
 
-## Customers and loads
+## Customers, loads and invoices
 
-Customers are the bill-to parties (`/v1/customers`); loads are their orders,
-with planned pickups and deliveries and the revenue lines (`/v1/loads`).
+Customers are the bill-to parties (`/v1/customers`), with their billing
+terms; loads are their orders, with planned pickups and deliveries and the
+revenue lines (`/v1/loads`); invoices bill loads (`/v1/invoices`).
 `src/llms.txt` has the API detail and `docs/operations/loads-and-customers.md`
 the admin guide. Who may do what, by role:
 
@@ -507,7 +508,8 @@ the admin guide. Who may do what, by role:
 | See the load number and driver instructions of loads on own trips | yes | yes | yes | no | no | yes |
 | Read and change customers | yes | yes | yes | yes | no | no |
 | See and set revenue lines (`rates:read`, `rates:write`) | yes | yes | yes | yes | no | no |
-| Invoice, correct and void | yes | yes | yes | yes | no | no |
+| Issue, correct and void invoices; record payments (`loads:invoice`) | yes | yes | yes | yes | no | no |
+| See invoice and customer totals (`rates:read`) | yes | yes | yes | yes | no | no |
 | Cancel and reinstate loads | yes | yes | yes | no | no | no |
 | Delete loads (not once invoiced, nor once on a trip) | yes | yes | no | no | no | no |
 
@@ -521,6 +523,17 @@ every delivery stop has been departed on a trip. An invoiced load is closed
 except for its notes and tags until the invoice is voided. A load a trip still
 carries cannot be cancelled until that trip is cancelled or its stops are
 taken off it.
+
+An invoice is its own record: a number unique for ever (`INV-<year>-<n>` unless
+you give your own, which suits numbering carried on from an accounting
+system), an invoice date, a due date from the customer's payment terms, and
+the bill-to details and revenue lines copied in when it is issued, so editing
+the customer later never changes an invoice that went out. Voiding keeps the
+invoice under its number and frees the load to be corrected and billed again.
+Payment in full can be recorded, and an issued invoice past its due date shows
+as overdue. Customers carry payment terms (net days), invoice email
+addresses, MC and DOT numbers and a credit limit, which is shown against what
+the customer owes and has booked but never blocks a load.
 
 Every change to a load changes only the fields it names. Changing a stop's
 notes, for instance, never touches the load's miles or its other stops, and a
@@ -537,7 +550,9 @@ per customer among loads that are not cancelled, so a cancelled load can be
 tendered again under its number. Customers are archived, never deleted; an
 archived one keeps its loads and gets no new ones. Writes are checked against
 the caller's account as it is now, as for terminals. This feature adds no
-setting.
+setting. Upgrading past migration 0040 moves every invoiced load's number and
+date onto an invoice record and the single billing email into the invoice
+email list; see the operations guide.
 
 ## Trips
 

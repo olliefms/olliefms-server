@@ -216,7 +216,7 @@ describe("trips", () => {
     const { truck } = await rig([dan.id as string]);
     let trip = await loadTrip(l, { truckId: truck.id });
     // Freight loads wait for the delivery.
-    await refused(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, {}), 409, "load-not-delivered");
+    await refused(send(owner, "POST", "/v1/invoices", { loadId: l.id }), 409, "load-not-delivered");
     // Nothing is recorded before dispatch.
     await refused(stop(driverUser, trip, 0, { actualArrival: minutesAgo(300) }), 409, "trip-state");
     trip = await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
@@ -239,7 +239,7 @@ describe("trips", () => {
     expect(trip.deliveredAt).not.toBeNull();
     const loaded = await ok(send(owner, "GET", `/v1/loads/${l.id}`));
     expect(loaded.deliveredAt).toBe(trip.deliveredAt);
-    await ok(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, {}));
+    await ok(send(owner, "POST", "/v1/invoices", { loadId: l.id }), 201);
     // An invoiced load stays delivered.
     await refused(stop(dispatcher, trip, 1, { actualDeparture: null }), 409, "load-invoiced");
     // The office closes the trip; it is then fixed until reopened.

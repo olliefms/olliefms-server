@@ -32,7 +32,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `loads:read:self` | `olliefms:loads:read:self` | own | O F V T | in use | Read the load number and special instructions of loads on the caller's own trips |
 | `loads:write` | `olliefms:loads:write` | all | O F D | in use | Create and update loads, including their planned pickup and delivery stops |
 | `loads:delete` | `olliefms:loads:delete` | all | O F | in use | Hard-delete an open load (not cancelled or invoiced) |
-| `loads:invoice` | `olliefms:loads:invoice` | all | O F D B | in use | Mark a load invoiced, correct or void its invoice |
+| `loads:invoice` | `olliefms:loads:invoice` | all | O F D B | in use | Issue invoices for loads, correct or void them, and record their payment |
 | `loads:cancel` | `olliefms:loads:cancel` | all | O F D | in use | Cancel a load with a required reason, or reinstate it |
 | `rates:read` | `olliefms:rates:read` | field | O F D B | in use | Unmask revenue-side line items and their total on readable loads |
 | `rates:write` | `olliefms:rates:write` | field | O F D B | in use | Set revenue-side line items on a load |

@@ -16,7 +16,7 @@ Last updated 2026-12-06.
 | R20 | Drivers, trucks, trailers, seats and hitches, pay rates; driver declarations and self-service profile (#22) | #25 |
 | R21 | Customers, loads, planned stops and revenue lines; #20's partial-update rule | #30 |
 | R22 | Trips and trip stops (actuals, ETA, skips, labels), dispatch, TONU, completion, chained auto-dispatch and trip pay; freight loads invoiceable once every delivery stop is completed; `loads:read:self`; #20's stop editing; review D1 (pay frozen at dispatch) and D4 (stops before the appointment is booked); the trips review's detention, cancelled-trip and TONU pay rules | #32 |
-| R23 | Positions in their own table (batches, repeats ignored, retention), check calls (a log, ETA written to the stop), automatic arrival and departure at a facility geofence where a person's time always wins, running-late on stops; review D7's geofence radius and provisional time zone from the state; #19's positions outside the journal | R23 PR |
+| R23 | Positions in their own table (batches, repeats ignored, retention), check calls (a log, ETA written to the stop), automatic arrival and departure at a facility geofence where a person's time always wins, running-late on stops; review D7's geofence radius and provisional time zone from the state; #19's positions outside the journal | PR #37 |
 
 ## Next
 

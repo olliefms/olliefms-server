@@ -37,6 +37,33 @@ No device is changed or lost. After upgrading, look for them with
 `GET /v1/trucks?q=unknown-&archived=any`: give each active one its real unit
 number and details, or revoke its devices and archive it. It adds no setting.
 
+Migration 0037 adds, all nullable or with a default, so it only adds:
+`classification` (default `company`) and `terminated_on` on `driver`;
+`ownership` (default `fleet`), `owner_name`, `inspection_due_on` and
+`registration_expires_on` on `truck`; the two dates on `trailer`; and
+`dropped_facility_id` on `trailer_hitch`. Existing drivers become company
+drivers and existing trucks fleet-owned: correct owner-operators and leased
+trucks after upgrading (`GET /v1/drivers`, `PATCH` each). It adds no
+environment variable. It also adds two built-in roles, `billing` and `safety`
+(see Roles), which no existing account holds until you give it to them. With an
+external identity provider, add the two roles there if you want them; nothing
+changes for accounts that do not hold them.
+
+## Roles
+
+| Role | Can do here |
+|---|---|
+| `owner`, `fleet_manager` | Everything, including deleting records with no history and pay rates |
+| `dispatcher` | Read and change drivers, trucks, trailers, rosters and hitches, compliance dates included |
+| `safety` | The same as a dispatcher here, plus `compliance:read` and `compliance:write`; no loads, rates or pay |
+| `billing` | Nothing here: billing reads loads, invoices and keeps customers |
+| `driver` | Their own profile (`/v1/me/driver`) only |
+
+Give `olliefms user add --role safety` (or `user role add <user> safety`) to
+whoever keeps driver files and equipment paperwork, and `billing` to whoever
+invoices. Both are narrower than `dispatcher`, so an owner or fleet manager can
+create and change them.
+
 ## Setting up
 
 1. Create at least one terminal first (`POST /v1/terminals`). The first one is
@@ -72,10 +99,11 @@ Who may change each field of a driver profile:
 | `licenseNumber`, `licenseState`, `licenseExpiresOn` | the fleet |
 | `cdlClass` (A, B or C), `cdlEndorsements` (H, N, P, S, T, X) | the fleet |
 | `medicalCardExpiresOn`, `hiredOn`, `dateOfBirth` | the fleet |
+| `classification` (company, owner_operator, lease_purchase), `terminatedOn` | the fleet |
 | `payRates` | the fleet, with `pay:write` |
 
-"The fleet" means anyone with `drivers:write`: owners, fleet managers and
-dispatchers. A driver changes their own fields through `PATCH /v1/me/driver`
+"The fleet" means anyone with `drivers:write`: owners, fleet managers,
+dispatchers and safety. A driver changes their own fields through `PATCH /v1/me/driver`
 while signed in with the account linked to their profile (setting up, step 4);
 a driver who is not linked, or whose profile is archived, gets 404 there.
 `GET /v1/me/driver` shows the driver their profile and lists the fields they
@@ -109,18 +137,61 @@ Setting any rate needs `pay:write` as well as the record's own write scope
 (403 `insufficient_scope` otherwise). Events name `payRates` as changed but
 never carry a value.
 
+## Classification and ownership
+
+A driver's `classification` says how they work for the fleet: `company`
+(an employee), `owner_operator` (drives their own truck under your authority)
+or `lease_purchase` (drives a truck they are buying from you). A truck's
+`ownership` is `fleet`, `leased` (from a leasing company) or `owner_operator`,
+with `ownerName` for whose it is. Today both are records and list filters
+(`?classification=`, `?ownership=`). Percentage, hourly and flat pay for
+owner-operators and local drivers come with settlements, after R25 (see
+`docs/ROADMAP.md`); until then every driver is paid by the per-mile rates.
+
+## Compliance dates
+
+- **Drivers**: `licenseExpiresOn`, `medicalCardExpiresOn`, and `terminatedOn`,
+  the last day of employment. Termination is kept apart from archiving: 49 CFR
+  391.51 keeps a driver's qualification file three years after employment
+  ends, so keep the record, with its date, rather than deleting it. From that
+  date (in the default terminal's time zone) the driver cannot be seated in a
+  truck (409 `driver-unavailable`), and it cannot be set to today or earlier
+  while they are seated (409 `driver-in-use`); a future date (notice) can.
+  They stay seated past a future date until someone takes them off: nothing
+  unseats them automatically. Clearing the date (a rehire) lets them be seated
+  again. `terminatedOn` is never before `hiredOn` (400).
+- **Trucks and trailers**: `inspectionDueOn` (the annual inspection, 49 CFR
+  396.17) and `registrationExpiresOn`. `GET /v1/trucks?complianceDueBy=2027-01-31`
+  (and the same on trailers) lists units with either falling on or before that
+  date; run it monthly. Nothing refuses dispatching an overdue unit yet:
+  warnings at dispatch and expiry notifications come with R25.
+
 ## Day to day
 
 - **Out of service**: `PATCH` a truck or trailer with `outOfService: true` and
   an optional `outOfServiceReason`; `false` puts it back and clears the reason.
   `GET /v1/trucks?outOfService=true` lists them.
-- **Someone leaves**: take them off their truck's roster, then archive the
-  driver (`archived: true`). A seated driver cannot be archived (409
+- **Someone leaves**: take them off their truck's roster, set their
+  `terminatedOn`, then archive the driver (`archived: true`). A seated driver cannot be archived (409
   `driver-in-use`). An archived driver's account no longer reaches the
   driver's records under `:self` scopes; restoring the driver restores that.
 - **A unit is sold or scrapped**: clear its roster and trailers and revoke its
   devices (a truck), or drop it from its truck (a trailer), then archive it.
   One in use is 409 `asset-in-use`.
+- **A trailer left somewhere**: when dropping it (leaving it out of
+  `PUT /v1/trucks/{id}/trailers`), give `dropFacilityId`, an active facility.
+  The trailer then shows `droppedAt` and `droppedFacilityId` until it is hooked
+  again, and `GET /v1/trailers?droppedFacilityId=<id>` lists every trailer
+  sitting there. A trailer moved straight to another truck is not a drop and
+  records no facility.
+- **A change entered late**: both roster calls take `effectiveAt`, the time
+  the change really happened, up to 7 days back. Device actions since then are
+  credited to the drivers seated from that time. It is refused (409
+  `roster-history-conflict`) when it is before a change already recorded for
+  that truck or any driver or trailer it names, since that would put a driver
+  in two trucks at once; enter changes in the order they happened. A time in
+  the future is 400. The 7 days are fixed in the code (`MAX_BACKDATE_DAYS` in
+  `src/assets/store.ts`), not a setting.
 - **A record made by mistake**: `DELETE` works (`drivers:delete` or
   `assets:delete`, owners and fleet managers) only while it has no history: no
   seat, no hitch, no device (even a revoked one) and, later, no trip. Otherwise 409
@@ -155,6 +226,6 @@ order by s.seated_at desc;
 ```
 
 What a truck has pulled: the same over `trailer_hitch` (`hooked_at`,
-`dropped_at`, `position`). Rows with a null end are current. Change seats and
+`dropped_at`, `position`, `dropped_facility_id`). Rows with a null end are current. Change seats and
 hitches only through the API, which keeps the one-truck-per-driver and
 one-truck-per-trailer rules and writes the events.

@@ -112,7 +112,7 @@ olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifica
 Drivers, trucks and trailers (read and write), compliance and maintenance; no load, rate, pay, settlement, user or `system:admin` scope.
 
 ```text
-olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:events:read olliefms:devices:read olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:compliance:read olliefms:compliance:write olliefms:maintenance:read olliefms:maintenance:write olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write
+olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:events:read olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:maintenance:read olliefms:maintenance:write olliefms:compliance:read olliefms:compliance:write
 ```
 
 #### driver (21 scopes)

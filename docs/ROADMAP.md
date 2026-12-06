@@ -23,10 +23,12 @@ Last updated 2026-12-05.
 | R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20); freight loads become invoiceable once every delivery stop is completed (R21 refuses them until then) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining |
 | R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands |
 | R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20) |
-| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening |
+| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6) |
 
 After R25: the previous version's backlog items the scope catalog marks
-"Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance
+"Backfill" (settlements #396, which also adds percentage-of-linehaul, hourly
+and flat driver pay for owner-operators and local drivers, keyed off the
+driver classification R20 now records (review D5), fuel #397, tolls #398, permits #399, insurance
 #400, scale tickets #402) and hours of service (#401, scopes still backlog).
 Those numbers are the old repository's issues.
 

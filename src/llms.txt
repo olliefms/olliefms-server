@@ -172,17 +172,20 @@ another moves it. Unsetting the default, archiving it, or making an archived ter
 
 ## Drivers
 
-GET /v1/drivers (cursor pages, oldest first; `q` finds text in the name; `terminalId`; `archived` as for terminals)
+GET /v1/drivers (cursor pages, oldest first; `q` finds text in the name; `terminalId`; `classification`; `archived` as for terminals)
 and GET /v1/drivers/{id} need `drivers:read`. POST /v1/drivers `{name, terminalId?, principalId?, phone?, email?,
-licenseNumber?, licenseState?, licenseExpiresOn?, cdlClass?, cdlEndorsements?, medicalCardExpiresOn?, hiredOn?,
-dateOfBirth?, hasPet?, smokes?, notes?, payRates?}` and PATCH /v1/drivers/{id} need
-`drivers:write` (owner, fleet manager, dispatcher). Without `terminalId` a new driver is based at the default
+licenseNumber?, licenseState?, licenseExpiresOn?, cdlClass?, cdlEndorsements?, medicalCardExpiresOn?, classification?,
+hiredOn?, terminatedOn?, dateOfBirth?, hasPet?, smokes?, notes?, payRates?}` and PATCH /v1/drivers/{id} need
+`drivers:write` (owner, fleet manager, dispatcher, safety). Without `terminalId` a new driver is based at the default
 terminal; a missing or archived one is 409 `terminal-unavailable`. `principalId` links the driver to a user's
 principal, which then reaches the driver's records under `:self` scopes (`GET /v1/me` shows `driverProfileId`); a
 missing principal, a device or service account, or one linked to another driver is 409 `principal-unavailable`.
 `licenseState` is a state or province code (stored uppercase); dates are YYYY-MM-DD. `cdlClass` is `A`, `B`, `C`
 or null; `cdlEndorsements` is a list of `H` (hazmat), `N` (tank), `P` (passenger), `S` (school bus), `T`
-(doubles/triples), `X` (tank and hazmat), answered sorted without repeats. `hasPet` and `smokes` are the driver's
+(doubles/triples), `X` (tank and hazmat), answered sorted without repeats. `classification` is `company` (the default),
+`owner_operator` or `lease_purchase`. `terminatedOn` is the last day of employment, apart from archiving: not before
+`hiredOn` (400); once it has come (in the default terminal's time zone) the driver cannot be seated (409
+`driver-unavailable`), and it cannot be set to such a date on a seated driver (409 `driver-in-use`). `hasPet` and `smokes` are the driver's
 own declarations (true, false, or null for not declared); `declaredAt` is when either last changed. The answer has
 `truckId`, the truck the driver is seated in now. `archived: true` archives (refused while seated: 409
 `driver-in-use`); an archived driver's principal reaches nothing under `:self`. DELETE /v1/drivers/{id}
@@ -203,12 +206,14 @@ needs `pay:write` too (403 `insufficient_scope`). In a PATCH only the rates give
 ## Trucks and trailers
 
 GET /v1/trucks and GET /v1/trailers (cursor pages, oldest first; `q` finds text in the unit number, VIN or plate;
-`terminalId`; `outOfService=true|false`; `archived`; trailers also `type`) and GET /v1/trucks/{id},
-/v1/trailers/{id} need `assets:read`. POST and PATCH need `assets:write` (owner, fleet manager, dispatcher):
-a truck is `{unitNumber, terminalId?, year?, make?, model?, vin?, plate?, plateState?, notes?, outOfService?,
-outOfServiceReason?}`; a trailer has `type` (dry_van, reefer, flatbed, step_deck, double_drop, conestoga,
+`terminalId`; `outOfService=true|false`; `complianceDueBy=YYYY-MM-DD`, inspection due or registration running out on or
+before it; `archived`; trucks also `ownership`; trailers also `type` and `droppedFacilityId`) and GET /v1/trucks/{id},
+/v1/trailers/{id} need `assets:read`. POST and PATCH need `assets:write` (owner, fleet manager, dispatcher, safety):
+a truck is `{unitNumber, terminalId?, year?, make?, model?, ownership?, ownerName?, vin?, plate?, plateState?,
+inspectionDueOn?, registrationExpiresOn?, notes?, outOfService?, outOfServiceReason?}`, `ownership` being `fleet`
+(default), `leased` or `owner_operator`; a trailer has the same compliance dates and `type` (dry_van, reefer, flatbed, step_deck, double_drop, conestoga,
 tanker, hopper, dump, container_chassis, car_hauler, other), `lengthFeet?`, `ownership?` (fleet by default,
-carrier, customer or other) and `ownerName?` instead of `model`. A unit number is unique among active trucks (and
+carrier, customer or other) and `ownerName?` instead of `model` and the truck's ownership. A unit number is unique among active trucks (and
 among active trailers) ignoring case: 409 `name-taken`. `outOfService: true` marks it out of service from now,
 with an optional reason; `false` clears both. DELETE (`assets:delete`, owner and fleet manager) answers 204; one
 with history (a seat, a hitch, a truck's device, later a trip) is 409 `asset-in-use`. A truck with drivers seated,
@@ -216,9 +221,14 @@ trailers hooked or a device not revoked cannot be archived (409 `asset-in-use`).
 
 PUT /v1/trucks/{id}/roster `{driverIds}` seats drivers in a truck: none, one or a team of two. It sets the whole
 roster: a driver seated in another truck moves here, and one left out is unseated. PUT /v1/trucks/{id}/trailers
-`{trailerIds}` sets the trailers it pulls, front to back, up to three, the same way. Both need `assets:write` and
+`{trailerIds, dropFacilityId?}` sets the trailers it pulls, front to back, up to three, the same way; a trailer left
+out is dropped, at `dropFacilityId` when given (an active facility, else 409 `facility-unavailable`), and a trailer
+not hooked shows `droppedAt` and `droppedFacilityId` from its last drop. Both bodies take `effectiveAt?`, an
+ISO time when a change entered late took effect: up to 7 days back (400 beyond, or in the future), and never before
+the last change recorded for the truck or anyone or anything named (409 `roster-history-conflict`). Both need `assets:write` and
 answer with the truck, whose `driverIds` and `trailerIds` are what is seated and hooked now (a trailer's `truckId`
-is the truck pulling it). An archived truck, driver or trailer is 409 `asset-unavailable` or `driver-unavailable`.
+is the truck pulling it). An archived truck, driver or trailer, or a terminated driver, is 409 `asset-unavailable` or
+`driver-unavailable`.
 Seats and hitches are kept as dated history; a truck device's actions are credited to the drivers seated then. A
 truck with drivers seated or trailers hooked, or a hooked trailer, cannot be archived (409 `asset-in-use`).
 
@@ -247,7 +257,7 @@ cannot be archived either (409 `facility-in-use`).
 A customer is a bill-to party: the shipper, broker or agent a load is invoiced to. GET /v1/customers (cursor pages,
 oldest first; `q` finds text in the name; `archived` as for terminals) and GET /v1/customers/{id} need
 `customers:read`. POST /v1/customers `{name, billingAddress?, billingEmail?, phone?, notes?}` and PATCH
-/v1/customers/{id} need `customers:write` (owner, fleet manager, dispatcher). `billingAddress` is shaped like a
+/v1/customers/{id} need `customers:write` (owner, fleet manager, dispatcher, billing). `billingAddress` is shaped like a
 facility's address, or null; a PATCH replaces it whole. Names are unique among active customers, ignoring case (409
 `name-taken`). `archived: true` archives: the customer keeps its loads but gets no new ones (409
 `customer-unavailable`). There is no delete.

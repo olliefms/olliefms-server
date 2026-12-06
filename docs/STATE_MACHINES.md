@@ -1005,6 +1005,9 @@ Since R20 (migration 0033). One `driver` row per person who drives; `created_by`
 | Archived | `PATCH` `archived: false` | Active |
 | Active or Archived | `DELETE /v1/drivers/{id}` (`drivers:delete`) | Deleted |
 | Active or Archived | `DELETE` while a seat (or, later, a trip) refers to it | refused, 409 `driver-in-use` |
+| Seated | `PATCH` `terminatedOn` on or before the fleet's date | refused, 409 `driver-in-use` |
+
+Employment is not a state: `terminated_on` (since migration 0037) is a date beside archiving, which a driver may have while active or archived. A driver whose `terminated_on` has come (on or before the fleet's date, `fleetToday` in `src/fleet/common.ts`) is terminated: they cannot be seated (section 24). Clearing the date (a rehire) undoes that.
 
 Invariants:
 
@@ -1016,6 +1019,8 @@ Invariants:
 - **D6.** `has_pet` and `smokes` are null until declared. Any write that changes either sets `declared_at` and `declared_by` to that write's time and caller in the same row update (CHECK `driver_declared_by`: both null or both set); events name the field, never `declared_at`.
 - **D7.** `cdl_class` is null or A, B or C; `cdl_endorsements` is a subset of H, N, P, S, T, X (CHECK constraints), stored sorted without repeats.
 - **D8.** `PATCH /v1/me/driver` (`me:write`) changes only `DRIVER_EDITABLE_FIELDS` (`src/drivers/editable.ts`) on the caller's own active driver, found by `driverProfileIdFor` inside the write's transaction; any other field is 400 and no linked driver is 404. `GET /v1/me/driver` names the same list in `editableFields`.
+- **D9.** `classification` is `company` (the default), `owner_operator` or `lease_purchase` (CHECK `driver_classification_known`). Since migration 0037; settlements (#396) will pay each kind differently.
+- **D10.** `terminated_on` is null or not before `hired_on` (CHECK `driver_terminated_after_hired`; 400 from the store first). A seated driver can be given a future `terminated_on`, and stays seated past it until someone unseats them: expiry notifications come with R25.
 
 ## 23. Truck and trailer
 
@@ -1038,7 +1043,8 @@ Invariants:
 - **A1.** Unit numbers are unique among active trucks, and separately among active trailers, ignoring case (partial unique indexes `truck_unit_number_active`, `trailer_unit_number_active`): 409 `name-taken`.
 - **A2.** `out_of_service_reason` is set only while `out_of_service_at` is (CHECK `*_out_of_service_reason`).
 - **A3.** `terminal_id` follows D2.
-- **A4.** A trailer's `type` and `ownership` are from fixed lists (CHECKs `trailer_type_known`, `trailer_ownership_known`).
+- **A4.** A trailer's `type` and `ownership` are from fixed lists (CHECKs `trailer_type_known`, `trailer_ownership_known`); so is a truck's `ownership`, `fleet` (the default), `leased` or `owner_operator` (CHECK `truck_ownership_known`, since migration 0037). `owner_name` is free text and is not tied to the ownership.
+- **A7.** `inspection_due_on` and `registration_expires_on` (since migration 0037) are plain dates set with `assets:write` and shown to `assets:read`. Nothing refuses a unit past either yet; dispatch warnings and expiry notifications come with R25.
 - **A5.** Each create, change and delete writes one event (`truck.*`, `trailer.*`) last in its transaction, shown to `assets:read`. A patch that changes nothing writes no row and no event.
 - **A6.** A device's `truck_id` has no foreign key yet (section 3), so the delete check does not see devices until it does.
 
@@ -1048,11 +1054,18 @@ Since R20 (migration 0033). `truck_seat` rows are drivers seated in trucks; `tra
 
 | From | Event | To |
 | --- | --- | --- |
-| (none) | Named in a truck's roster (trailers) | Current seat (hitch), started now |
+"At" below is the call's effective time: now, or `effectiveAt` up to `MAX_BACKDATE_DAYS` (7) back (since migration 0037).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | Named in a truck's roster (trailers) | Current seat (hitch), started at the effective time |
 | Current | Named again in the same truck (for a hitch: in the same position) | Current, unchanged |
-| Current | Left out of its truck's roster (trailers) | Ended now |
-| Current | Named in another truck's roster (trailers) | Ended now, and a current one in the other truck |
+| Current | Left out of its truck's roster (trailers) | Ended at the effective time; a hitch records `dropFacilityId` as `dropped_facility_id` |
+| Current | Named in another truck's roster (trailers) | Ended at the effective time, and a current one in the other truck (no drop facility) |
 | (none) | Named, while the truck, driver or trailer is archived | refused, 409 `asset-unavailable` or `driver-unavailable` |
+| (none) | Named, while the driver is terminated at the effective time | refused, 409 `driver-unavailable` |
+| any | `effectiveAt` before the latest start or end of any seat (hitch) of the truck or of a driver (trailer) named | refused, 409 `roster-history-conflict` |
+| any | `effectiveAt` more than 7 days back, or more than a minute ahead (taken as now when less) | refused, 400 `validation` |
 
 Invariants:
 
@@ -1061,7 +1074,9 @@ Invariants:
 - **S3.** An end is never before its start, and is set with who ended it (CHECKs `*_order`, `truck_seat_unseated_by`, `trailer_hitch_dropped_by`).
 - **S4.** Archived trucks, drivers and trailers get no new seat or hitch, and none with a current one is archived (sections 22 and 23), so every current seat and hitch joins active rows.
 - **S5.** Every truck whose roster or trailers changed gets one `truck.updated` (`changed: ["driverIds"]` or `["trailerIds"]`, with the new list), this truck first. A call that changes nothing writes no row and no event.
-- **S6.** `rosterAt(truck, t)` is the seats current at `t`. A device's action (R22 to R24) is credited to it, so a later roster change never rewrites who it was credited to.
+- **S6.** `rosterAt(truck, t)` is the seats current at `t`. A device's action (R22 to R24) is credited to it, so a later roster change never rewrites who it was credited to. A backdated change does rewrite `rosterAt` for the time since its effective time; that is its purpose, and S7 keeps it from reaching behind any recorded change.
+- **S7.** A backdated change starts and ends rows at its effective time, which is never before the latest start or end of a seat (hitch) of the truck or of anyone (anything) named. So rows of one driver (trailer) never overlap, ends never precede starts, and a trailer's latest hitch by `hooked_at` is its current one if it has one. `truck.updated` carries `effectiveAt` when the time was in the past.
+- **S8.** `dropped_facility_id` is set only on an ended hitch (CHECK `trailer_hitch_dropped_facility`), only for a trailer left out of its truck's list (not moved), and only to a facility that was active then. A trailer answer shows `droppedAt` and `droppedFacilityId` from its latest hitch while it is not hooked; `GET /v1/trailers?droppedFacilityId=` finds trailers whose latest hitch was dropped there.
 
 ## 25. Customer
 

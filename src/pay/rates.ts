@@ -37,6 +37,7 @@ const shape = {
   extraStopFee: money("Pay per service stop beyond the first two of a trip"),
   detentionRatePerHour: money("Pay per hour at a stop beyond the free dwell time"),
   freeDwellMinutes: minutes,
+  tonuPay: money("Flat pay for a trip cancelled as a TONU (truck ordered, not used)"),
 };
 
 export const PayRatesSchema = z.object(shape).openapi("PayRates");
@@ -53,6 +54,7 @@ export function payRatesOf(row: PayRateColumnsRow): PayRates {
     extraStopFee: number(row.extraStopFee),
     detentionRatePerHour: number(row.detentionRatePerHour),
     freeDwellMinutes: row.freeDwellMinutes,
+    tonuPay: number(row.tonuPay),
   };
 }
 

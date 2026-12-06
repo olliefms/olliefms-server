@@ -264,6 +264,7 @@ const rateColumns = (t: typeof driver | typeof terminal) => ({
   extraStopFee: t.extraStopFee,
   detentionRatePerHour: t.detentionRatePerHour,
   freeDwellMinutes: t.freeDwellMinutes,
+  tonuPay: t.tonuPay,
 });
 
 async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<TripRecord[]> {

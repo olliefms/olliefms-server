@@ -14,6 +14,7 @@ CREATE TABLE "trip" (
 	"extra_stop_fee" numeric(8, 4),
 	"detention_rate_per_hour" numeric(8, 4),
 	"free_dwell_minutes" integer,
+	"tonu_pay" numeric(8, 4),
 	"dispatched_at" timestamp with time zone,
 	"dispatched_by" uuid,
 	"started_at" timestamp with time zone,
@@ -88,7 +89,9 @@ CREATE TABLE "trip_trailer" (
 	CONSTRAINT "trip_trailer_position_range" CHECK ("trip_trailer"."position" between 0 and 2)
 );
 --> statement-breakpoint
+ALTER TABLE "driver" ADD COLUMN "tonu_pay" numeric(8, 4);--> statement-breakpoint
 ALTER TABLE "load_stop" ADD COLUMN "label" text;--> statement-breakpoint
+ALTER TABLE "terminal" ADD COLUMN "tonu_pay" numeric(8, 4);--> statement-breakpoint
 ALTER TABLE "trip" ADD CONSTRAINT "trip_truck_id_truck_id_fk" FOREIGN KEY ("truck_id") REFERENCES "public"."truck"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "trip" ADD CONSTRAINT "trip_driver_id_driver_id_fk" FOREIGN KEY ("driver_id") REFERENCES "public"."driver"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "trip" ADD CONSTRAINT "trip_co_driver_id_driver_id_fk" FOREIGN KEY ("co_driver_id") REFERENCES "public"."driver"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint

@@ -103,10 +103,19 @@ const DriverPay = z
   .object({
     driverId: z.string(),
     rates: z.object(Object.fromEntries(PAY_RATE_FIELDS.map((f) => [f, Rate]))),
-    loaded: z.object({ miles: z.number().nullable(), amount: z.number().nullable() }),
+    loaded: z
+      .object({ miles: z.number().nullable(), amount: z.number().nullable() })
+      .openapi({ description: "Amount 0 on a cancelled trip: it moved no freight" }),
     deadhead: z.object({ miles: z.number().nullable(), amount: z.number().nullable() }),
     extraStops: z.object({ count: z.number().int(), amount: z.number().nullable() }),
-    detention: z.object({ minutes: z.number().int().nullable(), amount: z.number().nullable() }),
+    detention: z.object({ minutes: z.number().int().nullable(), amount: z.number().nullable() }).openapi({
+      description:
+        "At pickups, deliveries, relays and empty moves: from the later of arrival and appointment start to " +
+        "departure, beyond the free dwell time",
+    }),
+    tonu: z.object({ amount: z.number().nullable() }).openapi({
+      description: "The tonuPay rate on a trip cancelled as a TONU, else 0",
+    }),
     total: z.number().nullable().openapi({ description: "Null while a rate it needs is not set" }),
   })
   .openapi("TripDriverPay");

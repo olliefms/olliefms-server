@@ -369,6 +369,13 @@
             "maximum": 10080,
             "description": "Minutes at a stop before detention pay starts",
             "example": 120
+          },
+          "tonuPay": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999.9999,
+            "description": "Flat pay for a trip cancelled as a TONU (truck ordered, not used)",
+            "example": 0.55
           }
         },
         "required": [
@@ -376,7 +383,8 @@
           "deadheadRatePerMile",
           "extraStopFee",
           "detentionRatePerHour",
-          "freeDwellMinutes"
+          "freeDwellMinutes",
+          "tonuPay"
         ],
         "description": "The pay rates of drivers based here, where a driver sets none of their own. Shown with pay:read only."
       },
@@ -452,6 +460,13 @@
             "maximum": 10080,
             "description": "Minutes at a stop before detention pay starts",
             "example": 120
+          },
+          "tonuPay": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999.9999,
+            "description": "Flat pay for a trip cancelled as a TONU (truck ordered, not used)",
+            "example": 0.55
           }
         },
         "additionalProperties": false,
@@ -2948,6 +2963,19 @@
                   }
                 },
                 "required": ["value", "source"]
+              },
+              "tonuPay": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
               }
             },
             "required": [
@@ -2955,7 +2983,8 @@
               "deadheadRatePerMile",
               "extraStopFee",
               "detentionRatePerHour",
-              "freeDwellMinutes"
+              "freeDwellMinutes",
+              "tonuPay"
             ]
           },
           "loaded": {
@@ -2968,7 +2997,8 @@
                 "type": ["number", "null"]
               }
             },
-            "required": ["miles", "amount"]
+            "required": ["miles", "amount"],
+            "description": "Amount 0 on a cancelled trip: it moved no freight"
           },
           "deadhead": {
             "type": "object",
@@ -3004,14 +3034,25 @@
                 "type": ["number", "null"]
               }
             },
-            "required": ["minutes", "amount"]
+            "required": ["minutes", "amount"],
+            "description": "At pickups, deliveries, relays and empty moves: from the later of arrival and appointment start to departure, beyond the free dwell time"
+          },
+          "tonu": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["amount"],
+            "description": "The tonuPay rate on a trip cancelled as a TONU, else 0"
           },
           "total": {
             "type": ["number", "null"],
             "description": "Null while a rate it needs is not set"
           }
         },
-        "required": ["driverId", "rates", "loaded", "deadhead", "extraStops", "detention", "total"]
+        "required": ["driverId", "rates", "loaded", "deadhead", "extraStops", "detention", "tonu", "total"]
       },
       "TripStop": {
         "type": "object",

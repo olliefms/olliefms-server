@@ -50,6 +50,7 @@ export type DriverPayView = {
   deadhead: { miles: number | null; amount: number | null };
   extraStops: { count: number; amount: number | null };
   detention: { minutes: number | null; amount: number | null };
+  tonu: { amount: number | null };
   total: number | null;
 };
 
@@ -160,30 +161,47 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
             ? { value: terminalRates[field], source: "terminal" }
             : { value: null, source: null };
   }
+  const cancelled = row.cancelledAt !== null;
+  const isTonu = cancelled && row.cancelReason === "tonu";
   const live = row.stops.filter((s) => s.skippedAt === null);
-  const service = live.filter((s) => SERVICE_STOP_KINDS.includes(s.type)).length;
-  const extra = Math.max(0, service - 2);
+  const serviceStops = live.filter((s) => SERVICE_STOP_KINDS.includes(s.type));
+  // A cancelled trip served no stops beyond the ones it waited at.
+  const extra = cancelled ? 0 : Math.max(0, serviceStops.length - 2);
   const free = rates.freeDwellMinutes.value;
-  const dwells = live
-    .map((s) => minutesBetween(s.actualArrival, s.actualDeparture))
-    .filter((m): m is number => m !== null);
+  // Detention is paid at service stops only (not fuel, maintenance and the
+  // like), and its clock starts at the appointment for a truck that came early.
+  const dwells = serviceStops
+    .map((s) => {
+      const from =
+        s.actualArrival && s.plannedStart && s.plannedStart > s.actualArrival
+          ? s.plannedStart
+          : s.actualArrival;
+      return minutesBetween(from, s.actualDeparture);
+    })
+    .filter((m): m is number => m !== null)
+    .map((m) => Math.max(0, m));
   const detentionMinutes =
     free === null && dwells.length ? null : dwells.reduce((sum, m) => sum + Math.max(0, m - (free ?? 0)), 0);
   const loadedMiles = row.loadedMiles === null ? null : Number(row.loadedMiles);
   const deadheadMiles = row.deadheadMiles === null ? null : Number(row.deadheadMiles);
   const detentionRate = rates.detentionRatePerHour.value;
-  const loaded = { miles: loadedMiles, amount: money(loadedMiles, rates.loadedRatePerMile.value) };
+  // Loaded miles are paid only on a trip that ran: a cancelled one moved no freight.
+  const loaded = {
+    miles: loadedMiles,
+    amount: cancelled ? 0 : money(loadedMiles, rates.loadedRatePerMile.value),
+  };
   const deadhead = { miles: deadheadMiles, amount: money(deadheadMiles, rates.deadheadRatePerMile.value) };
   const extraStops = { count: extra, amount: money(extra, rates.extraStopFee.value) };
   const detention = {
     minutes: detentionMinutes,
     amount: money(detentionMinutes === null ? null : detentionMinutes / 60, detentionRate),
   };
-  const parts = [loaded.amount, deadhead.amount, extraStops.amount, detention.amount];
+  const tonu = { amount: isTonu ? rates.tonuPay.value : 0 };
+  const parts = [loaded.amount, deadhead.amount, extraStops.amount, detention.amount, tonu.amount];
   const total = parts.some((a) => a === null)
     ? null
     : Math.round(parts.reduce((sum: number, a) => sum + (a as number), 0) * 100) / 100;
-  return { driverId: d.id, rates, loaded, deadhead, extraStops, detention, total };
+  return { driverId: d.id, rates, loaded, deadhead, extraStops, detention, tonu, total };
 }
 
 function stopView(s: TripStopRecord, office: boolean): TripStopView {

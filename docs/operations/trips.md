@@ -130,15 +130,32 @@ A service account that runs dispatch needs `trips:read`, `trips:write`,
 
 ## Pay
 
-Pay is shown with `pay:read` only, per driver (a team's two drivers each at
-their own rates on the whole trip). Each rate (`loadedRatePerMile`,
-`deadheadRatePerMile`, `extraStopFee`, `detentionRatePerHour`,
-`freeDwellMinutes`) is the trip's, else the driver's, else the driver's
-terminal's, and the answer says which. Pay is loaded and deadhead miles (as
-entered, never recomputed) at their rates, service stops beyond the first two
-at the extra-stop fee, and each stop's time from arrival to departure beyond
-the free dwell at the detention rate. While a rate it needs is not set, the
-total is null.
+Pay is shown with `pay:read` only, per driver. Each rate
+(`loadedRatePerMile`, `deadheadRatePerMile`, `extraStopFee`,
+`detentionRatePerHour`, `freeDwellMinutes`, `tonuPay`) is the trip's, else the
+driver's, else the driver's terminal's, and the answer says which. While a
+rate it needs is not set, the total is null.
+
+- **Miles**: loaded and deadhead miles, as entered (never recomputed), at
+  their rates. A cancelled trip pays no loaded miles: it moved no freight.
+- **Extra stops**: service stops (pickups, deliveries, relays, empty moves,
+  not skipped) beyond the first two, at the extra-stop fee. None on a
+  cancelled trip.
+- **Detention**: at service stops only, never at fuel, terminal, maintenance
+  or waypoint stops. The clock runs from the later of the arrival and the
+  appointment start (a truck early for its appointment waits on its own
+  time) to the departure, and the first `freeDwellMinutes` are free. A truck
+  that arrives late still earns detention from its arrival.
+- **TONU**: a trip cancelled as a TONU pays the flat `tonuPay`, plus its
+  deadhead and the detention at the stop it waited at.
+
+Teams: each of the two drivers is paid at their own resolved rates on the
+whole trip. Set a team's per-mile rate as each driver's share (a $0.70 team
+rate split evenly is $0.35 on each driver), as carriers usually quote it.
+
+Upgrade: migration 0037 adds `tonu_pay` to terminals and drivers, empty. Set
+it on each terminal before relying on TONU pay totals, or a TONU trip's total
+reads null.
 
 ## Inspecting
 

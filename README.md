@@ -516,7 +516,10 @@ dispatched by itself when that trip delivers, if it has the same truck or
 driver. The stop list can be edited in place at any time: stops already
 reached stay first, and the rest can be added, removed, reordered, relabelled
 or skipped. Miles are entered by hand, and pay is worked out per driver from
-the trip's, else the driver's, else the terminal's rates. A driver or truck
+the trip's, else the driver's, else the terminal's rates; detention counts at
+pickups and deliveries from the later of arrival and appointment, and a TONU
+pays a flat `tonuPay` with no loaded miles. Set `tonuPay` on each terminal
+after upgrading. A driver or truck
 on a dispatched or moving trip cannot go out on another, and one on any open
 trip cannot be archived. This feature adds no setting.
 

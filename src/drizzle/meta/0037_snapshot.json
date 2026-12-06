@@ -1,5 +1,5 @@
 {
-  "id": "2000fa7b-975d-405d-a6cc-8bf2cff2781b",
+  "id": "0920e093-5195-4056-9413-4936e9860a15",
   "prevId": "c8524dc1-5673-4de0-bdbb-10c065adb608",
   "version": "7",
   "dialect": "postgresql",
@@ -2148,6 +2148,12 @@
         "free_dwell_minutes": {
           "name": "free_dwell_minutes",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tonu_pay": {
+          "name": "tonu_pay",
+          "type": "numeric(8, 4)",
           "primaryKey": false,
           "notNull": false
         },
@@ -5226,6 +5232,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "tonu_pay": {
+          "name": "tonu_pay",
+          "type": "numeric(8, 4)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "is_default": {
           "name": "is_default",
           "type": "boolean",
@@ -5442,6 +5454,12 @@
         "free_dwell_minutes": {
           "name": "free_dwell_minutes",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tonu_pay": {
+          "name": "tonu_pay",
+          "type": "numeric(8, 4)",
           "primaryKey": false,
           "notNull": false
         },

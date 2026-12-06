@@ -566,6 +566,81 @@ describe("trips", () => {
     });
   });
 
+  it("pays detention from the appointment at service stops only, and a TONU flat with no loaded miles", async () => {
+    const driverId = (
+      await ok(
+        send(owner, "POST", "/v1/drivers", {
+          name: "Paid Pat",
+          payRates: {
+            loadedRatePerMile: 1,
+            deadheadRatePerMile: 1,
+            detentionRatePerHour: 60,
+            freeDwellMinutes: 60,
+            tonuPay: 150,
+          },
+        }),
+        201,
+      )
+    ).id;
+    // Early at the pickup: the clock starts at the 200-minutes-ago appointment.
+    const early = await newLoad({
+      stops: [
+        { type: "pickup", facilityId: fortWorth, appointmentStart: minutesAgo(200) },
+        { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-07T09:00" },
+      ],
+    });
+    let trip = await ok(
+      send(owner, "POST", "/v1/trips", {
+        truckId: (await rig([])).truck.id,
+        driverId,
+        loadedMiles: 100,
+        deadheadMiles: 40,
+        stops: [{ kind: "fuel", facilityId: atlanta }, ...stopsOf(early).map((x) => ({ loadStopId: x.id }))],
+      }),
+      201,
+    );
+    trip = await ok(send(owner, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    // Three hours at a fuel stop earns no detention.
+    trip = await ok(
+      stop(owner, trip, 0, { actualArrival: minutesAgo(500), actualDeparture: minutesAgo(320) }),
+    );
+    trip = await ok(
+      stop(owner, trip, 1, { actualArrival: minutesAgo(300), actualDeparture: minutesAgo(80) }),
+    );
+    expect((trip.pay as Array<Record<string, unknown>>)[0]).toMatchObject({
+      loaded: { miles: 100, amount: 100 },
+      detention: { minutes: 60, amount: 60 },
+      tonu: { amount: 0 },
+      total: 200,
+    });
+    trip = await ok(stop(owner, trip, 2, { actualArrival: minutesAgo(30), actualDeparture: minutesAgo(20) }));
+    // A TONU pays the flat, deadhead and the wait; no loaded miles.
+    const l = await newLoad();
+    let tonu = await ok(
+      send(owner, "POST", "/v1/trips", {
+        truckId: (await rig([])).truck.id,
+        driverId,
+        loadedMiles: 810,
+        deadheadMiles: 40,
+        stops: stopsOf(l).map((x) => ({ loadStopId: x.id })),
+      }),
+      201,
+    );
+    tonu = await ok(send(owner, "PUT", `/v1/trips/${tonu.id}/dispatch`));
+    tonu = await ok(stop(owner, tonu, 0, { actualArrival: minutesAgo(100) }));
+    tonu = await ok(
+      send(owner, "PUT", `/v1/trips/${tonu.id}/cancellation`, { reason: "tonu", releasedAt: minutesAgo(10) }),
+    );
+    expect((tonu.pay as Array<Record<string, unknown>>)[0]).toMatchObject({
+      loaded: { miles: 810, amount: 0 },
+      deadhead: { miles: 40, amount: 40 },
+      extraStops: { count: 0, amount: 0 },
+      detention: { minutes: 30, amount: 30 },
+      tonu: { amount: 150 },
+      total: 220,
+    });
+  });
+
   it("deletes a trip never dispatched, but not one another trip follows", async () => {
     const a = await ok(send(dispatcher, "POST", "/v1/trips", {}), 201);
     expect(a.status).toBe("planned");

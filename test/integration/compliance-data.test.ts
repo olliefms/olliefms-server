@@ -26,7 +26,7 @@ let yard: Rec;
 
 beforeAll(async () => {
   t = await testApp();
-  for (const role of ["owner", "dispatcher", "billing", "safety"]) {
+  for (const role of ["owner", "dispatcher", "billing", "safety"] as const) {
     await createUser(t, { username: `cd-${role}`, password: PASSWORD, roles: [role] });
   }
   owner = (await accessTokenFor(t, "cd-owner")).headers;

@@ -137,6 +137,8 @@ export type TripStopEdit = Omit<TripStopInput, "id" | "loadStopId"> & {
   actualArrival?: string | null | undefined;
   actualDeparture?: string | null | undefined;
   skipped?: boolean | undefined;
+  // false turns the geofence back on for the stop; true keeps it off.
+  geofencePaused?: boolean | undefined;
 };
 
 export type TripInput = {
@@ -168,9 +170,12 @@ const ownersOf = (row: Pick<TripRow, "driverId" | "coDriverId" | "truckId">): Ow
 
 // An event names the drivers and truck the trip has after the write, so a
 // caller who reaches only their own trips sees the events of those.
+// Who writes: a caller, or the system (the geofence, src/positions/geofence.ts).
+type Actor = SignedIn | { kind: "system" };
+
 const tripEvent = (
   tx: Tx,
-  actor: SignedIn,
+  actor: Actor,
   type: "created" | "updated" | "deleted",
   row: Pick<TripRow, "id" | "driverId" | "coDriverId" | "truckId">,
   payload: Record<string, unknown>,
@@ -188,7 +193,7 @@ const tripEvent = (
 // after its row lock, before the write.
 async function tripUpdated(
   tx: Tx,
-  actor: SignedIn,
+  actor: Actor,
   was: TripRecord,
   changed: string[],
   extra: Record<string, unknown> = {},
@@ -906,7 +911,7 @@ async function settleProgress(tx: Tx, row: TripRow): Promise<{ row: TripRow; del
 // (same truck or driver) is dispatched, if nothing stands in the way. With
 // none, or more than one, nothing is dispatched: a wrong trip on the driver's
 // screen is worse than none.
-async function dispatchNext(tx: Tx, actor: SignedIn, done: TripRow, now: Date) {
+async function dispatchNext(tx: Tx, actor: Actor, done: TripRow, now: Date) {
   const next = await tx
     .select()
     .from(trip)
@@ -936,7 +941,9 @@ async function dispatchNext(tx: Tx, actor: SignedIn, done: TripRow, now: Date) {
   const was = await lockedTrip(tx, candidate.id);
   await tx
     .update(trip)
-    .set({ dispatchedAt: now, dispatchedBy: actor.principalId })
+    // A delivery the geofence saw dispatches the next trip in the name of
+    // whoever dispatched the one delivered.
+    .set({ dispatchedAt: now, dispatchedBy: actor.kind === "system" ? done.dispatchedBy : actor.principalId })
     .where(eq(trip.id, candidate.id));
   await snapshotPay(tx, candidate);
   await tripUpdated(tx, actor, was, ["status", "dispatch"], { afterTrip: done.id });
@@ -1220,7 +1227,8 @@ export async function updateTripStop(
     edit.eta !== undefined ||
     edit.actualArrival !== undefined ||
     edit.actualDeparture !== undefined ||
-    edit.skipped !== undefined;
+    edit.skipped !== undefined ||
+    edit.geofencePaused !== undefined;
   if (timed && (await writeActuals(tx, before, index, edit, now))) {
     if (!changed.includes("stops")) changed.push("stops");
   }
@@ -1292,15 +1300,75 @@ async function writeActuals(
   if (skippedAt && arrival) throw stopOrder("A stop the truck reached is not skipped; clear its times first");
   const diff: Partial<TripStopRow> = {};
   if (!sameValue(eta, stop.eta)) diff.eta = eta;
-  if (!sameValue(arrival, stop.actualArrival)) diff.actualArrival = arrival;
-  if (!sameValue(departure, stop.actualDeparture)) diff.actualDeparture = departure;
+  // A time a person writes is theirs (manual); one they clear keeps the
+  // geofence off this stop until someone turns it back on.
+  if (!sameValue(arrival, stop.actualArrival)) {
+    diff.actualArrival = arrival;
+    diff.arrivalSource = arrival ? "manual" : null;
+    if (!arrival) diff.geofencePaused = true;
+  }
+  if (!sameValue(departure, stop.actualDeparture)) {
+    diff.actualDeparture = departure;
+    diff.departureSource = departure ? "manual" : null;
+    if (!departure) diff.geofencePaused = true;
+  }
   if (!sameValue(skippedAt, stop.skippedAt)) diff.skippedAt = skippedAt;
+  if (edit.geofencePaused !== undefined && edit.geofencePaused !== stop.geofencePaused) {
+    diff.geofencePaused = edit.geofencePaused;
+  }
   if (!Object.keys(diff).length) return false;
   await tx.update(tripStop).set(diff).where(eq(tripStop.id, stop.id));
   // A skipped load stop is free for another trip; unskipping takes it back.
   if (stop.loadStopId && diff.skippedAt === null && row.cancelledAt === null) {
     await assertStopsFree(tx, row.id, [stop.loadStopId]);
   }
+  return true;
+}
+
+// Arrival and departure the facility geofence saw (src/positions/geofence.ts),
+// written as the system. Only the trip's current stop takes them (the first
+// stop neither departed nor skipped), only into times nobody has set, and
+// only while nobody paused the geofence on the stop; anything else is left as
+// it is, so a person's entry always wins and a repeated job writes nothing new.
+// True when something was written.
+export async function applyGeofenceTimes(
+  tx: Tx,
+  tripId: string,
+  stopId: string,
+  times: { arrival?: Date | undefined; departure?: Date | undefined },
+  now = new Date(),
+): Promise<boolean> {
+  const before = await lockTrip(tx, tripId);
+  if (!before || (before.status !== "dispatched" && before.status !== "in_transit")) return false;
+  const loads = await loadsOfStops(tx, tripId);
+  await lockLoads(tx, loads);
+  const was = await lockedTrip(tx, tripId);
+  const current = was.stops.find((st) => st.actualDeparture === null && st.skippedAt === null);
+  if (!current || current.id !== stopId || current.geofencePaused) return false;
+  const diff: Partial<TripStopRow> = {};
+  const notAhead = (at: Date) => at.getTime() <= now.getTime() + FUTURE_SLACK_MS;
+  let arrival = current.actualArrival;
+  if (!arrival && times.arrival && notAhead(times.arrival)) {
+    arrival = times.arrival;
+    diff.actualArrival = arrival;
+    diff.arrivalSource = "geofence";
+  }
+  if (arrival && times.departure && notAhead(times.departure) && times.departure >= arrival) {
+    diff.actualDeparture = times.departure;
+    diff.departureSource = "geofence";
+  }
+  if (!Object.keys(diff).length) return false;
+  await tx.update(tripStop).set(diff).where(eq(tripStop.id, stopId));
+  const [row] = (await tx
+    .update(trip)
+    .set({ updatedAt: new Date() })
+    .where(eq(trip.id, tripId))
+    .returning()) as TripRow[];
+  const progress = await settleProgress(tx, row as TripRow);
+  const changed = ["stops"];
+  if (progress.row.status !== before.status) changed.push("status");
+  await tripUpdated(tx, { kind: "system" }, was, changed, { stopId, source: "geofence" });
+  if (progress.delivered) await dispatchNext(tx, { kind: "system" }, progress.row, now);
   return true;
 }
 
@@ -1427,7 +1495,10 @@ export async function cancelTrip(tx: Tx, actor: SignedIn, id: string, c: TripCan
       if (released < (waiting.actualArrival as Date)) {
         throw badInput("releasedAt: must not be before the arrival at the stop");
       }
-      await tx.update(tripStop).set({ actualDeparture: released }).where(eq(tripStop.id, waiting.id));
+      await tx
+        .update(tripStop)
+        .set({ actualDeparture: released, departureSource: "manual" })
+        .where(eq(tripStop.id, waiting.id));
       changed.push("stops");
     } else if (c.releasedAt !== undefined) {
       throw badInput("releasedAt: the truck is not waiting at a stop");
@@ -1469,7 +1540,7 @@ export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
   // truck is back there, waiting, with nothing aboard.
   const tonuStops = await tx
     .update(tripStop)
-    .set({ actualDeparture: null })
+    .set({ actualDeparture: null, departureSource: null })
     .where(and(eq(tripStop.tripId, id), isNotNull(tripStop.actualDeparture)))
     .returning({ id: tripStop.id });
   const [row] = (await tx

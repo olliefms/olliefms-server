@@ -73,6 +73,12 @@ A service account that runs dispatch needs `trips:read`, `trips:write`,
 
 ## Day to day
 
+Positions, check calls and the facility geofence that can record arrivals and
+departures by itself (R23) have their own guide:
+[positions-and-check-calls.md](positions-and-check-calls.md). A stop's
+`arrivalSource` and `departureSource` say whether a person or the geofence
+set its times.
+
 - **Building a trip**: `POST /v1/trips` with a truck and driver (or just a
   truck), and `stops`, each either `{ "loadStopId": … }` for a load's stop or
   `{ "kind": "fuel", "facilityId": … }` for a stop of the trip's own. Without

@@ -6,7 +6,13 @@ import { inReach, reachFilter, reachOf } from "../core/auth/reach.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { CANCEL_REASONS, PAY_RATE_FIELDS, TRIP_STATUSES, TRIP_STOP_KINDS } from "../db/schema/index.js";
+import {
+  ACTUAL_SOURCES,
+  CANCEL_REASONS,
+  PAY_RATE_FIELDS,
+  TRIP_STATUSES,
+  TRIP_STOP_KINDS,
+} from "../db/schema/index.js";
 import {
   authorityFor,
   caller,
@@ -95,6 +101,21 @@ const TripStop = z
         "Minutes the arrival came after the appointment (its window's end); 0 on time; null when either is missing",
     }),
     dwellMinutes: z.number().int().nullable().openapi({ description: "From arrival to departure" }),
+    arrivalSource: z.enum(ACTUAL_SOURCES).nullable().openapi({
+      description: "Who set actualArrival: a person (manual) or the facility's geofence; null without one",
+    }),
+    departureSource: z
+      .enum(ACTUAL_SOURCES)
+      .nullable()
+      .openapi({ description: "As arrivalSource, for actualDeparture" }),
+    geofencePaused: z.boolean().openapi({
+      description:
+        "The geofence leaves this stop's times alone. Set when a person clears an actual time; stops:write turns it back off.",
+    }),
+    runningLateMinutes: z.number().int().nullable().openapi({
+      description:
+        "Not reached yet and the ETA is past the end of the appointment window (or the set time) by this many minutes; null otherwise",
+    }),
   })
   .openapi("TripStop");
 
@@ -240,6 +261,10 @@ const StopPatch = z
     }),
     actualDeparture: timeIn.nullable().optional().openapi({ description: "Needs an arrival, not after it" }),
     skipped: z.boolean().optional().openapi({ description: "Passed by on purpose; only a stop not reached" }),
+    geofencePaused: z.boolean().optional().openapi({
+      description:
+        "false lets the facility geofence fill this stop's empty times again; true keeps it off. Needs stops:write",
+    }),
   })
   .strict()
   .openapi("TripStopPatch");

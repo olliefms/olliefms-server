@@ -53,19 +53,19 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `stops:read:self` | `olliefms:stops:read:self` | own | O F V T | in use | Read the stops of own trips |
 | `stops:write` | `olliefms:stops:write` | all | O F D | in use | Edit, add and remove stops on any trip, including planned and actual times and ETA |
 | `stops:write:self` | `olliefms:stops:write:self` | own | O F V T | in use | Write only actual arrival, actual departure and ETA on own trips' stops |
-| `check-calls:read` | `olliefms:check-calls:read` | all | O F D | reserved: R23 | Read check calls |
-| `check-calls:read:self` | `olliefms:check-calls:read:self` | own | O F V T | reserved: R23 | Read check calls of own trips |
-| `check-calls:write` | `olliefms:check-calls:write` | all | O F D | reserved: R23 | Record a check call on any trip |
-| `check-calls:write:self` | `olliefms:check-calls:write:self` | own | O F V T | reserved: R23 | Record a check call on an own trip |
+| `check-calls:read` | `olliefms:check-calls:read` | all | O F D | in use | Read check calls |
+| `check-calls:read:self` | `olliefms:check-calls:read:self` | own | O F V T | in use | Read check calls of own trips |
+| `check-calls:write` | `olliefms:check-calls:write` | all | O F D | in use | Record a check call on any trip |
+| `check-calls:write:self` | `olliefms:check-calls:write:self` | own | O F V T | in use | Record a check call on an own trip |
 | `drivers:read` | `olliefms:drivers:read` | all | O F D S | in use | Read driver profiles |
 | `drivers:write` | `olliefms:drivers:write` | all | O F D S | in use | Create and update driver profiles |
 | `drivers:delete` | `olliefms:drivers:delete` | all | O F | in use | Hard-delete a driver profile that has no history |
 | `assets:read` | `olliefms:assets:read` | all | O F D S | in use | Read trucks and trailers |
 | `assets:write` | `olliefms:assets:write` | all | O F D S | in use | Create and update trucks and trailers; set a truck's seated roster and hooked trailers |
 | `assets:delete` | `olliefms:assets:delete` | all | O F | in use | Hard-delete a truck or trailer that has no history |
-| `positions:read` | `olliefms:positions:read` | all | O F D | reserved: R23 | Read vehicle and driver positions |
-| `positions:write` | `olliefms:positions:write` | all | - | reserved: R23; service accounts only | Ingest positions from a telematics integration |
-| `positions:write:self` | `olliefms:positions:write:self` | own | O F V T | reserved: R23 | Report own position, or the position of a truck device's truck |
+| `positions:read` | `olliefms:positions:read` | all | O F D | in use | Read vehicle and driver positions |
+| `positions:write` | `olliefms:positions:write` | all | - | in use; service accounts only | Ingest positions from a telematics integration |
+| `positions:write:self` | `olliefms:positions:write:self` | own | O F V T | in use | Report own position, or the position of a truck device's truck |
 | `facilities:read` | `olliefms:facilities:read` | all | O F D B S | in use | Read facility records |
 | `facilities:write` | `olliefms:facilities:write` | all | O F D | in use | Create and update facilities, including geocode and manual coordinates |
 | `facilities:delete` | `olliefms:facilities:delete` | all | O F | in use | Hard-delete a facility that no stop references |

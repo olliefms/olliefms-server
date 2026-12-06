@@ -12,12 +12,15 @@ import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
 import { uuidv7 } from "./ids.js";
 import { createJobRunner, type JobHandler } from "./jobs/runner.js";
+import { geofenceHandler } from "./positions/geofence.js";
+import { pruneHandler, queuePrune } from "./positions/prune.js";
 
 // Every kind of background job this server runs. A kind left out (geocoding
 // off) is not claimed: its jobs wait in the table until it is on again.
 export function jobHandlers(db: Db, config: Config, version: string): JobHandler[] {
   const handlers: JobHandler[] = [];
   if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
+  handlers.push(geofenceHandler(db, config.positions), pruneHandler(db, config.positions));
   return handlers;
 }
 
@@ -59,6 +62,8 @@ export async function boot(config: Config, version: string) {
     else console.log(line.message);
   }
   const eventBus = await createEventBus(db, pool);
+  // Positions older than POSITION_RETENTION_DAYS go at once and daily after.
+  if (config.positions.retentionDays > 0) await queuePrune(db);
   const jobs = createJobRunner({ db, handlers: jobHandlers(db, config, version) });
   if (config.jobs) jobs.start();
   const app = buildApp({

@@ -17,7 +17,8 @@ describe("publishedScopes", () => {
       description: SCOPE_CATALOG[SCOPE.usersRead].description,
       status: "active",
     });
-    expect(entry(SCOPE.checkCallsRead)?.status).toBe("reserved");
+    expect(entry(SCOPE.checkCallsRead)?.status).toBe("active");
+    expect(entry(SCOPE.blobsRead)?.status).toBe("reserved");
     expect(entry(SCOPE.hosRead)?.status).toBe("backlog");
     for (const item of list) expect(Object.keys(item)).toEqual(["name", "description", "status"]);
   });

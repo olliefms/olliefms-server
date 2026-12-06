@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { check, doublePrecision, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  check,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { principal } from "./principal.js";
 
@@ -12,6 +22,13 @@ export type FacilityContact = {
   email?: string;
   notes?: string;
 };
+
+// Where a facility's time zone came from. manual: set by hand, kept whatever
+// the coordinates do. coordinates: looked up from lat and lng, and looked up
+// again when they change. state: provisional, the one zone of the address's
+// state, until coordinates give one (review D7).
+export const TIMEZONE_SOURCES = ["manual", "coordinates", "state"] as const;
+export type TimezoneSource = (typeof TIMEZONE_SOURCES)[number];
 
 export const GEOCODE_STATUSES = ["pending", "geocoded", "manual", "not_found", "failed"] as const;
 export type GeocodeStatus = (typeof GEOCODE_STATUSES)[number];
@@ -49,10 +66,11 @@ export const facility = pgTable(
     geocodedAt: timestamp("geocoded_at", { withTimezone: true }),
     // An IANA time zone name, checked by the route.
     timezone: text("timezone"),
-    // manual: set by hand, and kept whatever the coordinates do. coordinates:
-    // looked up from lat and lng, and looked up again when they change. Set
-    // exactly when timezone is.
-    timezoneSource: text("timezone_source", { enum: ["manual", "coordinates"] }),
+    // One of TIMEZONE_SOURCES; set exactly when timezone is.
+    timezoneSource: text("timezone_source", { enum: TIMEZONE_SOURCES }),
+    // The geofence around the coordinates for automatic arrival and departure,
+    // in metres; null: the instance default (GEOFENCE_RADIUS_METERS).
+    geofenceRadiusMeters: integer("geofence_radius_meters"),
     notes: text("notes"),
     // Lowercase, trimmed and distinct, in the order given.
     tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
@@ -93,8 +111,9 @@ export const facility = pgTable(
     ),
     check(
       "facility_timezone_source",
-      sql`(${table.timezone} is null) = (${table.timezoneSource} is null) and coalesce(${table.timezoneSource} in ('manual', 'coordinates'), true)`,
+      sql`(${table.timezone} is null) = (${table.timezoneSource} is null) and coalesce(${table.timezoneSource} in ('manual', 'coordinates', 'state'), true)`,
     ),
+    check("facility_geofence_radius_range", sql`${table.geofenceRadiusMeters} between 50 and 5000`),
     check("facility_contacts_array", sql`jsonb_typeof(${table.contacts}) = 'array'`),
   ],
 );

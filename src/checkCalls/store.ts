@@ -1,0 +1,192 @@
+import { and, asc, eq, gt, or, type SQL, sql } from "drizzle-orm";
+import { rosterAt } from "../assets/store.js";
+import type { SignedIn } from "../core/auth/principal.js";
+import type { Tx } from "../db/client.js";
+import { type CheckCallStatus, checkCall, type DelayReason, trip, tripStop } from "../db/schema/index.js";
+import { writeEvent } from "../events/journal.js";
+import { lockFleet } from "../fleet/common.js";
+import { Problem, tripState } from "../http/problems.js";
+import { type TripRow, updateTripStop } from "../trips/store.js";
+
+// Every write to the check_call table, and its reads. A check call is a log
+// entry: written once, never changed or deleted. One with an ETA also writes
+// that ETA on the stop, through the trip store (so under the trip's locks,
+// with the trip's own event), before the check call itself.
+
+export const CHECK_CALL_KIND = "check_call" as const;
+const FUTURE_SLACK_MS = 15 * 60_000;
+
+export type CheckCallRow = typeof checkCall.$inferSelect;
+
+export type CheckCallInput = {
+  recordedAt?: Date | undefined;
+  status: CheckCallStatus;
+  delayReason?: DelayReason | null | undefined;
+  driverId?: string | null | undefined;
+  tripStopId?: string | null | undefined;
+  lat?: number | null | undefined;
+  lng?: number | null | undefined;
+  location?: string | null | undefined;
+  notes?: string | null | undefined;
+  // As the stop routes take it: local time in the stop's zone, or with an offset.
+  eta?: string | null | undefined;
+  temperature?: { unit: "F" | "C"; setpoint: number | null; return: number | null } | null | undefined;
+};
+
+const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
+
+// Records a check call on a dispatched or moving trip. may judges, on the
+// locked trip row, whether the caller may write to this trip. Undefined when
+// there is no such trip (or the caller may not reach it).
+export async function recordCheckCall(
+  tx: Tx,
+  actor: SignedIn,
+  tripId: string,
+  input: CheckCallInput,
+  may: (row: Pick<TripRow, "driverId" | "coDriverId" | "truckId">) => boolean,
+  now = new Date(),
+): Promise<CheckCallRow | undefined> {
+  const recordedAt = input.recordedAt ?? now;
+  if (recordedAt.getTime() > now.getTime() + FUTURE_SLACK_MS)
+    throw badInput("recordedAt: must not be in the future");
+  // A call with an ETA writes the stop, so it takes the fleet lock before any
+  // trip row, as every trip write does. Then a share lock: the trip keeps its
+  // status and drivers until this commits.
+  if (input.eta) await lockFleet(tx);
+  const [row] = await tx.select().from(trip).where(eq(trip.id, tripId)).for("share");
+  if (!row || !may(row)) return undefined;
+  if (row.status !== "dispatched" && row.status !== "in_transit") {
+    throw tripState("Check calls are recorded on a dispatched or moving trip");
+  }
+  const crew = [row.driverId, row.coDriverId].filter((d): d is string => d !== null);
+  // A driver's own call is theirs; anyone else may name one of the trip's drivers.
+  const driverId =
+    actor.kind === "token" && actor.driverProfileId && crew.includes(actor.driverProfileId) && !input.driverId
+      ? actor.driverProfileId
+      : (input.driverId ?? null);
+  if (driverId !== null && !crew.includes(driverId))
+    throw badInput("driverId: not one of the trip's drivers");
+  const stops = await tx
+    .select({ id: tripStop.id, departure: tripStop.actualDeparture, skippedAt: tripStop.skippedAt })
+    .from(tripStop)
+    .where(eq(tripStop.tripId, tripId))
+    .orderBy(asc(tripStop.position));
+  let stopId = input.tripStopId ?? null;
+  if (stopId !== null && !stops.some((s) => s.id === stopId))
+    throw badInput("tripStopId: not a stop of this trip");
+  stopId ??= stops.find((s) => s.departure === null && s.skippedAt === null)?.id ?? null;
+  let eta: Date | null = null;
+  if (input.eta) {
+    if (stopId === null) throw tripState("Every stop is departed or skipped; there is no stop for an ETA");
+    const after = await updateTripStop(tx, actor, tripId, stopId, { eta: input.eta }, now, may);
+    eta = after?.stops.find((s) => s.id === stopId)?.eta ?? null;
+  }
+  const onBehalfOf = actor.kind === "device" ? await rosterAt(tx, actor.truckId, recordedAt) : null;
+  const t = input.temperature ?? null;
+  const [created] = await tx
+    .insert(checkCall)
+    .values({
+      tripId,
+      tripStopId: stopId,
+      driverId,
+      recordedAt,
+      status: input.status,
+      delayReason: input.delayReason ?? null,
+      lat: input.lat ?? null,
+      lng: input.lng ?? null,
+      location: input.location ?? null,
+      notes: input.notes ?? null,
+      eta,
+      temperatureUnit: t ? t.unit : null,
+      setpointTemperature: t?.setpoint == null ? null : t.setpoint.toFixed(1),
+      returnTemperature: t?.return == null ? null : t.return.toFixed(1),
+      createdBy: actor.principalId,
+      onBehalfOf,
+    })
+    .returning();
+  if (!created) throw new Error("recordCheckCall: insert returned no row");
+  writeEvent(tx, {
+    type: `${CHECK_CALL_KIND}.created`,
+    entityKind: CHECK_CALL_KIND,
+    entityId: created.id,
+    actor,
+    payload: {
+      tripId,
+      status: created.status,
+      delayReason: created.delayReason,
+      tripStopId: created.tripStopId,
+      eta: created.eta?.toISOString() ?? null,
+      ...(onBehalfOf ? { onBehalfOf, ...(onBehalfOf.length ? {} : { unattributed: true }) } : {}),
+      owners: { driverIds: crew, truckId: row.truckId },
+    },
+  });
+  return created;
+}
+
+export type CheckCallRecord = CheckCallRow & {
+  owners: { driverId: string | null; coDriverId: string | null; truckId: string | null };
+};
+
+const withOwners = {
+  call: checkCall,
+  driverId: trip.driverId,
+  coDriverId: trip.coDriverId,
+  truckId: trip.truckId,
+};
+const recordOf = (r: {
+  call: CheckCallRow;
+  driverId: string | null;
+  coDriverId: string | null;
+  truckId: string | null;
+}): CheckCallRecord => ({
+  ...r.call,
+  owners: { driverId: r.driverId, coDriverId: r.coDriverId, truckId: r.truckId },
+});
+
+export async function findCheckCall(
+  db: Pick<Tx, "select">,
+  id: string,
+): Promise<CheckCallRecord | undefined> {
+  const [r] = await db
+    .select(withOwners)
+    .from(checkCall)
+    .innerJoin(trip, eq(trip.id, checkCall.tripId))
+    .where(eq(checkCall.id, id));
+  return r ? recordOf(r) : undefined;
+}
+
+export type CheckCallQuery = {
+  limit: number;
+  after?: string | undefined;
+  tripId?: string | undefined;
+  since?: Date | undefined;
+  // The caller's own trips only: as a driver, or a truck device's truck.
+  owner?: { driverId: string } | { truckId: string } | "none" | undefined;
+};
+
+// Oldest first, by id (the order they were written).
+export async function listCheckCalls(db: Pick<Tx, "select">, q: CheckCallQuery): Promise<CheckCallRecord[]> {
+  const owner: SQL | undefined =
+    q.owner === undefined
+      ? undefined
+      : q.owner === "none"
+        ? sql`false`
+        : "driverId" in q.owner
+          ? or(eq(trip.driverId, q.owner.driverId), eq(trip.coDriverId, q.owner.driverId))
+          : eq(trip.truckId, q.owner.truckId);
+  const rows = await db
+    .select(withOwners)
+    .from(checkCall)
+    .innerJoin(trip, eq(trip.id, checkCall.tripId))
+    .where(
+      and(
+        owner,
+        q.tripId ? eq(checkCall.tripId, q.tripId) : undefined,
+        q.since ? gt(checkCall.createdAt, q.since) : undefined,
+        q.after ? gt(checkCall.id, q.after) : undefined,
+      ),
+    )
+    .orderBy(asc(checkCall.id))
+    .limit(q.limit + 1);
+  return rows.map(recordOf);
+}

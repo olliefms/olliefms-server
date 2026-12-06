@@ -500,7 +500,8 @@ describe("trips", () => {
       await ok(
         send(owner, "POST", "/v1/facilities", {
           name: "New Yard",
-          address: { line1: "2 Main St", city: "X", state: "GA" },
+          // Texas spans two zones, so it gets no provisional one.
+          address: { line1: "2 Main St", city: "X", state: "TX" },
         }),
         201,
       )

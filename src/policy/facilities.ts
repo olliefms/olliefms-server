@@ -1,7 +1,7 @@
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
-import type { FacilityContact, facility, GeocodeStatus } from "../db/schema/index.js";
+import type { FacilityContact, facility, GeocodeStatus, TimezoneSource } from "../db/schema/index.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { fields, internal, present } from "./present.js";
@@ -37,7 +37,8 @@ export type FacilityView = {
   lng: number | null;
   geocode: FacilityGeocode;
   timezone: string | null;
-  timezoneSource: "manual" | "coordinates" | null;
+  timezoneSource: TimezoneSource | null;
+  geofenceRadiusMeters: number | null;
   notes: string | null;
   tags: string[];
   contacts: FacilityContact[];
@@ -57,6 +58,7 @@ const SHOWN = fields<FacilityView>()(
   "geocode",
   "timezone",
   "timezoneSource",
+  "geofenceRadiusMeters",
   "notes",
   "tags",
   "contacts",
@@ -98,6 +100,7 @@ function viewOf(row: FacilityRow): FacilityView {
     },
     timezone: row.timezone,
     timezoneSource: row.timezoneSource,
+    geofenceRadiusMeters: row.geofenceRadiusMeters,
     notes: row.notes,
     tags: row.tags,
     contacts: row.contacts,

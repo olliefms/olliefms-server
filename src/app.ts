@@ -23,6 +23,7 @@ import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import "./core/http/builtinRoutes.js";
 import { mountAssetRoutes } from "./assets/routes.js";
 import { rosterAt } from "./assets/store.js";
+import { mountCheckCallRoutes } from "./checkCalls/routes.js";
 import type { BuiltinAccounts, LimitedRoute } from "./core/auth/builtin.js";
 import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
 import type { AppDeps } from "./core/http/deps.js";
@@ -55,6 +56,7 @@ import {
   routeAuthFor,
   routeAuthOf,
 } from "./policy/credentials.js";
+import { mountPositionRoutes } from "./positions/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
 import { mountTripRoutes } from "./trips/routes.js";
@@ -305,6 +307,8 @@ export function buildApp(deps: AppDeps) {
   mountLoadRoutes(app, bound);
   mountInvoiceRoutes(app, bound);
   mountTripRoutes(app, bound);
+  mountCheckCallRoutes(app, bound);
+  mountPositionRoutes(app, bound);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

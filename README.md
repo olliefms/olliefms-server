@@ -593,6 +593,46 @@ its first stop is booked. A driver or truck
 on a dispatched or moving trip cannot go out on another, and one on any open
 trip cannot be archived. This feature adds no setting.
 
+## Positions and check calls
+
+Trucks and drivers send positions (`/v1/positions`): a truck device its
+truck, a driver's own app the driver (credited to the truck they sat in), a
+telematics integration any truck it names. Positions live in their own table
+and never in the event journal. Check calls (`/v1/trips/{id}/check-calls`)
+are status reports on a moving trip (en route, at a stop, delayed with a
+reason, issue), with a place, notes, a reefer reading and an ETA that is also
+written to the stop; they are a log and never change. When a truck stays
+inside its current stop's facility geofence, the stop records its arrival at
+the moment the truck entered, and its departure when it leaves; a time a
+person entered always wins, and clearing one keeps the geofence off that
+stop. A stop whose ETA is past its appointment shows `runningLateMinutes`. A
+new facility without coordinates takes its state's time zone at once when
+the state lies in one zone (`timezoneSource: state`), until geocoding gives
+the zone at its coordinates.
+
+| | Owner | Fleet manager | Dispatcher | Driver or truck device |
+|---|---|---|---|---|
+| Read positions and the fleet map | yes | yes | yes | no |
+| Send own positions | with a driver profile | with a driver profile | no | yes |
+| Record and read check calls | every trip | every trip | every trip | own trips only |
+
+Sending positions for any truck (`positions:write`) is for a service account
+only. Settings, with their defaults:
+
+| Variable | Default | |
+|---|---|---|
+| `GEOFENCE` | `on` | `on` records arrivals and departures, `arrival` arrivals only, `off` neither |
+| `GEOFENCE_RADIUS_METERS` | `400` | For a facility that sets no `geofenceRadiusMeters` (50 to 5000) |
+| `GEOFENCE_DWELL_SECONDS` | `120` | How long inside (or outside) before it counts |
+| `POSITION_RETENTION_DAYS` | `180` | Older positions are deleted daily; `0` keeps them |
+
+The geofence and pruning are background jobs, so some instance needs
+`JOBS=on`. Migration 0041 marks every actual time already recorded as
+entered by hand. Set `GEOFENCE=arrival` or `off` before upgrading if drivers
+should keep recording departures themselves. The admin guide, with how to
+look into a stop that did not arrive by itself:
+[docs/operations/positions-and-check-calls.md](docs/operations/positions-and-check-calls.md).
+
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
 OpenID Connect authorization server at `IDP_ISSUER`. Its discovery document is
@@ -1233,7 +1273,7 @@ retried with exponential backoff; one given up on stays in the table as
 The first job is facility geocoding. A facility without coordinates is looked
 up with the US Census Bureau geocoder (US addresses, no key) and then
 OpenStreetMap Nominatim, and its time zone follows from the coordinates unless
-one was set by hand. Nothing leaves the server but the address's street, city,
+one was set by hand (until then, its state's zone when the state lies in one). Nothing leaves the server but the address's street, city,
 state, postal code and country. The public Nominatim allows one request a
 second and asks for a way to reach busy clients: set `GEOCODING_CONTACT` to an
 email address, or `NOMINATIM_URL` to your own instance. `GEOCODING=off` turns
@@ -1242,6 +1282,8 @@ geocoding off; facilities without coordinates then stay `pending`.
 Settings, egress, several instances, the upgrade to migration 0032, and how to
 look at jobs and fix a facility that did not geocode:
 [docs/operations/jobs-and-geocoding.md](docs/operations/jobs-and-geocoding.md).
+The geofence (`trip.geofence`) and position pruning (`positions.prune`) are
+jobs too: [docs/operations/positions-and-check-calls.md](docs/operations/positions-and-check-calls.md).
 
 ### Per-network limits
 

@@ -40,7 +40,11 @@ export type TripStopView = {
   actualArrival: string | null;
   actualDeparture: string | null;
   skipped: boolean;
+  arrivalSource: "manual" | "geofence" | null;
+  departureSource: "manual" | "geofence" | null;
+  geofencePaused: boolean;
   lateMinutes: number | null;
+  runningLateMinutes: number | null;
   dwellMinutes: number | null;
 };
 
@@ -234,6 +238,10 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
   // Late: minutes after the window's end (or the set time) the truck arrived.
   const due = s.plannedEnd ?? s.plannedStart;
   const late = minutesBetween(due, s.actualArrival);
+  // Running late: not there yet, and the ETA is past the window's end (or the
+  // set time). Worked out on every read; nothing stores it.
+  const etaLate = s.actualArrival || s.skippedAt ? null : minutesBetween(due, s.eta);
+  const runningLate = etaLate !== null && etaLate > 0 ? etaLate : null;
   return {
     id: s.id,
     position: s.position,
@@ -266,7 +274,11 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
     actualArrival: at(s.actualArrival),
     actualDeparture: at(s.actualDeparture),
     skipped: s.skippedAt !== null,
+    arrivalSource: s.arrivalSource,
+    departureSource: s.departureSource,
+    geofencePaused: s.geofencePaused,
     lateMinutes: late === null ? null : Math.max(0, late),
+    runningLateMinutes: runningLate,
     dwellMinutes: minutesBetween(s.actualArrival, s.actualDeparture),
   };
 }

@@ -5,6 +5,7 @@ import { type FacilityContact, facility, type GeocodeStatus, terminal } from "..
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { AddressQuery, GeocodeMatch } from "../geocoding/geocoder.js";
+import { stateTimeZone } from "../geocoding/stateZones.js";
 import { timeZoneAt } from "../geocoding/timezone.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf } from "../http/fields.js";
 import { facilityInUse } from "../http/problems.js";
@@ -23,6 +24,7 @@ export type FacilityInput = {
   lat?: number | null | undefined;
   lng?: number | null | undefined;
   timezone?: string | null | undefined;
+  geofenceRadiusMeters?: number | null | undefined;
   notes?: string | null | undefined;
   tags?: string[] | undefined;
   contacts?: FacilityContact[] | undefined;
@@ -80,14 +82,18 @@ const located = {
 };
 
 // The time zone a facility should have: one set by hand stays; otherwise it is
-// the zone at its coordinates, or none without them.
+// the zone at its coordinates; without them, its state's zone when the state
+// has only one (provisional, review D7); otherwise none.
 function zoneFor(
   manual: string | null,
   coords: { lat: number | null; lng: number | null },
+  place: { country: string; state: string },
 ): Pick<FacilityRow, "timezone" | "timezoneSource"> {
   if (manual !== null) return { timezone: manual, timezoneSource: "manual" };
   const zone = coords.lat !== null && coords.lng !== null ? timeZoneAt(coords.lat, coords.lng) : null;
-  return { timezone: zone, timezoneSource: zone === null ? null : "coordinates" };
+  if (zone !== null) return { timezone: zone, timezoneSource: "coordinates" };
+  const provisional = stateTimeZone(place.country, place.state);
+  return { timezone: provisional, timezoneSource: provisional === null ? null : "state" };
 }
 
 // The address as the geocoder is asked it.
@@ -128,7 +134,8 @@ export async function createFacility(tx: Tx, actor: SignedIn, input: FacilityInp
       name: input.name,
       ...addressColumns(input.address),
       ...where,
-      ...zoneFor(input.timezone ?? null, where),
+      ...zoneFor(input.timezone ?? null, where, input.address),
+      geofenceRadiusMeters: input.geofenceRadiusMeters ?? null,
       notes: input.notes ?? null,
       tags: input.tags ?? [],
       contacts: input.contacts ?? [],
@@ -239,7 +246,10 @@ export async function updateFacility(
       : before.timezoneSource === "manual"
         ? before.timezone
         : null;
-  Object.assign(next, changedColumns(before, zoneFor(manualZone, coords)));
+  const place = { country: next.country ?? before.country, state: next.state ?? before.state };
+  Object.assign(next, changedColumns(before, zoneFor(manualZone, coords, place)));
+  if (patch.geofenceRadiusMeters !== undefined && patch.geofenceRadiusMeters !== before.geofenceRadiusMeters)
+    next.geofenceRadiusMeters = patch.geofenceRadiusMeters;
   if (patch.notes !== undefined && patch.notes !== before.notes) next.notes = patch.notes;
   if (patch.tags !== undefined && !sameJson(patch.tags, before.tags)) next.tags = patch.tags;
   if (patch.contacts !== undefined && !sameJson(patch.contacts, before.contacts))
@@ -325,7 +335,10 @@ export async function regeocodeFacility(
   const where = located.awaiting("pending");
   const next = {
     ...changedColumns(before, where),
-    ...changedColumns(before, zoneFor(before.timezoneSource === "manual" ? before.timezone : null, where)),
+    ...changedColumns(
+      before,
+      zoneFor(before.timezoneSource === "manual" ? before.timezone : null, where, before),
+    ),
   };
   await queueGeocode(tx, id);
   if (!Object.keys(next).length) return before;
@@ -359,7 +372,10 @@ export async function applyGeocode(
     outcome.kind === "match" ? located.geocoded(outcome.match, now) : located.awaiting(outcome.kind);
   const next = {
     ...changedColumns(before, where),
-    ...changedColumns(before, zoneFor(before.timezoneSource === "manual" ? before.timezone : null, where)),
+    ...changedColumns(
+      before,
+      zoneFor(before.timezoneSource === "manual" ? before.timezone : null, where, before),
+    ),
   };
   const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
   if (!row) throw new Error("applyGeocode: update returned no row");

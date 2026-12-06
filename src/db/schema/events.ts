@@ -19,5 +19,10 @@ export const events = pgTable(
     severity: text("severity").notNull().default("info"),
     payload: jsonb("payload").notNull().default({}),
   },
-  (t) => [index("events_entity_idx").on(t.entityKind, t.entityId, t.id)],
+  (t) => [
+    index("events_entity_idx").on(t.entityKind, t.entityId, t.id),
+    // A stream or list filtered by entityId alone (no entityKind) reads its
+    // page and a no-cursor stream's start id from this.
+    index("events_entity_id_idx").on(t.entityId, t.id),
+  ],
 );

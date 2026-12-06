@@ -2,7 +2,7 @@ import type { TrailerWithTruck, TruckWithCrew } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
-import type { TrailerOwnership, TrailerType } from "../db/schema/index.js";
+import type { TrailerOwnership, TrailerType, TruckOwnership } from "../db/schema/index.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { fields, internal, present } from "./present.js";
@@ -21,6 +21,8 @@ type AssetCommon = {
   plate: string | null;
   plateState: string | null;
   notes: string | null;
+  inspectionDueOn: string | null;
+  registrationExpiresOn: string | null;
   outOfService: boolean;
   outOfServiceAt: string | null;
   outOfServiceReason: string | null;
@@ -31,13 +33,21 @@ type AssetCommon = {
   updatedAt: string;
 };
 
-export type TruckView = AssetCommon & { model: string | null; driverIds: string[]; trailerIds: string[] };
+export type TruckView = AssetCommon & {
+  model: string | null;
+  ownership: TruckOwnership;
+  ownerName: string | null;
+  driverIds: string[];
+  trailerIds: string[];
+};
 export type TrailerView = AssetCommon & {
   type: TrailerType;
   lengthFeet: number | null;
   ownership: TrailerOwnership;
   ownerName: string | null;
   truckId: string | null;
+  droppedAt: string | null;
+  droppedFacilityId: string | null;
 };
 
 const COMMON = [
@@ -50,6 +60,8 @@ const COMMON = [
   "plate",
   "plateState",
   "notes",
+  "inspectionDueOn",
+  "registrationExpiresOn",
   "outOfService",
   "outOfServiceAt",
   "outOfServiceReason",
@@ -60,7 +72,14 @@ const COMMON = [
   "updatedAt",
 ] as const;
 
-const TRUCK_SHOWN = fields<TruckView>()(...COMMON, "model", "driverIds", "trailerIds");
+const TRUCK_SHOWN = fields<TruckView>()(
+  ...COMMON,
+  "model",
+  "ownership",
+  "ownerName",
+  "driverIds",
+  "trailerIds",
+);
 const TRAILER_SHOWN = fields<TrailerView>()(
   ...COMMON,
   "type",
@@ -68,6 +87,8 @@ const TRAILER_SHOWN = fields<TrailerView>()(
   "ownership",
   "ownerName",
   "truckId",
+  "droppedAt",
+  "droppedFacilityId",
 );
 
 const mayRead = (p: SignedIn) => covers(p.scopes, SCOPE.assetsRead) || covers(p.scopes, SCOPE.assetsWrite);
@@ -88,6 +109,8 @@ function commonOf(row: TruckWithCrew | TrailerWithTruck): AssetCommon {
     plate: row.plate,
     plateState: row.plateState,
     notes: row.notes,
+    inspectionDueOn: row.inspectionDueOn,
+    registrationExpiresOn: row.registrationExpiresOn,
     outOfService: row.outOfServiceAt !== null,
     outOfServiceAt: row.outOfServiceAt?.toISOString() ?? null,
     outOfServiceReason: row.outOfServiceReason,
@@ -102,6 +125,8 @@ function commonOf(row: TruckWithCrew | TrailerWithTruck): AssetCommon {
 const truckViewOf = (row: TruckWithCrew): TruckView => ({
   ...commonOf(row),
   model: row.model,
+  ownership: row.ownership as TruckOwnership,
+  ownerName: row.ownerName,
   driverIds: row.driverIds,
   trailerIds: row.trailerIds,
 });
@@ -113,6 +138,8 @@ const trailerViewOf = (row: TrailerWithTruck): TrailerView => ({
   ownership: row.ownership as TrailerOwnership,
   ownerName: row.ownerName,
   truckId: row.truckId,
+  droppedAt: row.droppedAt?.toISOString() ?? null,
+  droppedFacilityId: row.droppedFacilityId,
 });
 
 const truckMask = (p: SignedIn) => (mayRead(p) ? TRUCK_SHOWN : fields<TruckView>()());

@@ -60,12 +60,7 @@ export type LoadView = {
   rateTotal: number;
   bookedRateItems: RateItemView[];
   cancellation: { reason: string; note: string | null; cancelledAt: string; cancelledBy: string } | null;
-  invoice: {
-    invoiceNumber: string | null;
-    invoicedOn: string;
-    invoicedAt: string;
-    invoicedBy: string;
-  } | null;
+  invoice: { id: string; invoiceNumber: string; invoicedOn: string; dueOn: string; status: string } | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -171,15 +166,7 @@ function viewOf(row: LoadRecord): LoadView {
             cancelledBy: row.cancelledBy,
           }
         : null,
-    invoice:
-      row.invoicedAt && row.invoicedOn && row.invoicedBy
-        ? {
-            invoiceNumber: row.invoiceNumber,
-            invoicedOn: row.invoicedOn,
-            invoicedAt: row.invoicedAt.toISOString(),
-            invoicedBy: row.invoicedBy,
-          }
-        : null,
+    invoice: row.invoice,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

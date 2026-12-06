@@ -19,8 +19,12 @@ export type CustomerRow = typeof customer.$inferSelect;
 export type CustomerInput = {
   name: string;
   billingAddress?: Address | null | undefined;
-  billingEmail?: string | null | undefined;
+  invoiceEmails?: string[] | undefined;
   phone?: string | null | undefined;
+  paymentTermsDays?: number | null | undefined;
+  creditLimit?: number | null | undefined;
+  mcNumber?: string | null | undefined;
+  dotNumber?: string | null | undefined;
   notes?: string | null | undefined;
 };
 
@@ -28,7 +32,11 @@ export type CustomerPatch = { [K in keyof CustomerInput]?: CustomerInput[K] | un
   archived?: boolean | undefined;
 };
 
-const PLAIN = ["name", "billingEmail", "phone", "notes"] as const;
+const PLAIN = ["name", "phone", "paymentTermsDays", "mcNumber", "dotNumber", "notes"] as const;
+
+const moneyColumn = (amount: number | null) => (amount === null ? null : amount.toFixed(2));
+const sameMoney = (a: string | null, b: string | null) =>
+  (a === null ? null : Number(a)) === (b === null ? null : Number(b));
 
 const addressColumns = (a: Address | null) => ({
   billingLine1: a?.line1 ?? null,
@@ -85,8 +93,12 @@ export async function createCustomer(tx: Tx, actor: SignedIn, input: CustomerInp
       .values({
         name: input.name,
         ...addressColumns(input.billingAddress ?? null),
-        billingEmail: input.billingEmail ?? null,
+        invoiceEmails: input.invoiceEmails ?? [],
         phone: input.phone ?? null,
+        paymentTermsDays: input.paymentTermsDays ?? null,
+        creditLimit: moneyColumn(input.creditLimit ?? null),
+        mcNumber: input.mcNumber ?? null,
+        dotNumber: input.dotNumber ?? null,
         notes: input.notes ?? null,
         createdBy: actor.principalId,
       })
@@ -123,6 +135,17 @@ export async function updateCustomer(
   if (patch.billingAddress !== undefined && !sameAddress(patch.billingAddress, billingAddressOf(before))) {
     Object.assign(next, addressColumns(patch.billingAddress));
     changed.push("billingAddress");
+  }
+  if (
+    patch.invoiceEmails !== undefined &&
+    patch.invoiceEmails.join("\u0000") !== before.invoiceEmails.join("\u0000")
+  ) {
+    next.invoiceEmails = patch.invoiceEmails;
+    changed.push("invoiceEmails");
+  }
+  if (patch.creditLimit !== undefined && !sameMoney(moneyColumn(patch.creditLimit), before.creditLimit)) {
+    next.creditLimit = moneyColumn(patch.creditLimit);
+    changed.push("creditLimit");
   }
   if (patch.archived !== undefined && patch.archived !== (before.archivedAt !== null)) {
     next.archivedAt = patch.archived ? now : null;

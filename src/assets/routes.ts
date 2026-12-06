@@ -3,7 +3,7 @@ import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/pri
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { TRAILER_OWNERSHIPS, TRAILER_TYPES } from "../db/schema/index.js";
+import { TRAILER_OWNERSHIPS, TRAILER_TYPES, TRUCK_OWNERSHIPS } from "../db/schema/index.js";
 import {
   authorityFor,
   caller,
@@ -29,6 +29,7 @@ import {
   findTruck,
   listTrailers,
   listTrucks,
+  MAX_BACKDATE_DAYS,
   MAX_SEATED,
   MAX_TRAILERS,
   setRoster,
@@ -52,6 +53,14 @@ const assetOut = {
   plate: z.string().nullable(),
   plateState: z.string().nullable(),
   notes: z.string().nullable(),
+  inspectionDueOn: z
+    .string()
+    .nullable()
+    .openapi({ description: "When the annual inspection is next due, YYYY-MM-DD" }),
+  registrationExpiresOn: z
+    .string()
+    .nullable()
+    .openapi({ description: "When the registration runs out, YYYY-MM-DD" }),
   outOfService: z.boolean().openapi({ description: "Not to be dispatched (a breakdown, an inspection)" }),
   outOfServiceAt: z.string().datetime().nullable(),
   outOfServiceReason: z.string().nullable(),
@@ -62,10 +71,19 @@ const assetOut = {
   updatedAt: z.string().datetime(),
 };
 
+const TRUCK_OWNERSHIP =
+  "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven " +
+  "under the fleet's authority.";
+
 const Truck = z
   .object({
     ...assetOut,
     model: z.string().nullable(),
+    ownership: z.enum(TRUCK_OWNERSHIPS).openapi({ description: TRUCK_OWNERSHIP }),
+    ownerName: z
+      .string()
+      .nullable()
+      .openapi({ description: "Whose it is (the lessor or the owner-operator), when it is not the fleet's" }),
     driverIds: z.array(z.string()).openapi({
       description: `The drivers seated in it now, none, one, or a team of ${MAX_SEATED}: in the order they were seated, and drivers seated together in id order`,
     }),
@@ -85,6 +103,14 @@ const Trailer = z
     }),
     ownerName: z.string().nullable().openapi({ description: "Whose it is, when it is not the fleet's" }),
     truckId: z.string().nullable().openapi({ description: "The truck it is hooked to now" }),
+    droppedAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({ description: "While it is not hooked: when it was last dropped" }),
+    droppedFacilityId: z.string().nullable().openapi({
+      description: "While it is not hooked: the facility it was dropped at, when the dropper said",
+    }),
   })
   .openapi("Trailer");
 
@@ -105,6 +131,8 @@ const assetIn = {
   plate: optionalLine(20),
   plateState: regionCode,
   notes: multiLine(10_000).nullable(),
+  inspectionDueOn: z.string().date().nullable().openapi({ description: "YYYY-MM-DD", example: "2027-03-31" }),
+  registrationExpiresOn: z.string().date().nullable().openapi({ description: "YYYY-MM-DD" }),
   outOfService: z.boolean().openapi({ description: "true: out of service from now; false: back in service" }),
   outOfServiceReason: optionalLine(500).openapi({
     description: "Why it is out of service; needs outOfService",
@@ -118,6 +146,11 @@ const TruckCreate = z
   .object({
     unitNumber,
     model: optionalLine(100).optional(),
+    ownership: z
+      .enum(TRUCK_OWNERSHIPS)
+      .optional()
+      .openapi({ description: `${TRUCK_OWNERSHIP} fleet when left out.` }),
+    ownerName: optionalLine(200).optional(),
     terminalId: assetIn.terminalId.optional(),
     year: assetIn.year.optional(),
     make: assetIn.make.optional(),
@@ -125,6 +158,8 @@ const TruckCreate = z
     plate: assetIn.plate.optional(),
     plateState: assetIn.plateState.optional(),
     notes: assetIn.notes.optional(),
+    inspectionDueOn: assetIn.inspectionDueOn.optional(),
+    registrationExpiresOn: assetIn.registrationExpiresOn.optional(),
     outOfService: assetIn.outOfService.optional(),
     outOfServiceReason: assetIn.outOfServiceReason.optional(),
   })
@@ -159,6 +194,8 @@ const TrailerCreate = z
     plate: assetIn.plate.optional(),
     plateState: assetIn.plateState.optional(),
     notes: assetIn.notes.optional(),
+    inspectionDueOn: assetIn.inspectionDueOn.optional(),
+    registrationExpiresOn: assetIn.registrationExpiresOn.optional(),
     outOfService: assetIn.outOfService.optional(),
     outOfServiceReason: assetIn.outOfServiceReason.optional(),
   })
@@ -166,6 +203,17 @@ const TrailerCreate = z
   .openapi("TrailerCreate");
 
 const TrailerPatch = TrailerCreate.partial().extend({ archived }).strict().openapi("TrailerPatch");
+
+const effectiveAt = z
+  .string()
+  .datetime({ offset: true })
+  .optional()
+  .openapi({
+    description:
+      `When the change took effect, for one entered late: up to ${MAX_BACKDATE_DAYS} days back, and not before ` +
+      "the last change already recorded for this truck or anyone or anything named (409 roster-history-conflict). " +
+      "Now when left out. A time in the future is refused (400).",
+  });
 
 const RosterBody = z
   .object({
@@ -177,6 +225,7 @@ const RosterBody = z
           `Every driver to be seated, none to ${MAX_SEATED}. A driver seated in another truck moves to this one; ` +
           "a driver left out is unseated.",
       }),
+    effectiveAt,
   })
   .strict()
   .openapi("TruckRoster");
@@ -191,6 +240,12 @@ const TrailersBody = z
           `Every trailer to be hooked, front to back, none to ${MAX_TRAILERS}. A trailer hooked to another truck ` +
           "moves to this one; a trailer left out is dropped.",
       }),
+    effectiveAt,
+    dropFacilityId: idField.optional().openapi({
+      description:
+        "Where the trailers this change drops (left out, not moved to another truck) were left: an active " +
+        "facility (409 facility-unavailable otherwise). Shown on each as droppedFacilityId until it is hooked again.",
+    }),
   })
   .strict()
   .openapi("TruckTrailers");
@@ -208,8 +263,19 @@ const listQuery = listParamsSchema.extend({
     .openapi({ description: "Text found in the unit number, VIN or plate, ignoring case" }),
   terminalId: idField.optional().openapi({ description: "Only assets based at this terminal" }),
   outOfService: outOfServiceFilter,
+  complianceDueBy: z.string().date().optional().openapi({
+    description: "Only those whose inspection is due or registration runs out on or before this date",
+  }),
 });
-const TrailerListQuery = listQuery.extend({ type: trailerType.optional() });
+const TruckListQuery = listQuery.extend({
+  ownership: z.enum(TRUCK_OWNERSHIPS).optional().openapi({ description: "Only trucks owned this way" }),
+});
+const TrailerListQuery = listQuery.extend({
+  type: trailerType.optional(),
+  droppedFacilityId: idField
+    .optional()
+    .openapi({ description: "Only trailers dropped at this facility and not hooked since" }),
+});
 const AssetId = z.object({ id: z.string() });
 
 const read = { kind: "scoped", scopes: [SCOPE.assetsRead] } as const;
@@ -334,7 +400,7 @@ const truckRoutes = crudRoutes("truck", {
   out: Truck,
   create: TruckCreate,
   patch: TruckPatch,
-  query: listQuery,
+  query: TruckListQuery,
 });
 const trailerRoutes = crudRoutes("trailer", {
   out: Trailer,
@@ -360,9 +426,12 @@ const crewRoute = (what: "roster" | "trailers", body: z.ZodTypeAny, summary: str
         404: problemResponse("No such truck (not-found)"),
         409: problemResponse(
           what === "roster"
-            ? "The truck is archived (asset-unavailable), a driver is missing or archived (driver-unavailable), " +
-                "or idempotency-in-progress"
-            : "The truck or a trailer is missing or archived (asset-unavailable), or idempotency-in-progress",
+            ? "The truck is archived (asset-unavailable), a driver is missing, archived or terminated " +
+                "(driver-unavailable), effectiveAt is before a recorded change (roster-history-conflict), or " +
+                "idempotency-in-progress"
+            : "The truck or a trailer is missing or archived (asset-unavailable), the drop facility is missing or " +
+                "archived (facility-unavailable), effectiveAt is before a recorded change (roster-history-conflict), " +
+                "or idempotency-in-progress",
         ),
         ...keyResponses,
       },
@@ -481,10 +550,15 @@ export function mountAssetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
   app.openapi(rosterRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);
-    const { driverIds } = c.req.valid("json") as z.infer<typeof RosterBody>;
+    const { driverIds, effectiveAt } = c.req.valid("json") as z.infer<typeof RosterBody>;
     const path = id === null ? c.req.path : `/v1/trucks/${id}/roster`;
     const { status, body } = await run<TruckBody>(c, SCOPE.assetsWrite, "PUT", path, async (tx, current) => {
-      const row = id === null ? undefined : await setRoster(tx, current, id, driverIds);
+      const row =
+        id === null
+          ? undefined
+          : await setRoster(tx, current, id, driverIds, {
+              effectiveAt: effectiveAt === undefined ? undefined : new Date(effectiveAt),
+            });
       if (!row) throw noSuch("truck");
       return { status: 200, body: presentTruck(current, row) };
     });
@@ -493,10 +567,16 @@ export function mountAssetRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
 
   app.openapi(trailersRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);
-    const { trailerIds } = c.req.valid("json") as z.infer<typeof TrailersBody>;
+    const { trailerIds, effectiveAt, dropFacilityId } = c.req.valid("json") as z.infer<typeof TrailersBody>;
     const path = id === null ? c.req.path : `/v1/trucks/${id}/trailers`;
     const { status, body } = await run<TruckBody>(c, SCOPE.assetsWrite, "PUT", path, async (tx, current) => {
-      const row = id === null ? undefined : await setTrailers(tx, current, id, trailerIds);
+      const row =
+        id === null
+          ? undefined
+          : await setTrailers(tx, current, id, trailerIds, {
+              effectiveAt: effectiveAt === undefined ? undefined : new Date(effectiveAt),
+              dropFacilityId,
+            });
       if (!row) throw noSuch("truck");
       return { status: 200, body: presentTruck(current, row) };
     });

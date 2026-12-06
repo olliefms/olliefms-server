@@ -1,16 +1,20 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { SignedIn } from "../core/auth/principal.js";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
+import type { Tx } from "../db/client.js";
+import { fleetToday } from "../fleet/common.js";
 import { authorityFor, caller, IDEMPOTENT, idOf, keyResponses, optionalLine } from "../fleet/http.js";
 import { address, addressInput } from "../http/address.js";
 import { archivedFilter, multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
+import { exposureOf } from "../invoices/store.js";
 import { classifyRoute } from "../policy/credentials.js";
-import { canReadCustomer, presentCustomer } from "../policy/customers.js";
-import { createCustomer, findCustomer, listCustomers, updateCustomer } from "./store.js";
+import { canReadCustomer, presentCustomer, seesExposure } from "../policy/customers.js";
+import { type CustomerRow, createCustomer, findCustomer, listCustomers, updateCustomer } from "./store.js";
 
 // Customers over HTTP: list, read, create and update. A customer no longer
 // billed is archived; there is no delete, since loads keep naming it.
@@ -20,8 +24,26 @@ const Customer = z
     id: z.string(),
     name: z.string(),
     billingAddress: address().nullable().openapi({ description: "Where invoices are sent" }),
-    billingEmail: z.string().nullable().openapi({ description: "Where invoices are emailed" }),
+    invoiceEmails: z.array(z.string()).openapi({ description: "Where invoices are emailed" }),
     phone: z.string().nullable(),
+    paymentTermsDays: z.number().int().nullable().openapi({
+      description: "Net days: an invoice is due this many days after its date. Null: due on receipt",
+    }),
+    creditLimit: z.number().nullable().openapi({
+      description: "How much the customer may owe at once. Shown, never enforced; null: none set",
+    }),
+    creditExposure: z
+      .object({
+        overdue: z.number().openapi({ description: "Issued invoices past their due date" }),
+        invoiced: z.number().openapi({ description: "Issued invoices not yet due" }),
+        uninvoiced: z.number().openapi({ description: "Revenue of open loads not yet invoiced" }),
+        total: z.number(),
+        overLimit: z.boolean().openapi({ description: "total is above creditLimit" }),
+      })
+      .optional()
+      .openapi({ description: "What the customer owes and has booked. Answered only with rates:read" }),
+    mcNumber: z.string().nullable().openapi({ description: "FMCSA docket (MC) number, digits only" }),
+    dotNumber: z.string().nullable().openapi({ description: "USDOT number, digits only" }),
     notes: z.string().nullable(),
     archived: z.boolean(),
     archivedAt: z.string().datetime().nullable(),
@@ -31,12 +53,40 @@ const Customer = z
   })
   .openapi("Customer");
 
+// An MC or DOT number: digits, with the prefix, spaces or dashes people type
+// around them dropped ("MC-123456" is 123456).
+const docketNumber = (prefix: string) =>
+  z
+    .string()
+    .max(20)
+    .transform((v) =>
+      v
+        .toUpperCase()
+        .replace(new RegExp(`^\\s*${prefix}[\\s#:-]*`), "")
+        .replace(/[\s-]/g, ""),
+    )
+    .refine((v) => /^[0-9]{1,8}$/.test(v), `must be a ${prefix} number of 1 to 8 digits`)
+    .nullable();
+
 const fieldsIn = {
   billingAddress: addressInput()
     .nullable()
     .openapi({ description: "Replaces the whole address; null removes it" }),
-  billingEmail: z.string().trim().max(254).email().nullable(),
+  invoiceEmails: z
+    .array(z.string().trim().max(254).email())
+    .max(10)
+    .transform((list) => [...new Set(list.map((e) => e.toLowerCase()))])
+    .openapi({ description: "Up to 10 addresses invoices are emailed to; replaces the whole list" }),
   phone: optionalLine(40),
+  paymentTermsDays: z.number().int().min(0).max(365).nullable(),
+  creditLimit: z
+    .number()
+    .min(0)
+    .max(9_999_999_999.99)
+    .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, "must have at most two decimal places")
+    .nullable(),
+  mcNumber: docketNumber("MC"),
+  dotNumber: docketNumber("DOT"),
   notes: multiLine(10_000).nullable(),
 };
 
@@ -44,8 +94,12 @@ const CreateBody = z
   .object({
     name: singleLine(200).openapi({ description: "Unique among active customers, ignoring case" }),
     billingAddress: fieldsIn.billingAddress.optional(),
-    billingEmail: fieldsIn.billingEmail.optional(),
+    invoiceEmails: fieldsIn.invoiceEmails.optional(),
     phone: fieldsIn.phone.optional(),
+    paymentTermsDays: fieldsIn.paymentTermsDays.optional(),
+    creditLimit: fieldsIn.creditLimit.optional(),
+    mcNumber: fieldsIn.mcNumber.optional(),
+    dotNumber: fieldsIn.dotNumber.optional(),
     notes: fieldsIn.notes.optional(),
   })
   .strict()
@@ -55,8 +109,12 @@ const PatchBody = z
   .object({
     name: singleLine(200).optional(),
     billingAddress: fieldsIn.billingAddress.optional(),
-    billingEmail: fieldsIn.billingEmail.optional(),
+    invoiceEmails: fieldsIn.invoiceEmails.optional(),
     phone: fieldsIn.phone.optional(),
+    paymentTermsDays: fieldsIn.paymentTermsDays.optional(),
+    creditLimit: fieldsIn.creditLimit.optional(),
+    mcNumber: fieldsIn.mcNumber.optional(),
+    dotNumber: fieldsIn.dotNumber.optional(),
     notes: fieldsIn.notes.optional(),
     archived: z
       .boolean()
@@ -161,6 +219,19 @@ const updateRoute = classifyRoute(
 const noSuchCustomer = () => notFound("Customer not found");
 type CustomerBody = z.infer<typeof Customer>;
 
+// Customers as the caller sees them, with credit exposure for a caller who
+// may see revenue.
+async function presentAll(db: Pick<Tx, "select">, p: SignedIn, rows: CustomerRow[]) {
+  const exposure = seesExposure(p)
+    ? await exposureOf(
+        db,
+        rows.map((r) => r.id),
+        await fleetToday(db, new Date()),
+      )
+    : new Map();
+  return rows.map((row) => presentCustomer(p, row, exposure.get(row.id)) as CustomerBody);
+}
+
 export function mountCustomerRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
@@ -172,7 +243,7 @@ export function mountCustomerRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
     const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
-    return c.json({ items: items.map((row) => presentCustomer(p, row) as CustomerBody), nextCursor }, 200);
+    return c.json({ items: await presentAll(deps.db, p, items), nextCursor }, 200);
   });
 
   app.openapi(getRoute, async (c) => {
@@ -180,7 +251,8 @@ export function mountCustomerRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     const id = idOf(c.req.valid("param").id);
     const row = id && canReadCustomer(p) ? await findCustomer(deps.db, id) : undefined;
     if (!row) throw noSuchCustomer();
-    return c.json(presentCustomer(p, row) as CustomerBody, 200);
+    const [body] = await presentAll(deps.db, p, [row]);
+    return c.json(body as CustomerBody, 200);
   });
 
   app.openapi(createCustomerRoute, async (c) => {
@@ -195,7 +267,7 @@ export function mountCustomerRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       "/v1/customers",
       async (tx, current) => {
         const row = await createCustomer(tx, current, input);
-        return { status: 201, body: presentCustomer(current, row) };
+        return { status: 201, body: (await presentAll(tx, current, [row]))[0] };
       },
       authority.config,
       authority.current,
@@ -217,7 +289,7 @@ export function mountCustomerRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       async (tx, current) => {
         const row = id === null ? undefined : await updateCustomer(tx, current, id, patch);
         if (!row) throw noSuchCustomer();
-        return { status: 200, body: presentCustomer(current, row) };
+        return { status: 200, body: (await presentAll(tx, current, [row]))[0] };
       },
       authority.config,
       authority.current,

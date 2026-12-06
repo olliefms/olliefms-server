@@ -23,7 +23,7 @@ Last updated 2026-12-06.
 |---|---|---|
 | R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands. Review D7: a geofence radius per facility for automatic arrive and depart |
 | R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20). Review D3: documents a customer requires before an invoice is released |
-| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Review D6 and the trips review: warnings at dispatch and expiry notifications for licence, medical card, inspection and registration dates. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
+| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6 and the trips review). Delivery method per customer (email, portal, EDI) for invoices. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
 
 After R25: the previous version's backlog items the scope catalog marks
 "Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance
@@ -31,15 +31,16 @@ After R25: the previous version's backlog items the scope catalog marks
 Those numbers are the old repository's issues. Slotted with them:
 
 - **With settlements (#396).** Percentage-of-linehaul, hourly and flat driver
-  pay, common for owner-operators and local work (review D5; the driver
-  classification and truck ownership they key off land earlier, below).
-  Supplemental invoices for charges found after invoicing, pointing at the
-  stable revenue line ids. Summary invoices (one invoice for several released
-  or TONU loads, payments applied to the invoice), for which the invoice record
-  leaves room (review D2).
+  pay, common for owner-operators and local work (review D5), keyed off the
+  driver classification and truck ownership already recorded (#35).
+  Supplemental invoices for accessorials found after billing, pointing at the
+  stable revenue line ids; partial payments and short pays. Summary invoices
+  (one invoice for several released or TONU loads, payments applied to the
+  invoice), through an invoice-to-load link table in place of
+  `invoice.load_id` (review D2).
 - **Factoring.** Notice of assignment and the factoring company's remit-to on
   an invoice, chosen per invoice, and a customer's send-to-factor or no-buy
-  setting (review D2 and D3). Needs the invoice record and R24's documents.
+  setting (review D2 and D3), with settlements. Needs R24's documents.
 - **Facility details.** Hours of operation and an appointment-required flag
   (review D7).
 - **Computed miles.** Suggested practical miles from a routing service, with
@@ -49,13 +50,13 @@ Those numbers are the old repository's issues. Slotted with them:
 
 The 2026-12-06 reviews of what had merged (auth to R21) and of PR #32 (R22),
 approved by Jim the same day. These change features that already exist, so
-they land before R22 merges or alongside it rather than waiting for a release.
+they landed with R22 rather than waiting for a release.
 
 | Item | What | Where |
 |---|---|---|
 | Fixes | Reinstating a load needs `rates:write` when it changes the lines; revenue lines keep stable ids; load numbers count by the fleet's year; trigram indexes for load search; driver date of birth and licence number shown only with `compliance:read`; archiving a driver says their account still signs in | #33 |
-| D2, D3 | Invoice as its own record (unique number, due date, bill-to frozen at invoicing, voids kept); customer payment terms, credit limit shown and never enforced, MC and DOT numbers, invoice emails | In progress, before R22 opens freight invoicing |
-| D5, D6, D8, D9, D10 | Driver classification and truck ownership; inspection and registration dates on trucks and trailers, driver termination date; the facility a trailer was dropped at; roster changes backdated up to 7 days; billing and safety roles, with an option to disable a driver's account on archive | In progress |
+| D2, D3 | Invoice as its own record (unique number, due date, bill-to frozen at invoicing, voids kept); customer payment terms, credit limit shown and never enforced, MC and DOT numbers, invoice emails | #36 |
+| D5, D6, D8, D9, D10 | Driver classification and truck ownership; inspection and registration dates on trucks and trailers, driver termination date; the facility a trailer was dropped at; roster changes backdated up to 7 days; billing and safety roles, with an option to disable a driver's account on archive | #35 |
 | D7 | A provisional time zone for a new facility from its state when the state has one zone, so it can go on a load before geocoding answers (a third `timezone_source` value) | Not started; small, any time |
 | D11 | Old and new values in update event payloads, masked per field like the record | PR #34 |
 

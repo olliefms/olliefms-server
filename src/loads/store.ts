@@ -7,6 +7,7 @@ import {
   type CancelReason,
   customer,
   facility,
+  invoice,
   type LoadKind,
   type LoadStatus,
   load,
@@ -31,18 +32,14 @@ import {
   loadHasStops,
   loadInvoiced,
   loadKindFixed,
-  loadNoRevenue,
-  loadNotDelivered,
   loadNumberTaken,
   loadOnTrip,
-  loadTonuLines,
   Problem,
 } from "../http/problems.js";
 import {
   carriedBy,
   coverageOf,
   deliveredAtOf,
-  loadDeliveredAt,
   loadOnLiveTrip,
   type StopCoverage,
 } from "../trips/coverage.js";
@@ -65,8 +62,17 @@ export type StopRow = typeof loadStop.$inferSelect & {
   trip: StopCoverage | null;
 };
 export type RateItemRow = typeof loadRateItem.$inferSelect;
+// The invoice a load is billed on now, as the load shows it.
+export type LoadInvoiceRow = {
+  id: string;
+  invoiceNumber: string;
+  invoicedOn: string;
+  dueOn: string;
+  status: string;
+};
 export type LoadRecord = LoadRow & {
   customerName: string;
+  invoice: LoadInvoiceRow | null;
   stops: StopRow[];
   rateItems: RateItemRow[];
   bookedRateItems: RateItemRow[];
@@ -152,7 +158,7 @@ const PLAIN = [
 
 const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
 
-const loadEvent = (
+export const loadEvent = (
   tx: Tx,
   actor: SignedIn,
   type: "created" | "updated" | "deleted",
@@ -163,15 +169,21 @@ const loadEvent = (
 // The load as it is now, read again after a write, and its update event with
 // old and new values (src/events/changes.ts). was is the load as read just
 // after its row lock, before the write.
-async function updated(tx: Tx, actor: SignedIn, was: LoadRecord, changed: string[]): Promise<LoadRecord> {
+export async function loadUpdated(
+  tx: Tx,
+  actor: SignedIn,
+  was: LoadRecord,
+  changed: string[],
+): Promise<LoadRecord> {
   const now = await findLoad(tx, was.id);
   if (!now) throw new Error("load update: the load is gone");
   loadEvent(tx, actor, "updated", was.id, changePayload(LOAD_KIND, was, now, changed));
   return now;
 }
 
-// The whole load, read under the row lock lockLoad took.
-async function lockedRecord(tx: Tx, id: string): Promise<LoadRecord> {
+// The whole load, read under the row lock lockLoad took (here or in the
+// invoice store, which writes load events too).
+export async function lockedRecord(tx: Tx, id: string): Promise<LoadRecord> {
   const record = await findLoad(tx, id);
   if (!record) throw new Error("load update: the locked load is gone");
   return record;
@@ -214,7 +226,7 @@ async function nextLoadNumber(tx: Tx, now: Date): Promise<string> {
 }
 
 // Money in the database is numeric(12, 2): carried as cents to compare and add.
-const cents = (amount: number | string) => Math.round(Number(amount) * 100);
+export const cents = (amount: number | string) => Math.round(Number(amount) * 100);
 const amountColumn = (amount: number) => (cents(amount) / 100).toFixed(2);
 
 const milesColumn = (miles: number | null) => (miles === null ? null : miles.toFixed(1));
@@ -592,7 +604,7 @@ async function writeRateItems(tx: Tx, loadId: string, list: RateItemInput[]): Pr
   return applyRateItems(tx, loadId, before, planned);
 }
 
-const rateItemsOf = (tx: Tx, loadId: string) =>
+export const rateItemsOf = (tx: Tx, loadId: string) =>
   tx.select().from(loadRateItem).where(eq(loadRateItem.loadId, loadId)).orderBy(asc(loadRateItem.position));
 
 // ---- loads ----
@@ -636,14 +648,14 @@ export async function createLoad(
   return (await findLoad(tx, row.id)) as LoadRecord;
 }
 
-async function lockLoad(tx: Tx, id: string): Promise<LoadRow | undefined> {
+export async function lockLoad(tx: Tx, id: string): Promise<LoadRow | undefined> {
   const [row] = await tx.select().from(load).where(eq(load.id, id)).for("update");
   return row;
 }
 
 const refuseIfInvoiced = (row: LoadRow, changed: string[]) => {
   const closed = changed.filter((f) => !OPEN_AFTER_INVOICE.has(f));
-  if (row.invoicedAt !== null && closed.length) {
+  if (row.invoiceId !== null && closed.length) {
     throw loadInvoiced(`The load is invoiced, so ${closed.join(", ")} cannot change; void the invoice first`);
   }
 };
@@ -693,7 +705,7 @@ export async function updateLoad(
   const kind = before.kind;
   let stopsChanged = false;
   if (touchesStops) {
-    if (before.invoicedAt !== null) {
+    if (before.invoiceId !== null) {
       // Only an edit that changes nothing gets past an invoiced load.
       stopsChanged = await writeStopsOrRefuse(tx, before, patch.stops as StopInput[]);
     } else {
@@ -710,7 +722,7 @@ export async function updateLoad(
     if (stop) throw loadHasStops("An administrative load has no stops; remove them first");
   }
   if (touchesRates) {
-    if (before.invoicedAt !== null) {
+    if (before.invoiceId !== null) {
       // Only a list that changes nothing gets past an invoiced load.
       const plan = await planRateItems(tx, id, patch.rateItems as RateItemInput[]);
       if (!unchanged(plan.before, plan.planned)) refuseIfInvoiced(before, ["rateItems"]);
@@ -725,7 +737,7 @@ export async function updateLoad(
     // Only stops or revenue lines changed: the load's updatedAt still moves.
     await tx.update(load).set({ updatedAt: new Date() }).where(eq(load.id, id));
   }
-  return updated(tx, actor, was, changed);
+  return loadUpdated(tx, actor, was, changed);
 }
 
 // On an invoiced load, a stops list is accepted only when it changes nothing.
@@ -775,7 +787,7 @@ export async function cancelLoad(
 ): Promise<LoadRecord | undefined> {
   const before = await lockLoad(tx, id);
   if (!before) return undefined;
-  if (before.invoicedAt !== null) throw loadInvoiced("The load is invoiced; void the invoice first");
+  if (before.invoiceId !== null) throw loadInvoiced("The load is invoiced; void the invoice first");
   const note = c.note ?? null;
   if (c.reason === "other" && note === null)
     throw badInput("note: a cancellation for reason other needs a note");
@@ -815,7 +827,7 @@ export async function cancelLoad(
       ...(fresh ? { cancelledAt: now, cancelledBy: actor.principalId } : {}),
     })
     .where(eq(load.id, id));
-  return updated(tx, actor, was, fresh ? ["status", "cancellation"] : ["cancellation"]);
+  return loadUpdated(tx, actor, was, fresh ? ["status", "cancellation"] : ["cancellation"]);
 }
 
 // Undo a cancellation. A load that is not cancelled is left as it is. The
@@ -831,7 +843,7 @@ export async function reinstateLoad(
   const before = await lockLoad(tx, id);
   if (!before) return undefined;
   if (before.cancelledAt === null) return findLoad(tx, id);
-  if (before.invoicedAt !== null) throw loadInvoiced("The load is invoiced; void the invoice first");
+  if (before.invoiceId !== null) throw loadInvoiced("The load is invoiced; void the invoice first");
   const was = await lockedRecord(tx, id);
   const booked = await tx
     .select()
@@ -854,7 +866,7 @@ export async function reinstateLoad(
   );
   await tx.delete(loadBookedRateItem).where(eq(loadBookedRateItem.loadId, id));
   const restored = !same && (await applyRateItems(tx, id, lines, planned));
-  return updated(
+  return loadUpdated(
     tx,
     actor,
     was,
@@ -862,85 +874,16 @@ export async function reinstateLoad(
   );
 }
 
-export type Invoice = { invoiceNumber?: string | null | undefined; invoicedOn?: string | undefined };
-
-// Mark the load invoiced, or correct its invoice number or date. What may be
-// invoiced is what was earned: an administrative load at any time, a load
-// cancelled as a TONU, and a freight load once every delivery stop has been
-// departed on a trip that is not cancelled.
-export async function invoiceLoad(
-  tx: Tx,
-  actor: SignedIn,
-  id: string,
-  inv: Invoice,
-  now = new Date(),
-): Promise<LoadRecord | undefined> {
-  const before = await lockLoad(tx, id);
-  if (!before) return undefined;
-  if (before.cancelledAt !== null && before.cancelReason !== "tonu") {
-    throw loadCancelled("A cancelled load is invoiced only when it was cancelled as a TONU");
-  }
-  if (
-    before.cancelledAt === null &&
-    before.invoicedAt === null &&
-    before.kind === "freight" &&
-    (await loadDeliveredAt(tx, id)) === null
-  ) {
-    throw loadNotDelivered(
-      "A freight load is invoiced once every delivery stop is departed on a trip that is not cancelled",
-    );
-  }
-  const fresh = before.invoicedAt === null;
-  if (fresh) {
-    const lines = await rateItemsOf(tx, id);
-    const total = lines.reduce((sum, r) => sum + cents(r.amount), 0);
-    if (!lines.length || total <= 0) {
-      throw loadNoRevenue("A load is invoiced with revenue: at least one line and a total above zero");
-    }
-    if (before.cancelledAt !== null) {
-      const types = new Set(lines.map((r) => r.type));
-      if (!types.has("tonu") || types.has("linehaul") || types.has("fuel_surcharge")) {
-        throw loadTonuLines(
-          "A TONU invoice bills the TONU fee: replace the booked lines with a tonu line (the booked lines are kept)",
-        );
-      }
-    }
-  }
-  const invoiceNumber = inv.invoiceNumber !== undefined ? inv.invoiceNumber : before.invoiceNumber;
-  const invoicedOn = inv.invoicedOn ?? before.invoicedOn ?? (await fleetToday(tx, now));
-  if (!fresh && invoiceNumber === before.invoiceNumber && invoicedOn === before.invoicedOn)
-    return findLoad(tx, id);
-  const was = await lockedRecord(tx, id);
-  await tx
-    .update(load)
-    .set({
-      invoiceNumber,
-      invoicedOn,
-      ...(fresh ? { invoicedAt: now, invoicedBy: actor.principalId } : {}),
-    })
-    .where(eq(load.id, id));
-  return updated(tx, actor, was, fresh ? ["status", "invoice"] : ["invoice"]);
-}
-
-// Void the invoice: the load is open again (or cancelled again, for a TONU).
-export async function voidInvoice(tx: Tx, actor: SignedIn, id: string): Promise<LoadRecord | undefined> {
-  const before = await lockLoad(tx, id);
-  if (!before) return undefined;
-  if (before.invoicedAt === null) return findLoad(tx, id);
-  const was = await lockedRecord(tx, id);
-  await tx
-    .update(load)
-    .set({ invoicedAt: null, invoicedBy: null, invoiceNumber: null, invoicedOn: null })
-    .where(eq(load.id, id));
-  return updated(tx, actor, was, ["status", "invoice"]);
-}
-
-// False when there is no such load. An invoiced load cannot be deleted, and
-// nor can one a trip uses (cancelled trips included: they are history).
+// False when there is no such load. An invoiced load cannot be deleted, nor
+// one that was ever invoiced (its voided invoices keep naming it), nor one a
+// trip uses (cancelled trips included: they are history).
 export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<boolean> {
   const before = await lockLoad(tx, id);
   if (!before) return false;
-  if (before.invoicedAt !== null) throw loadInvoiced("The load is invoiced; it cannot be deleted");
+  if (before.invoiceId !== null) throw loadInvoiced("The load is invoiced; it cannot be deleted");
+  const [billed] = await tx.select({ id: invoice.id }).from(invoice).where(eq(invoice.loadId, id)).limit(1);
+  if (billed)
+    throw loadInvoiced("The load was invoiced before, and its voided invoice is kept; cancel it instead");
   if (before.cancelledAt !== null) {
     throw loadCancelled("A cancelled load is kept as a record; only an open load is deleted");
   }
@@ -958,12 +901,21 @@ export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<b
 
 // ---- reads ----
 
-const loadColumns = { row: load, customerName: customer.name };
+const loadColumns = {
+  row: load,
+  customerName: customer.name,
+  invoice: {
+    id: invoice.id,
+    invoiceNumber: invoice.invoiceNumber,
+    invoicedOn: invoice.invoicedOn,
+    dueOn: invoice.dueOn,
+    status: invoice.status,
+  },
+};
 
-async function withChildren(
-  db: Pick<Tx, "select">,
-  rows: Array<{ row: LoadRow; customerName: string }>,
-): Promise<LoadRecord[]> {
+type LoadJoinRow = { row: LoadRow; customerName: string; invoice: LoadInvoiceRow | null };
+
+async function withChildren(db: Pick<Tx, "select">, rows: LoadJoinRow[]): Promise<LoadRecord[]> {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.row.id);
   const stops = await db
@@ -992,9 +944,10 @@ async function withChildren(
     db,
     rows.filter((r) => r.row.kind === "freight").map((r) => r.row.id),
   );
-  return rows.map(({ row, customerName }) => ({
+  return rows.map(({ row, customerName, invoice: bill }) => ({
     ...row,
     customerName,
+    invoice: bill,
     deliveredAt: delivered.get(row.id) ?? null,
     stops: stops
       .filter((s) => s.stop.loadId === row.id)
@@ -1015,6 +968,7 @@ export async function findLoad(db: Pick<Tx, "select">, id: string): Promise<Load
     .select(loadColumns)
     .from(load)
     .innerJoin(customer, eq(customer.id, load.customerId))
+    .leftJoin(invoice, eq(invoice.id, load.invoiceId))
     .where(eq(load.id, id));
   return (await withChildren(db, rows))[0];
 }
@@ -1040,6 +994,7 @@ export async function listLoads(
     .select(loadColumns)
     .from(load)
     .innerJoin(customer, eq(customer.id, load.customerId))
+    .leftJoin(invoice, eq(invoice.id, load.invoiceId))
     .where(
       and(
         q.carrier ? carriedBy(db, load.id, q.carrier) : undefined,

@@ -53,6 +53,48 @@ const DISPATCHER: Scope[] = [
   "scale-tickets:write",
 ];
 
+const BILLING: Scope[] = [
+  "me:read",
+  "me:write",
+  "notifications:read",
+  "notifications:write",
+  "events:read",
+  "loads:read",
+  "loads:invoice",
+  "rates:read",
+  "rates:write",
+  "customers:read",
+  "customers:write",
+  "revenue-settlements:read",
+  "revenue-settlements:write",
+  "trips:read",
+  "stops:read",
+  "facilities:read",
+  "terminals:read",
+  "blobs:read",
+];
+
+const SAFETY: Scope[] = [
+  "me:read",
+  "me:write",
+  "notifications:read",
+  "notifications:write",
+  "events:read",
+  "devices:read",
+  "drivers:read",
+  "drivers:write",
+  "assets:read",
+  "assets:write",
+  "compliance:read",
+  "compliance:write",
+  "maintenance:read",
+  "maintenance:write",
+  "facilities:read",
+  "terminals:read",
+  "blobs:read",
+  "blobs:write",
+];
+
 const DRIVER: Scope[] = [
   "me:read",
   "me:write",
@@ -120,6 +162,35 @@ describe("role bundles", () => {
     expect(roleScopes("dispatcher").filter((s) => s.endsWith(":self"))).toEqual([]);
     expect(roleScopes("dispatcher")).not.toContain(SCOPE.devicesWrite);
   });
+
+  it("billing invoices loads and keeps customers, with no load write, pay, driver or asset scope", () => {
+    expect(sorted(roleScopes("billing"))).toEqual(sorted(BILLING));
+    for (const s of [
+      SCOPE.loadsWrite,
+      SCOPE.loadsCancel,
+      SCOPE.payRead,
+      SCOPE.driversRead,
+      SCOPE.assetsRead,
+    ]) {
+      expect(roleScopes("billing")).not.toContain(s);
+    }
+  });
+
+  it("safety keeps drivers, equipment and compliance, with no load, rate or pay scope", () => {
+    expect(sorted(roleScopes("safety"))).toEqual(sorted(SAFETY));
+    for (const s of [SCOPE.loadsRead, SCOPE.ratesRead, SCOPE.payRead, SCOPE.driversDelete]) {
+      expect(roleScopes("safety")).not.toContain(s);
+    }
+  });
+
+  // A fleet manager can make and change either kind of account (dominance).
+  it.each(["billing", "safety", "dispatcher"] as const)(
+    "fleet_manager covers %s, with no :self scope",
+    (role) => {
+      expect(roleScopes(role).filter((s) => !roleScopes("fleet_manager").includes(s))).toEqual([]);
+      expect(roleScopes(role).filter((s) => s.endsWith(":self"))).toEqual([]);
+    },
+  );
 
   it("driver bundle is fixed", () => {
     expect(roleScopes("driver")).toHaveLength(22);

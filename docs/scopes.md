@@ -7,7 +7,7 @@ change the source and run `npm run scopes`.
 
 Wire names carry the default prefix, `olliefms:`; `OIDC_SCOPE_PREFIX` changes it.
 
-Bundles: O owner, F fleet_manager, D dispatcher, V driver, T truck device.
+Bundles: O owner, F fleet_manager, D dispatcher, B billing, S safety, V driver, T truck device.
 
 Status: `in use` means a route requires the scope. `reserved: X` names the change that adds the
 first such route. `backlog` means no feature is planned.
@@ -19,37 +19,37 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `system:admin` | `olliefms:system:admin` | instance | O | in use | Instance settings, key rotation, OAuth clients, owner transfer, dataset maintenance, and disabling or enabling an owner |
 | `users:read` | `olliefms:users:read` | all | O F | in use | List and read principals and built-in IdP users |
 | `users:write` | `olliefms:users:write` | all | O F | in use | Disable and enable principals; manage built-in IdP users |
-| `me:read` | `olliefms:me:read` | own | O F D V T | in use | Own principal details and driver profile, or a truck device's truck and roster |
-| `me:write` | `olliefms:me:write` | own | O F D V | in use | Edit own preferences and profile fields |
-| `notifications:read` | `olliefms:notifications:read` | own | O F D V | in use | List own notifications and read the own notifications stream |
-| `notifications:write` | `olliefms:notifications:write` | own | O F D V | in use | Mark own notifications read |
-| `devices:read` | `olliefms:devices:read` | all | O F D | in use | List enrolled truck devices, their truck and status |
+| `me:read` | `olliefms:me:read` | own | O F D B S V T | in use | Own principal details and driver profile, or a truck device's truck and roster |
+| `me:write` | `olliefms:me:write` | own | O F D B S V | in use | Edit own preferences and profile fields |
+| `notifications:read` | `olliefms:notifications:read` | own | O F D B S V | in use | List own notifications and read the own notifications stream |
+| `notifications:write` | `olliefms:notifications:write` | own | O F D B S V | in use | Mark own notifications read |
+| `devices:read` | `olliefms:devices:read` | all | O F D S | in use | List enrolled truck devices, their truck and status |
 | `devices:write` | `olliefms:devices:write` | all | O F | in use | Enrol a device for a truck, rotate its secret, revoke it |
-| `events:read` | `olliefms:events:read` | per-event | O F D | in use | The event list and stream, each event still filtered by policy |
+| `events:read` | `olliefms:events:read` | per-event | O F D B S | in use | The event list and stream, each event still filtered by policy |
 | `webhooks:read` | `olliefms:webhooks:read` | all | O F | reserved: post-parity | List webhook subscriptions and delivery logs |
 | `webhooks:write` | `olliefms:webhooks:write` | all | O F | reserved: post-parity | Create, change and delete webhook subscriptions |
-| `loads:read` | `olliefms:loads:read` | all | O F D | in use | List and read loads with their planned stops and customer; rate fields masked |
+| `loads:read` | `olliefms:loads:read` | all | O F D B | in use | List and read loads with their planned stops and customer; rate fields masked |
 | `loads:read:self` | `olliefms:loads:read:self` | own | O F V T | in use | Read the load number and special instructions of loads on the caller's own trips |
 | `loads:write` | `olliefms:loads:write` | all | O F D | in use | Create and update loads, including their planned pickup and delivery stops |
 | `loads:delete` | `olliefms:loads:delete` | all | O F | in use | Hard-delete an open load (not cancelled or invoiced) |
-| `loads:invoice` | `olliefms:loads:invoice` | all | O F D | in use | Mark a load invoiced, correct or void its invoice |
+| `loads:invoice` | `olliefms:loads:invoice` | all | O F D B | in use | Issue invoices for loads, correct or void them, and record their payment |
 | `loads:cancel` | `olliefms:loads:cancel` | all | O F D | in use | Cancel a load with a required reason, or reinstate it |
-| `rates:read` | `olliefms:rates:read` | field | O F D | in use | Unmask revenue-side line items and their total on readable loads |
-| `rates:write` | `olliefms:rates:write` | field | O F D | in use | Set revenue-side line items on a load |
-| `customers:read` | `olliefms:customers:read` | all | O F D | in use | List and read customers |
-| `customers:write` | `olliefms:customers:write` | all | O F D | in use | Create and update customers |
+| `rates:read` | `olliefms:rates:read` | field | O F D B | in use | Unmask revenue-side line items and their total on readable loads |
+| `rates:write` | `olliefms:rates:write` | field | O F D B | in use | Set revenue-side line items on a load |
+| `customers:read` | `olliefms:customers:read` | all | O F D B | in use | List and read customers |
+| `customers:write` | `olliefms:customers:write` | all | O F D B | in use | Create and update customers |
 | `pay:read` | `olliefms:pay:read` | field | O F | in use | Unmask driver-side pay rates and pay fields |
 | `pay:write` | `olliefms:pay:write` | field | O F | in use | Set driver-side pay rates and pay fields |
-| `revenue-settlements:read` | `olliefms:revenue-settlements:read` | all | O F | reserved: BACKFILL #396 | List and read customer receivables and payments received |
-| `revenue-settlements:write` | `olliefms:revenue-settlements:write` | all | O F | reserved: BACKFILL #396 | Create and adjust receivables; record and apply payments received |
+| `revenue-settlements:read` | `olliefms:revenue-settlements:read` | all | O F B | reserved: BACKFILL #396 | List and read customer receivables and payments received |
+| `revenue-settlements:write` | `olliefms:revenue-settlements:write` | all | O F B | reserved: BACKFILL #396 | Create and adjust receivables; record and apply payments received |
 | `driver-settlements:read` | `olliefms:driver-settlements:read` | all | O F | reserved: BACKFILL #396 | List and read driver settlements and statements |
 | `driver-settlements:write` | `olliefms:driver-settlements:write` | all | O F | reserved: BACKFILL #396 | Create, adjust and close driver settlements; pay an approved driver-paid toll |
 | `driver-settlements:read:self` | `olliefms:driver-settlements:read:self` | own | O F V | reserved: BACKFILL #396 | Read own settlements and statements only, with no rate fields |
-| `trips:read` | `olliefms:trips:read` | all | O F D | in use | List and read every trip |
+| `trips:read` | `olliefms:trips:read` | all | O F D B | in use | List and read every trip |
 | `trips:read:self` | `olliefms:trips:read:self` | own | O F V T | in use | List and read own trips |
 | `trips:write` | `olliefms:trips:write` | all | O F D | in use | Create and edit trips and run lifecycle actions |
 | `trips:delete` | `olliefms:trips:delete` | all | O F | in use | Hard-delete a trip that has no history |
-| `stops:read` | `olliefms:stops:read` | all | O F D | in use | Read trip stops, with facility details |
+| `stops:read` | `olliefms:stops:read` | all | O F D B | in use | Read trip stops, with facility details |
 | `stops:read:self` | `olliefms:stops:read:self` | own | O F V T | in use | Read the stops of own trips |
 | `stops:write` | `olliefms:stops:write` | all | O F D | in use | Edit, add and remove stops on any trip, including planned and actual times and ETA |
 | `stops:write:self` | `olliefms:stops:write:self` | own | O F V T | in use | Write only actual arrival, actual departure and ETA on own trips' stops |
@@ -57,22 +57,22 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `check-calls:read:self` | `olliefms:check-calls:read:self` | own | O F V T | reserved: R23 | Read check calls of own trips |
 | `check-calls:write` | `olliefms:check-calls:write` | all | O F D | reserved: R23 | Record a check call on any trip |
 | `check-calls:write:self` | `olliefms:check-calls:write:self` | own | O F V T | reserved: R23 | Record a check call on an own trip |
-| `drivers:read` | `olliefms:drivers:read` | all | O F D | in use | Read driver profiles |
-| `drivers:write` | `olliefms:drivers:write` | all | O F D | in use | Create and update driver profiles |
+| `drivers:read` | `olliefms:drivers:read` | all | O F D S | in use | Read driver profiles |
+| `drivers:write` | `olliefms:drivers:write` | all | O F D S | in use | Create and update driver profiles |
 | `drivers:delete` | `olliefms:drivers:delete` | all | O F | in use | Hard-delete a driver profile that has no history |
-| `assets:read` | `olliefms:assets:read` | all | O F D | in use | Read trucks and trailers |
-| `assets:write` | `olliefms:assets:write` | all | O F D | in use | Create and update trucks and trailers; set a truck's seated roster and hooked trailers |
+| `assets:read` | `olliefms:assets:read` | all | O F D S | in use | Read trucks and trailers |
+| `assets:write` | `olliefms:assets:write` | all | O F D S | in use | Create and update trucks and trailers; set a truck's seated roster and hooked trailers |
 | `assets:delete` | `olliefms:assets:delete` | all | O F | in use | Hard-delete a truck or trailer that has no history |
 | `positions:read` | `olliefms:positions:read` | all | O F D | reserved: R23 | Read vehicle and driver positions |
 | `positions:write` | `olliefms:positions:write` | all | - | reserved: R23; service accounts only | Ingest positions from a telematics integration |
 | `positions:write:self` | `olliefms:positions:write:self` | own | O F V T | reserved: R23 | Report own position, or the position of a truck device's truck |
-| `facilities:read` | `olliefms:facilities:read` | all | O F D | in use | Read facility records |
+| `facilities:read` | `olliefms:facilities:read` | all | O F D B S | in use | Read facility records |
 | `facilities:write` | `olliefms:facilities:write` | all | O F D | in use | Create and update facilities, including geocode and manual coordinates |
 | `facilities:delete` | `olliefms:facilities:delete` | all | O F | in use | Hard-delete a facility that no stop references |
-| `terminals:read` | `olliefms:terminals:read` | all | O F D | in use | Read terminal records |
+| `terminals:read` | `olliefms:terminals:read` | all | O F D B S | in use | Read terminal records |
 | `terminals:write` | `olliefms:terminals:write` | all | O F | in use | Create and update terminals |
-| `blobs:read` | `olliefms:blobs:read` | all | O F D | reserved: R24 | Read, list, search and download any document |
-| `blobs:write` | `olliefms:blobs:write` | all | O F D | reserved: R24 | Upload, update and re-summarise any document |
+| `blobs:read` | `olliefms:blobs:read` | all | O F D B S | reserved: R24 | Read, list, search and download any document |
+| `blobs:write` | `olliefms:blobs:write` | all | O F D S | reserved: R24 | Upload, update and re-summarise any document |
 | `blobs:delete` | `olliefms:blobs:delete` | all | O F | reserved: R24 | Delete a document |
 | `blobs:read:self` | `olliefms:blobs:read:self` | own | O F V T | reserved: R24 | Read documents on own records and driver resources shared with the caller |
 | `blobs:write:self` | `olliefms:blobs:write:self` | own | O F V T | reserved: R24 | Upload documents to own records |
@@ -82,11 +82,11 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `expenses:delete` | `olliefms:expenses:delete` | all | O F | reserved: R25 | Delete an expense that has not been reviewed |
 | `expenses:read:self` | `olliefms:expenses:read:self` | own | O F V | reserved: R25 | Read own expenses |
 | `expenses:write:self` | `olliefms:expenses:write:self` | own | O F V | reserved: R25 | Submit and edit own unreviewed expenses |
-| `maintenance:read` | `olliefms:maintenance:read` | all | O F D | reserved: R25 | Read maintenance records |
-| `maintenance:write` | `olliefms:maintenance:write` | all | O F D | reserved: R25 | Create and update maintenance records |
+| `maintenance:read` | `olliefms:maintenance:read` | all | O F D S | reserved: R25 | Read maintenance records |
+| `maintenance:write` | `olliefms:maintenance:write` | all | O F D S | reserved: R25 | Create and update maintenance records |
 | `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | reserved: R25 | Delete a maintenance record |
-| `compliance:read` | `olliefms:compliance:read` | all | O F D | in use | Unmask a driver's date of birth and licence number; read permits and insurance records |
-| `compliance:write` | `olliefms:compliance:write` | all | O F | reserved: BACKFILL #399 | Create and update permits and insurance records |
+| `compliance:read` | `olliefms:compliance:read` | all | O F D S | in use | Unmask a driver's date of birth and licence number; read permits and insurance records |
+| `compliance:write` | `olliefms:compliance:write` | all | O F S | reserved: BACKFILL #399 | Create and update permits and insurance records |
 | `fuel:read` | `olliefms:fuel:read` | all | O F D | reserved: BACKFILL #397 | Read fuel purchases and IFTA reports |
 | `fuel:write` | `olliefms:fuel:write` | all | O F D | reserved: BACKFILL #397 | Create and update fuel purchases |
 | `fuel:read:self` | `olliefms:fuel:read:self` | own | O F V | reserved: BACKFILL #397 | Read own fuel purchases |

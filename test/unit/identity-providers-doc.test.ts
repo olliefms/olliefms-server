@@ -16,7 +16,7 @@ describe("docs/identity-providers.md", () => {
     const block = renderBundles();
     expect(block.startsWith(BUNDLES_START)).toBe(true);
     expect(block.endsWith(BUNDLES_END)).toBe(true);
-    for (const role of ["owner", "fleet_manager", "dispatcher", "driver"]) {
+    for (const role of ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]) {
       const line = roleScopes(role)
         .map((scope) => toWire(scope, "olliefms:"))
         .join(" ");

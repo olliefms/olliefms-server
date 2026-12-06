@@ -914,9 +914,18 @@
             "type": ["string", "null"],
             "description": "DOT medical card expiry, YYYY-MM-DD"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "description": "YYYY-MM-DD"
+          },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck."
           },
           "dateOfBirth": {
             "type": ["string", "null"],
@@ -981,7 +990,9 @@
           "cdlClass",
           "cdlEndorsements",
           "medicalCardExpiresOn",
+          "classification",
           "hiredOn",
+          "terminatedOn",
           "notes",
           "hasPet",
           "smokes",
@@ -1097,9 +1108,19 @@
             "type": ["string", "null"],
             "format": "date"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "format": "date"
+          },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck. Not before hiredOn (400). A date that has come cannot be set on a seated driver (409 driver-in-use)."
           },
           "dateOfBirth": {
             "type": ["string", "null"],
@@ -1184,9 +1205,19 @@
             "type": ["string", "null"],
             "format": "date"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "format": "date"
+          },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck. Not before hiredOn (400). A date that has come cannot be set on a seated driver (409 driver-in-use)."
           },
           "dateOfBirth": {
             "type": ["string", "null"],
@@ -1246,6 +1277,14 @@
           "notes": {
             "type": ["string", "null"]
           },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "description": "When the annual inspection is next due, YYYY-MM-DD"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "description": "When the registration runs out, YYYY-MM-DD"
+          },
           "outOfService": {
             "type": "boolean",
             "description": "Not to be dispatched (a breakdown, an inspection)"
@@ -1279,6 +1318,15 @@
           "model": {
             "type": ["string", "null"]
           },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "description": "Whose it is (the lessor or the owner-operator), when it is not the fleet's"
+          },
           "driverIds": {
             "type": "array",
             "items": {
@@ -1304,6 +1352,8 @@
           "plate",
           "plateState",
           "notes",
+          "inspectionDueOn",
+          "registrationExpiresOn",
           "outOfService",
           "outOfServiceAt",
           "outOfServiceReason",
@@ -1313,6 +1363,8 @@
           "createdAt",
           "updatedAt",
           "model",
+          "ownership",
+          "ownerName",
           "driverIds",
           "trailerIds"
         ]
@@ -1329,6 +1381,15 @@
           "model": {
             "type": ["string", "null"],
             "maxLength": 100
+          },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority. fleet when left out."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "maxLength": 200
           },
           "terminalId": {
             "type": ["string", "null"],
@@ -1361,6 +1422,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1388,6 +1460,15 @@
             "type": ["string", "null"],
             "maxLength": 100
           },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority. fleet when left out."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
           "terminalId": {
             "type": ["string", "null"],
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
@@ -1419,6 +1500,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1447,6 +1539,11 @@
             },
             "maxItems": 2,
             "description": "Every driver to be seated, none to 2. A driver seated in another truck moves to this one; a driver left out is unseated."
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change took effect, for one entered late: up to 7 days back, and not before the last change already recorded for this truck or anyone or anything named (409 roster-history-conflict). Now when left out. A time in the future is refused (400)."
           }
         },
         "required": ["driverIds"],
@@ -1463,6 +1560,16 @@
             },
             "maxItems": 3,
             "description": "Every trailer to be hooked, front to back, none to 3. A trailer hooked to another truck moves to this one; a trailer left out is dropped."
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change took effect, for one entered late: up to 7 days back, and not before the last change already recorded for this truck or anyone or anything named (409 roster-history-conflict). Now when left out. A time in the future is refused (400)."
+          },
+          "dropFacilityId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "Where the trailers this change drops (left out, not moved to another truck) were left: an active facility (409 facility-unavailable otherwise). Shown on each as droppedFacilityId until it is hooked again."
           }
         },
         "required": ["trailerIds"],
@@ -1499,6 +1606,14 @@
           },
           "notes": {
             "type": ["string", "null"]
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "description": "When the annual inspection is next due, YYYY-MM-DD"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "description": "When the registration runs out, YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1562,6 +1677,15 @@
           "truckId": {
             "type": ["string", "null"],
             "description": "The truck it is hooked to now"
+          },
+          "droppedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "While it is not hooked: when it was last dropped"
+          },
+          "droppedFacilityId": {
+            "type": ["string", "null"],
+            "description": "While it is not hooked: the facility it was dropped at, when the dropper said"
           }
         },
         "required": [
@@ -1574,6 +1698,8 @@
           "plate",
           "plateState",
           "notes",
+          "inspectionDueOn",
+          "registrationExpiresOn",
           "outOfService",
           "outOfServiceAt",
           "outOfServiceReason",
@@ -1586,7 +1712,9 @@
           "lengthFeet",
           "ownership",
           "ownerName",
-          "truckId"
+          "truckId",
+          "droppedAt",
+          "droppedFacilityId"
         ]
       },
       "TrailerCreate": {
@@ -1660,6 +1788,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1746,6 +1885,17 @@
             "type": ["string", "null"],
             "maxLength": 10000
           },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
+          },
           "outOfService": {
             "type": "boolean",
             "description": "true: out of service from now; false: back in service"
@@ -1796,12 +1946,57 @@
             "required": ["line1", "line2", "city", "state", "postalCode", "country"],
             "description": "Where invoices are sent"
           },
-          "billingEmail": {
-            "type": ["string", "null"],
+          "invoiceEmails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
             "description": "Where invoices are emailed"
           },
           "phone": {
             "type": ["string", "null"]
+          },
+          "paymentTermsDays": {
+            "type": ["integer", "null"],
+            "description": "Net days: an invoice is due this many days after its date. Null: due on receipt"
+          },
+          "creditLimit": {
+            "type": ["number", "null"],
+            "description": "How much the customer may owe at once. Shown, never enforced; null: none set"
+          },
+          "creditExposure": {
+            "type": "object",
+            "properties": {
+              "overdue": {
+                "type": "number",
+                "description": "Issued invoices past their due date"
+              },
+              "invoiced": {
+                "type": "number",
+                "description": "Issued invoices not yet due"
+              },
+              "uninvoiced": {
+                "type": "number",
+                "description": "Revenue of open loads not yet invoiced"
+              },
+              "total": {
+                "type": "number"
+              },
+              "overLimit": {
+                "type": "boolean",
+                "description": "total is above creditLimit"
+              }
+            },
+            "required": ["overdue", "invoiced", "uninvoiced", "total", "overLimit"],
+            "description": "What the customer owes and has booked. Answered only with rates:read"
+          },
+          "mcNumber": {
+            "type": ["string", "null"],
+            "description": "FMCSA docket (MC) number, digits only"
+          },
+          "dotNumber": {
+            "type": ["string", "null"],
+            "description": "USDOT number, digits only"
           },
           "notes": {
             "type": ["string", "null"]
@@ -1830,8 +2025,12 @@
           "id",
           "name",
           "billingAddress",
-          "billingEmail",
+          "invoiceEmails",
           "phone",
+          "paymentTermsDays",
+          "creditLimit",
+          "mcNumber",
+          "dotNumber",
           "notes",
           "archived",
           "archivedAt",
@@ -1887,14 +2086,37 @@
             "additionalProperties": false,
             "description": "Replaces the whole address; null removes it"
           },
-          "billingEmail": {
-            "type": ["string", "null"],
-            "maxLength": 254,
-            "format": "email"
+          "invoiceEmails": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 254,
+              "format": "email"
+            },
+            "maxItems": 10,
+            "description": "Up to 10 addresses invoices are emailed to; replaces the whole list"
           },
           "phone": {
             "type": ["string", "null"],
             "maxLength": 40
+          },
+          "paymentTermsDays": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 365
+          },
+          "creditLimit": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999999.99
+          },
+          "mcNumber": {
+            "type": ["string", "null"],
+            "maxLength": 20
+          },
+          "dotNumber": {
+            "type": ["string", "null"],
+            "maxLength": 20
           },
           "notes": {
             "type": ["string", "null"],
@@ -1950,14 +2172,37 @@
             "additionalProperties": false,
             "description": "Replaces the whole address; null removes it"
           },
-          "billingEmail": {
-            "type": ["string", "null"],
-            "maxLength": 254,
-            "format": "email"
+          "invoiceEmails": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 254,
+              "format": "email"
+            },
+            "maxItems": 10,
+            "description": "Up to 10 addresses invoices are emailed to; replaces the whole list"
           },
           "phone": {
             "type": ["string", "null"],
             "maxLength": 40
+          },
+          "paymentTermsDays": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 365
+          },
+          "creditLimit": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999999.99
+          },
+          "mcNumber": {
+            "type": ["string", "null"],
+            "maxLength": 20
+          },
+          "dotNumber": {
+            "type": ["string", "null"],
+            "maxLength": 20
           },
           "notes": {
             "type": ["string", "null"],
@@ -2112,22 +2357,27 @@
           "invoice": {
             "type": ["object", "null"],
             "properties": {
+              "id": {
+                "type": "string",
+                "description": "Read it whole at /v1/invoices/{id}"
+              },
               "invoiceNumber": {
-                "type": ["string", "null"]
+                "type": "string"
               },
               "invoicedOn": {
                 "type": "string",
                 "description": "The invoice date, YYYY-MM-DD"
               },
-              "invoicedAt": {
+              "dueOn": {
                 "type": "string",
-                "format": "date-time"
+                "description": "YYYY-MM-DD"
               },
-              "invoicedBy": {
-                "type": "string"
+              "status": {
+                "type": "string",
+                "enum": ["issued", "paid"]
               }
             },
-            "required": ["invoiceNumber", "invoicedOn", "invoicedAt", "invoicedBy"]
+            "required": ["id", "invoiceNumber", "invoicedOn", "dueOn", "status"]
           },
           "createdBy": {
             "type": "string",
@@ -2750,19 +3000,276 @@
         "required": ["reason"],
         "additionalProperties": false
       },
-      "LoadInvoice": {
+      "Invoice": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string"
+          },
           "invoiceNumber": {
-            "type": ["string", "null"],
-            "maxLength": 64
+            "type": "string",
+            "description": "Unique among all invoices, voided ones included"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["issued", "paid", "void"]
+          },
+          "overdue": {
+            "type": "boolean",
+            "description": "Issued, and its due date is before today where the fleet is"
+          },
+          "load": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "loadNumber": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "loadNumber"]
+          },
+          "customerId": {
+            "type": "string"
+          },
+          "invoicedOn": {
+            "type": "string",
+            "description": "The invoice date, YYYY-MM-DD"
+          },
+          "dueOn": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "paymentTermsDays": {
+            "type": ["integer", "null"],
+            "description": "The customer's terms when it was issued; null: due on receipt"
+          },
+          "billTo": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "type": ["object", "null"],
+                "properties": {
+                  "line1": {
+                    "type": "string"
+                  },
+                  "line2": {
+                    "type": ["string", "null"]
+                  },
+                  "city": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "postalCode": {
+                    "type": ["string", "null"]
+                  },
+                  "country": {
+                    "type": "string"
+                  }
+                },
+                "required": ["line1", "line2", "city", "state", "postalCode", "country"]
+              },
+              "emails": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "mcNumber": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["name", "address", "emails", "mcNumber"],
+            "description": "The customer's billing details when the invoice was issued"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "linehaul",
+                    "fuel_surcharge",
+                    "detention",
+                    "layover",
+                    "lumper",
+                    "stop_off",
+                    "tonu",
+                    "accessorial",
+                    "other"
+                  ]
+                },
+                "description": {
+                  "type": ["string", "null"]
+                },
+                "amount": {
+                  "type": "number"
+                }
+              },
+              "required": ["id", "type", "description", "amount"]
+            },
+            "description": "The load's revenue lines when it was issued. Answered only with rates:read"
+          },
+          "total": {
+            "type": "number",
+            "description": "Answered only with rates:read"
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "payment": {
+            "type": ["object", "null"],
+            "properties": {
+              "paidOn": {
+                "type": "string"
+              },
+              "recordedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "recordedBy": {
+                "type": "string"
+              }
+            },
+            "required": ["paidOn", "recordedAt", "recordedBy"]
+          },
+          "voided": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "voidedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "voidedBy": {
+                "type": "string"
+              }
+            },
+            "required": ["reason", "voidedAt", "voidedBy"]
+          },
+          "createdBy": {
+            "type": "string",
+            "description": "The principal that issued it"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "invoiceNumber",
+          "status",
+          "overdue",
+          "load",
+          "customerId",
+          "invoicedOn",
+          "dueOn",
+          "paymentTermsDays",
+          "billTo",
+          "notes",
+          "payment",
+          "voided",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "InvoiceCreate": {
+        "type": "object",
+        "properties": {
+          "loadId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "invoiceNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Unique among all invoices, ignoring case. Left out: INV-<year>-<n>"
           },
           "invoicedOn": {
             "type": "string",
             "format": "date",
-            "description": "The invoice date, YYYY-MM-DD. Left out: as before, or today in the default terminal's time zone"
+            "description": "The invoice date. Left out: today in the default terminal's time zone, YYYY-MM-DD"
+          },
+          "dueOn": {
+            "type": "string",
+            "format": "date",
+            "description": "Left out: the invoice date plus the customer's payment terms, YYYY-MM-DD"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
           }
         },
+        "required": ["loadId"],
+        "additionalProperties": false
+      },
+      "InvoicePatch": {
+        "type": "object",
+        "properties": {
+          "invoiceNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Unique among all invoices, ignoring case. Left out: INV-<year>-<n>"
+          },
+          "invoicedOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The invoice date. The due date does not move with it, YYYY-MM-DD"
+          },
+          "dueOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The due date, YYYY-MM-DD"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          }
+        },
+        "additionalProperties": false
+      },
+      "InvoiceVoid": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": ["reason"],
+        "additionalProperties": false
+      },
+      "InvoicePayment": {
+        "type": "object",
+        "properties": {
+          "paidOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it was paid in full, YYYY-MM-DD"
+          }
+        },
+        "required": ["paidOn"],
         "additionalProperties": false
       },
       "Trip": {
@@ -4083,7 +4590,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+              "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
             },
             "required": false,
             "name": "role",
@@ -4255,10 +4762,10 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                      "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
                     },
                     "minItems": 1,
-                    "maxItems": 4
+                    "maxItems": 6
                   },
                   "extraScopes": {
                     "type": "array",
@@ -5102,10 +5609,10 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                      "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
                     },
                     "minItems": 1,
-                    "maxItems": 4
+                    "maxItems": 6
                   }
                 },
                 "required": ["roles"],
@@ -12784,6 +13291,17 @@
             "description": "Only drivers based at this terminal",
             "name": "terminalId",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["company", "owner_operator", "lease_purchase"],
+              "description": "Only drivers of this kind"
+            },
+            "required": false,
+            "description": "Only drivers of this kind",
+            "name": "classification",
+            "in": "query"
           }
         ],
         "responses": {
@@ -13764,6 +14282,28 @@
             "required": false,
             "description": "true: out of service only; false: in service only",
             "name": "outOfService",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Only those whose inspection is due or registration runs out on or before this date"
+            },
+            "required": false,
+            "description": "Only those whose inspection is due or registration runs out on or before this date",
+            "name": "complianceDueBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["fleet", "leased", "owner_operator"],
+              "description": "Only trucks owned this way"
+            },
+            "required": false,
+            "description": "Only trucks owned this way",
+            "name": "ownership",
             "in": "query"
           }
         ],
@@ -14873,7 +15413,7 @@
             }
           },
           "409": {
-            "description": "The truck is archived (asset-unavailable), a driver is missing or archived (driver-unavailable), or idempotency-in-progress",
+            "description": "The truck is archived (asset-unavailable), a driver is missing, archived or terminated (driver-unavailable), effectiveAt is before a recorded change (roster-history-conflict), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15124,7 +15664,7 @@
             }
           },
           "409": {
-            "description": "The truck or a trailer is missing or archived (asset-unavailable), or idempotency-in-progress",
+            "description": "The truck or a trailer is missing or archived (asset-unavailable), the drop facility is missing or archived (facility-unavailable), effectiveAt is before a recorded change (roster-history-conflict), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15286,6 +15826,17 @@
           {
             "schema": {
               "type": "string",
+              "format": "date",
+              "description": "Only those whose inspection is due or registration runs out on or before this date"
+            },
+            "required": false,
+            "description": "Only those whose inspection is due or registration runs out on or before this date",
+            "name": "complianceDueBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "dry_van",
                 "reefer",
@@ -15303,6 +15854,17 @@
             },
             "required": false,
             "name": "type",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "description": "Only trailers dropped at this facility and not hooked since"
+            },
+            "required": false,
+            "description": "Only trailers dropped at this facility and not hooked since",
+            "name": "droppedFacilityId",
             "in": "query"
           }
         ],
@@ -17810,7 +18372,7 @@
         "tags": ["loads"],
         "operationId": "loads.delete",
         "summary": "Delete a load",
-        "description": "For an open load entered by mistake. An invoiced load is refused (409 load-invoiced), and so is a cancelled one, which is kept as a record (409 load-cancelled), and one a trip uses, cancelled trips included (409 load-on-trip). Accepts Idempotency-Key.",
+        "description": "For an open load entered by mistake. A load that is or ever was invoiced is refused (409 load-invoiced), and so is a cancelled one, which is kept as a record (409 load-cancelled), and one a trip uses, cancelled trips included (409 load-on-trip). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -17926,7 +18488,7 @@
             }
           },
           "409": {
-            "description": "The load is invoiced (load-invoiced), cancelled (load-cancelled) or used by a trip (load-on-trip), or idempotency-in-progress",
+            "description": "The load is or was invoiced (load-invoiced), is cancelled (load-cancelled) or is used by a trip (load-on-trip), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18721,45 +19283,244 @@
         "x-required-scopes": ["olliefms:loads:cancel"]
       }
     },
-    "/v1/loads/{id}/invoice": {
-      "put": {
-        "tags": ["loads"],
-        "operationId": "loads.invoice",
-        "summary": "Mark a load invoiced, or correct its invoice",
-        "description": "What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU, and a freight load once every delivery stop has been departed on a trip that is not cancelled (409 load-not-delivered otherwise). Any other cancelled load is refused (409 load-cancelled). A load needs revenue: at least one line and a total above zero (409 load-no-revenue). A TONU invoice bills the TONU fee: a tonu line, and no linehaul or fuel_surcharge line (409 load-tonu-lines). An invoiced load is closed: only its notes and tags change until the invoice is voided. Accepts Idempotency-Key.",
+    "/v1/invoices": {
+      "get": {
+        "tags": ["invoices"],
+        "operationId": "invoices.list",
+        "summary": "List invoices, oldest first",
         "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "string"
             },
-            "required": true,
-            "name": "id",
-            "in": "path"
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["issued", "paid", "void"]
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true"],
+              "description": "true: only issued invoices past their due date"
+            },
+            "required": false,
+            "description": "true: only issued invoices past their due date",
+            "name": "overdue",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "customerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "loadId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Text found anywhere in the number, ignoring case"
+            },
+            "required": false,
+            "description": "Text found anywhere in the number, ignoring case",
+            "name": "q",
+            "in": "query"
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LoadInvoice"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "The load as it is now",
+            "description": "Invoices",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Load"
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Invoice"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
                 }
               }
             }
           },
           "400": {
-            "description": "An invalid field (validation)",
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:loads:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:loads:read"]
+      },
+      "post": {
+        "tags": ["invoices"],
+        "operationId": "invoices.create",
+        "summary": "Invoice a load",
+        "description": "Bills the load's revenue lines as they are now to its customer's billing details as they are now; both are copied onto the invoice, so later changes to the customer do not change it. The load is then invoiced, and closed: only its notes and tags change until the invoice is voided. What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU (for the TONU fee: a tonu line, no linehaul or fuel_surcharge), and a freight load once every delivery stop has been departed on a trip that is not cancelled. Any invoice needs at least one line and a total above zero. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new invoice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, or a due date before the invoice date (validation)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18884,7 +19645,896 @@
             }
           },
           "409": {
-            "description": "An open freight load not delivered yet (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or idempotency-in-progress",
+            "description": "The load is already invoiced (load-invoiced), the number is taken (invoice-number-taken), an open freight load not delivered yet (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:loads:invoice"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:loads:invoice"]
+      }
+    },
+    "/v1/invoices/{id}": {
+      "get": {
+        "tags": ["invoices"],
+        "operationId": "invoices.get",
+        "summary": "Read one invoice",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The invoice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such invoice (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:loads:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:loads:read"]
+      },
+      "patch": {
+        "tags": ["invoices"],
+        "operationId": "invoices.update",
+        "summary": "Correct an invoice's number, dates or notes",
+        "description": "Only the fields given change: a new invoice date does not move the due date. The lines and bill-to are never changed; void the invoice and issue another for that. A void invoice takes notes only (409 invoice-void). Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoicePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The invoice as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, or a due date before the invoice date (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such invoice (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "invoice-void, invoice-number-taken, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:loads:invoice"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:loads:invoice"]
+      }
+    },
+    "/v1/invoices/{id}/void": {
+      "post": {
+        "tags": ["invoices"],
+        "operationId": "invoices.void",
+        "summary": "Void an invoice",
+        "description": "The invoice stays, void, under its number, which is never given out again. Its load is open again, or cancelled again if it was a TONU, and can be corrected and invoiced anew. A void invoice is left as it is; a paid one is refused (409 invoice-paid). Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceVoid"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The invoice as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No reason (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such invoice (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "invoice-paid, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:loads:invoice"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:loads:invoice"]
+      }
+    },
+    "/v1/invoices/{id}/payment": {
+      "put": {
+        "tags": ["invoices"],
+        "operationId": "invoices.recordPayment",
+        "summary": "Record that an invoice was paid, or correct the date",
+        "description": "Paid in full on the date given. A void invoice is refused (409 invoice-void). Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoicePayment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The invoice as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invoice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid date (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such invoice (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "invoice-void, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18972,10 +20622,10 @@
         "x-required-scopes": ["olliefms:loads:invoice"]
       },
       "delete": {
-        "tags": ["loads"],
-        "operationId": "loads.voidInvoice",
-        "summary": "Void a load's invoice",
-        "description": "The load is open again, or cancelled again if it was a TONU. A load not invoiced is left as it is. Accepts Idempotency-Key.",
+        "tags": ["invoices"],
+        "operationId": "invoices.clearPayment",
+        "summary": "Take a recorded payment off an invoice",
+        "description": "The invoice is issued (owed) again. An invoice not paid is left as it is. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -18988,11 +20638,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The load as it is now",
+            "description": "The invoice as it is now",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Load"
+                  "$ref": "#/components/schemas/Invoice"
                 }
               }
             }
@@ -19073,7 +20723,7 @@
             }
           },
           "404": {
-            "description": "No such load (not-found)",
+            "description": "No such invoice (not-found)",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -441,8 +441,10 @@ describe("loads", () => {
     expect(still).toMatchObject({ status: "cancelled", rateTotal: 250 });
     const back = await ok(send(dispatcher, "DELETE", `/v1/loads/${l.id}/cancellation`));
     expect(back).toMatchObject({ status: "open", rateTotal: 2660.08 });
-    expect((await loadEvents(l.id)).at(-1)?.payload).toEqual({
+    expect((await loadEvents(l.id)).at(-1)?.payload).toMatchObject({
       changed: ["status", "cancellation", "rateItems"],
+      before: { status: "cancelled", cancellation: { reason: "tonu" } },
+      after: { status: "open", cancellation: null },
     });
   });
 

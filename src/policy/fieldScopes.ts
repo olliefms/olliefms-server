@@ -11,4 +11,6 @@ export const FIELD_SCOPES_IN_USE: ReadonlySet<Scope> = new Set([
   // Revenue lines on loads (src/policy/loads.ts, src/loads/routes.ts).
   SCOPE.ratesRead,
   SCOPE.ratesWrite,
+  // A driver's date of birth and licence number (src/policy/drivers.ts).
+  SCOPE.complianceRead,
 ]);

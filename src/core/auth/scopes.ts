@@ -358,9 +358,8 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   },
   [SCOPE.maintenanceDelete]: { description: "Delete a maintenance record", reach: "all", reserved: "R25" },
   [SCOPE.complianceRead]: {
-    description: "Read permits and insurance records",
+    description: "Unmask a driver's date of birth and licence number; read permits and insurance records",
     reach: "all",
-    reserved: "BACKFILL #399",
   },
   [SCOPE.complianceWrite]: {
     description: "Create and update permits and insurance records",

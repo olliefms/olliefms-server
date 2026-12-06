@@ -183,9 +183,11 @@ missing principal, a device or service account, or one linked to another driver 
 `licenseState` is a state or province code (stored uppercase); dates are YYYY-MM-DD. `cdlClass` is `A`, `B`, `C`
 or null; `cdlEndorsements` is a list of `H` (hazmat), `N` (tank), `P` (passenger), `S` (school bus), `T`
 (doubles/triples), `X` (tank and hazmat), answered sorted without repeats. `hasPet` and `smokes` are the driver's
-own declarations (true, false, or null for not declared); `declaredAt` is when either last changed. The answer has
+own declarations (true, false, or null for not declared); `declaredAt` is when either last changed.
+`licenseNumber` and `dateOfBirth` are answered only with `compliance:read` (and to the driver at /v1/me/driver). The answer has
 `truckId`, the truck the driver is seated in now. `archived: true` archives (refused while seated: 409
-`driver-in-use`); an archived driver's principal reaches nothing under `:self`. DELETE /v1/drivers/{id}
+`driver-in-use`); an archived driver's principal reaches nothing under `:self`, but its account can still sign in
+until it is disabled (POST /v1/principals/{id}/disable). DELETE /v1/drivers/{id}
 (`drivers:delete`, owner and fleet manager) answers 204; a driver with history (a seat, later a trip) is 409
 `driver-in-use`.
 
@@ -287,7 +289,8 @@ Appointment times are given as local time in the stop's zone (`2026-12-04T15:00`
 the offset (`2026-12-04T15:00:00-06:00`). `appointmentEnd` ends a window; null is a set time. When a stop's zone
 changes (a new facility or `timezone`), appointment times not given again keep their local clock time.
 
-`rateItems` are `[{type, description?, amount}]`, the whole list: `type` linehaul, fuel_surcharge, detention,
+`rateItems` are `[{type, description?, amount}]`, the whole list; in a PATCH an entry with an `id` edits that line
+(only the fields it gives) and keeps its id, one without is a new line, and a line left out is removed: `type` linehaul, fuel_surcharge, detention,
 layover, lumper, stop_off, tonu, accessorial or other; `amount` a number with at most two decimal places,
 negative for a deduction. Loads answer `rateItems` and `rateTotal` only to a caller with `rates:read`, and a write
 that gives `rateItems` needs `rates:write` too (403 `insufficient_scope`). A cancelled load also answers
@@ -299,7 +302,8 @@ answers `deliveredAt`, the latest departure of its delivery stops once every one
 load that a trip not cancelled carries on a stop not skipped cannot be cancelled (409 `load-on-trip`), and a stop a
 trip has arrived at keeps its type, facility, time zone and appointment (409 `load-on-trip`). PUT /v1/loads/{id}/cancellation `{reason, note?}` (`loads:cancel`) cancels, or changes the reason: tonu,
 customer_cancelled, no_driver_available, equipment_failure, weather or other (other needs a note). DELETE
-/v1/loads/{id}/cancellation reinstates it (409 `load-number-taken` if the number was tendered again meanwhile).
+/v1/loads/{id}/cancellation reinstates it (409 `load-number-taken` if the number was tendered again meanwhile),
+putting the booked lines back under their ids; when that changes the lines it needs `rates:write` too (403).
 PUT /v1/loads/{id}/invoice `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) marks it invoiced or corrects the
 invoice; `invoicedOn` defaults to today in the default terminal's time zone. An administrative load is invoiced any
 time. An open freight load is invoiced once every delivery stop has been departed on a trip, else 409

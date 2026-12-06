@@ -422,6 +422,7 @@ by role:
 | Create and change them, seat drivers, hook trailers | yes | yes | yes | no |
 | Delete them (only before they have any history) | yes | yes | no | no |
 | See and set pay rates (drivers' and terminals') | yes | yes | no | no |
+| See drivers' date of birth and licence number (`compliance:read`) | yes | yes | yes | own only |
 | See their own driver profile, change its driver-editable fields | - | - | - | yes |
 
 A truck seats one driver or a team of two (`PUT /v1/trucks/{id}/roster`) and
@@ -445,8 +446,16 @@ shows the driver their profile and lists the fields they may edit in
 `editableFields`, so an app can tell which to offer. The list is one constant
 in the code (`src/drivers/editable.ts`) and is not a setting.
 
+A driver's date of birth and licence number are shown only to callers holding
+`compliance:read` (owners, fleet managers and dispatchers), and to the driver
+on their own profile. A service account or external identity provider token
+with `drivers:read` alone gets drivers without them.
+
 Archive drivers and equipment you no longer use; delete is only for a record
-created by mistake that has no history. Writes are checked against the
+created by mistake that has no history. Archiving a driver does not disable
+their user account: it reaches none of the driver's records, but it can still
+sign in. When someone leaves, disable their account too (`olliefms user
+disable <user>`, or `POST /v1/principals/{id}/disable`). Writes are checked against the
 caller's account as it is now, as for terminals. This feature adds no setting.
 
 ## Customers and loads
@@ -477,7 +486,11 @@ taken off it.
 
 Every change to a load changes only the fields it names. Changing a stop's
 notes, for instance, never touches the load's miles or its other stops, and a
-stop keeps its id through every edit. Appointment times are kept in each
+stop keeps its id through every edit. Revenue lines work the same way: an
+edit names lines by id, and a line keeps its id through edits, cancelling and
+reinstating. Reinstating a cancelled load whose lines were replaced while it
+was cancelled (by a TONU fee, say) puts the booked lines back, so it needs
+`rates:write` as well as `loads:cancel`. Appointment times are kept in each
 stop's time zone, the facility's by default, so a pickup in Texas and a
 delivery in Georgia show their local times.
 
@@ -1277,7 +1290,7 @@ Until this check has been run, the client address the limiters key on is not ver
 The server needs PostgreSQL 13 or later. The compose file runs
 `pgvector/pgvector:pg17`. Migrations run at boot, as the user in
 `DATABASE_URL`, and migration 0031 runs `CREATE EXTENSION IF NOT EXISTS
-pg_trgm` for the facility search indexes. `pg_trgm` ships with PostgreSQL and
+pg_trgm` for the facility search indexes (customer and load search use it too). `pg_trgm` ships with PostgreSQL and
 is a trusted extension, so a user that owns the database (or has `CREATE` on
 it) can create it, and the compose setup needs nothing. On a managed database,
 check that `pg_trgm` is allowed before upgrading: Azure Database for PostgreSQL

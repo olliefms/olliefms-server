@@ -887,7 +887,8 @@
             "description": "Driver-editable (PATCH /v1/me/driver)."
           },
           "licenseNumber": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Shown with compliance:read only, and to the driver on their own profile"
           },
           "licenseState": {
             "type": ["string", "null"]
@@ -919,7 +920,7 @@
           },
           "dateOfBirth": {
             "type": ["string", "null"],
-            "description": "YYYY-MM-DD"
+            "description": "YYYY-MM-DD. Shown with compliance:read only, and to the driver on their own profile"
           },
           "notes": {
             "type": ["string", "null"]
@@ -975,14 +976,12 @@
           "truckId",
           "phone",
           "email",
-          "licenseNumber",
           "licenseState",
           "licenseExpiresOn",
           "cdlClass",
           "cdlEndorsements",
           "medicalCardExpiresOn",
           "hiredOn",
-          "dateOfBirth",
           "notes",
           "hasPet",
           "smokes",
@@ -1210,7 +1209,7 @@
           },
           "archived": {
             "type": "boolean",
-            "description": "true archives the driver, false restores them. A driver seated in a truck cannot be archived (409 driver-in-use). An archived driver's principal reaches nothing under :self scopes."
+            "description": "true archives the driver, false restores them. A driver seated in a truck cannot be archived (409 driver-in-use). An archived driver's principal reaches nothing under :self scopes, but its account stays able to sign in: disable the account as well (POST /v1/principals/{id}/disable, or olliefms user disable) when the person leaves."
           }
         },
         "additionalProperties": false
@@ -2276,7 +2275,8 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Stable through every edit of the line, and through cancel and reinstate"
           },
           "type": {
             "type": "string",
@@ -2573,10 +2573,10 @@
           "rateItems": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LoadRateItemInput"
+              "$ref": "#/components/schemas/LoadRateItemEntry"
             },
             "maxItems": 100,
-            "description": "The whole list, replacing any before. Needs rates:write as well (403 insufficient_scope)."
+            "description": "The whole list of revenue lines, in order: an entry with an id edits that line (only the fields it names), one without is a new line, and a line left out is removed. A list that matches the lines as they are changes nothing. Needs rates:write as well (403 insufficient_scope)."
           }
         },
         "additionalProperties": false
@@ -2635,6 +2635,41 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          }
+        },
+        "additionalProperties": false
+      },
+      "LoadRateItemEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "An existing line of this load: only the fields given change, and the line keeps its id. Left out: a new line, which needs type and amount."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "linehaul",
+              "fuel_surcharge",
+              "detention",
+              "layover",
+              "lumper",
+              "stop_off",
+              "tonu",
+              "accessorial",
+              "other"
+            ]
+          },
+          "description": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "amount": {
+            "type": "number",
+            "minimum": -999999999.99,
+            "maximum": 999999999.99,
+            "example": 2068.05
           }
         },
         "additionalProperties": false
@@ -18492,7 +18527,7 @@
         "tags": ["loads"],
         "operationId": "loads.reinstate",
         "summary": "Reinstate a cancelled load",
-        "description": "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back. A load that is not cancelled is left as it is. Refused for an invoiced load (409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). Accepts Idempotency-Key.",
+        "description": "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back under their own ids. When that changes the lines (they were replaced while cancelled, by a TONU fee say), it needs rates:write as well (403 insufficient_scope). A load that is not cancelled is left as it is. Refused for an invoiced load (409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -18548,15 +18583,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "Putting the booked lines back would change the lines, without rates:write (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18573,15 +18600,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]

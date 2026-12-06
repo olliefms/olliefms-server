@@ -85,7 +85,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `maintenance:read` | `olliefms:maintenance:read` | all | O F D | reserved: R25 | Read maintenance records |
 | `maintenance:write` | `olliefms:maintenance:write` | all | O F D | reserved: R25 | Create and update maintenance records |
 | `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | reserved: R25 | Delete a maintenance record |
-| `compliance:read` | `olliefms:compliance:read` | all | O F D | reserved: BACKFILL #399 | Read permits and insurance records |
+| `compliance:read` | `olliefms:compliance:read` | all | O F D | in use | Unmask a driver's date of birth and licence number; read permits and insurance records |
 | `compliance:write` | `olliefms:compliance:write` | all | O F | reserved: BACKFILL #399 | Create and update permits and insurance records |
 | `fuel:read` | `olliefms:fuel:read` | all | O F D | reserved: BACKFILL #397 | Read fuel purchases and IFTA reports |
 | `fuel:write` | `olliefms:fuel:write` | all | O F D | reserved: BACKFILL #397 | Create and update fuel purchases |

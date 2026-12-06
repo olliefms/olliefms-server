@@ -46,6 +46,7 @@ export type LoadView = {
   stops: StopView[];
   rateItems: RateItemView[];
   rateTotal: number;
+  bookedRateItems: RateItemView[];
   cancellation: { reason: string; note: string | null; cancelledAt: string; cancelledBy: string } | null;
   invoice: {
     invoiceNumber: string | null;
@@ -80,7 +81,7 @@ const BASE = fields<LoadView>()(
   "createdAt",
   "updatedAt",
 );
-const RATES = fields<LoadView>()("rateItems", "rateTotal");
+const RATES = fields<LoadView>()("rateItems", "rateTotal", "bookedRateItems");
 const NOTHING = fields<LoadView>()();
 
 export const loadFieldMask = (p: SignedIn) =>
@@ -93,12 +94,13 @@ export const loadReach = (p: SignedIn) => reachOf(p, SCOPE.loadsRead);
 export const canReadLoad = (p: SignedIn) => inReach(loadReach(p), { driverProfileIds: [], truckId: null });
 
 function viewOf(row: LoadRecord): LoadView {
-  const rateItems = row.rateItems.map((r) => ({
+  const lineView = (r: LoadRecord["rateItems"][number]) => ({
     id: r.id,
     type: r.type,
     description: r.description,
     amount: Number(r.amount),
-  }));
+  });
+  const rateItems = row.rateItems.map(lineView);
   const totalCents = row.rateItems.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0);
   return {
     id: row.id,
@@ -129,6 +131,7 @@ function viewOf(row: LoadRecord): LoadView {
     })),
     rateItems,
     rateTotal: totalCents / 100,
+    bookedRateItems: row.bookedRateItems.map(lineView),
     cancellation:
       row.cancelledAt && row.cancelReason && row.cancelledBy
         ? {

@@ -296,6 +296,26 @@ describe("loads", () => {
     await refused(stop({ facilityId: spot.id }), 409, "facility-unavailable");
     // A facility a stop names cannot be deleted.
     await refused(send(owner, "DELETE", `/v1/facilities/${spot.id}`), 409, "facility-in-use");
+    // Moved to a facility in another zone, a stop keeps its local appointment time.
+    const chicago = await newLoad({
+      stops: [
+        {
+          type: "pickup",
+          facilityId: fortWorth,
+          appointmentStart: "2026-12-04T08:00",
+          appointmentEnd: "2026-12-04T10:00",
+        },
+      ],
+    });
+    const pickup = stopsOf(chicago)[0]?.id;
+    const moved = await ok(
+      send(owner, "PATCH", `/v1/loads/${chicago.id}/stops/${pickup}`, { facilityId: fairburn }),
+    );
+    expect(stopsOf(moved)[0]).toMatchObject({
+      timezone: "America/New_York",
+      appointmentStart: "2026-12-04T08:00:00-05:00",
+      appointmentEnd: "2026-12-04T10:00:00-05:00",
+    });
   });
 
   it("hides revenue without rates:read and refuses it without rates:write", async () => {
@@ -360,7 +380,11 @@ describe("loads", () => {
     expect(back).toMatchObject({ status: "open", cancellation: null });
     // A freight load is invoiced once delivered; trips (R22) will record that.
     await refused(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, {}), 409, "load-not-delivered");
-    await ok(send(owner, "PUT", `/v1/loads/${l.id}/cancellation`, { reason: "tonu" }));
+    const tonu = await ok(send(owner, "PUT", `/v1/loads/${l.id}/cancellation`, { reason: "tonu" }));
+    // The booked lines are still the load's lines: a TONU invoice needs the fee instead.
+    expect(tonu.bookedRateItems).toMatchObject([{ type: "linehaul" }, { type: "fuel_surcharge" }]);
+    await refused(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, {}), 409, "load-tonu-lines");
+    await ok(send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: [{ type: "tonu", amount: 250 }] }));
 
     const invoiced = await ok(
       send(dispatcher, "PUT", `/v1/loads/${l.id}/invoice`, {
@@ -409,6 +433,7 @@ describe("loads", () => {
       ["status", "cancellation"],
       ["status", "cancellation"],
       ["status", "cancellation"],
+      ["rateItems"],
       ["status", "invoice"],
       ["notes", "tags"],
       ["invoice"],
@@ -431,6 +456,37 @@ describe("loads", () => {
     await refused(send(owner, "DELETE", `/v1/loads/${l.id}/cancellation`), 409, "load-invoiced");
     const voided = await ok(send(owner, "DELETE", `/v1/loads/${l.id}/invoice`));
     expect(voided).toMatchObject({ status: "cancelled", cancellation: { reason: "tonu" } });
+    // The booked rate survived the TONU fee, and reinstating puts it back.
+    expect(voided.bookedRateItems).toMatchObject([
+      { type: "linehaul", amount: 2068.05 },
+      { type: "fuel_surcharge", amount: 592.03 },
+    ]);
+    const back = await ok(send(owner, "DELETE", `/v1/loads/${l.id}/cancellation`));
+    expect(back).toMatchObject({ status: "open", rateTotal: 2660.08, bookedRateItems: [] });
+    // A TONU invoice may add detention, but not linehaul.
+    await ok(send(owner, "PUT", `/v1/loads/${l.id}/cancellation`, { reason: "tonu" }));
+    await ok(
+      send(owner, "PATCH", `/v1/loads/${l.id}`, {
+        rateItems: [
+          { type: "tonu", amount: 250 },
+          { type: "linehaul", amount: 1 },
+        ],
+      }),
+    );
+    await refused(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, {}), 409, "load-tonu-lines");
+    await ok(
+      send(owner, "PATCH", `/v1/loads/${l.id}`, {
+        rateItems: [
+          { type: "tonu", amount: 250 },
+          { type: "detention", amount: 75 },
+        ],
+      }),
+    );
+    await ok(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, {}));
+    // A cancelled load is a record, not a mistake: it is not deleted.
+    const other = await newLoad();
+    await ok(send(owner, "PUT", `/v1/loads/${other.id}/cancellation`, { reason: "weather" }));
+    await refused(send(owner, "DELETE", `/v1/loads/${other.id}`), 409, "load-cancelled");
   });
 
   it("keeps administrative loads free of stops", async () => {
@@ -459,12 +515,27 @@ describe("loads", () => {
     await refused(
       send(owner, "PATCH", `/v1/loads/${freight.id}`, { kind: "administrative" }),
       409,
-      "load-has-stops",
+      "load-kind-fixed",
     );
-    const emptied = await ok(
+    // The kind is fixed, so emptying a freight load cannot make it invoiceable.
+    await refused(
       send(owner, "PATCH", `/v1/loads/${freight.id}`, { kind: "administrative", stops: [] }),
+      409,
+      "load-kind-fixed",
     );
-    expect(emptied).toMatchObject({ kind: "administrative", stops: [] });
+    await ok(send(owner, "PATCH", `/v1/loads/${freight.id}`, { kind: "freight", notes: "same kind" }));
+    // Nothing to bill: refused.
+    const empty = await ok(send(owner, "POST", "/v1/loads", { customerId, kind: "administrative" }), 201);
+    await refused(send(owner, "PUT", `/v1/loads/${empty.id}/invoice`, {}), 409, "load-no-revenue");
+    await ok(
+      send(owner, "PATCH", `/v1/loads/${empty.id}`, {
+        rateItems: [
+          { type: "other", amount: 100 },
+          { type: "other", description: "Credit", amount: -100 },
+        ],
+      }),
+    );
+    await refused(send(owner, "PUT", `/v1/loads/${empty.id}/invoice`, {}), 409, "load-no-revenue");
   });
 
   it("lists with filters, deletes, and keeps deletes to loads:delete", async () => {

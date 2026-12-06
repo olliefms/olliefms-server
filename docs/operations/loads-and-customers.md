@@ -64,19 +64,25 @@ account or external identity provider that should work with loads needs
 - **Appointment times**: enter them as local times at the stop
   (`2026-12-04T15:00`), or with an offset. A local time that does not exist or
   happens twice (the night the clocks change) is refused: give it with an
-  offset. Changing a stop's time zone or facility keeps the appointment's
-  instant unless the times are given again.
+  offset. Moving a stop to a facility in another time zone keeps its local
+  appointment time (08:00 stays 08:00 at the new place) unless the times are
+  given again.
 - **Cancelled loads**: `PUT /v1/loads/{id}/cancellation` with a reason (tonu,
   customer_cancelled, no_driver_available, equipment_failure, weather, or other
-  with a note). The revenue lines stay as booked. `DELETE` on the same path
-  reinstates the load; if the customer has tendered its number again on
+  with a note). The revenue lines stay as booked, and a copy is kept as the
+  load's `bookedRateItems`. `DELETE` on the same path reinstates the load and
+  puts the booked lines back; if the customer has tendered its number again on
   another load meanwhile, that is 409 `load-number-taken`.
-- **TONU**: cancel with reason `tonu`, set the revenue lines to the TONU fee,
-  then invoice. Any other cancelled load cannot be invoiced (409
+- **TONU**: cancel with reason `tonu`, set the revenue lines to the TONU fee
+  (detention or other charges may go with it, linehaul and fuel surcharge may
+  not: 409 `load-tonu-lines`), then invoice. The booked rate stays readable as
+  `bookedRateItems`. Any other cancelled load cannot be invoiced (409
   `load-cancelled`).
 - **Invoicing**: `PUT /v1/loads/{id}/invoice`, with the invoice number and date
   if you have them (the date defaults to today in the default terminal's time
-  zone). The same call corrects them later. Administrative loads can be
+  zone). The same call corrects them later. A load with no revenue lines, or
+  a total of zero or less, is refused (409 `load-no-revenue`). Administrative
+  loads can be
   invoiced any time. A freight load is invoiced once delivered; deliveries are
   recorded on trips, which arrive in R22, so until then an open freight load is
   refused (409 `load-not-delivered`) and only TONU-cancelled freight loads can
@@ -84,8 +90,11 @@ account or external identity provider that should work with loads needs
   its notes and tags change, and it cannot be cancelled or deleted (409
   `load-invoiced`). `DELETE /v1/loads/{id}/invoice` voids the invoice.
 - **A load entered by mistake**: `DELETE /v1/loads/{id}` (`loads:delete`,
-  owners and fleet managers) while it is not invoiced. Its stops and revenue
+  owners and fleet managers) while it is open. A cancelled or invoiced load is
+  a record and is kept (409 `load-cancelled` or `load-invoiced`). Its stops and revenue
   lines go with it; the event journal keeps `load.deleted`.
+- **Wrong kind**: a load's kind (freight or administrative) cannot change
+  (409 `load-kind-fixed`). Cancel it and create a load of the right kind.
 - **A customer you no longer bill**: archive it (`archived: true`). It keeps
   its loads and gets no new ones (409 `customer-unavailable`).
 - **Facilities**: a facility a load's stop names cannot be deleted (409
@@ -96,7 +105,7 @@ account or external identity provider that should work with loads needs
 
 Revenue lines and their total are answered only to callers holding
 `rates:read`. Anyone else reading a load gets it without `rateItems` and
-`rateTotal`. Setting revenue lines needs `rates:write` as well as `loads:write`
+`rateTotal` (or `bookedRateItems`). Setting revenue lines needs `rates:write` as well as `loads:write`
 (403 `insufficient_scope` otherwise). Events name `rateItems` as changed but
 never carry an amount.
 

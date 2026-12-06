@@ -111,6 +111,10 @@ const Load = z
       .optional()
       .openapi({ description: "What the customer pays. With rates:read only." }),
     rateTotal: z.number().optional().openapi({ description: "The sum of rateItems. With rates:read only." }),
+    bookedRateItems: z.array(RateItem).optional().openapi({
+      description:
+        "On a cancelled load, the lines it carried when cancelled, kept when rateItems are replaced (by a TONU fee, say) and put back on reinstatement. Empty otherwise. With rates:read only.",
+    }),
     cancellation: z
       .object({
         reason: z.enum(CANCEL_REASONS),
@@ -271,7 +275,9 @@ const PatchBody = z
   .object({
     loadNumber: loadFields.loadNumber.optional(),
     customerId: loadFields.customerId.optional(),
-    kind: loadFields.kind.optional(),
+    kind: loadFields.kind.optional().openapi({
+      description: "Fixed at creation: the same kind is accepted, another is refused (409 load-kind-fixed)",
+    }),
     customerRef: loadFields.customerRef.optional(),
     commodity: loadFields.commodity.optional(),
     weightLbs: loadFields.weightLbs.optional(),
@@ -408,7 +414,8 @@ const updateRoute = classifyRoute(
     summary: "Change a load",
     description:
       "Only the fields given change: nothing else is recomputed or cleared. null clears an optional field. " +
-      "An invoiced load takes changes to notes and tags only (409 load-invoiced). A patch that changes nothing " +
+      "An invoiced load takes changes to notes and tags only (409 load-invoiced). kind is fixed at creation " +
+      "(409 load-kind-fixed). A patch that changes nothing " +
       `writes nothing and answers with the load. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsWrite)],
     request: { params: LoadId, body: { content: json(PatchBody), required: true } },
@@ -417,7 +424,9 @@ const updateRoute = classifyRoute(
       400: problemResponse("An invalid field, appointment time or stop id (validation)"),
       403: problemResponse("rateItems given without rates:write (insufficient_scope)"),
       404: missing,
-      409: problemResponse(`The load is invoiced (load-invoiced), ${writeConflicts}`),
+      409: problemResponse(
+        `The load is invoiced (load-invoiced), its kind would change (load-kind-fixed), ${writeConflicts}`,
+      ),
       ...keyResponses,
     },
   }),
@@ -454,13 +463,17 @@ const deleteRoute = classifyRoute(
     tags: ["loads"],
     operationId: "loads.delete",
     summary: "Delete a load",
-    description: `For a load entered by mistake; an invoiced one is refused (409 load-invoiced). ${IDEMPOTENT}`,
+    description:
+      "For an open load entered by mistake. An invoiced load is refused (409 load-invoiced), and so is a " +
+      `cancelled one, which is kept as a record (409 load-cancelled). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsDelete)],
     request: { params: LoadId },
     responses: {
       204: { description: "Deleted" },
       404: missing,
-      409: problemResponse("The load is invoiced (load-invoiced), or idempotency-in-progress"),
+      409: problemResponse(
+        "The load is invoiced (load-invoiced) or cancelled (load-cancelled), or idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),
@@ -477,7 +490,8 @@ const cancelRoute = classifyRoute(
     description:
       "tonu (truck ordered, not used) is a reason like the others; a load cancelled as a TONU can still be " +
       "invoiced, for the TONU fee. An invoiced load is refused (409 load-invoiced). The load's other fields, " +
-      `revenue lines included, stay as they are. ${IDEMPOTENT}`,
+      "revenue lines included, stay as they are, and a copy of its revenue lines is kept as bookedRateItems, so " +
+      `replacing them with a TONU fee loses nothing. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsCancel)],
     request: { params: LoadId, body: { content: json(CancelBody), required: true } },
     responses: {
@@ -499,7 +513,8 @@ const reinstateRoute = classifyRoute(
     operationId: "loads.reinstate",
     summary: "Reinstate a cancelled load",
     description:
-      "The load is open again. A load that is not cancelled is left as it is. Refused for an invoiced load " +
+      "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back. A load " +
+      "that is not cancelled is left as it is. Refused for an invoiced load " +
       `(409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsCancel)],
     request: { params: LoadId },
@@ -523,7 +538,9 @@ const invoiceRoute = classifyRoute(
     description:
       "What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU, " +
       "and a freight load once delivered. Deliveries are recorded on trips (R22); until then an open freight " +
-      "load is refused (409 load-not-delivered). Any other cancelled load is refused (409 load-cancelled). An " +
+      "load is refused (409 load-not-delivered). Any other cancelled load is refused (409 load-cancelled). A load " +
+      "needs revenue: at least one line and a total above zero (409 load-no-revenue). A TONU invoice bills the " +
+      "TONU fee: a tonu line, and no linehaul or fuel_surcharge line (409 load-tonu-lines). An " +
       `invoiced load is closed: only its notes and tags change until the invoice is voided. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: LoadId, body: { content: json(InvoiceBody), required: true } },
@@ -532,7 +549,8 @@ const invoiceRoute = classifyRoute(
       400: problemResponse("An invalid field (validation)"),
       404: missing,
       409: problemResponse(
-        "An open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), or " +
+        "An open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no " +
+          "revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or " +
           "idempotency-in-progress",
       ),
       ...keyResponses,

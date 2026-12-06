@@ -187,7 +187,7 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.loadsDelete]: {
-    description: "Hard-delete a load that is not invoiced",
+    description: "Hard-delete an open load (not cancelled or invoiced)",
     reach: "all",
   },
   [SCOPE.loadsInvoice]: { description: "Mark a load invoiced, correct or void its invoice", reach: "all" },

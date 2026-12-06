@@ -262,7 +262,8 @@ equipmentType?, miles?, specialInstructions?, notes?, tags?, stops?, rateItems?}
 `loads:write` (owner, fleet manager, dispatcher). Without `loadNumber` the next `LD-<year>-<n>` is used; a number
 is unique per customer among loads not cancelled, ignoring case (409 `load-number-taken`), so a cancelled load's
 number can be tendered again. `kind` is `freight` (the default) or `administrative` (billing with nothing to move,
-such as a weekly guarantee; it has no stops: 409 `load-has-stops`). `equipmentType` is a trailer type. `miles` is
+such as a weekly guarantee; it has no stops: 409 `load-has-stops`). The kind is fixed at creation (409
+`load-kind-fixed`). `equipmentType` is a trailer type. `miles` is
 kept as entered. `specialInstructions` are for the driver, `notes` for the office. The answer's `customer` is
 `{id, name}`.
 
@@ -276,12 +277,15 @@ live_load or relay for a pickup, live_unload, drop_and_hook or relay for a deliv
 `timezone` defaults to the facility's; a facility with no time zone yet needs one given (409 `facility-unavailable`).
 Appointment times are given as local time in the stop's zone (`2026-12-04T15:00`) or with an offset
 (`2026-12-04T15:00:00-06:00`); a local time the clocks skip or repeat is 400. They are answered as local time with
-the offset (`2026-12-04T15:00:00-06:00`). `appointmentEnd` ends a window; null is a set time.
+the offset (`2026-12-04T15:00:00-06:00`). `appointmentEnd` ends a window; null is a set time. When a stop's zone
+changes (a new facility or `timezone`), appointment times not given again keep their local clock time.
 
 `rateItems` are `[{type, description?, amount}]`, the whole list: `type` linehaul, fuel_surcharge, detention,
 layover, lumper, stop_off, tonu, accessorial or other; `amount` a number with at most two decimal places,
 negative for a deduction. Loads answer `rateItems` and `rateTotal` only to a caller with `rates:read`, and a write
-that gives `rateItems` needs `rates:write` too (403 `insufficient_scope`).
+that gives `rateItems` needs `rates:write` too (403 `insufficient_scope`). A cancelled load also answers
+`bookedRateItems` (with `rates:read`): its lines when it was cancelled, kept when `rateItems` are replaced and put
+back when it is reinstated; empty otherwise.
 
 `status` is `open`, `cancelled` or `invoiced`; whether a load is assigned, dispatched or delivered comes from trips
 (R22). PUT /v1/loads/{id}/cancellation `{reason, note?}` (`loads:cancel`) cancels, or changes the reason: tonu,
@@ -291,11 +295,13 @@ PUT /v1/loads/{id}/invoice `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) mar
 invoice; `invoicedOn` defaults to today in the default terminal's time zone. An administrative load is invoiced any
 time. An open freight load is invoiced once delivered, and deliveries are recorded on trips (R22), so until then it
 is refused (409 `load-not-delivered`). A cancelled load is invoiced only when it was cancelled as a TONU (409
-`load-cancelled`); set its `rateItems` to the TONU fee first. An invoiced load is
+`load-cancelled`); set its `rateItems` to the TONU fee first: a TONU invoice needs a `tonu` line and no linehaul
+or fuel_surcharge line (409 `load-tonu-lines`). Any invoice needs at least one line and a total above zero (409
+`load-no-revenue`). An invoiced load is
 closed: only `notes` and `tags` change (409 `load-invoiced`), and it cannot be cancelled or deleted. DELETE
 /v1/loads/{id}/invoice voids the invoice: the load is open again, or cancelled for a TONU. Cancelling, reinstating,
 invoicing and voiding answer with the load. DELETE /v1/loads/{id} (`loads:delete`, owner and fleet manager)
-answers 204 for a load that is not invoiced.
+answers 204 for an open load; an invoiced (409 `load-invoiced`) or cancelled (409 `load-cancelled`) load is kept.
 
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer or load writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,

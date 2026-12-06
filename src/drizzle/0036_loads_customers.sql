@@ -63,6 +63,17 @@ CREATE TABLE "load" (
 	CONSTRAINT "load_invoice_after_cancel" CHECK ("load"."invoiced_at" is null or "load"."cancelled_at" is null or "load"."cancel_reason" = 'tonu')
 );
 --> statement-breakpoint
+CREATE TABLE "load_booked_rate_item" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"load_id" uuid NOT NULL,
+	"position" integer NOT NULL,
+	"type" text NOT NULL,
+	"description" text,
+	"amount" numeric(12, 2) NOT NULL,
+	CONSTRAINT "load_booked_rate_item_position_range" CHECK ("load_booked_rate_item"."position" >= 1),
+	CONSTRAINT "load_booked_rate_item_type_known" CHECK ("load_booked_rate_item"."type" in ('linehaul', 'fuel_surcharge', 'detention', 'layover', 'lumper', 'stop_off', 'tonu', 'accessorial', 'other'))
+);
+--> statement-breakpoint
 CREATE TABLE "load_number_counter" (
 	"year" integer PRIMARY KEY NOT NULL,
 	"last" integer NOT NULL
@@ -106,6 +117,7 @@ ALTER TABLE "load" ADD CONSTRAINT "load_customer_id_customer_id_fk" FOREIGN KEY 
 ALTER TABLE "load" ADD CONSTRAINT "load_cancelled_by_principal_id_fk" FOREIGN KEY ("cancelled_by") REFERENCES "public"."principal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "load" ADD CONSTRAINT "load_invoiced_by_principal_id_fk" FOREIGN KEY ("invoiced_by") REFERENCES "public"."principal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "load" ADD CONSTRAINT "load_created_by_principal_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."principal"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "load_booked_rate_item" ADD CONSTRAINT "load_booked_rate_item_load_id_load_id_fk" FOREIGN KEY ("load_id") REFERENCES "public"."load"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "load_rate_item" ADD CONSTRAINT "load_rate_item_load_id_load_id_fk" FOREIGN KEY ("load_id") REFERENCES "public"."load"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "load_stop" ADD CONSTRAINT "load_stop_load_id_load_id_fk" FOREIGN KEY ("load_id") REFERENCES "public"."load"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "load_stop" ADD CONSTRAINT "load_stop_facility_id_facility_id_fk" FOREIGN KEY ("facility_id") REFERENCES "public"."facility"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -116,6 +128,7 @@ CREATE INDEX "load_customer_idx" ON "load" USING btree ("customer_id");--> state
 CREATE INDEX "load_status_idx" ON "load" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "load_number_idx" ON "load" USING btree (lower("load_number"));--> statement-breakpoint
 CREATE INDEX "load_tags_idx" ON "load" USING gin ("tags");--> statement-breakpoint
+CREATE UNIQUE INDEX "load_booked_rate_item_position" ON "load_booked_rate_item" USING btree ("load_id","position");--> statement-breakpoint
 CREATE UNIQUE INDEX "load_rate_item_position" ON "load_rate_item" USING btree ("load_id","position");--> statement-breakpoint
 CREATE UNIQUE INDEX "load_stop_position" ON "load_stop" USING btree ("load_id","position");--> statement-breakpoint
 CREATE INDEX "load_stop_facility_idx" ON "load_stop" USING btree ("facility_id");

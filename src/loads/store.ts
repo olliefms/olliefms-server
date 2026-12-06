@@ -9,6 +9,7 @@ import {
   type LoadKind,
   type LoadStatus,
   load,
+  loadBookedRateItem,
   loadNumberCounter,
   loadRateItem,
   loadStop,
@@ -25,11 +26,14 @@ import {
   loadCancelled,
   loadHasStops,
   loadInvoiced,
+  loadKindFixed,
+  loadNoRevenue,
   loadNotDelivered,
   loadNumberTaken,
+  loadTonuLines,
   Problem,
 } from "../http/problems.js";
-import { parseAppointment } from "./time.js";
+import { parseAppointment, wallClockIn } from "./time.js";
 
 // Every write to a load, its stops and its revenue lines. Each runs in its
 // caller's transaction, locks the load row first (or creates it), and writes
@@ -50,6 +54,7 @@ export type LoadRecord = LoadRow & {
   customerName: string;
   stops: StopRow[];
   rateItems: RateItemRow[];
+  bookedRateItems: RateItemRow[];
 };
 
 export type StopFields = {
@@ -109,7 +114,6 @@ const OPEN_AFTER_INVOICE = new Set(["notes", "tags"]);
 
 const PLAIN = [
   "loadNumber",
-  "kind",
   "customerRef",
   "commodity",
   "weightLbs",
@@ -252,13 +256,21 @@ async function stopValues(
   if (serviceType !== null && !SERVICE_TYPES_FOR[type].includes(serviceType)) {
     throw badInput(`stops[${index}].serviceType: ${serviceType} is not a ${type} service`);
   }
+  // A time not given keeps its local clock time: a stop moved to a facility in
+  // another zone keeps its 08:00 appointment, now 08:00 there.
+  const kept = (at: Date, field: string) =>
+    before && timezone !== before.timezone
+      ? appointment(wallClockIn(at, before.timezone), timezone, field, index)
+      : at;
   const appointmentStart =
     edit.appointmentStart !== undefined
       ? appointment(edit.appointmentStart, timezone, "appointmentStart", index)
-      : (before?.appointmentStart as Date);
+      : kept(before?.appointmentStart as Date, "appointmentStart");
   const appointmentEnd =
     edit.appointmentEnd === undefined
-      ? (before?.appointmentEnd ?? null)
+      ? before?.appointmentEnd
+        ? kept(before.appointmentEnd, "appointmentEnd")
+        : null
       : edit.appointmentEnd === null
         ? null
         : appointment(edit.appointmentEnd, timezone, "appointmentEnd", index);
@@ -375,6 +387,9 @@ async function writeRateItems(tx: Tx, loadId: string, items: RateItemInput[]): P
   return true;
 }
 
+const rateItemsOf = (tx: Tx, loadId: string) =>
+  tx.select().from(loadRateItem).where(eq(loadRateItem.loadId, loadId)).orderBy(asc(loadRateItem.position));
+
 // ---- loads ----
 
 export async function createLoad(
@@ -455,6 +470,11 @@ export async function updateLoad(
     next.tags = patch.tags;
     changed.push("tags");
   }
+  if (patch.kind !== undefined && patch.kind !== before.kind) {
+    throw loadKindFixed(
+      "A load's kind is set when it is created; cancel this load and create one of the other kind",
+    );
+  }
   if (patch.customerId !== undefined && patch.customerId !== before.customerId) {
     next.customerId = patch.customerId;
     changed.push("customerId");
@@ -464,7 +484,7 @@ export async function updateLoad(
   const touchesRates = patch.rateItems !== undefined;
   refuseIfInvoiced(before, changed);
   if (next.customerId) await customerFor(tx, next.customerId, true);
-  const kind = next.kind ?? before.kind;
+  const kind = before.kind;
   let stopsChanged = false;
   if (touchesStops) {
     if (before.invoicedAt !== null) {
@@ -563,6 +583,22 @@ export async function cancelLoad(
     throw badInput("note: a cancellation for reason other needs a note");
   const fresh = before.cancelledAt === null;
   if (!fresh && before.cancelReason === c.reason && before.cancelNote === note) return findLoad(tx, id);
+  if (fresh) {
+    // Keep the booked lines, so replacing them (with a TONU fee, say) loses nothing.
+    const lines = await rateItemsOf(tx, id);
+    await tx.delete(loadBookedRateItem).where(eq(loadBookedRateItem.loadId, id));
+    if (lines.length) {
+      await tx.insert(loadBookedRateItem).values(
+        lines.map((r) => ({
+          loadId: id,
+          position: r.position,
+          type: r.type,
+          description: r.description,
+          amount: r.amount,
+        })),
+      );
+    }
+  }
   await tx
     .update(load)
     .set({
@@ -589,7 +625,21 @@ export async function reinstateLoad(tx: Tx, actor: SignedIn, id: string): Promis
       .set({ cancelledAt: null, cancelledBy: null, cancelReason: null, cancelNote: null })
       .where(eq(load.id, id)),
   );
-  loadEvent(tx, actor, "updated", id, { changed: ["status", "cancellation"] });
+  // The booked lines come back as the load's lines.
+  const booked = await tx
+    .select()
+    .from(loadBookedRateItem)
+    .where(eq(loadBookedRateItem.loadId, id))
+    .orderBy(asc(loadBookedRateItem.position));
+  await tx.delete(loadBookedRateItem).where(eq(loadBookedRateItem.loadId, id));
+  const restored = await writeRateItems(
+    tx,
+    id,
+    booked.map((r) => ({ type: r.type, description: r.description, amount: Number(r.amount) })),
+  );
+  loadEvent(tx, actor, "updated", id, {
+    changed: restored ? ["status", "cancellation", "rateItems"] : ["status", "cancellation"],
+  });
   return findLoad(tx, id);
 }
 
@@ -626,6 +676,21 @@ export async function invoiceLoad(
     );
   }
   const fresh = before.invoicedAt === null;
+  if (fresh) {
+    const lines = await rateItemsOf(tx, id);
+    const total = lines.reduce((sum, r) => sum + cents(r.amount), 0);
+    if (!lines.length || total <= 0) {
+      throw loadNoRevenue("A load is invoiced with revenue: at least one line and a total above zero");
+    }
+    if (before.cancelledAt !== null) {
+      const types = new Set(lines.map((r) => r.type));
+      if (!types.has("tonu") || types.has("linehaul") || types.has("fuel_surcharge")) {
+        throw loadTonuLines(
+          "A TONU invoice bills the TONU fee: replace the booked lines with a tonu line (the booked lines are kept)",
+        );
+      }
+    }
+  }
   const invoiceNumber = inv.invoiceNumber !== undefined ? inv.invoiceNumber : before.invoiceNumber;
   const invoicedOn = inv.invoicedOn ?? before.invoicedOn ?? (await fleetToday(tx, now));
   if (!fresh && invoiceNumber === before.invoiceNumber && invoicedOn === before.invoicedOn)
@@ -660,6 +725,9 @@ export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<b
   const before = await lockLoad(tx, id);
   if (!before) return false;
   if (before.invoicedAt !== null) throw loadInvoiced("The load is invoiced; it cannot be deleted");
+  if (before.cancelledAt !== null) {
+    throw loadCancelled("A cancelled load is kept as a record; only an open load is deleted");
+  }
   await tx.delete(load).where(eq(load.id, id));
   loadEvent(tx, actor, "deleted", id, { loadNumber: before.loadNumber });
   return true;
@@ -691,6 +759,11 @@ async function withChildren(
     .from(loadRateItem)
     .where(inArray(loadRateItem.loadId, ids))
     .orderBy(asc(loadRateItem.loadId), asc(loadRateItem.position));
+  const booked = await db
+    .select()
+    .from(loadBookedRateItem)
+    .where(inArray(loadBookedRateItem.loadId, ids))
+    .orderBy(asc(loadBookedRateItem.loadId), asc(loadBookedRateItem.position));
   return rows.map(({ row, customerName }) => ({
     ...row,
     customerName,
@@ -703,6 +776,7 @@ async function withChildren(
         facilityState: s.facilityState,
       })),
     rateItems: rates.filter((r) => r.loadId === row.id),
+    bookedRateItems: booked.filter((r) => r.loadId === row.id),
   }));
 }
 

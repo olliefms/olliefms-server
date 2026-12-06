@@ -2041,6 +2041,13 @@
             "type": "number",
             "description": "The sum of rateItems. With rates:read only."
           },
+          "bookedRateItems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoadRateItem"
+            },
+            "description": "On a cancelled load, the lines it carried when cancelled, kept when rateItems are replaced (by a TONU fee, say) and put back on reinstatement. Empty otherwise. With rates:read only."
+          },
           "cancellation": {
             "type": ["object", "null"],
             "properties": {
@@ -2415,7 +2422,8 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["freight", "administrative"]
+            "enum": ["freight", "administrative"],
+            "description": "Fixed at creation: the same kind is accepted, another is refused (409 load-kind-fixed)"
           },
           "customerRef": {
             "type": ["string", "null"],
@@ -16683,7 +16691,7 @@
         "tags": ["loads"],
         "operationId": "loads.update",
         "summary": "Change a load",
-        "description": "Only the fields given change: nothing else is recomputed or cleared. null clears an optional field. An invoiced load takes changes to notes and tags only (409 load-invoiced). A patch that changes nothing writes nothing and answers with the load. Accepts Idempotency-Key.",
+        "description": "Only the fields given change: nothing else is recomputed or cleared. null clears an optional field. An invoiced load takes changes to notes and tags only (409 load-invoiced). kind is fixed at creation (409 load-kind-fixed). A patch that changes nothing writes nothing and answers with the load. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -16824,7 +16832,7 @@
             }
           },
           "409": {
-            "description": "The load is invoiced (load-invoiced), The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), an administrative load would have stops (load-has-stops), or idempotency-in-progress",
+            "description": "The load is invoiced (load-invoiced), its kind would change (load-kind-fixed), The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), an administrative load would have stops (load-has-stops), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16915,7 +16923,7 @@
         "tags": ["loads"],
         "operationId": "loads.delete",
         "summary": "Delete a load",
-        "description": "For a load entered by mistake; an invoiced one is refused (409 load-invoiced). Accepts Idempotency-Key.",
+        "description": "For an open load entered by mistake. An invoiced load is refused (409 load-invoiced), and so is a cancelled one, which is kept as a record (409 load-cancelled). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -17031,7 +17039,7 @@
             }
           },
           "409": {
-            "description": "The load is invoiced (load-invoiced), or idempotency-in-progress",
+            "description": "The load is invoiced (load-invoiced) or cancelled (load-cancelled), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17383,7 +17391,7 @@
         "tags": ["loads"],
         "operationId": "loads.cancel",
         "summary": "Cancel a load, or change why",
-        "description": "tonu (truck ordered, not used) is a reason like the others; a load cancelled as a TONU can still be invoiced, for the TONU fee. An invoiced load is refused (409 load-invoiced). The load's other fields, revenue lines included, stay as they are. Accepts Idempotency-Key.",
+        "description": "tonu (truck ordered, not used) is a reason like the others; a load cancelled as a TONU can still be invoiced, for the TONU fee. An invoiced load is refused (409 load-invoiced). The load's other fields, revenue lines included, stay as they are, and a copy of its revenue lines is kept as bookedRateItems, so replacing them with a TONU fee loses nothing. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -17632,7 +17640,7 @@
         "tags": ["loads"],
         "operationId": "loads.reinstate",
         "summary": "Reinstate a cancelled load",
-        "description": "The load is open again. A load that is not cancelled is left as it is. Refused for an invoiced load (409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). Accepts Idempotency-Key.",
+        "description": "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back. A load that is not cancelled is left as it is. Refused for an invoiced load (409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -17848,7 +17856,7 @@
         "tags": ["loads"],
         "operationId": "loads.invoice",
         "summary": "Mark a load invoiced, or correct its invoice",
-        "description": "What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU, and a freight load once delivered. Deliveries are recorded on trips (R22); until then an open freight load is refused (409 load-not-delivered). Any other cancelled load is refused (409 load-cancelled). An invoiced load is closed: only its notes and tags change until the invoice is voided. Accepts Idempotency-Key.",
+        "description": "What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU, and a freight load once delivered. Deliveries are recorded on trips (R22); until then an open freight load is refused (409 load-not-delivered). Any other cancelled load is refused (409 load-cancelled). A load needs revenue: at least one line and a total above zero (409 load-no-revenue). A TONU invoice bills the TONU fee: a tonu line, and no linehaul or fuel_surcharge line (409 load-tonu-lines). An invoiced load is closed: only its notes and tags change until the invoice is voided. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -18006,7 +18014,7 @@
             }
           },
           "409": {
-            "description": "An open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), or idempotency-in-progress",
+            "description": "An open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

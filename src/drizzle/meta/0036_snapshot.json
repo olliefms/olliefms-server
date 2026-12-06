@@ -1,5 +1,5 @@
 {
-  "id": "03768c1a-d289-4292-a04c-1923fbcb959d",
+  "id": "c8524dc1-5673-4de0-bdbb-10c065adb608",
   "prevId": "9a61146d-33f2-403d-9712-1cc2b962c707",
   "version": "7",
   "dialect": "postgresql",
@@ -4521,6 +4521,100 @@
         "load_invoice_after_cancel": {
           "name": "load_invoice_after_cancel",
           "value": "\"load\".\"invoiced_at\" is null or \"load\".\"cancelled_at\" is null or \"load\".\"cancel_reason\" = 'tonu'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.load_booked_rate_item": {
+      "name": "load_booked_rate_item",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "load_id": {
+          "name": "load_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(12, 2)",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "load_booked_rate_item_position": {
+          "name": "load_booked_rate_item_position",
+          "columns": [
+            {
+              "expression": "load_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "load_booked_rate_item_load_id_load_id_fk": {
+          "name": "load_booked_rate_item_load_id_load_id_fk",
+          "tableFrom": "load_booked_rate_item",
+          "tableTo": "load",
+          "columnsFrom": [
+            "load_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "load_booked_rate_item_position_range": {
+          "name": "load_booked_rate_item_position_range",
+          "value": "\"load_booked_rate_item\".\"position\" >= 1"
+        },
+        "load_booked_rate_item_type_known": {
+          "name": "load_booked_rate_item_type_known",
+          "value": "\"load_booked_rate_item\".\"type\" in ('linehaul', 'fuel_surcharge', 'detention', 'layover', 'lumper', 'stop_off', 'tonu', 'accessorial', 'other')"
         }
       },
       "isRLSEnabled": false

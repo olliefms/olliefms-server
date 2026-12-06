@@ -113,3 +113,7 @@ export function formatInZone(at: Date, timeZone: string): string {
     `${sign}${pad(Math.floor(Math.abs(minutes) / 60))}:${pad(Math.abs(minutes) % 60)}`
   );
 }
+
+// The instant as a wall-clock time in the zone, without an offset
+// (2026-12-04T15:00:00), the form parseAppointment reads in a zone.
+export const wallClockIn = (at: Date, timeZone: string): string => formatInZone(at, timeZone).slice(0, 19);

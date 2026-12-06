@@ -208,6 +208,12 @@ export const loadCancelled = (detail: string) => new Problem(409, "load-cancelle
 // deliveries, an open freight load cannot be invoiced.
 export const loadNotDelivered = (detail: string) =>
   new Problem(409, "load-not-delivered", "Conflict", detail);
+// A load's kind is set when it is created and never changes.
+export const loadKindFixed = (detail: string) => new Problem(409, "load-kind-fixed", "Conflict", detail);
+// A load is invoiced only with revenue: at least one line and a total above zero.
+export const loadNoRevenue = (detail: string) => new Problem(409, "load-no-revenue", "Conflict", detail);
+// A TONU invoice bills the TONU fee: a tonu line, and no linehaul or fuel surcharge.
+export const loadTonuLines = (detail: string) => new Problem(409, "load-tonu-lines", "Conflict", detail);
 // An administrative load has no stops.
 export const loadHasStops = (detail: string) => new Problem(409, "load-has-stops", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).

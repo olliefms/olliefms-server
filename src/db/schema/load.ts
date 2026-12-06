@@ -238,6 +238,31 @@ export const loadRateItem = pgTable(
   ],
 );
 
+// The revenue lines a load carried when it was cancelled, kept so the booked
+// rate survives when the lines are replaced (by a TONU fee, say) while the
+// load is cancelled. Written by cancelLoad, put back as the load's lines and
+// removed by reinstateLoad. Masked by rates:read like the lines themselves.
+export const loadBookedRateItem = pgTable(
+  "load_booked_rate_item",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    loadId: uuid("load_id")
+      .notNull()
+      .references(() => load.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    type: text("type", { enum: RATE_ITEM_TYPES }).notNull(),
+    description: text("description"),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("load_booked_rate_item_position").on(table.loadId, table.position),
+    check("load_booked_rate_item_position_range", sql`${table.position} >= 1`),
+    check("load_booked_rate_item_type_known", sql`${table.type} in (${listOf(RATE_ITEM_TYPES)})`),
+  ],
+);
+
 // The last number given out for each year, for loads created without one
 // (LD-2026-0001, LD-2026-0002, ...). The row lock taken by the increment
 // hands out each number once.

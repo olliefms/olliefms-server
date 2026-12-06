@@ -1082,24 +1082,26 @@ Invariants:
 
 ## 26. Load
 
-Since R21 (migration 0036). One `load` row per customer order, with its planned stops (`load_stop`) and revenue lines (`load_rate_item`), both deleted with it. Every write goes through `src/loads/store.ts`, which locks the load row for update before it reads anything else of the load. Explicit: `load.status`, a generated column (`invoiced` when `invoiced_at` is set, else `cancelled` when `cancelled_at` is, else `open`), so it cannot disagree with the cancellation and invoice columns. Whether a load is assigned, dispatched or delivered is not stored: trips (R22) hold it.
+Since R21 (migration 0036). One `load` row per customer order, with its planned stops (`load_stop`), revenue lines (`load_rate_item`) and, while cancelled, the lines it was booked with (`load_booked_rate_item`), all deleted with it. Every write goes through `src/loads/store.ts`, which locks the load row for update before it reads anything else of the load. Explicit: `load.status`, a generated column (`invoiced` when `invoiced_at` is set, else `cancelled` when `cancelled_at` is, else `open`), so it cannot disagree with the cancellation and invoice columns. Whether a load is assigned, dispatched or delivered is not stored: trips (R22) hold it.
 
 | From | Event | To |
 | --- | --- | --- |
 | (none) | `POST /v1/loads` | Open |
-| Open | `PUT …/cancellation` `{reason, note?}` (`loads:cancel`) | Cancelled |
+| Open | `PUT …/cancellation` `{reason, note?}` (`loads:cancel`) | Cancelled (revenue lines copied to `load_booked_rate_item`) |
 | Cancelled | `PUT …/cancellation` | Cancelled (reason and note replaced; `cancelled_at` kept) |
-| Cancelled | `DELETE …/cancellation` | Open (409 `load-number-taken` if a live load of the customer has its number now) |
+| Cancelled | `DELETE …/cancellation` | Open, with the booked lines put back as its revenue lines (409 `load-number-taken` if a live load of the customer has its number now) |
 | Open | `DELETE …/cancellation` | Open, unchanged |
 | Open [kind `administrative`] | `PUT …/invoice` `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) | Invoiced |
 | Open [kind `freight`] | `PUT …/invoice` | refused, 409 `load-not-delivered` (until R22: freight is invoiced once every delivery stop of its trips is completed) |
-| Cancelled [reason `tonu`] | `PUT …/invoice` | Invoiced (still cancelled underneath) |
+| Cancelled [reason `tonu`] | `PUT …/invoice` | Invoiced (still cancelled underneath), when the lines have a `tonu` line and no `linehaul` or `fuel_surcharge` (409 `load-tonu-lines`) |
+| Open or Cancelled [no lines, or a total of zero or less] | `PUT …/invoice` | refused, 409 `load-no-revenue` |
 | Cancelled [other reason] | `PUT …/invoice` | refused, 409 `load-cancelled` |
 | Invoiced | `PUT …/invoice` | Invoiced (number and date replaced; `invoiced_at` kept) |
 | Invoiced | `DELETE …/invoice` | Open, or Cancelled when it was cancelled as a TONU |
 | Invoiced | `PUT` or `DELETE …/cancellation` | refused, 409 `load-invoiced` |
 | Invoiced | `PATCH` anything but `notes` and `tags` that changes it | refused, 409 `load-invoiced` |
-| Open or Cancelled | `DELETE /v1/loads/{id}` (`loads:delete`) | Deleted (no row; *terminal*) |
+| Open | `DELETE /v1/loads/{id}` (`loads:delete`) | Deleted (no row; *terminal*) |
+| Cancelled | `DELETE /v1/loads/{id}` | refused, 409 `load-cancelled` (a cancelled load is a record, not a mistake) |
 | Invoiced | `DELETE /v1/loads/{id}` | refused, 409 `load-invoiced` |
 
 Invariants:
@@ -1109,9 +1111,9 @@ Invariants:
 - **L3.** Invoice columns are set together (`invoiced_at`, `invoiced_by`, `invoiced_on`), the number only with them (CHECK `load_invoice_whole`), and a cancelled load is invoiced only for reason `tonu` (CHECK `load_invoice_after_cancel`). An open freight load is invoiced only once delivered; until trips (R22) record deliveries, `invoiceLoad` refuses it (409 `load-not-delivered`), while administrative loads are invoiced any time.
 - **L4.** A partial update changes exactly the fields it names: nothing is recomputed or cleared as a side effect (issue #20; v2 lost a load's miles when its stop notes changed). A stops list edits stops named by id in place (only the fields given), adds those without an id and removes those left out; stop ids never change. A patch that changes nothing writes no row and no event, and an unchanged stops or revenue list on an invoiced load is not a change.
 - **L5.** Stop positions run 1, 2, 3 … in list order (unique index `load_stop_position`, CHECK `load_stop_position_range`); a stop's service type fits its type (CHECK `load_stop_service_type_fits`) and a window's end is not before its start (CHECK `load_stop_window_order`).
-- **L6.** Appointments are stored as instants with the stop's IANA time zone, the facility's unless given; a stop at a facility with no time zone needs one (409 `facility-unavailable`). A local time is read in that zone and refused when the zone skips or repeats it. Changing the zone or facility keeps the stored instants.
+- **L6.** Appointments are stored as instants with the stop's IANA time zone, the facility's unless given; a stop at a facility with no time zone needs one (409 `facility-unavailable`). A local time is read in that zone and refused when the zone skips or repeats it. A change of zone (given, or from a newly named facility) keeps the local clock times of appointments not given again: an 08:00 appointment moved from Chicago to Atlanta is 08:00 in Atlanta, refused (400) if that time does not exist there.
 - **L7.** A stop newly given a facility needs it active (409 `facility-unavailable`); the facility row is share locked for the write.
-- **L8.** An administrative load has no stops (409 `load-has-stops`; 400 on create).
-- **L9.** Revenue lines (exact, numeric(12, 2), negative for a deduction) are shown with `rates:read` and set with `rates:write` only; the list is replaced whole.
+- **L8.** An administrative load has no stops (409 `load-has-stops`; 400 on create). A load's kind is set at creation and never changes (409 `load-kind-fixed`), so a freight load cannot be emptied of stops and turned administrative to get past the delivery check.
+- **L9.** Revenue lines (exact, numeric(12, 2), negative for a deduction) are shown with `rates:read` and set with `rates:write` only; the list is replaced whole. Cancelling copies the lines to `load_booked_rate_item` (answered as `bookedRateItems`, also under `rates:read`), so replacing them with a TONU fee keeps the booked rate; reinstating puts them back and empties the copy. Invoicing needs at least one line and a total above zero (409 `load-no-revenue`).
 - **L10.** Each create, change and delete writes one event (`load.created`, `load.updated` with `payload.changed`, `load.deleted`) last in its transaction, shown to `loads:read`. Cancelling and invoicing name `status` with `cancellation` or `invoice` when the status changes, and `cancellation` or `invoice` alone when only its details do. Payloads never carry an amount.
 - **L11.** `loads:read:self` stays reserved: no load belongs to a driver or truck until trips exist (R22), so own reach matches none.

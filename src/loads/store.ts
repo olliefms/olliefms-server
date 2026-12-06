@@ -73,7 +73,14 @@ export type StopEdit = { [K in keyof StopFields]?: StopFields[K] | undefined };
 // a new stop, which needs type, facilityId and appointmentStart.
 export type StopInput = StopEdit & { id?: string | undefined };
 
-export type RateItemInput = { type: RateItemType; description?: string | null | undefined; amount: number };
+// An entry of a load's revenue lines: with an id, an edit of that line (only
+// the fields it names); without, a new line, which needs type and amount.
+export type RateItemInput = {
+  id?: string | undefined;
+  type?: RateItemType | undefined;
+  description?: string | null | undefined;
+  amount?: number | undefined;
+};
 
 export type LoadInput = {
   loadNumber?: string | undefined;
@@ -361,30 +368,95 @@ async function writeStops(
 
 // ---- rate items ----
 
-const rateKey = (items: Array<{ type: string; description: string | null; amount: number | string }>) =>
-  JSON.stringify(items.map((r) => [r.type, r.description, cents(r.amount)]));
+type RateValues = { type: RateItemType; description: string | null; amount: number | string };
+// A line as it should be after a write: id null for a new line; an id not on
+// the load now (only reinstateLoad plans those) is inserted with that id.
+type PlannedLine = { id: string | null; values: RateValues };
 
-async function writeRateItems(tx: Tx, loadId: string, items: RateItemInput[]): Promise<boolean> {
-  const before = await tx
-    .select()
-    .from(loadRateItem)
-    .where(eq(loadRateItem.loadId, loadId))
-    .orderBy(asc(loadRateItem.position));
-  const next = items.map((r) => ({ type: r.type, description: r.description ?? null, amount: r.amount }));
-  if (rateKey(before) === rateKey(next)) return false;
-  await tx.delete(loadRateItem).where(eq(loadRateItem.loadId, loadId));
-  if (next.length) {
-    await tx.insert(loadRateItem).values(
-      next.map((r, i) => ({
-        loadId,
-        position: i + 1,
-        type: r.type,
-        description: r.description,
-        amount: amountColumn(r.amount),
-      })),
-    );
+const sameRate = (a: RateValues, b: RateValues) =>
+  a.type === b.type && a.description === b.description && cents(a.amount) === cents(b.amount);
+
+// Resolve a list of lines against the load's lines: an entry with an id edits
+// that line (only the fields it names), one without is a new line, and a line
+// left out is removed.
+async function planRateItems(
+  tx: Tx,
+  loadId: string,
+  list: RateItemInput[],
+): Promise<{ before: RateItemRow[]; planned: PlannedLine[] }> {
+  const before = await rateItemsOf(tx, loadId);
+  const byId = new Map(before.map((r) => [r.id, r]));
+  const seen = new Set<string>();
+  const planned: PlannedLine[] = [];
+  for (const [index, entry] of list.entries()) {
+    const id = entry.id ?? null;
+    const prior = id === null ? undefined : byId.get(id);
+    if (id !== null) {
+      if (!prior) throw badInput(`rateItems[${index}].id: this load has no revenue line with this id`);
+      if (seen.has(id)) throw badInput(`rateItems[${index}].id: the line is listed twice`);
+      seen.add(id);
+    }
+    const type = entry.type ?? prior?.type;
+    const amount = entry.amount ?? prior?.amount;
+    if (type === undefined || amount === undefined) {
+      throw badInput(`rateItems[${index}]: a new line needs type and amount`);
+    }
+    const description = entry.description !== undefined ? entry.description : (prior?.description ?? null);
+    planned.push({ id, values: { type, description, amount } });
+  }
+  return { before, planned };
+}
+
+// True when writing the plan would leave the lines as they are. A line given
+// without an id matches the line at its place when nothing else differs, so a
+// client that sends the list back unchanged without ids changes nothing.
+const unchanged = (before: RateItemRow[], planned: PlannedLine[]) =>
+  before.length === planned.length &&
+  planned.every((p, i) => {
+    const prior = before[i] as RateItemRow;
+    return (p.id === null || p.id === prior.id) && sameRate(prior, p.values);
+  });
+
+// Make the load's lines exactly the plan, in its order, keeping the id of
+// every line that stays (AGENTS.md: rows with stable ids). True when anything
+// changed.
+async function applyRateItems(
+  tx: Tx,
+  loadId: string,
+  before: RateItemRow[],
+  planned: PlannedLine[],
+): Promise<boolean> {
+  if (unchanged(before, planned)) return false;
+  const byId = new Map(before.map((r) => [r.id, r]));
+  const kept = new Set(planned.flatMap((p) => (p.id !== null && byId.has(p.id) ? [p.id] : [])));
+  const gone = before.filter((r) => !kept.has(r.id)).map((r) => r.id);
+  if (gone.length) await tx.delete(loadRateItem).where(inArray(loadRateItem.id, gone));
+  // Positions are unique per load: move the kept lines out of the way first.
+  if (kept.size) {
+    await tx
+      .update(loadRateItem)
+      .set({ position: sql`${loadRateItem.position} + 10000` })
+      .where(inArray(loadRateItem.id, [...kept]));
+  }
+  for (const [i, p] of planned.entries()) {
+    const values = {
+      position: i + 1,
+      type: p.values.type,
+      description: p.values.description,
+      amount: amountColumn(Number(p.values.amount)),
+    };
+    if (p.id !== null && kept.has(p.id)) {
+      await tx.update(loadRateItem).set(values).where(eq(loadRateItem.id, p.id));
+    } else {
+      await tx.insert(loadRateItem).values({ ...(p.id === null ? {} : { id: p.id }), loadId, ...values });
+    }
   }
   return true;
+}
+
+async function writeRateItems(tx: Tx, loadId: string, list: RateItemInput[]): Promise<boolean> {
+  const { before, planned } = await planRateItems(tx, loadId, list);
+  return applyRateItems(tx, loadId, before, planned);
 }
 
 const rateItemsOf = (tx: Tx, loadId: string) =>
@@ -505,16 +577,9 @@ export async function updateLoad(
   }
   if (touchesRates) {
     if (before.invoicedAt !== null) {
-      const current = await tx
-        .select()
-        .from(loadRateItem)
-        .where(eq(loadRateItem.loadId, id))
-        .orderBy(asc(loadRateItem.position));
-      const wanted = (patch.rateItems as RateItemInput[]).map((r) => ({
-        ...r,
-        description: r.description ?? null,
-      }));
-      if (rateKey(current) !== rateKey(wanted)) refuseIfInvoiced(before, ["rateItems"]);
+      // Only a list that changes nothing gets past an invoiced load.
+      const plan = await planRateItems(tx, id, patch.rateItems as RateItemInput[]);
+      if (!unchanged(plan.before, plan.planned)) refuseIfInvoiced(before, ["rateItems"]);
     } else if (await writeRateItems(tx, id, patch.rateItems as RateItemInput[])) {
       changed.push("rateItems");
     }
@@ -589,7 +654,10 @@ export async function cancelLoad(
     await tx.delete(loadBookedRateItem).where(eq(loadBookedRateItem.loadId, id));
     if (lines.length) {
       await tx.insert(loadBookedRateItem).values(
+        // A booked line keeps the id of the line it copies, so reinstating
+        // brings that line back under the same id.
         lines.map((r) => ({
+          id: r.id,
           loadId: id,
           position: r.position,
           type: r.type,
@@ -613,30 +681,41 @@ export async function cancelLoad(
   return findLoad(tx, id);
 }
 
-// Undo a cancellation. A load that is not cancelled is left as it is.
-export async function reinstateLoad(tx: Tx, actor: SignedIn, id: string): Promise<LoadRecord | undefined> {
+// Undo a cancellation. A load that is not cancelled is left as it is. The
+// booked lines come back as the load's lines, under their own ids; when that
+// changes the lines (a TONU fee replaced them, say), mayChangeRates runs first
+// and throws when the caller may not set revenue lines (rates:write).
+export async function reinstateLoad(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  mayChangeRates: () => void,
+): Promise<LoadRecord | undefined> {
   const before = await lockLoad(tx, id);
   if (!before) return undefined;
   if (before.cancelledAt === null) return findLoad(tx, id);
   if (before.invoicedAt !== null) throw loadInvoiced("The load is invoiced; void the invoice first");
+  const booked = await tx
+    .select()
+    .from(loadBookedRateItem)
+    .where(eq(loadBookedRateItem.loadId, id))
+    .orderBy(asc(loadBookedRateItem.position));
+  const lines = await rateItemsOf(tx, id);
+  const planned: PlannedLine[] = booked.map((r) => ({
+    id: r.id,
+    values: { type: r.type, description: r.description, amount: r.amount },
+  }));
+  // Lines that already read as the booked ones stay as they are, ids and all.
+  const same = lines.length === booked.length && booked.every((r, i) => sameRate(lines[i] as RateItemRow, r));
+  if (!same) mayChangeRates();
   await guardNumber(
     tx
       .update(load)
       .set({ cancelledAt: null, cancelledBy: null, cancelReason: null, cancelNote: null })
       .where(eq(load.id, id)),
   );
-  // The booked lines come back as the load's lines.
-  const booked = await tx
-    .select()
-    .from(loadBookedRateItem)
-    .where(eq(loadBookedRateItem.loadId, id))
-    .orderBy(asc(loadBookedRateItem.position));
   await tx.delete(loadBookedRateItem).where(eq(loadBookedRateItem.loadId, id));
-  const restored = await writeRateItems(
-    tx,
-    id,
-    booked.map((r) => ({ type: r.type, description: r.description, amount: Number(r.amount) })),
-  );
+  const restored = !same && (await applyRateItems(tx, id, lines, planned));
   loadEvent(tx, actor, "updated", id, {
     changed: restored ? ["status", "cancellation", "rateItems"] : ["status", "cancellation"],
   });

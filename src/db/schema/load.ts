@@ -105,6 +105,9 @@ export const load = pgTable(
     index("load_customer_idx").on(table.customerId),
     index("load_status_idx").on(table.status),
     index("load_number_idx").on(sql`lower(${table.loadNumber})`),
+    // For the list's q search (ilike '%text%'), as on customers and facilities.
+    index("load_number_trgm_idx").using("gin", table.loadNumber.op("gin_trgm_ops")),
+    index("load_customer_ref_trgm_idx").using("gin", table.customerRef.op("gin_trgm_ops")),
     index("load_tags_idx").using("gin", table.tags),
     check("load_kind_known", sql`${table.kind} in (${listOf(LOAD_KINDS)})`),
     check("load_equipment_type_known", sql`${table.equipmentType} in (${listOf(TRAILER_TYPES)})`),
@@ -214,7 +217,8 @@ export const RATE_ITEM_TYPES = [
 export type RateItemType = (typeof RATE_ITEM_TYPES)[number];
 
 // One line of what the customer pays for a load. Shown with rates:read and set
-// with rates:write only. The list is written whole: a change replaces it.
+// with rates:write only. A line keeps its id through every edit: a write
+// names lines by id, and only lines left out are removed.
 export const loadRateItem = pgTable(
   "load_rate_item",
   {
@@ -240,8 +244,9 @@ export const loadRateItem = pgTable(
 
 // The revenue lines a load carried when it was cancelled, kept so the booked
 // rate survives when the lines are replaced (by a TONU fee, say) while the
-// load is cancelled. Written by cancelLoad, put back as the load's lines and
-// removed by reinstateLoad. Masked by rates:read like the lines themselves.
+// load is cancelled. Written by cancelLoad, each row under the id of the line
+// it copies; put back as the load's lines, under those ids, and removed by
+// reinstateLoad. Masked by rates:read like the lines themselves.
 export const loadBookedRateItem = pgTable(
   "load_booked_rate_item",
   {

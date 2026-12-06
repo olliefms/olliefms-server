@@ -71,7 +71,9 @@ const Stop = z
 
 const RateItem = z
   .object({
-    id: z.string(),
+    id: z
+      .string()
+      .openapi({ description: "Stable through every edit of the line, and through cancel and reinstate" }),
     type: z.enum(RATE_ITEM_TYPES),
     description: z.string().nullable(),
     amount: z.number().openapi({ description: "In the fleet's currency; negative for a deduction" }),
@@ -200,19 +202,40 @@ const StopListEntry = z
 
 const MAX_AMOUNT = 999_999_999.99;
 const twoPlaces = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
+const rateFields = {
+  type: z.enum(RATE_ITEM_TYPES),
+  description: optionalLine(200),
+  amount: z
+    .number()
+    .min(-MAX_AMOUNT)
+    .max(MAX_AMOUNT)
+    .refine(twoPlaces, "at most two decimal places")
+    .openapi({ example: 2068.05 }),
+};
 const RateItemIn = z
   .object({
-    type: z.enum(RATE_ITEM_TYPES),
-    description: optionalLine(200).optional(),
-    amount: z
-      .number()
-      .min(-MAX_AMOUNT)
-      .max(MAX_AMOUNT)
-      .refine(twoPlaces, "at most two decimal places")
-      .openapi({ example: 2068.05 }),
+    type: rateFields.type,
+    description: rateFields.description.optional(),
+    amount: rateFields.amount,
   })
   .strict()
   .openapi("LoadRateItemInput");
+const RateItemEntry = z
+  .object({
+    id: idField.optional().openapi({
+      description:
+        "An existing line of this load: only the fields given change, and the line keeps its id. Left out: a " +
+        "new line, which needs type and amount.",
+    }),
+    type: rateFields.type.optional(),
+    description: rateFields.description.optional(),
+    amount: rateFields.amount.optional(),
+  })
+  .strict()
+  .refine((r) => r.id !== undefined || (r.type !== undefined && r.amount !== undefined), {
+    message: "a new line needs type and amount",
+  })
+  .openapi("LoadRateItemEntry");
 
 const tags = z
   .array(singleLine(64))
@@ -297,7 +320,16 @@ const PatchBody = z
           "one without is a new stop, and a stop left out is removed. To change one stop, PATCH " +
           "/v1/loads/{id}/stops/{stopId} instead.",
       }),
-    rateItems: loadFields.rateItems.optional(),
+    rateItems: z
+      .array(RateItemEntry)
+      .max(100)
+      .optional()
+      .openapi({
+        description:
+          "The whole list of revenue lines, in order: an entry with an id edits that line (only the fields it " +
+          "names), one without is a new line, and a line left out is removed. A list that matches the lines " +
+          "as they are changes nothing. Needs rates:write as well (403 insufficient_scope).",
+      }),
   })
   .strict()
   .openapi("LoadPatch");
@@ -513,13 +545,18 @@ const reinstateRoute = classifyRoute(
     operationId: "loads.reinstate",
     summary: "Reinstate a cancelled load",
     description:
-      "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back. A load " +
-      "that is not cancelled is left as it is. Refused for an invoiced load " +
+      "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back under " +
+      "their own ids. When that changes the lines (they were replaced while cancelled, by a TONU fee say), it " +
+      "needs rates:write as well (403 insufficient_scope). A load that is not cancelled is left as it is. " +
+      "Refused for an invoiced load " +
       `(409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsCancel)],
     request: { params: LoadId },
     responses: {
       200: loadAnswer("The load as it is now"),
+      403: problemResponse(
+        "Putting the booked lines back would change the lines, without rates:write (insufficient_scope)",
+      ),
       404: missing,
       409: problemResponse("load-invoiced, load-number-taken, or idempotency-in-progress"),
       ...keyResponses,
@@ -721,7 +758,12 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       SCOPE.loadsCancel,
       "DELETE",
       loadPath(c, id, "/cancellation"),
-      (tx, current) => (id === null ? Promise.resolve(undefined) : reinstateLoad(tx, current, id)),
+      (tx, current) =>
+        id === null
+          ? Promise.resolve(undefined)
+          : reinstateLoad(tx, current, id, () =>
+              assertStillHolds(current, SCOPE.ratesWrite, c.get("scopePrefix")),
+            ),
     );
     return c.json(body, 200);
   });

@@ -74,6 +74,15 @@ Who may change each field of a driver profile:
 | `medicalCardExpiresOn`, `hiredOn`, `dateOfBirth` | the fleet |
 | `payRates` | the fleet, with `pay:write` |
 
+`dateOfBirth` and `licenseNumber` identify the person, so they are shown only
+to callers holding `compliance:read` (owners, fleet managers and dispatchers in
+the built-in roles) and to the driver on their own profile. Anyone else with
+`drivers:read`, such as a dispatch board's service account, gets driver
+answers without those two fields. Grant `compliance:read` to a service account
+or external role only if it needs them. Setting them still needs only
+`drivers:write`; the answer to that write leaves them out for a caller without
+`compliance:read`.
+
 "The fleet" means anyone with `drivers:write`: owners, fleet managers and
 dispatchers. A driver changes their own fields through `PATCH /v1/me/driver`
 while signed in with the account linked to their profile (setting up, step 4);
@@ -118,6 +127,10 @@ never carry a value.
   driver (`archived: true`). A seated driver cannot be archived (409
   `driver-in-use`). An archived driver's account no longer reaches the
   driver's records under `:self` scopes; restoring the driver restores that.
+  Archiving does not disable the account: it can still sign in and sees its
+  own notifications. Disable it as well (`olliefms user disable <user>`, or
+  `POST /v1/principals/{id}/disable` with the driver's `principalId`, which
+  needs `users:write`), and enable it again if the driver comes back.
 - **A unit is sold or scrapped**: clear its roster and trailers and revoke its
   devices (a truck), or drop it from its truck (a trailer), then archive it.
   One in use is 409 `asset-in-use`.

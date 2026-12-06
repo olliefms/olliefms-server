@@ -32,6 +32,13 @@ tables (`customer`, `load`, `load_stop`, `load_rate_item`,
 row changes. Stop servers running the older version before migrating, as
 usual.
 
+Migration 0037 adds trigram (GIN) indexes on `load.load_number` and
+`load.customer_ref` for the list's `q` search, like the facility and customer
+ones; it needs `pg_trgm`, which migration 0031 already installed. It builds
+the indexes in the migration (not concurrently), so loads cannot be written
+while it runs: a second or two for tens of thousands of loads. It changes no
+row and adds no setting.
+
 The scopes it uses were already in every role bundle, so no account needs
 changing: owners, fleet managers and dispatchers can work with customers and
 loads, see and set revenue lines, cancel and invoice; only owners and fleet
@@ -61,6 +68,12 @@ account or external identity provider that should work with loads needs
   load's miles, its revenue and its other stops as they were. To change one
   stop, use `PATCH /v1/loads/{id}/stops/{stopId}`; to add, remove or reorder
   stops, send the whole `stops` list, naming existing stops by `id`.
+- **Changing revenue lines**: send the whole `rateItems` list. Name an
+  existing line by `id` to keep it (giving only the fields that change); a
+  line without an `id` is new, and a line left out is removed. Lines keep
+  their ids, so later records (settlements, supplemental invoices) can point
+  at them. Sending the lines back exactly as they are, with or without ids,
+  changes nothing.
 - **Appointment times**: enter them as local times at the stop
   (`2026-12-04T15:00`), or with an offset. A local time that does not exist or
   happens twice (the night the clocks change) is refused: give it with an
@@ -71,8 +84,14 @@ account or external identity provider that should work with loads needs
   customer_cancelled, no_driver_available, equipment_failure, weather, or other
   with a note). The revenue lines stay as booked, and a copy is kept as the
   load's `bookedRateItems`. `DELETE` on the same path reinstates the load and
-  puts the booked lines back; if the customer has tendered its number again on
-  another load meanwhile, that is 409 `load-number-taken`.
+  puts the booked lines back, under the ids they had; if the customer has
+  tendered its number again on another load meanwhile, that is 409
+  `load-number-taken`. When the lines were changed while the load was
+  cancelled (a TONU fee, say), putting the booked ones back is a revenue
+  change, so the caller needs `rates:write` as well as `loads:cancel` (403
+  `insufficient_scope`, and the load stays cancelled). The built-in roles that
+  hold `loads:cancel` all hold `rates:write`; a service account given
+  `loads:cancel` alone can still reinstate a load whose lines did not change.
 - **TONU**: cancel with reason `tonu`, set the revenue lines to the TONU fee
   (detention or other charges may go with it, linehaul and fuel surcharge may
   not: 409 `load-tonu-lines`), then invoice. The booked rate stays readable as
@@ -106,7 +125,8 @@ account or external identity provider that should work with loads needs
 Revenue lines and their total are answered only to callers holding
 `rates:read`. Anyone else reading a load gets it without `rateItems` and
 `rateTotal` (or `bookedRateItems`). Setting revenue lines needs `rates:write` as well as `loads:write`
-(403 `insufficient_scope` otherwise). Events name `rateItems` as changed but
+(403 `insufficient_scope` otherwise), and so does reinstating a load when that
+would change its lines. Events name `rateItems` as changed but
 never carry an amount.
 
 ## Inspecting

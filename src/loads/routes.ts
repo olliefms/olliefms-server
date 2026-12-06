@@ -521,8 +521,10 @@ const invoiceRoute = classifyRoute(
     operationId: "loads.invoice",
     summary: "Mark a load invoiced, or correct its invoice",
     description:
-      "An invoiced load is closed: only its notes and tags change until the invoice is voided. A cancelled load " +
-      `is invoiced only when it was cancelled as a TONU (409 load-cancelled otherwise). ${IDEMPOTENT}`,
+      "What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU, " +
+      "and a freight load once delivered. Deliveries are recorded on trips (R22); until then an open freight " +
+      "load is refused (409 load-not-delivered). Any other cancelled load is refused (409 load-cancelled). An " +
+      `invoiced load is closed: only its notes and tags change until the invoice is voided. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: LoadId, body: { content: json(InvoiceBody), required: true } },
     responses: {
@@ -530,7 +532,8 @@ const invoiceRoute = classifyRoute(
       400: problemResponse("An invalid field (validation)"),
       404: missing,
       409: problemResponse(
-        "The load is cancelled, not as a TONU (load-cancelled), or idempotency-in-progress",
+        "An open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), or " +
+          "idempotency-in-progress",
       ),
       ...keyResponses,
     },

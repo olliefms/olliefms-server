@@ -76,7 +76,11 @@ account or external identity provider that should work with loads needs
   `load-cancelled`).
 - **Invoicing**: `PUT /v1/loads/{id}/invoice`, with the invoice number and date
   if you have them (the date defaults to today in the default terminal's time
-  zone). The same call corrects them later. An invoiced load is closed: only
+  zone). The same call corrects them later. Administrative loads can be
+  invoiced any time. A freight load is invoiced once delivered; deliveries are
+  recorded on trips, which arrive in R22, so until then an open freight load is
+  refused (409 `load-not-delivered`) and only TONU-cancelled freight loads can
+  be invoiced. An invoiced load is closed: only
   its notes and tags change, and it cannot be cancelled or deleted (409
   `load-invoiced`). `DELETE /v1/loads/{id}/invoice` voids the invoice.
 - **A load entered by mistake**: `DELETE /v1/loads/{id}` (`loads:delete`,

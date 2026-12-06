@@ -20,7 +20,7 @@ Last updated 2026-12-05.
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining |
+| R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20); freight loads become invoiceable once every delivery stop is completed (R21 refuses them until then) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining |
 | R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands |
 | R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20) |
 | R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening |

@@ -25,6 +25,7 @@ import {
   loadCancelled,
   loadHasStops,
   loadInvoiced,
+  loadNotDelivered,
   loadNumberTaken,
   Problem,
 } from "../http/problems.js";
@@ -603,8 +604,10 @@ async function fleetToday(tx: Tx, now: Date): Promise<string> {
   return new Intl.DateTimeFormat("en-CA", { timeZone: home?.timezone ?? "UTC" }).format(now);
 }
 
-// Mark the load invoiced, or correct its invoice number or date. A cancelled
-// load is invoiced only when it was cancelled as a TONU.
+// Mark the load invoiced, or correct its invoice number or date. What may be
+// invoiced is what was earned: an administrative load at any time, a load
+// cancelled as a TONU, and a freight load once delivered. Deliveries are
+// recorded on trips (R22); until then an open freight load is refused.
 export async function invoiceLoad(
   tx: Tx,
   actor: SignedIn,
@@ -616,6 +619,11 @@ export async function invoiceLoad(
   if (!before) return undefined;
   if (before.cancelledAt !== null && before.cancelReason !== "tonu") {
     throw loadCancelled("A cancelled load is invoiced only when it was cancelled as a TONU");
+  }
+  if (before.cancelledAt === null && before.invoicedAt === null && before.kind === "freight") {
+    throw loadNotDelivered(
+      "A freight load is invoiced once delivered, and deliveries are recorded on trips, which are not built yet",
+    );
   }
   const fresh = before.invoicedAt === null;
   const invoiceNumber = inv.invoiceNumber !== undefined ? inv.invoiceNumber : before.invoiceNumber;

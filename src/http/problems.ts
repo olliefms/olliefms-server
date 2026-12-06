@@ -204,6 +204,10 @@ export const loadNumberTaken = (detail: string) => new Problem(409, "load-number
 export const loadInvoiced = (detail: string) => new Problem(409, "load-invoiced", "Conflict", detail);
 // A cancelled load cannot have this done: reinstate it first.
 export const loadCancelled = (detail: string) => new Problem(409, "load-cancelled", "Conflict", detail);
+// A freight load is invoiced only once delivered; until trips (R22) record
+// deliveries, an open freight load cannot be invoiced.
+export const loadNotDelivered = (detail: string) =>
+  new Problem(409, "load-not-delivered", "Conflict", detail);
 // An administrative load has no stops.
 export const loadHasStops = (detail: string) => new Problem(409, "load-has-stops", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).

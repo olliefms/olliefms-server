@@ -1091,7 +1091,8 @@ Since R21 (migration 0035). One `load` row per customer order, with its planned 
 | Cancelled | `PUT …/cancellation` | Cancelled (reason and note replaced; `cancelled_at` kept) |
 | Cancelled | `DELETE …/cancellation` | Open (409 `load-number-taken` if a live load of the customer has its number now) |
 | Open | `DELETE …/cancellation` | Open, unchanged |
-| Open | `PUT …/invoice` `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) | Invoiced |
+| Open [kind `administrative`] | `PUT …/invoice` `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) | Invoiced |
+| Open [kind `freight`] | `PUT …/invoice` | refused, 409 `load-not-delivered` (until R22: freight is invoiced once every delivery stop of its trips is completed) |
 | Cancelled [reason `tonu`] | `PUT …/invoice` | Invoiced (still cancelled underneath) |
 | Cancelled [other reason] | `PUT …/invoice` | refused, 409 `load-cancelled` |
 | Invoiced | `PUT …/invoice` | Invoiced (number and date replaced; `invoiced_at` kept) |
@@ -1105,7 +1106,7 @@ Invariants:
 
 - **L1.** A load number is unique per customer among loads not cancelled, ignoring case (partial unique index `load_customer_number_live`): 409 `load-number-taken`. A number left out on create is `LD-<year>-<n>` from `load_number_counter` (one row per UTC year, incremented under its row lock), skipping any number a load already has.
 - **L2.** Cancellation columns are set together (`cancelled_at`, `cancelled_by`, `cancel_reason`), the note only with them, and reason `other` needs a note (CHECKs `load_cancellation_whole`, `load_cancel_other_note`); reasons come from the fixed list shared with trips (`CANCEL_REASONS`).
-- **L3.** Invoice columns are set together (`invoiced_at`, `invoiced_by`, `invoiced_on`), the number only with them (CHECK `load_invoice_whole`), and a cancelled load is invoiced only for reason `tonu` (CHECK `load_invoice_after_cancel`).
+- **L3.** Invoice columns are set together (`invoiced_at`, `invoiced_by`, `invoiced_on`), the number only with them (CHECK `load_invoice_whole`), and a cancelled load is invoiced only for reason `tonu` (CHECK `load_invoice_after_cancel`). An open freight load is invoiced only once delivered; until trips (R22) record deliveries, `invoiceLoad` refuses it (409 `load-not-delivered`), while administrative loads are invoiced any time.
 - **L4.** A partial update changes exactly the fields it names: nothing is recomputed or cleared as a side effect (issue #20; v2 lost a load's miles when its stop notes changed). A stops list edits stops named by id in place (only the fields given), adds those without an id and removes those left out; stop ids never change. A patch that changes nothing writes no row and no event, and an unchanged stops or revenue list on an invoiced load is not a change.
 - **L5.** Stop positions run 1, 2, 3 … in list order (unique index `load_stop_position`, CHECK `load_stop_position_range`); a stop's service type fits its type (CHECK `load_stop_service_type_fits`) and a window's end is not before its start (CHECK `load_stop_window_order`).
 - **L6.** Appointments are stored as instants with the stop's IANA time zone, the facility's unless given; a stop at a facility with no time zone needs one (409 `facility-unavailable`). A local time is read in that zone and refused when the zone skips or repeats it. Changing the zone or facility keeps the stored instants.

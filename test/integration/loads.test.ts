@@ -358,6 +358,9 @@ describe("loads", () => {
     await refused(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, {}), 409, "load-cancelled");
     const back = await ok(send(dispatcher, "DELETE", `/v1/loads/${l.id}/cancellation`));
     expect(back).toMatchObject({ status: "open", cancellation: null });
+    // A freight load is invoiced once delivered; trips (R22) will record that.
+    await refused(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, {}), 409, "load-not-delivered");
+    await ok(send(owner, "PUT", `/v1/loads/${l.id}/cancellation`, { reason: "tonu" }));
 
     const invoiced = await ok(
       send(dispatcher, "PUT", `/v1/loads/${l.id}/invoice`, {
@@ -396,13 +399,14 @@ describe("loads", () => {
     const corrected = await ok(send(owner, "PUT", `/v1/loads/${l.id}/invoice`, { invoiceNumber: "INV-2" }));
     expect(corrected.invoice).toMatchObject({ invoiceNumber: "INV-2", invoicedOn: "2026-12-06" });
     const voided = await ok(send(owner, "DELETE", `/v1/loads/${l.id}/invoice`));
-    expect(voided).toMatchObject({ status: "open", invoice: null });
+    expect(voided).toMatchObject({ status: "cancelled", invoice: null });
     await ok(send(owner, "PATCH", `/v1/loads/${l.id}`, { miles: 811 }));
 
     const changes = (await loadEvents(l.id))
       .filter((e) => e.type === "load.updated")
       .map((e) => (e.payload as { changed: string[] }).changed);
     expect(changes).toEqual([
+      ["status", "cancellation"],
       ["status", "cancellation"],
       ["status", "cancellation"],
       ["status", "invoice"],
@@ -448,6 +452,9 @@ describe("loads", () => {
       409,
       "load-has-stops",
     );
+    // Nothing to deliver: it is invoiced while open.
+    const billed = await ok(send(owner, "PUT", `/v1/loads/${admin.id}/invoice`, {}));
+    expect(billed.status).toBe("invoiced");
     const freight = await newLoad();
     await refused(
       send(owner, "PATCH", `/v1/loads/${freight.id}`, { kind: "administrative" }),

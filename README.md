@@ -462,8 +462,11 @@ the admin guide. Who may do what, by role:
 A load's status is open, cancelled or invoiced. Whether it is assigned,
 dispatched or delivered will come from its trips (R22), so it can never
 disagree with them. A TONU (truck ordered, not used) is a cancellation reason;
-a load cancelled as a TONU can still be invoiced for the TONU fee. An invoiced
-load is closed except for its notes and tags until the invoice is voided.
+a load cancelled as a TONU can still be invoiced for the TONU fee. An
+administrative load can be invoiced any time. A freight load is invoiced once
+it is delivered; deliveries are recorded on trips, so until trips arrive (R22)
+an open freight load cannot be invoiced. An invoiced load is closed except for
+its notes and tags until the invoice is voided.
 
 Every change to a load changes only the fields it names. Changing a stop's
 notes, for instance, never touches the load's miles or its other stops, and a

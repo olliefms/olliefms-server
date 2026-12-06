@@ -105,6 +105,9 @@ export const load = pgTable(
     index("load_customer_idx").on(table.customerId),
     index("load_status_idx").on(table.status),
     index("load_number_idx").on(sql`lower(${table.loadNumber})`),
+    // For the list's q search (ilike '%text%'), as on customers and facilities.
+    index("load_number_trgm_idx").using("gin", table.loadNumber.op("gin_trgm_ops")),
+    index("load_customer_ref_trgm_idx").using("gin", table.customerRef.op("gin_trgm_ops")),
     index("load_tags_idx").using("gin", table.tags),
     check("load_kind_known", sql`${table.kind} in (${listOf(LOAD_KINDS)})`),
     check("load_equipment_type_known", sql`${table.equipmentType} in (${listOf(TRAILER_TYPES)})`),
@@ -134,6 +137,13 @@ export const load = pgTable(
 );
 
 export const STOP_TYPES = ["pickup", "delivery"] as const;
+
+// How a stop's time is set. to_schedule: not booked yet (no time; a trip
+// carrying it is not dispatched until its first stop is booked). fcfs: first
+// come, first served within a window (start and end). appointment: a booked
+// time, or a booked window.
+export const APPOINTMENT_KINDS = ["to_schedule", "fcfs", "appointment"] as const;
+export type AppointmentKind = (typeof APPOINTMENT_KINDS)[number];
 export type StopType = (typeof STOP_TYPES)[number];
 
 // How the freight is handled at a stop. pre_loaded and live_load are pickups,
@@ -146,8 +156,8 @@ export const SERVICE_TYPES_FOR: Record<StopType, readonly ServiceType[]> = {
 };
 
 // A planned pickup or delivery on a load, at a facility, with its appointment.
-// What actually happened there (arrival, departure, ETA) belongs to the trip's
-// stops (R22), not to the order.
+// What actually happened there (arrival, departure, ETA) belongs to the trip
+// stops that name it (src/db/schema/trip.ts), not to the order.
 export const loadStop = pgTable(
   "load_stop",
   {
@@ -168,11 +178,16 @@ export const loadStop = pgTable(
     // The IANA time zone the appointment is kept in: the facility's when the
     // stop was written, unless given. Appointments are shown in it.
     timezone: text("timezone").notNull(),
-    appointmentStart: timestamp("appointment_start", { withTimezone: true }).notNull(),
+    appointmentKind: text("appointment_kind", { enum: APPOINTMENT_KINDS }).notNull().default("appointment"),
+    // Null only while the stop is to be scheduled.
+    appointmentStart: timestamp("appointment_start", { withTimezone: true }),
     // The end of a window; null for a set time.
     appointmentEnd: timestamp("appointment_end", { withTimezone: true }),
     // The facility's or customer's number for this stop (pickup or delivery number).
     reference: text("reference"),
+    // Shown in place of the facility's name, for two stops at one facility
+    // (Bldg 1A, Bldg 2A-DC). A trip stop's own label wins (issue #20).
+    label: text("label"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
@@ -190,6 +205,16 @@ export const loadStop = pgTable(
       sql`${table.serviceType} is null
         or (${table.type} = 'pickup' and ${table.serviceType} in (${listOf(SERVICE_TYPES_FOR.pickup)}))
         or (${table.type} = 'delivery' and ${table.serviceType} in (${listOf(SERVICE_TYPES_FOR.delivery)}))`,
+    ),
+    check(
+      "load_stop_appointment_kind_known",
+      sql`${table.appointmentKind} in (${listOf(APPOINTMENT_KINDS)})`,
+    ),
+    check(
+      "load_stop_appointment_fits",
+      sql`(${table.appointmentKind} = 'to_schedule' and ${table.appointmentStart} is null and ${table.appointmentEnd} is null)
+        or (${table.appointmentKind} = 'fcfs' and ${table.appointmentStart} is not null and ${table.appointmentEnd} is not null)
+        or (${table.appointmentKind} = 'appointment' and ${table.appointmentStart} is not null)`,
     ),
     check(
       "load_stop_window_order",
@@ -214,7 +239,8 @@ export const RATE_ITEM_TYPES = [
 export type RateItemType = (typeof RATE_ITEM_TYPES)[number];
 
 // One line of what the customer pays for a load. Shown with rates:read and set
-// with rates:write only. The list is written whole: a change replaces it.
+// with rates:write only. A line keeps its id through every edit: a write
+// names lines by id, and only lines left out are removed.
 export const loadRateItem = pgTable(
   "load_rate_item",
   {
@@ -240,8 +266,9 @@ export const loadRateItem = pgTable(
 
 // The revenue lines a load carried when it was cancelled, kept so the booked
 // rate survives when the lines are replaced (by a TONU fee, say) while the
-// load is cancelled. Written by cancelLoad, put back as the load's lines and
-// removed by reinstateLoad. Masked by rates:read like the lines themselves.
+// load is cancelled. Written by cancelLoad, each row under the id of the line
+// it copies; put back as the load's lines, under those ids, and removed by
+// reinstateLoad. Masked by rates:read like the lines themselves.
 export const loadBookedRateItem = pgTable(
   "load_booked_rate_item",
   {

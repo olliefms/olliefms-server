@@ -64,7 +64,9 @@ const Driver = z
     truckId: z.string().nullable().openapi({ description: "The truck the driver is seated in now" }),
     phone: z.string().nullable().openapi({ description: "Driver-editable (PATCH /v1/me/driver)." }),
     email: z.string().nullable().openapi({ description: "Driver-editable (PATCH /v1/me/driver)." }),
-    licenseNumber: z.string().nullable(),
+    licenseNumber: z.string().nullable().optional().openapi({
+      description: "Shown with compliance:read only, and to the driver on their own profile",
+    }),
     licenseState: z.string().nullable(),
     licenseExpiresOn: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
     cdlClass: z.enum(CDL_CLASSES).nullable().openapi({ description: "Commercial licence class" }),
@@ -80,7 +82,9 @@ const Driver = z
     classification: z.enum(DRIVER_CLASSIFICATIONS).openapi({ description: CLASSIFICATION }),
     hiredOn: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
     terminatedOn: z.string().nullable().openapi({ description: TERMINATED }),
-    dateOfBirth: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
+    dateOfBirth: z.string().nullable().optional().openapi({
+      description: "YYYY-MM-DD. Shown with compliance:read only, and to the driver on their own profile",
+    }),
     notes: z.string().nullable(),
     hasPet: z
       .boolean()
@@ -202,7 +206,9 @@ const PatchBody = z
       .openapi({
         description:
           "true archives the driver, false restores them. A driver seated in a truck cannot be archived " +
-          "(409 driver-in-use). An archived driver's principal reaches nothing under :self scopes.",
+          "(409 driver-in-use). An archived driver's principal reaches nothing under :self scopes, but its " +
+          "account stays able to sign in: disable the account as well (POST /v1/principals/{id}/disable, or " +
+          "olliefms user disable) when the person leaves.",
       }),
   })
   .strict()

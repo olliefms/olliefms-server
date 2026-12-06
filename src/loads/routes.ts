@@ -2,10 +2,12 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { assertStillHolds } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
+import { reachFilter } from "../core/auth/reach.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import {
+  APPOINTMENT_KINDS,
   CANCEL_REASONS,
   LOAD_KINDS,
   LOAD_STATUSES,
@@ -26,9 +28,10 @@ import {
 import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad } from "../policy/loads.js";
+import { loadOwners } from "../trips/coverage.js";
 import {
   cancelLoad,
   createLoad,
@@ -56,8 +59,13 @@ const Stop = z
     serviceType: z.enum(SERVICE_TYPES).nullable().openapi({ description: "Null: not known yet" }),
     facility: z.object({ id: z.string(), name: z.string(), city: z.string(), state: z.string() }),
     timezone: z.string().openapi({ description: "The IANA time zone the appointment is shown in" }),
-    appointmentStart: z.string().openapi({
-      description: "Local time in the stop's time zone, with its offset",
+    appointmentKind: z.enum(APPOINTMENT_KINDS).openapi({
+      description:
+        "to_schedule: not booked yet, no times. fcfs: first come, first served within the window. appointment: " +
+        "a booked time or window",
+    }),
+    appointmentStart: z.string().nullable().openapi({
+      description: "Local time in the stop's time zone, with its offset; null while to be scheduled",
       example: "2026-12-04T15:00:00-06:00",
     }),
     appointmentEnd: z
@@ -65,13 +73,32 @@ const Stop = z
       .nullable()
       .openapi({ description: "The end of a window; null for a set time" }),
     reference: z.string().nullable().openapi({ description: "Pickup or delivery number" }),
+    label: z.string().nullable().openapi({
+      description: "Shown in place of the facility's name (Bldg 1A); a trip stop's own label wins",
+    }),
     notes: z.string().nullable(),
+    trip: z
+      .object({
+        id: z.string(),
+        tripNumber: z.string(),
+        actualArrival: z
+          .string()
+          .nullable()
+          .openapi({ description: "In the stop's time zone, with its offset" }),
+        actualDeparture: z.string().nullable(),
+      })
+      .nullable()
+      .openapi({
+        description: "The trip stop that works this stop, on a trip not cancelled; null when none",
+      }),
   })
   .openapi("LoadStop");
 
 const RateItem = z
   .object({
-    id: z.string(),
+    id: z
+      .string()
+      .openapi({ description: "Stable through every edit of the line, and through cancel and reinstate" }),
     type: z.enum(RATE_ITEM_TYPES),
     description: z.string().nullable(),
     amount: z.number().openapi({ description: "In the fleet's currency; negative for a deduction" }),
@@ -84,7 +111,7 @@ const Load = z
     loadNumber: z.string(),
     status: z.enum(LOAD_STATUSES).openapi({
       description:
-        "open, cancelled or invoiced. Whether it is assigned, dispatched or delivered is the trips' to say (R22).",
+        "open, cancelled or invoiced. Whether it is on a trip or delivered is the trips' to say: see deliveredAt and each stop's trip.",
     }),
     kind: z.enum(LOAD_KINDS).openapi({
       description:
@@ -105,6 +132,10 @@ const Load = z
     specialInstructions: z.string().nullable().openapi({ description: "For the driver" }),
     notes: z.string().nullable().openapi({ description: "For the office only" }),
     tags: z.array(z.string()),
+    deliveredAt: z.string().datetime().nullable().openapi({
+      description:
+        "The last delivery's departure, once every delivery stop is departed on a trip not cancelled; a freight load is invoiced from then",
+    }),
     stops: z.array(Stop).openapi({ description: "The planned pickups and deliveries, in order" }),
     rateItems: z
       .array(RateItem)
@@ -135,7 +166,10 @@ const Load = z
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
   })
-  .openapi("Load");
+  .openapi("Load", {
+    description:
+      "A caller with only loads:read:self sees id, loadNumber and specialInstructions and no other field.",
+  });
 
 const appointmentIn = z
   .string()
@@ -155,9 +189,15 @@ const stopFields = {
       "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed " +
       "when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
   }),
+  appointmentKind: z.enum(APPOINTMENT_KINDS).openapi({
+    description:
+      "Left out: appointment when appointmentStart is given (fcfs stays fcfs), else the stop's own, else " +
+      "to_schedule for a new stop. to_schedule clears the times; fcfs needs appointmentEnd.",
+  }),
   appointmentStart: appointmentIn,
   appointmentEnd: appointmentIn.nullable(),
   reference: optionalLine(100),
+  label: optionalLine(100),
   notes: multiLine(10_000).nullable(),
 };
 
@@ -167,9 +207,11 @@ const NewStop = z
     serviceType: stopFields.serviceType.optional(),
     facilityId: stopFields.facilityId,
     timezone: stopFields.timezone.optional(),
-    appointmentStart: stopFields.appointmentStart,
+    appointmentKind: stopFields.appointmentKind.optional(),
+    appointmentStart: stopFields.appointmentStart.optional(),
     appointmentEnd: stopFields.appointmentEnd.optional(),
     reference: stopFields.reference.optional(),
+    label: stopFields.label.optional(),
     notes: stopFields.notes.optional(),
   })
   .strict()
@@ -180,9 +222,11 @@ const StopEditFields = {
   serviceType: stopFields.serviceType.optional(),
   facilityId: stopFields.facilityId.optional(),
   timezone: stopFields.timezone.optional(),
+  appointmentKind: stopFields.appointmentKind.optional(),
   appointmentStart: stopFields.appointmentStart.optional(),
   appointmentEnd: stopFields.appointmentEnd.optional(),
   reference: stopFields.reference.optional(),
+  label: stopFields.label.optional(),
   notes: stopFields.notes.optional(),
 };
 
@@ -200,19 +244,40 @@ const StopListEntry = z
 
 const MAX_AMOUNT = 999_999_999.99;
 const twoPlaces = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
+const rateFields = {
+  type: z.enum(RATE_ITEM_TYPES),
+  description: optionalLine(200),
+  amount: z
+    .number()
+    .min(-MAX_AMOUNT)
+    .max(MAX_AMOUNT)
+    .refine(twoPlaces, "at most two decimal places")
+    .openapi({ example: 2068.05 }),
+};
 const RateItemIn = z
   .object({
-    type: z.enum(RATE_ITEM_TYPES),
-    description: optionalLine(200).optional(),
-    amount: z
-      .number()
-      .min(-MAX_AMOUNT)
-      .max(MAX_AMOUNT)
-      .refine(twoPlaces, "at most two decimal places")
-      .openapi({ example: 2068.05 }),
+    type: rateFields.type,
+    description: rateFields.description.optional(),
+    amount: rateFields.amount,
   })
   .strict()
   .openapi("LoadRateItemInput");
+const RateItemEntry = z
+  .object({
+    id: idField.optional().openapi({
+      description:
+        "An existing line of this load: only the fields given change, and the line keeps its id. Left out: a " +
+        "new line, which needs type and amount.",
+    }),
+    type: rateFields.type.optional(),
+    description: rateFields.description.optional(),
+    amount: rateFields.amount.optional(),
+  })
+  .strict()
+  .refine((r) => r.id !== undefined || (r.type !== undefined && r.amount !== undefined), {
+    message: "a new line needs type and amount",
+  })
+  .openapi("LoadRateItemEntry");
 
 const tags = z
   .array(singleLine(64))
@@ -297,7 +362,16 @@ const PatchBody = z
           "one without is a new stop, and a stop left out is removed. To change one stop, PATCH " +
           "/v1/loads/{id}/stops/{stopId} instead.",
       }),
-    rateItems: loadFields.rateItems.optional(),
+    rateItems: z
+      .array(RateItemEntry)
+      .max(100)
+      .optional()
+      .openapi({
+        description:
+          "The whole list of revenue lines, in order: an entry with an id edits that line (only the fields it " +
+          "names), one without is a new line, and a line left out is removed. A list that matches the lines " +
+          "as they are changes nothing. Needs rates:write as well (403 insufficient_scope).",
+      }),
   })
   .strict()
   .openapi("LoadPatch");
@@ -341,6 +415,7 @@ const LoadId = z.object({ id: z.string() });
 const StopId = z.object({ id: z.string(), stopId: z.string() });
 
 const scoped = (scope: Scope) => ({ kind: "scoped", scopes: [scope] }) as const;
+const readScoped = { kind: "scoped", scopes: [SCOPE.loadsRead, SCOPE.loadsReadSelf] } as const;
 const missing = problemResponse("No such load (not-found)");
 const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
 const loadAnswer = (description: string) => ({ description, content: json(Load) });
@@ -348,7 +423,8 @@ const loadAnswer = (description: string) => ({ description, content: json(Load) 
 const writeConflicts =
   "The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived " +
   "or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), " +
-  "an administrative load would have stops (load-has-stops), or idempotency-in-progress";
+  "an administrative load would have stops (load-has-stops), a stop being removed is on a trip (load-on-trip), " +
+  "or idempotency-in-progress";
 
 const listRoute = classifyRoute(
   createRoute({
@@ -357,7 +433,10 @@ const listRoute = classifyRoute(
     tags: ["loads"],
     operationId: "loads.list",
     summary: "List loads, oldest first",
-    middleware: [requireScope(SCOPE.loadsRead)],
+    description:
+      "With loads:read:self, only the loads with a stop on one of the caller's trips (not cancelled), each " +
+      "showing its id, load number and special instructions only.",
+    middleware: [requireScope(SCOPE.loadsRead, SCOPE.loadsReadSelf)],
     request: { query: ListQuery },
     responses: {
       200: {
@@ -365,9 +444,13 @@ const listRoute = classifyRoute(
         content: json(z.object({ items: z.array(Load), nextCursor: z.string().nullable() })),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+      403: problemResponse(
+        "A filter other than paging with loads:read:self only (insufficient_scope naming loads:read): which " +
+          "loads match would show fields the caller does not see",
+      ),
     },
   }),
-  scoped(SCOPE.loadsRead),
+  readScoped,
 );
 
 const getRoute = classifyRoute(
@@ -377,11 +460,14 @@ const getRoute = classifyRoute(
     tags: ["loads"],
     operationId: "loads.get",
     summary: "Read one load",
-    middleware: [requireScope(SCOPE.loadsRead)],
+    description:
+      "With loads:read:self, a load with a stop on one of the caller's trips (not cancelled), showing its id, " +
+      "load number and special instructions only; any other is not found.",
+    middleware: [requireScope(SCOPE.loadsRead, SCOPE.loadsReadSelf)],
     request: { params: LoadId },
     responses: { 200: loadAnswer("The load"), 404: missing },
   }),
-  scoped(SCOPE.loadsRead),
+  readScoped,
 );
 
 const createLoadRoute = classifyRoute(
@@ -465,14 +551,15 @@ const deleteRoute = classifyRoute(
     summary: "Delete a load",
     description:
       "For an open load entered by mistake. An invoiced load is refused (409 load-invoiced), and so is a " +
-      `cancelled one, which is kept as a record (409 load-cancelled). ${IDEMPOTENT}`,
+      "cancelled one, which is kept as a record (409 load-cancelled), and one a trip uses, cancelled trips " +
+      `included (409 load-on-trip). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsDelete)],
     request: { params: LoadId },
     responses: {
       204: { description: "Deleted" },
       404: missing,
       409: problemResponse(
-        "The load is invoiced (load-invoiced) or cancelled (load-cancelled), or idempotency-in-progress",
+        "The load is invoiced (load-invoiced), cancelled (load-cancelled) or used by a trip (load-on-trip), or idempotency-in-progress",
       ),
       ...keyResponses,
     },
@@ -491,14 +578,17 @@ const cancelRoute = classifyRoute(
       "tonu (truck ordered, not used) is a reason like the others; a load cancelled as a TONU can still be " +
       "invoiced, for the TONU fee. An invoiced load is refused (409 load-invoiced). The load's other fields, " +
       "revenue lines included, stay as they are, and a copy of its revenue lines is kept as bookedRateItems, so " +
-      `replacing them with a TONU fee loses nothing. ${IDEMPOTENT}`,
+      "replacing them with a TONU fee loses nothing. A load a trip carries (not cancelled) is refused (409 " +
+      `load-on-trip): cancel the trip first, as a TONU when the truck was dispatched. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsCancel)],
     request: { params: LoadId, body: { content: json(CancelBody), required: true } },
     responses: {
       200: loadAnswer("The load as it is now"),
       400: problemResponse("An invalid reason, or reason other without a note (validation)"),
       404: missing,
-      409: problemResponse("The load is invoiced (load-invoiced), or idempotency-in-progress"),
+      409: problemResponse(
+        "The load is invoiced (load-invoiced) or on a trip (load-on-trip), or idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),
@@ -513,13 +603,18 @@ const reinstateRoute = classifyRoute(
     operationId: "loads.reinstate",
     summary: "Reinstate a cancelled load",
     description:
-      "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back. A load " +
-      "that is not cancelled is left as it is. Refused for an invoiced load " +
+      "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back under " +
+      "their own ids. When that changes the lines (they were replaced while cancelled, by a TONU fee say), it " +
+      "needs rates:write as well (403 insufficient_scope). A load that is not cancelled is left as it is. " +
+      "Refused for an invoiced load " +
       `(409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsCancel)],
     request: { params: LoadId },
     responses: {
       200: loadAnswer("The load as it is now"),
+      403: problemResponse(
+        "Putting the booked lines back would change the lines, without rates:write (insufficient_scope)",
+      ),
       404: missing,
       409: problemResponse("load-invoiced, load-number-taken, or idempotency-in-progress"),
       ...keyResponses,
@@ -537,8 +632,8 @@ const invoiceRoute = classifyRoute(
     summary: "Mark a load invoiced, or correct its invoice",
     description:
       "What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU, " +
-      "and a freight load once delivered. Deliveries are recorded on trips (R22); until then an open freight " +
-      "load is refused (409 load-not-delivered). Any other cancelled load is refused (409 load-cancelled). A load " +
+      "and a freight load once every delivery stop has been departed on a trip that is not cancelled (409 " +
+      "load-not-delivered otherwise). Any other cancelled load is refused (409 load-cancelled). A load " +
       "needs revenue: at least one line and a total above zero (409 load-no-revenue). A TONU invoice bills the " +
       "TONU fee: a tonu line, and no linehaul or fuel_surcharge line (409 load-tonu-lines). An " +
       `invoiced load is closed: only its notes and tags change until the invoice is voided. ${IDEMPOTENT}`,
@@ -549,7 +644,7 @@ const invoiceRoute = classifyRoute(
       400: problemResponse("An invalid field (validation)"),
       404: missing,
       409: problemResponse(
-        "An open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no " +
+        "An open freight load not delivered yet (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no " +
           "revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or " +
           "idempotency-in-progress",
       ),
@@ -617,19 +712,30 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     const { limit, cursor, status, customerId, facilityId, tag, q } = c.req.valid("query");
-    // Own reach matches no load until trips exist.
-    const rows =
-      loadReach(p).kind === "all"
-        ? await listLoads(deps.db, {
-            limit,
-            status,
-            customerId,
-            facilityId,
-            tag,
-            q,
-            ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
-          })
-        : [];
+    const carrier = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(
+      loadReach(p),
+      {
+        all: () => undefined,
+        nothing: () => "none",
+        driver: (driverId) => ({ driverId }),
+        truck: (truckId) => ({ truckId }),
+      },
+    );
+    // The caller sees only id, number and instructions of its own loads; a
+    // filter on anything else would tell it the rest by what matches.
+    if (carrier !== undefined && [status, customerId, facilityId, tag, q].some((f) => f !== undefined)) {
+      throw insufficientScope(SCOPE.loadsRead, c.get("scopePrefix"));
+    }
+    const rows = await listLoads(deps.db, {
+      limit,
+      status,
+      customerId,
+      facilityId,
+      tag,
+      q,
+      carrier,
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
     const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((row) => presentLoad(p, row) as LoadBody), nextCursor }, 200);
   });
@@ -637,7 +743,9 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(getRoute, async (c) => {
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
-    const row = id && canReadLoad(p) ? await findLoad(deps.db, id) : undefined;
+    const allowed =
+      id !== null && (loadReach(p).kind === "all" || canReadLoad(p, await loadOwners(deps.db, id)));
+    const row = id && allowed ? await findLoad(deps.db, id) : undefined;
     if (!row) throw noSuchLoad();
     return c.json(presentLoad(p, row) as LoadBody, 200);
   });
@@ -721,7 +829,12 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       SCOPE.loadsCancel,
       "DELETE",
       loadPath(c, id, "/cancellation"),
-      (tx, current) => (id === null ? Promise.resolve(undefined) : reinstateLoad(tx, current, id)),
+      (tx, current) =>
+        id === null
+          ? Promise.resolve(undefined)
+          : reinstateLoad(tx, current, id, () =>
+              assertStillHolds(current, SCOPE.ratesWrite, c.get("scopePrefix")),
+            ),
     );
     return c.json(body, 200);
   });

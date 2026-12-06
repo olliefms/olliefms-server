@@ -149,9 +149,9 @@ describe("customers", () => {
     expect(cleared.billingAddress).toBeNull();
   });
 
-  it("refuses a driver", async () => {
+  it("refuses a driver customers, and shows them no load they are not hauling", async () => {
     expect((await send(driverUser, "GET", "/v1/customers")).status).toBe(403);
-    expect((await send(driverUser, "GET", "/v1/loads")).status).toBe(403);
+    expect((await ok(send(driverUser, "GET", "/v1/loads"))).items).toEqual([]);
   });
 });
 
@@ -342,6 +342,88 @@ describe("loads", () => {
     expect(changed.rateTotal).toBe(250);
     const last = (await loadEvents(l.id)).at(-1);
     expect(last?.payload).toEqual({ changed: ["rateItems"] });
+  });
+
+  it("keeps revenue line ids through edits, cancel and reinstate", async () => {
+    const l = await newLoad();
+    const [linehaul, fuel] = l.rateItems as Rec[];
+    const ids = (r: Rec) => (r.rateItems as Rec[]).map((i) => i.id);
+    // Reorder, edit one field of one line, and add a line.
+    const edited = await ok(
+      send(owner, "PATCH", `/v1/loads/${l.id}`, {
+        rateItems: [{ id: fuel?.id, amount: 600 }, { id: linehaul?.id }, { type: "detention", amount: 75 }],
+      }),
+    );
+    const lines = edited.rateItems as Rec[];
+    expect(lines).toMatchObject([
+      { id: fuel?.id, type: "fuel_surcharge", amount: 600 },
+      { id: linehaul?.id, type: "linehaul", description: "Flat", amount: 2068.05 },
+      { type: "detention", amount: 75 },
+    ]);
+    const detention = lines[2]?.id;
+    expect([fuel?.id, linehaul?.id]).not.toContain(detention);
+    // The list sent back unchanged, ids or not, is not a change.
+    const before = (await loadEvents(l.id)).length;
+    const resent = lines.map(({ type, description, amount }) => ({ type, description, amount }));
+    expect(ids(await ok(send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: resent })))).toEqual(
+      ids(edited),
+    );
+    expect((await loadEvents(l.id)).length).toBe(before);
+    // A line left out is removed; the others keep their ids.
+    const fewer = await ok(
+      send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: [{ id: linehaul?.id }, { id: detention }] }),
+    );
+    expect(ids(fewer)).toEqual([linehaul?.id, detention]);
+    await refused(
+      send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: [{ id: fuel?.id }] }),
+      400,
+      "validation",
+    );
+    await refused(
+      send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: [{ id: detention }, { id: detention }] }),
+      400,
+      "validation",
+    );
+    await refused(
+      send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: [{ type: "lumper" }] }),
+      400,
+      "validation",
+    );
+    // A TONU fee replaces the lines while cancelled; reinstating brings back the same ids.
+    const cancelled = await ok(send(owner, "PUT", `/v1/loads/${l.id}/cancellation`, { reason: "tonu" }));
+    expect((cancelled.bookedRateItems as Rec[]).map((i) => i.id)).toEqual([linehaul?.id, detention]);
+    await ok(send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: [{ type: "tonu", amount: 250 }] }));
+    const back = await ok(send(owner, "DELETE", `/v1/loads/${l.id}/cancellation`));
+    expect(ids(back)).toEqual([linehaul?.id, detention]);
+    expect(back.rateTotal).toBe(2143.05);
+  });
+
+  it("asks for rates:write when reinstating would change the revenue lines", async () => {
+    await createUser(t, {
+      username: "ld-canceller",
+      password: PASSWORD,
+      roles: [],
+      extraScopes: [SCOPE.loadsRead, SCOPE.loadsCancel],
+    });
+    const canceller = (await accessTokenFor(t, "ld-canceller")).headers;
+    // Lines untouched while cancelled: reinstating changes nothing, so loads:cancel is enough.
+    const plain = await newLoad();
+    await ok(send(canceller, "PUT", `/v1/loads/${plain.id}/cancellation`, { reason: "weather" }));
+    expect(await ok(send(canceller, "DELETE", `/v1/loads/${plain.id}/cancellation`))).toMatchObject({
+      status: "open",
+    });
+    // Lines replaced by a TONU fee: putting the booked lines back needs rates:write.
+    const l = await newLoad();
+    await ok(send(canceller, "PUT", `/v1/loads/${l.id}/cancellation`, { reason: "tonu" }));
+    await ok(send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: [{ type: "tonu", amount: 250 }] }));
+    await refused(send(canceller, "DELETE", `/v1/loads/${l.id}/cancellation`), 403, "insufficient_scope");
+    const still = await ok(send(owner, "GET", `/v1/loads/${l.id}`));
+    expect(still).toMatchObject({ status: "cancelled", rateTotal: 250 });
+    const back = await ok(send(dispatcher, "DELETE", `/v1/loads/${l.id}/cancellation`));
+    expect(back).toMatchObject({ status: "open", rateTotal: 2660.08 });
+    expect((await loadEvents(l.id)).at(-1)?.payload).toEqual({
+      changed: ["status", "cancellation", "rateItems"],
+    });
   });
 
   it("keeps load numbers unique per customer among loads not cancelled", async () => {

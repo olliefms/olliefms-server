@@ -92,5 +92,6 @@ export const driver = pgTable(
     check("driver_terminated_after_hired", sql`${table.terminatedOn} >= ${table.hiredOn}`),
     check("driver_declared_by", sql`(${table.declaredAt} is null) = (${table.declaredBy} is null)`),
     check("driver_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
+    check("driver_late_grace_range", sql`${table.lateGraceMinutes} between 0 and 1440`),
   ],
 );

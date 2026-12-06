@@ -23,7 +23,7 @@ describe("docs/scopes.md", () => {
     expect(row("me:read")).toContain("| own | O F D B S V T | in use |");
     expect(row("events:read")).toContain("| per-event | O F D B S | in use |");
     expect(row("positions:write")).toContain("| - | reserved: R23; service accounts only |");
-    expect(row("loads:read:self")).toContain("| - | reserved: R22; held by nobody |");
+    expect(row("loads:read:self")).toContain("| own | O F V T | in use |");
     expect(row("hos:read")).toContain("| - | backlog |");
   });
 });

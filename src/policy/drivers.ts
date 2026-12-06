@@ -10,7 +10,9 @@ import { fields, internal, present } from "./present.js";
 import { scopeMask } from "./scopeMask.js";
 
 // Who may see and change drivers, and what of a driver is shown. A caller who
-// may read drivers sees every field but the pay rates, which need pay:read.
+// may read drivers sees every field but the pay rates, which need pay:read,
+// and the identity details (date of birth, licence number), which need
+// compliance:read. A driver sees their own identity details.
 // drivers:write answers with the driver it changed, masked the same way.
 
 export type DriverView = {
@@ -51,7 +53,6 @@ const BASE = fields<DriverView>()(
   "truckId",
   "phone",
   "email",
-  "licenseNumber",
   "licenseState",
   "licenseExpiresOn",
   "cdlClass",
@@ -60,7 +61,6 @@ const BASE = fields<DriverView>()(
   "classification",
   "hiredOn",
   "terminatedOn",
-  "dateOfBirth",
   "notes",
   "hasPet",
   "smokes",
@@ -72,11 +72,15 @@ const BASE = fields<DriverView>()(
   "updatedAt",
 );
 const PAY = fields<DriverView>()("payRates");
+const IDENTITY = fields<DriverView>()("licenseNumber", "dateOfBirth");
 const NOTHING = fields<DriverView>()();
 
 export const driverFieldMask = (p: SignedIn) =>
   covers(p.scopes, SCOPE.driversRead) || covers(p.scopes, SCOPE.driversWrite)
-    ? scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }])
+    ? scopeMask(p.scopes, BASE, [
+        { scope: SCOPE.payRead, fields: PAY },
+        { scope: SCOPE.complianceRead, fields: IDENTITY },
+      ])
     : NOTHING;
 
 // drivers:read has no :self form: a caller reaches every driver or none. A
@@ -121,9 +125,12 @@ export const presentDriver = (p: SignedIn, row: DriverWithSeat) =>
   present(internal(viewOf(row)), driverFieldMask(p));
 
 // A driver's own profile, at /v1/me/driver: every field but the pay rates,
-// which still need pay:read.
+// which still need pay:read. Their own identity details are shown.
 export const presentOwnDriver = (p: SignedIn, row: DriverWithSeat) =>
-  present(internal(viewOf(row)), scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }]));
+  present(
+    internal(viewOf(row)),
+    new Set([...scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }]), ...IDENTITY]),
+  );
 
 // A driver's events go to whoever may read drivers. Their payloads name the
 // fields that changed, never a value, so pay rates do not leak.

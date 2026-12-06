@@ -56,6 +56,7 @@ import {
 } from "./policy/credentials.js";
 import { mountSystemRoutes } from "./system/routes.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
+import { mountTripRoutes } from "./trips/routes.js";
 
 export type { AppDeps };
 
@@ -301,6 +302,7 @@ export function buildApp(deps: AppDeps) {
   mountAssetRoutes(app, bound);
   mountCustomerRoutes(app, bound);
   mountLoadRoutes(app, bound);
+  mountTripRoutes(app, bound);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

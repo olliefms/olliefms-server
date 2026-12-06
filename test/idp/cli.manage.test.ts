@@ -318,7 +318,6 @@ describe("user scope", () => {
   it.each([
     ["system:admin", "owner-only-scope"],
     ["hos:write", "unavailable-scope"],
-    ["loads:read:self", "unavailable-scope"],
     ["positions:write", "unavailable-scope"],
     ["users:write", "privileged-scope"],
   ])("refuses to grant %s, and grants nothing else with it", async (name, reason) => {

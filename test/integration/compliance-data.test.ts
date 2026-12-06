@@ -130,6 +130,18 @@ describe("driver classification and termination", () => {
     await ok(send(owner, "PATCH", `/v1/drivers/${leaving.id}`, { terminatedOn: null }));
     await ok(roster(truck, [leaving.id]));
   });
+
+  it("will not put a terminated driver on a trip", async () => {
+    const truck = await newTruck("CT-2");
+    const gone = await newDriver("Gone Gwen", { terminatedOn: dateIn(-1) });
+    await refused(
+      send(owner, "POST", "/v1/trips", { truckId: truck.id, driverId: gone.id }),
+      409,
+      "driver-unavailable",
+    );
+    const staying = await newDriver("Staying Sue", { terminatedOn: dateIn(30) });
+    await ok(send(owner, "POST", "/v1/trips", { truckId: truck.id, driverId: staying.id }), 201);
+  });
 });
 
 describe("truck ownership and compliance dates", () => {

@@ -45,6 +45,7 @@ import {
   unauthenticated,
   validation,
 } from "./http/problems.js";
+import { mountInvoiceRoutes } from "./invoices/routes.js";
 import { mountLoadRoutes } from "./loads/routes.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
 import {
@@ -301,6 +302,7 @@ export function buildApp(deps: AppDeps) {
   mountAssetRoutes(app, bound);
   mountCustomerRoutes(app, bound);
   mountLoadRoutes(app, bound);
+  mountInvoiceRoutes(app, bound);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

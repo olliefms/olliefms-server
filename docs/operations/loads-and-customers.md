@@ -1,14 +1,15 @@
-# Customers and loads: setting up and running
+# Customers, loads and invoices: setting up and running
 
 For whoever sets up and administers an olliefms server. The rules are in
-`docs/STATE_MACHINES.md` (sections 25 and 26); the API is in `src/llms.txt` and
+`docs/STATE_MACHINES.md` (sections 25, 26 and 27); the API is in `src/llms.txt` and
 `openapi.json`.
 
 ## What there is
 
 - **Customers** (`/v1/customers`): the bill-to parties, the shipper, broker or
-  agent a load is invoiced to, with an optional billing address, billing email
-  and phone.
+  agent a load is invoiced to, with an optional billing address, invoice email
+  addresses, phone, payment terms (net days), credit limit, and MC and DOT
+  numbers.
 - **Loads** (`/v1/loads`): customer orders. A load names its customer and
   carries the load number, the customer's reference, commodity, weight, piece
   count, equipment type, miles, instructions for the driver, office notes and
@@ -19,6 +20,9 @@ For whoever sets up and administers an olliefms server. The rules are in
   (arrival, departure, ETA) belongs to trips, a later release.
 - **Revenue lines**: what the customer pays, line by line (linehaul, fuel
   surcharge, detention, layover, lumper, stop-off, TONU, accessorial, other).
+- **Invoices** (`/v1/invoices`): one per load billed, with a number unique for
+  ever, an invoice date and a due date, and the customer's billing details and
+  the load's revenue lines as they were when it was issued.
 
 A load's status is `open`, `cancelled` or `invoiced`. Nothing records whether a
 load is assigned, dispatched or delivered: trips will say that, so it can never
@@ -28,9 +32,32 @@ disagree with them.
 
 This feature adds no environment variable and needs nothing installed. Its
 tables (`customer`, `load`, `load_stop`, `load_rate_item`,
-`load_number_counter`) come with migration 0036, which only adds: no existing
-row changes. Stop servers running the older version before migrating, as
-usual.
+`load_number_counter`) come with migration 0036, which only adds. Invoices
+(`invoice`, `invoice_line`, `invoice_number_counter`) and the customer billing
+fields come with migration 0037. Stop servers running the older version before
+migrating, as usual: an older server writes the invoice columns 0037 removes.
+
+### Upgrading past migration 0037
+
+Migration 0037 changes existing rows, in one transaction:
+
+- Each customer's billing email becomes the only entry of its invoice email
+  list, lowercased. The `billingEmail` field is gone from the API; use
+  `invoiceEmails`.
+- Every load invoiced before the upgrade gets an invoice record: its invoice
+  number, its invoice date, due the same day (there were no payment terms
+  before), the customer's billing details as they are at the upgrade, and the
+  load's revenue lines. A load invoiced without a number gets `INV-<load
+  number>`; when two loads had the same invoice number, the later one gets
+  `-2`, `-3` and so on after it. Check those afterwards:
+  `GET /v1/invoices?q=INV-` and look for numbers ending in `-2`.
+- `PUT` and `DELETE /v1/loads/{id}/invoice` are gone: issue with
+  `POST /v1/invoices`, correct with `PATCH /v1/invoices/{id}`, void with
+  `POST /v1/invoices/{id}/void`. A load's `invoice` is now
+  `{id, invoiceNumber, invoicedOn, dueOn, status}`.
+
+Payment terms start empty (due on receipt) and credit limits unset: set them
+per customer after upgrading.
 
 The scopes it uses were already in every role bundle, so no account needs
 changing: owners, fleet managers and dispatchers can work with customers and
@@ -39,7 +66,10 @@ managers can delete a load. Drivers and truck devices see no loads. A service
 account or external identity provider that should work with loads needs
 `loads:read` and `loads:write`, plus `rates:read` and `rates:write` for revenue,
 `customers:read` and `customers:write` for customers, and `loads:cancel` and
-`loads:invoice` as needed (`docs/scopes.md`).
+`loads:invoice` as needed (`docs/scopes.md`). Invoices are read with
+`loads:read` (their lines and total, and a customer's credit exposure, need
+`rates:read` as well) and written with `loads:invoice`, which owners, fleet
+managers and dispatchers hold.
 
 ## Setting up
 
@@ -49,7 +79,11 @@ account or external identity provider that should work with loads needs
    its facility's time zone. A stop at a facility with no time zone yet needs
    the stop's `timezone` given.
 2. Create a customer for each party you bill. Names are unique among active
-   customers, ignoring case.
+   customers, ignoring case. Give it its payment terms (`paymentTermsDays`:
+   30 for net 30; left empty, invoices are due on their date), the addresses
+   invoices go to (`invoiceEmails`), and for a broker its MC number (shown on
+   its invoices) and DOT number. A credit limit is optional; it is shown
+   against what the customer owes and never stops a load being booked.
 3. Create loads. Without a `loadNumber` a load is numbered `LD-<year>-<n>`,
    counting up each year. With your own numbers (often the broker's), a number
    is unique per customer among loads that are not cancelled.
@@ -78,20 +112,45 @@ account or external identity provider that should work with loads needs
   not: 409 `load-tonu-lines`), then invoice. The booked rate stays readable as
   `bookedRateItems`. Any other cancelled load cannot be invoiced (409
   `load-cancelled`).
-- **Invoicing**: `PUT /v1/loads/{id}/invoice`, with the invoice number and date
-  if you have them (the date defaults to today in the default terminal's time
-  zone). The same call corrects them later. A load with no revenue lines, or
-  a total of zero or less, is refused (409 `load-no-revenue`). Administrative
-  loads can be
-  invoiced any time. A freight load is invoiced once delivered; deliveries are
-  recorded on trips, which arrive in R22, so until then an open freight load is
-  refused (409 `load-not-delivered`) and only TONU-cancelled freight loads can
-  be invoiced. An invoiced load is closed: only
-  its notes and tags change, and it cannot be cancelled or deleted (409
-  `load-invoiced`). `DELETE /v1/loads/{id}/invoice` voids the invoice.
+- **Invoicing**: `POST /v1/invoices` with the `loadId`, and an invoice number
+  if you number your own (else the next `INV-<year>-<n>`) and the date if not
+  today (today is the default terminal's date). The due date is the invoice
+  date plus the customer's payment terms unless given. The invoice copies the
+  load's revenue lines and the customer's name, billing address, invoice
+  emails and MC number, so changing the customer afterwards does not change an
+  invoice already sent. Invoice numbers are unique among all invoices, voided
+  ones included, and never given out twice (409 `invoice-number-taken`). A
+  load with no revenue lines, or a total of zero or less, is refused (409
+  `load-no-revenue`). Administrative loads can be invoiced any time. A freight
+  load is invoiced once delivered; deliveries are recorded on trips, which
+  arrive in R22, so until then an open freight load is refused (409
+  `load-not-delivered`) and only TONU-cancelled freight loads can be invoiced.
+  An invoiced load is closed: only its notes and tags change, and it cannot be
+  cancelled or deleted (409 `load-invoiced`).
+- **Correcting an invoice**: `PATCH /v1/invoices/{id}` changes the number,
+  dates or notes, and only those named (moving the invoice date does not move
+  the due date). The lines and bill-to never change: to bill something
+  different, void the invoice, correct the load or customer, and issue a new
+  one.
+- **Voiding**: `POST /v1/invoices/{id}/void` with a reason. The invoice stays,
+  marked void, under its number; the load is open again (or cancelled again,
+  for a TONU). A paid invoice is refused (409 `invoice-paid`): take the
+  payment off first. A load that was ever invoiced cannot be deleted, since its
+  voided invoice still names it; cancel it instead.
+- **Payment**: `PUT /v1/invoices/{id}/payment` with `paidOn` when the customer
+  has paid in full; `DELETE` takes it off. Partial payments, short pays and
+  factoring are not tracked yet (they come with settlements).
+- **Overdue**: an issued invoice whose due date is before today (the default
+  terminal's date) answers `overdue: true`; `GET /v1/invoices?overdue=true`
+  lists them.
+- **Credit**: a customer read with `rates:read` answers `creditExposure`:
+  issued invoices past due, issued invoices not yet due, and the revenue of
+  open loads not yet invoiced, with their total and whether it is over the
+  credit limit. Nothing is refused for being over the limit.
 - **A load entered by mistake**: `DELETE /v1/loads/{id}` (`loads:delete`,
-  owners and fleet managers) while it is open. A cancelled or invoiced load is
-  a record and is kept (409 `load-cancelled` or `load-invoiced`). Its stops and revenue
+  owners and fleet managers) while it is open and was never invoiced. A
+  cancelled or invoiced load is a record and is kept (409 `load-cancelled` or
+  `load-invoiced`). Its stops and revenue
   lines go with it; the event journal keeps `load.deleted`.
 - **Wrong kind**: a load's kind (freight or administrative) cannot change
   (409 `load-kind-fixed`). Cancel it and create a load of the right kind.
@@ -105,7 +164,8 @@ account or external identity provider that should work with loads needs
 
 Revenue lines and their total are answered only to callers holding
 `rates:read`. Anyone else reading a load gets it without `rateItems` and
-`rateTotal` (or `bookedRateItems`). Setting revenue lines needs `rates:write` as well as `loads:write`
+`rateTotal` (or `bookedRateItems`), an invoice without `lines` and `total`,
+and a customer without `creditExposure`. Setting revenue lines needs `rates:write` as well as `loads:write`
 (403 `insufficient_scope` otherwise). Events name `rateItems` as changed but
 never carry an amount.
 
@@ -117,3 +177,9 @@ never carry an amount.
 - A load's history: `GET /v1/events?entityId=<load id>` shows every
   create, change (with the fields that changed), cancellation and invoice, and
   who made it.
+- A customer's invoices: `GET /v1/invoices?customerId=<id>`; a load's,
+  voided ones included: `GET /v1/invoices?loadId=<id>`; unpaid ones:
+  `GET /v1/invoices?status=issued`.
+- An invoice's history: `GET /v1/events?entityId=<invoice id>`
+  (`invoice.created`, then `invoice.updated` naming what changed: `status`
+  for a void, `payment`, or the corrected fields).

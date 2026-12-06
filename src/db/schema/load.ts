@@ -1,5 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   check,
   date,
   index,
@@ -44,9 +45,10 @@ export type CancelReason = (typeof CANCEL_REASONS)[number];
 
 // A customer order. Its planned stops and revenue lines are rows of their
 // own (load_stop, load_rate_item) with stable ids, so changing one stop or one
-// field never rewrites the rest. Status follows from the cancellation and
-// invoice columns and cannot disagree with them. src/loads/store.ts is the
-// code that writes it.
+// field never rewrites the rest. Status follows from the cancellation columns
+// and the invoice it is billed on, and cannot disagree with them.
+// src/loads/store.ts is the code that writes it; src/invoices/store.ts sets
+// and clears invoice_id.
 export const load = pgTable(
   "load",
   {
@@ -79,15 +81,14 @@ export const load = pgTable(
     cancelledBy: uuid("cancelled_by").references(() => principal.id),
     cancelReason: text("cancel_reason", { enum: CANCEL_REASONS }),
     cancelNote: text("cancel_note"),
-    invoicedAt: timestamp("invoiced_at", { withTimezone: true }),
-    invoicedBy: uuid("invoiced_by").references(() => principal.id),
-    invoiceNumber: text("invoice_number"),
-    invoicedOn: date("invoiced_on"),
+    // The invoice the load is billed on now; null while not invoiced. A voided
+    // invoice is kept, but no load points at it.
+    invoiceId: uuid("invoice_id").references((): AnyPgColumn => invoice.id),
     status: text("status", { enum: LOAD_STATUSES })
       .notNull()
       .generatedAlwaysAs(
         (): SQL =>
-          sql`case when invoiced_at is not null then 'invoiced' when cancelled_at is not null then 'cancelled' else 'open' end`,
+          sql`case when invoice_id is not null then 'invoiced' when cancelled_at is not null then 'cancelled' else 'open' end`,
       ),
     createdBy: uuid("created_by")
       .notNull()
@@ -119,16 +120,11 @@ export const load = pgTable(
         and (${table.cancelledAt} is not null or ${table.cancelNote} is null)`,
     ),
     check("load_cancel_other_note", sql`${table.cancelReason} <> 'other' or ${table.cancelNote} is not null`),
-    check(
-      "load_invoice_whole",
-      sql`(${table.invoicedAt} is null) = (${table.invoicedBy} is null)
-        and (${table.invoicedAt} is null) = (${table.invoicedOn} is null)
-        and (${table.invoicedAt} is not null or ${table.invoiceNumber} is null)`,
-    ),
+    uniqueIndex("load_invoice_unique").on(table.invoiceId),
     // A cancelled load is invoiced only for a truck ordered and not used.
     check(
       "load_invoice_after_cancel",
-      sql`${table.invoicedAt} is null or ${table.cancelledAt} is null or ${table.cancelReason} = 'tonu'`,
+      sql`${table.invoiceId} is null or ${table.cancelledAt} is null or ${table.cancelReason} = 'tonu'`,
     ),
   ],
 );
@@ -267,6 +263,123 @@ export const loadBookedRateItem = pgTable(
 // (LD-2026-0001, LD-2026-0002, ...). The row lock taken by the increment
 // hands out each number once.
 export const loadNumberCounter = pgTable("load_number_counter", {
+  year: integer("year").primaryKey(),
+  last: integer("last").notNull(),
+});
+
+// What an invoice is now: issued (owed), paid, or void. Overdue is not a
+// state: it is an issued invoice past its due date, worked out when read.
+export const INVOICE_STATUSES = ["issued", "paid", "void"] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+// A bill sent to a customer: for one load for now (summary invoices covering
+// several loads can come later through a link table). Its number is unique
+// for ever, a voided invoice included, and never reused. The bill-to party and
+// the lines are copied in when it is issued, so changing the customer or the
+// load later never changes an invoice that went out. Voiding keeps the row.
+// src/invoices/store.ts is the code that writes it.
+export const invoice = pgTable(
+  "invoice",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    invoiceNumber: text("invoice_number").notNull(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id),
+    loadId: uuid("load_id")
+      .notNull()
+      .references((): AnyPgColumn => load.id),
+    invoicedOn: date("invoiced_on").notNull(),
+    dueOn: date("due_on").notNull(),
+    // The customer's payment terms when it was issued (null: due on receipt).
+    paymentTermsDays: integer("payment_terms_days"),
+    // The bill-to party as it was when the invoice was issued.
+    billToName: text("bill_to_name").notNull(),
+    billToLine1: text("bill_to_line1"),
+    billToLine2: text("bill_to_line2"),
+    billToCity: text("bill_to_city"),
+    billToState: text("bill_to_state"),
+    billToPostalCode: text("bill_to_postal_code"),
+    billToCountry: text("bill_to_country"),
+    billToEmails: text("bill_to_emails").array().notNull().default(sql`'{}'::text[]`),
+    billToMcNumber: text("bill_to_mc_number"),
+    // The sum of its lines.
+    total: numeric("total", { precision: 12, scale: 2 }).notNull(),
+    notes: text("notes"),
+    paidOn: date("paid_on"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    paidBy: uuid("paid_by").references(() => principal.id),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    voidedBy: uuid("voided_by").references(() => principal.id),
+    voidReason: text("void_reason"),
+    status: text("status", { enum: INVOICE_STATUSES })
+      .notNull()
+      .generatedAlwaysAs(
+        (): SQL =>
+          sql`case when voided_at is not null then 'void' when paid_on is not null then 'paid' else 'issued' end`,
+      ),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => principal.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("invoice_number_unique").on(sql`lower(${table.invoiceNumber})`),
+    // A load is on at most one invoice that is not void.
+    uniqueIndex("invoice_load_live").on(table.loadId).where(sql`${table.voidedAt} is null`),
+    index("invoice_load_idx").on(table.loadId),
+    index("invoice_customer_idx").on(table.customerId),
+    index("invoice_status_idx").on(table.status),
+    index("invoice_number_trgm_idx").using("gin", table.invoiceNumber.op("gin_trgm_ops")),
+    check("invoice_due_after_date", sql`${table.dueOn} >= ${table.invoicedOn}`),
+    check("invoice_terms_range", sql`${table.paymentTermsDays} between 0 and 365`),
+    check(
+      "invoice_paid_whole",
+      sql`(${table.paidOn} is null) = (${table.paidAt} is null) and (${table.paidOn} is null) = (${table.paidBy} is null)`,
+    ),
+    check(
+      "invoice_void_whole",
+      sql`(${table.voidedAt} is null) = (${table.voidedBy} is null)
+        and (${table.voidedAt} is null) = (${table.voidReason} is null)`,
+    ),
+    // A paid invoice is not voided: take the payment off first.
+    check("invoice_void_unpaid", sql`${table.voidedAt} is null or ${table.paidOn} is null`),
+  ],
+);
+
+// One line of an invoice, copied from the load's revenue lines when the
+// invoice was issued and never changed after.
+export const invoiceLine = pgTable(
+  "invoice_line",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoice.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    type: text("type", { enum: RATE_ITEM_TYPES }).notNull(),
+    description: text("description"),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("invoice_line_position").on(table.invoiceId, table.position),
+    check("invoice_line_position_range", sql`${table.position} >= 1`),
+    check("invoice_line_type_known", sql`${table.type} in (${listOf(RATE_ITEM_TYPES)})`),
+  ],
+);
+
+// The last number given out for each year, for invoices issued without one
+// (INV-2026-0001, ...), the year being the fleet's. Works like
+// load_number_counter.
+export const invoiceNumberCounter = pgTable("invoice_number_counter", {
   year: integer("year").primaryKey(),
   last: integer("last").notNull(),
 });

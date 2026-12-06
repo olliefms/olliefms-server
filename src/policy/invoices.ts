@@ -1,0 +1,129 @@
+import type { SignedIn } from "../core/auth/principal.js";
+import { inReach, reachOf } from "../core/auth/reach.js";
+import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { registerEventVisibility } from "../events/policy.js";
+import type { Address } from "../http/address.js";
+import { INVOICE_KIND, type InvoiceRecord } from "../invoices/store.js";
+import { fields, internal, present } from "./present.js";
+import { scopeMask } from "./scopeMask.js";
+
+// Who may see invoices, and what of one is shown. An invoice is part of the
+// load it bills: loads:read (every load, not :self) sees it, its number,
+// dates, bill-to and payment; its lines and total need rates:read as well,
+// as a load's revenue lines do. Writes need loads:invoice (the routes).
+
+export type InvoiceLineView = { id: string; type: string; description: string | null; amount: number };
+
+export type InvoiceView = {
+  id: string;
+  invoiceNumber: string;
+  status: string;
+  overdue: boolean;
+  load: { id: string; loadNumber: string };
+  customerId: string;
+  invoicedOn: string;
+  dueOn: string;
+  paymentTermsDays: number | null;
+  billTo: {
+    name: string;
+    address: Address | null;
+    emails: string[];
+    mcNumber: string | null;
+  };
+  lines: InvoiceLineView[];
+  total: number;
+  notes: string | null;
+  payment: { paidOn: string; recordedAt: string; recordedBy: string } | null;
+  voided: { reason: string; voidedAt: string; voidedBy: string } | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const BASE = fields<InvoiceView>()(
+  "id",
+  "invoiceNumber",
+  "status",
+  "overdue",
+  "load",
+  "customerId",
+  "invoicedOn",
+  "dueOn",
+  "paymentTermsDays",
+  "billTo",
+  "notes",
+  "payment",
+  "voided",
+  "createdBy",
+  "createdAt",
+  "updatedAt",
+);
+const RATES = fields<InvoiceView>()("lines", "total");
+const NOTHING = fields<InvoiceView>()();
+
+export const invoiceFieldMask = (p: SignedIn) =>
+  covers(p.scopes, SCOPE.loadsRead) || covers(p.scopes, SCOPE.loadsInvoice)
+    ? scopeMask(p.scopes, BASE, [{ scope: SCOPE.ratesRead, fields: RATES }])
+    : NOTHING;
+
+// Only a caller who reaches every load reaches invoices.
+export const canReadInvoices = (p: SignedIn) => reachOf(p, SCOPE.loadsRead).kind === "all";
+export const canReadInvoice = (p: SignedIn) =>
+  canReadInvoices(p) && inReach(reachOf(p, SCOPE.loadsRead), { driverProfileIds: [], truckId: null });
+
+function viewOf(row: InvoiceRecord, today: string): InvoiceView {
+  return {
+    id: row.id,
+    invoiceNumber: row.invoiceNumber,
+    status: row.status,
+    overdue: row.status === "issued" && row.dueOn < today,
+    load: { id: row.loadId, loadNumber: row.loadNumber },
+    customerId: row.customerId,
+    invoicedOn: row.invoicedOn,
+    dueOn: row.dueOn,
+    paymentTermsDays: row.paymentTermsDays,
+    billTo: {
+      name: row.billToName,
+      address:
+        row.billToLine1 === null
+          ? null
+          : {
+              line1: row.billToLine1,
+              line2: row.billToLine2,
+              city: row.billToCity ?? "",
+              state: row.billToState ?? "",
+              postalCode: row.billToPostalCode,
+              country: row.billToCountry ?? "",
+            },
+      emails: row.billToEmails,
+      mcNumber: row.billToMcNumber,
+    },
+    lines: row.lines.map((l) => ({
+      id: l.id,
+      type: l.type,
+      description: l.description,
+      amount: Number(l.amount),
+    })),
+    total: Number(row.total),
+    notes: row.notes,
+    payment:
+      row.paidOn && row.paidAt && row.paidBy
+        ? { paidOn: row.paidOn, recordedAt: row.paidAt.toISOString(), recordedBy: row.paidBy }
+        : null,
+    voided:
+      row.voidedAt && row.voidedBy && row.voidReason
+        ? { reason: row.voidReason, voidedAt: row.voidedAt.toISOString(), voidedBy: row.voidedBy }
+        : null,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+// today is the fleet's date (YYYY-MM-DD), which decides overdue.
+export const presentInvoice = (p: SignedIn, row: InvoiceRecord, today: string) =>
+  present(internal(viewOf(row, today)), invoiceFieldMask(p));
+
+// An invoice's events go to whoever may read loads. Payloads name what
+// changed, never an amount.
+registerEventVisibility(INVOICE_KIND, (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.loadsRead));

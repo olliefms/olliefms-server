@@ -216,6 +216,13 @@ export const loadNoRevenue = (detail: string) => new Problem(409, "load-no-reven
 export const loadTonuLines = (detail: string) => new Problem(409, "load-tonu-lines", "Conflict", detail);
 // An administrative load has no stops.
 export const loadHasStops = (detail: string) => new Problem(409, "load-has-stops", "Conflict", detail);
+// Another invoice, voided ones included, has this number.
+export const invoiceNumberTaken = (detail: string) =>
+  new Problem(409, "invoice-number-taken", "Conflict", detail);
+// A void invoice is a record: it takes notes only.
+export const invoiceVoid = (detail: string) => new Problem(409, "invoice-void", "Conflict", detail);
+// A paid invoice is not voided: take the payment off first.
+export const invoicePaid = (detail: string) => new Problem(409, "invoice-paid", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

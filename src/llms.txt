@@ -246,11 +246,16 @@ cannot be archived either (409 `facility-in-use`).
 
 A customer is a bill-to party: the shipper, broker or agent a load is invoiced to. GET /v1/customers (cursor pages,
 oldest first; `q` finds text in the name; `archived` as for terminals) and GET /v1/customers/{id} need
-`customers:read`. POST /v1/customers `{name, billingAddress?, billingEmail?, phone?, notes?}` and PATCH
-/v1/customers/{id} need `customers:write` (owner, fleet manager, dispatcher). `billingAddress` is shaped like a
-facility's address, or null; a PATCH replaces it whole. Names are unique among active customers, ignoring case (409
-`name-taken`). `archived: true` archives: the customer keeps its loads but gets no new ones (409
-`customer-unavailable`). There is no delete.
+`customers:read`. POST /v1/customers `{name, billingAddress?, invoiceEmails?, phone?, paymentTermsDays?,
+creditLimit?, mcNumber?, dotNumber?, notes?}` and PATCH /v1/customers/{id} need `customers:write` (owner, fleet
+manager, dispatcher). `billingAddress` is shaped like a facility's address, or null; a PATCH replaces it whole.
+`invoiceEmails` is the whole list (up to 10, stored lowercase, each once). `paymentTermsDays` (0 to 365, or null
+for due on receipt) sets an invoice's due date. `mcNumber` and `dotNumber` are stored as digits ("MC-123456" is
+123456). `creditLimit` is shown, never enforced: with `rates:read` a customer also answers `creditExposure`
+`{overdue, invoiced, uninvoiced, total, overLimit}`: issued invoices past due, issued invoices not yet due, and the
+revenue of open loads not invoiced. Names are unique among active customers, ignoring case (409 `name-taken`).
+`archived: true` archives: the customer keeps its loads but gets no new ones (409 `customer-unavailable`). There is
+no delete.
 
 ## Loads
 
@@ -291,26 +296,43 @@ back when it is reinstated; empty otherwise.
 (R22). PUT /v1/loads/{id}/cancellation `{reason, note?}` (`loads:cancel`) cancels, or changes the reason: tonu,
 customer_cancelled, no_driver_available, equipment_failure, weather or other (other needs a note). DELETE
 /v1/loads/{id}/cancellation reinstates it (409 `load-number-taken` if the number was tendered again meanwhile).
-PUT /v1/loads/{id}/invoice `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) marks it invoiced or corrects the
-invoice; `invoicedOn` defaults to today in the default terminal's time zone. An administrative load is invoiced any
-time. An open freight load is invoiced once delivered, and deliveries are recorded on trips (R22), so until then it
-is refused (409 `load-not-delivered`). A cancelled load is invoiced only when it was cancelled as a TONU (409
-`load-cancelled`); set its `rateItems` to the TONU fee first: a TONU invoice needs a `tonu` line and no linehaul
-or fuel_surcharge line (409 `load-tonu-lines`). Any invoice needs at least one line and a total above zero (409
-`load-no-revenue`). An invoiced load is
-closed: only `notes` and `tags` change (409 `load-invoiced`), and it cannot be cancelled or deleted. DELETE
-/v1/loads/{id}/invoice voids the invoice: the load is open again, or cancelled for a TONU. Cancelling, reinstating,
-invoicing and voiding answer with the load. DELETE /v1/loads/{id} (`loads:delete`, owner and fleet manager)
-answers 204 for an open load; an invoiced (409 `load-invoiced`) or cancelled (409 `load-cancelled`) load is kept.
+An invoiced load (see Invoices) is closed: only `notes` and `tags` change (409 `load-invoiced`), and it cannot be
+cancelled or deleted. Its `invoice` is `{id, invoiceNumber, invoicedOn, dueOn, status}` or null. Cancelling and
+reinstating answer with the load. DELETE /v1/loads/{id} (`loads:delete`, owner and fleet manager)
+answers 204 for an open load; an invoiced load, or one that ever was (409 `load-invoiced`), or a cancelled one (409
+`load-cancelled`) is kept.
 
-Every create, change and delete of a terminal, facility, driver, truck, trailer, customer or load writes an event
+## Invoices
+
+An invoice bills one load. GET /v1/invoices (cursor pages, oldest first; `status` issued|paid|void; `overdue=true`
+for issued invoices past due; `customerId`; `loadId`; `q` finds text in the number) and GET /v1/invoices/{id} need
+`loads:read`; `lines` and `total` are answered only with `rates:read`. Writes need `loads:invoice` (owner, fleet
+manager, dispatcher). POST /v1/invoices `{loadId, invoiceNumber?, invoicedOn?, dueOn?, notes?}` issues one: it
+copies the load's revenue lines and the customer's name, billing address, invoice emails and MC number in as
+`lines` and `billTo`, so later changes to either never change it, and the load becomes `invoiced`. Without a
+number the next `INV-<year>-<n>` is used; numbers are unique among all invoices, voided ones included, ignoring
+case (409 `invoice-number-taken`). `invoicedOn` defaults to today in the default terminal's time zone, `dueOn` to
+that plus the customer's `paymentTermsDays` (0 when none); a due date before the invoice date is 400. What can be
+invoiced is what was earned: an administrative load any time; an open freight load once delivered, and deliveries
+are recorded on trips (R22), so until then it is refused (409 `load-not-delivered`); a load cancelled as a TONU,
+for its fee: a `tonu` line and no linehaul or fuel_surcharge line (409 `load-tonu-lines`); no other cancelled load
+(409 `load-cancelled`). Any invoice needs at least one line and a total above zero (409 `load-no-revenue`), and a
+load already invoiced is 409 `load-invoiced`. PATCH /v1/invoices/{id} `{invoiceNumber?, invoicedOn?, dueOn?,
+notes?}` changes only what it names (a new date does not move the due date). POST /v1/invoices/{id}/void
+`{reason}` voids it: it stays, under its number, and the load is open again (or cancelled, for a TONU) to be
+corrected and invoiced anew; a paid invoice is refused (409 `invoice-paid`). A void invoice takes `notes` only (409
+`invoice-void`). PUT /v1/invoices/{id}/payment `{paidOn}` records payment in full (status `paid`); DELETE takes it
+off. `overdue` is true for an issued invoice whose `dueOn` is before today where the fleet is.
+
+Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,
 `driver.*`, `truck.*`, `trailer.*`, `customer.created`, `customer.updated`, `load.created`, `load.updated`,
-`load.deleted`; `payload.changed` names the fields an update changed, never a pay rate's or revenue line's value;
-cancelling and invoicing are `load.updated` naming `status` and `cancellation` or `invoice`;
+`load.deleted`, `invoice.created`, `invoice.updated`; `payload.changed` names the fields an update changed,
+never a pay rate's or revenue line's value; cancelling and invoicing are `load.updated` naming `status` and `cancellation` or `invoice`, and a correction or
+payment of its invoice is `load.updated` naming `invoice`;
 a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]` and the new list).
 Terminal and facility events are shown to callers holding that kind's `:read` scope, driver events to
 `drivers:read`, truck and trailer events to `assets:read`, customer events to `customers:read`, load events
-to `loads:read`. All of these routes
+and invoice events to `loads:read`. All of these routes
 accept Idempotency-Key. A write is judged on the caller's account as it is now, not only on the token: an account
 demoted or disabled since its token was issued is refused at once.

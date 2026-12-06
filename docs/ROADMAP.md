@@ -25,6 +25,14 @@ Last updated 2026-12-05.
 | R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20) |
 | R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening |
 
+Invoicing follow-ups (the invoice record and customer billing terms are in
+place; these build on them): required documents before an invoice is released
+(R24, per customer, with POD); summary invoices covering several loads (an
+invoice-to-load link table in place of `invoice.load_id`); supplemental
+invoices for accessorials found after billing, and partial payments, short
+pays and factoring (notice of assignment, remit-to, no-buy) with settlements
+(#396); delivery method per customer (email, portal, EDI) with R25 delivery.
+
 After R25: the previous version's backlog items the scope catalog marks
 "Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance
 #400, scale tickets #402) and hours of service (#401, scopes still backlog).

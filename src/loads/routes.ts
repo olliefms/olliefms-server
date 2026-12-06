@@ -34,18 +34,16 @@ import {
   createLoad,
   deleteLoad,
   findLoad,
-  invoiceLoad,
   type LoadRecord,
   listLoads,
   reinstateLoad,
   updateLoad,
   updateStop,
-  voidInvoice,
 } from "./store.js";
 import { APPOINTMENT_FORMAT } from "./time.js";
 
 // Loads over HTTP: list, read, create, change and delete; change one planned
-// stop in place; cancel and reinstate; invoice and void the invoice. Every
+// stop in place; cancel and reinstate. Invoices are src/invoices/routes.ts. Every
 // PATCH changes only the fields it names (issue #20).
 
 const Stop = z
@@ -125,10 +123,11 @@ const Load = z
       .nullable(),
     invoice: z
       .object({
-        invoiceNumber: z.string().nullable(),
+        id: z.string().openapi({ description: "Read it whole at /v1/invoices/{id}" }),
+        invoiceNumber: z.string(),
         invoicedOn: z.string().openapi({ description: "The invoice date, YYYY-MM-DD" }),
-        invoicedAt: z.string().datetime(),
-        invoicedBy: z.string(),
+        dueOn: z.string().openapi({ description: "YYYY-MM-DD" }),
+        status: z.enum(["issued", "paid"]),
       })
       .nullable(),
     createdBy: z.string().openapi({ description: "The principal that created it" }),
@@ -314,17 +313,6 @@ const CancelBody = z
   })
   .openapi("LoadCancellation");
 
-const InvoiceBody = z
-  .object({
-    invoiceNumber: optionalLine(64).optional(),
-    invoicedOn: z.string().date().optional().openapi({
-      description:
-        "The invoice date, YYYY-MM-DD. Left out: as before, or today in the default terminal's time zone",
-    }),
-  })
-  .strict()
-  .openapi("LoadInvoice");
-
 const ListQuery = listParamsSchema.extend({
   status: z.enum(LOAD_STATUSES).optional(),
   customerId: idField.optional(),
@@ -464,15 +452,15 @@ const deleteRoute = classifyRoute(
     operationId: "loads.delete",
     summary: "Delete a load",
     description:
-      "For an open load entered by mistake. An invoiced load is refused (409 load-invoiced), and so is a " +
-      `cancelled one, which is kept as a record (409 load-cancelled). ${IDEMPOTENT}`,
+      "For an open load entered by mistake. A load that is or ever was invoiced is refused (409 load-invoiced), " +
+      `and so is a cancelled one, which is kept as a record (409 load-cancelled). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsDelete)],
     request: { params: LoadId },
     responses: {
       204: { description: "Deleted" },
       404: missing,
       409: problemResponse(
-        "The load is invoiced (load-invoiced) or cancelled (load-cancelled), or idempotency-in-progress",
+        "The load is or was invoiced (load-invoiced) or is cancelled (load-cancelled), or idempotency-in-progress",
       ),
       ...keyResponses,
     },
@@ -526,59 +514,6 @@ const reinstateRoute = classifyRoute(
     },
   }),
   scoped(SCOPE.loadsCancel),
-);
-
-const invoiceRoute = classifyRoute(
-  createRoute({
-    method: "put",
-    path: "/v1/loads/{id}/invoice",
-    tags: ["loads"],
-    operationId: "loads.invoice",
-    summary: "Mark a load invoiced, or correct its invoice",
-    description:
-      "What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU, " +
-      "and a freight load once delivered. Deliveries are recorded on trips (R22); until then an open freight " +
-      "load is refused (409 load-not-delivered). Any other cancelled load is refused (409 load-cancelled). A load " +
-      "needs revenue: at least one line and a total above zero (409 load-no-revenue). A TONU invoice bills the " +
-      "TONU fee: a tonu line, and no linehaul or fuel_surcharge line (409 load-tonu-lines). An " +
-      `invoiced load is closed: only its notes and tags change until the invoice is voided. ${IDEMPOTENT}`,
-    middleware: [requireScope(SCOPE.loadsInvoice)],
-    request: { params: LoadId, body: { content: json(InvoiceBody), required: true } },
-    responses: {
-      200: loadAnswer("The load as it is now"),
-      400: problemResponse("An invalid field (validation)"),
-      404: missing,
-      409: problemResponse(
-        "An open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no " +
-          "revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or " +
-          "idempotency-in-progress",
-      ),
-      ...keyResponses,
-    },
-  }),
-  scoped(SCOPE.loadsInvoice),
-);
-
-const voidRoute = classifyRoute(
-  createRoute({
-    method: "delete",
-    path: "/v1/loads/{id}/invoice",
-    tags: ["loads"],
-    operationId: "loads.voidInvoice",
-    summary: "Void a load's invoice",
-    description:
-      "The load is open again, or cancelled again if it was a TONU. A load not invoiced is left as it is. " +
-      IDEMPOTENT,
-    middleware: [requireScope(SCOPE.loadsInvoice)],
-    request: { params: LoadId },
-    responses: {
-      200: loadAnswer("The load as it is now"),
-      404: missing,
-      409: problemResponse("idempotency-in-progress"),
-      ...keyResponses,
-    },
-  }),
-  scoped(SCOPE.loadsInvoice),
 );
 
 const noSuchLoad = () => notFound("Load not found");
@@ -722,23 +657,6 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       "DELETE",
       loadPath(c, id, "/cancellation"),
       (tx, current) => (id === null ? Promise.resolve(undefined) : reinstateLoad(tx, current, id)),
-    );
-    return c.json(body, 200);
-  });
-
-  app.openapi(invoiceRoute, async (c) => {
-    const id = idOf(c.req.valid("param").id);
-    const input = c.req.valid("json");
-    const body = await write(c, SCOPE.loadsInvoice, "PUT", loadPath(c, id, "/invoice"), (tx, current) =>
-      id === null ? Promise.resolve(undefined) : invoiceLoad(tx, current, id, input),
-    );
-    return c.json(body, 200);
-  });
-
-  app.openapi(voidRoute, async (c) => {
-    const id = idOf(c.req.valid("param").id);
-    const body = await write(c, SCOPE.loadsInvoice, "DELETE", loadPath(c, id, "/invoice"), (tx, current) =>
-      id === null ? Promise.resolve(undefined) : voidInvoice(tx, current, id),
     );
     return c.json(body, 200);
   });

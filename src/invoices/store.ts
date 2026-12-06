@@ -1,0 +1,423 @@
+import { and, asc, eq, gt, ilike, inArray, isNull, lt, sql } from "drizzle-orm";
+import type { SignedIn } from "../core/auth/principal.js";
+import type { Tx } from "../db/client.js";
+import {
+  customer,
+  type InvoiceStatus,
+  invoice,
+  invoiceLine,
+  invoiceNumberCounter,
+  load,
+  loadRateItem,
+} from "../db/schema/index.js";
+import { writeEvent } from "../events/journal.js";
+import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import {
+  invoiceNumberTaken,
+  invoicePaid,
+  invoiceVoid,
+  loadCancelled,
+  loadInvoiced,
+  loadNoRevenue,
+  loadNotDelivered,
+  loadTonuLines,
+  Problem,
+} from "../http/problems.js";
+import { cents, fleetToday, type LoadRow, loadEvent, lockLoad, rateItemsOf } from "../loads/store.js";
+
+// Every write to invoices. An invoice bills one load: issuing it copies the
+// customer's billing details and the load's revenue lines in, so nothing done
+// to the customer or the load later changes it, and points the load at it
+// (which closes the load). Voiding keeps the invoice as a record and frees the
+// load. Each write locks the load row first, then the invoice row, and queues
+// one invoice event and, when the load's view changes, one load event.
+
+export const INVOICE_KIND = "invoice" as const;
+
+export type InvoiceRow = typeof invoice.$inferSelect;
+export type InvoiceLineRow = typeof invoiceLine.$inferSelect;
+export type InvoiceRecord = InvoiceRow & { loadNumber: string; lines: InvoiceLineRow[] };
+
+export type InvoiceInput = {
+  loadId: string;
+  invoiceNumber?: string | undefined;
+  invoicedOn?: string | undefined;
+  dueOn?: string | undefined;
+  notes?: string | null | undefined;
+};
+
+export type InvoicePatch = {
+  invoiceNumber?: string | undefined;
+  invoicedOn?: string | undefined;
+  dueOn?: string | undefined;
+  notes?: string | null | undefined;
+};
+
+const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
+
+const invoiceEvent = (
+  tx: Tx,
+  actor: SignedIn,
+  type: "created" | "updated",
+  id: string,
+  payload: Record<string, unknown>,
+) =>
+  writeEvent(tx, { type: `${INVOICE_KIND}.${type}`, entityKind: INVOICE_KIND, entityId: id, actor, payload });
+
+async function guardNumber<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } catch (err) {
+    const { code, constraint } = pgErrorOf(err);
+    if (code === UNIQUE_VIOLATION && constraint === "invoice_number_unique") {
+      throw invoiceNumberTaken("Another invoice, voided ones included, has this number");
+    }
+    throw err;
+  }
+}
+
+// A YYYY-MM-DD date some days later.
+export function addDays(day: string, days: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// A number for an invoice issued without one: INV-<year>-<n>, n counting up
+// from 1 each year (the year where the fleet is), skipping any number taken.
+async function nextInvoiceNumber(tx: Tx, today: string): Promise<string> {
+  const year = Number(today.slice(0, 4));
+  for (;;) {
+    const [row] = await tx
+      .insert(invoiceNumberCounter)
+      .values({ year, last: 1 })
+      .onConflictDoUpdate({
+        target: invoiceNumberCounter.year,
+        set: { last: sql`${invoiceNumberCounter.last} + 1` },
+      })
+      .returning({ last: invoiceNumberCounter.last });
+    if (!row) throw new Error("nextInvoiceNumber: no counter row");
+    const candidate = `INV-${year}-${String(row.last).padStart(4, "0")}`;
+    const [taken] = await tx
+      .select({ id: invoice.id })
+      .from(invoice)
+      .where(eq(sql`lower(${invoice.invoiceNumber})`, candidate.toLowerCase()))
+      .limit(1);
+    if (!taken) return candidate;
+  }
+}
+
+// Whether the load has earned what it would bill. An administrative load has
+// at any time; a load cancelled as a TONU has, for the TONU fee; any other
+// cancelled load never has. A freight load has once delivered: trips (R22)
+// record deliveries, so until then an open freight load is refused. This is
+// the one place that rule lives.
+export async function assertEarned(tx: Tx, row: LoadRow): Promise<void> {
+  if (row.cancelledAt !== null && row.cancelReason !== "tonu") {
+    throw loadCancelled("A cancelled load is invoiced only when it was cancelled as a TONU");
+  }
+  if (row.cancelledAt === null && row.kind === "freight") {
+    throw loadNotDelivered(
+      "A freight load is invoiced once delivered, and deliveries are recorded on trips, which are not built yet",
+    );
+  }
+  const lines = await rateItemsOf(tx, row.id);
+  const total = lines.reduce((sum, r) => sum + cents(r.amount), 0);
+  if (!lines.length || total <= 0) {
+    throw loadNoRevenue("A load is invoiced with revenue: at least one line and a total above zero");
+  }
+  if (row.cancelledAt !== null) {
+    const types = new Set(lines.map((r) => r.type));
+    if (!types.has("tonu") || types.has("linehaul") || types.has("fuel_surcharge")) {
+      throw loadTonuLines(
+        "A TONU invoice bills the TONU fee: replace the booked lines with a tonu line (the booked lines are kept)",
+      );
+    }
+  }
+}
+
+const refuseDueBefore = (invoicedOn: string, dueOn: string) => {
+  if (dueOn < invoicedOn) throw badInput("dueOn: an invoice is not due before its date");
+};
+
+// Issue an invoice for a load: what it bills is the load's revenue lines now,
+// to the customer's billing details now. Undefined when there is no such load.
+export async function issueInvoice(
+  tx: Tx,
+  actor: SignedIn,
+  input: InvoiceInput,
+  now = new Date(),
+): Promise<InvoiceRecord | undefined> {
+  const row = await lockLoad(tx, input.loadId);
+  if (!row) return undefined;
+  if (row.invoiceId !== null) throw loadInvoiced("The load is invoiced; void that invoice first");
+  await assertEarned(tx, row);
+  // Share locked: a billing change waits until the invoice has its copy.
+  const [billTo] = await tx.select().from(customer).where(eq(customer.id, row.customerId)).for("share");
+  if (!billTo) throw new Error("issueInvoice: the load's customer is missing");
+  const today = await fleetToday(tx, now);
+  const invoicedOn = input.invoicedOn ?? today;
+  const terms = billTo.paymentTermsDays;
+  const dueOn = input.dueOn ?? addDays(invoicedOn, terms ?? 0);
+  refuseDueBefore(invoicedOn, dueOn);
+  const lines = await rateItemsOf(tx, row.id);
+  const total = lines.reduce((sum, r) => sum + cents(r.amount), 0);
+  const invoiceNumber = input.invoiceNumber ?? (await nextInvoiceNumber(tx, today));
+  const [created] = await guardNumber(
+    tx
+      .insert(invoice)
+      .values({
+        invoiceNumber,
+        customerId: billTo.id,
+        loadId: row.id,
+        invoicedOn,
+        dueOn,
+        paymentTermsDays: terms,
+        billToName: billTo.name,
+        billToLine1: billTo.billingLine1,
+        billToLine2: billTo.billingLine2,
+        billToCity: billTo.billingCity,
+        billToState: billTo.billingState,
+        billToPostalCode: billTo.billingPostalCode,
+        billToCountry: billTo.billingCountry,
+        billToEmails: billTo.invoiceEmails,
+        billToMcNumber: billTo.mcNumber,
+        total: (total / 100).toFixed(2),
+        notes: input.notes ?? null,
+        createdBy: actor.principalId,
+      })
+      .returning({ id: invoice.id }),
+  );
+  if (!created) throw new Error("issueInvoice: insert returned no row");
+  await tx.insert(invoiceLine).values(
+    lines.map((r) => ({
+      invoiceId: created.id,
+      position: r.position,
+      type: r.type,
+      description: r.description,
+      amount: r.amount,
+    })),
+  );
+  await tx.update(load).set({ invoiceId: created.id }).where(eq(load.id, row.id));
+  invoiceEvent(tx, actor, "created", created.id, { invoiceNumber, loadId: row.id });
+  loadEvent(tx, actor, "updated", row.id, { changed: ["status", "invoice"] });
+  return findInvoice(tx, created.id);
+}
+
+// The invoice locked for update, after its load: the same order as issuing.
+async function lockInvoice(tx: Tx, id: string): Promise<InvoiceRow | undefined> {
+  const [peek] = await tx.select({ loadId: invoice.loadId }).from(invoice).where(eq(invoice.id, id));
+  if (!peek) return undefined;
+  await lockLoad(tx, peek.loadId);
+  const [row] = await tx.select().from(invoice).where(eq(invoice.id, id)).for("update");
+  return row;
+}
+
+const PLAIN = ["invoiceNumber", "invoicedOn", "dueOn", "notes"] as const;
+
+// Correct an invoice's number, dates or notes. Only the fields given change:
+// a new date does not move the due date. A void invoice takes notes only.
+export async function updateInvoice(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  patch: InvoicePatch,
+): Promise<InvoiceRecord | undefined> {
+  const before = await lockInvoice(tx, id);
+  if (!before) return undefined;
+  const next: Partial<InvoiceRow> = {};
+  const changed: string[] = [];
+  for (const key of PLAIN) {
+    const value = patch[key];
+    if (value !== undefined && value !== before[key]) {
+      (next as Record<string, unknown>)[key] = value;
+      changed.push(key);
+    }
+  }
+  if (!changed.length) return findInvoice(tx, id);
+  if (before.voidedAt !== null && changed.some((f) => f !== "notes")) {
+    throw invoiceVoid("The invoice is void; only its notes change");
+  }
+  refuseDueBefore(next.invoicedOn ?? before.invoicedOn, next.dueOn ?? before.dueOn);
+  await guardNumber(tx.update(invoice).set(next).where(eq(invoice.id, id)));
+  invoiceEvent(tx, actor, "updated", id, { changed });
+  const shown = changed.filter((f) => f !== "notes");
+  if (shown.length && before.voidedAt === null)
+    loadEvent(tx, actor, "updated", before.loadId, { changed: ["invoice"] });
+  return findInvoice(tx, id);
+}
+
+// Void the invoice: it stays as a record under its number, and the load is
+// open again (or cancelled again, for a TONU). A void invoice is left as it
+// is; a paid one is refused.
+export async function voidInvoice(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  reason: string,
+  now = new Date(),
+): Promise<InvoiceRecord | undefined> {
+  const before = await lockInvoice(tx, id);
+  if (!before) return undefined;
+  if (before.voidedAt !== null) return findInvoice(tx, id);
+  if (before.paidOn !== null) throw invoicePaid("The invoice is paid; take the payment off first");
+  await tx
+    .update(invoice)
+    .set({ voidedAt: now, voidedBy: actor.principalId, voidReason: reason })
+    .where(eq(invoice.id, id));
+  await tx
+    .update(load)
+    .set({ invoiceId: null })
+    .where(and(eq(load.id, before.loadId), eq(load.invoiceId, id)));
+  invoiceEvent(tx, actor, "updated", id, { changed: ["status"] });
+  loadEvent(tx, actor, "updated", before.loadId, { changed: ["status", "invoice"] });
+  return findInvoice(tx, id);
+}
+
+// Record that the invoice was paid in full on a date, or correct that date.
+export async function recordPayment(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  paidOn: string,
+  now = new Date(),
+): Promise<InvoiceRecord | undefined> {
+  const before = await lockInvoice(tx, id);
+  if (!before) return undefined;
+  if (before.voidedAt !== null) throw invoiceVoid("The invoice is void");
+  if (before.paidOn === paidOn) return findInvoice(tx, id);
+  const fresh = before.paidOn === null;
+  await tx
+    .update(invoice)
+    .set({ paidOn, ...(fresh ? { paidAt: now, paidBy: actor.principalId } : {}) })
+    .where(eq(invoice.id, id));
+  invoiceEvent(tx, actor, "updated", id, { changed: fresh ? ["status", "payment"] : ["payment"] });
+  if (fresh) loadEvent(tx, actor, "updated", before.loadId, { changed: ["invoice"] });
+  return findInvoice(tx, id);
+}
+
+// Take a recorded payment off. An invoice not paid is left as it is.
+export async function clearPayment(tx: Tx, actor: SignedIn, id: string): Promise<InvoiceRecord | undefined> {
+  const before = await lockInvoice(tx, id);
+  if (!before) return undefined;
+  if (before.paidOn === null) return findInvoice(tx, id);
+  await tx.update(invoice).set({ paidOn: null, paidAt: null, paidBy: null }).where(eq(invoice.id, id));
+  invoiceEvent(tx, actor, "updated", id, { changed: ["status", "payment"] });
+  loadEvent(tx, actor, "updated", before.loadId, { changed: ["invoice"] });
+  return findInvoice(tx, id);
+}
+
+// ---- reads ----
+
+async function withLines(
+  db: Pick<Tx, "select">,
+  rows: Array<{ row: InvoiceRow; loadNumber: string }>,
+): Promise<InvoiceRecord[]> {
+  if (!rows.length) return [];
+  const lines = await db
+    .select()
+    .from(invoiceLine)
+    .where(
+      inArray(
+        invoiceLine.invoiceId,
+        rows.map((r) => r.row.id),
+      ),
+    )
+    .orderBy(asc(invoiceLine.invoiceId), asc(invoiceLine.position));
+  return rows.map(({ row, loadNumber }) => ({
+    ...row,
+    loadNumber,
+    lines: lines.filter((l) => l.invoiceId === row.id),
+  }));
+}
+
+const invoiceColumns = { row: invoice, loadNumber: load.loadNumber };
+
+export async function findInvoice(db: Pick<Tx, "select">, id: string): Promise<InvoiceRecord | undefined> {
+  const rows = await db
+    .select(invoiceColumns)
+    .from(invoice)
+    .innerJoin(load, eq(load.id, invoice.loadId))
+    .where(eq(invoice.id, id));
+  return (await withLines(db, rows))[0];
+}
+
+const containing = (text: string) => `%${text.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+
+export async function listInvoices(
+  db: Pick<Tx, "select">,
+  q: {
+    limit: number;
+    after?: string | undefined;
+    status?: InvoiceStatus | undefined;
+    // Issued and due before this date.
+    overdueOn?: string | undefined;
+    customerId?: string | undefined;
+    loadId?: string | undefined;
+    q?: string | undefined;
+  },
+): Promise<InvoiceRecord[]> {
+  const rows = await db
+    .select(invoiceColumns)
+    .from(invoice)
+    .innerJoin(load, eq(load.id, invoice.loadId))
+    .where(
+      and(
+        q.status ? eq(invoice.status, q.status) : undefined,
+        q.overdueOn ? and(eq(invoice.status, "issued"), lt(invoice.dueOn, q.overdueOn)) : undefined,
+        q.customerId ? eq(invoice.customerId, q.customerId) : undefined,
+        q.loadId ? eq(invoice.loadId, q.loadId) : undefined,
+        q.q ? ilike(invoice.invoiceNumber, containing(q.q)) : undefined,
+        q.after ? gt(invoice.id, q.after) : undefined,
+      ),
+    )
+    .orderBy(asc(invoice.id))
+    .limit(q.limit + 1);
+  return withLines(db, rows);
+}
+
+// What each customer owes or has booked, in cents, against its credit limit:
+// issued invoices past their due date, issued invoices not yet due, and the
+// revenue of open loads not yet invoiced. Shown, never enforced.
+export type Exposure = { overdue: number; invoiced: number; uninvoiced: number };
+
+export async function exposureOf(
+  db: Pick<Tx, "select">,
+  customerIds: string[],
+  today: string,
+): Promise<Map<string, Exposure>> {
+  const out = new Map<string, Exposure>(
+    customerIds.map((id) => [id, { overdue: 0, invoiced: 0, uninvoiced: 0 }]),
+  );
+  if (!customerIds.length) return out;
+  const owed = await db
+    .select({
+      customerId: invoice.customerId,
+      overdue: sql<string>`coalesce(sum(${invoice.total}) filter (where ${invoice.dueOn} < ${today}), 0)`,
+      invoiced: sql<string>`coalesce(sum(${invoice.total}) filter (where ${invoice.dueOn} >= ${today}), 0)`,
+    })
+    .from(invoice)
+    .where(and(inArray(invoice.customerId, customerIds), eq(invoice.status, "issued")))
+    .groupBy(invoice.customerId);
+  const booked = await db
+    .select({
+      customerId: load.customerId,
+      uninvoiced: sql<string>`coalesce(sum(${loadRateItem.amount}), 0)`,
+    })
+    .from(load)
+    .innerJoin(loadRateItem, eq(loadRateItem.loadId, load.id))
+    .where(and(inArray(load.customerId, customerIds), eq(load.status, "open"), isNull(load.invoiceId)))
+    .groupBy(load.customerId);
+  for (const r of owed) {
+    const e = out.get(r.customerId);
+    if (e) {
+      e.overdue = cents(r.overdue);
+      e.invoiced = cents(r.invoiced);
+    }
+  }
+  for (const r of booked) {
+    const e = out.get(r.customerId);
+    if (e) e.uninvoiced = cents(r.uninvoiced);
+  }
+  return out;
+}

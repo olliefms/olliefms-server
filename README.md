@@ -449,10 +449,11 @@ Archive drivers and equipment you no longer use; delete is only for a record
 created by mistake that has no history. Writes are checked against the
 caller's account as it is now, as for terminals. This feature adds no setting.
 
-## Customers and loads
+## Customers, loads and invoices
 
-Customers are the bill-to parties (`/v1/customers`); loads are their orders,
-with planned pickups and deliveries and the revenue lines (`/v1/loads`).
+Customers are the bill-to parties (`/v1/customers`), with their billing
+terms; loads are their orders, with planned pickups and deliveries and the
+revenue lines (`/v1/loads`); invoices bill loads (`/v1/invoices`).
 `src/llms.txt` has the API detail and `docs/operations/loads-and-customers.md`
 the admin guide. Who may do what, by role:
 
@@ -460,7 +461,9 @@ the admin guide. Who may do what, by role:
 |---|---|---|---|---|
 | Read and change customers and loads | yes | yes | yes | no |
 | See and set revenue lines (`rates:read`, `rates:write`) | yes | yes | yes | no |
-| Cancel and reinstate loads; invoice and void | yes | yes | yes | no |
+| Cancel and reinstate loads | yes | yes | yes | no |
+| Issue, correct and void invoices; record payments (`loads:invoice`) | yes | yes | yes | no |
+| See invoice and customer totals (`rates:read`) | yes | yes | yes | no |
 | Delete loads (not once invoiced) | yes | yes | no | no |
 
 A load's status is open, cancelled or invoiced. Whether it is assigned,
@@ -471,6 +474,17 @@ administrative load can be invoiced any time. A freight load is invoiced once
 it is delivered; deliveries are recorded on trips, so until trips arrive (R22)
 an open freight load cannot be invoiced. An invoiced load is closed except for
 its notes and tags until the invoice is voided.
+
+An invoice is its own record: a number unique for ever (`INV-<year>-<n>` unless
+you give your own, which suits numbering carried on from an accounting
+system), an invoice date, a due date from the customer's payment terms, and
+the bill-to details and revenue lines copied in when it is issued, so editing
+the customer later never changes an invoice that went out. Voiding keeps the
+invoice under its number and frees the load to be corrected and billed again.
+Payment in full can be recorded, and an issued invoice past its due date shows
+as overdue. Customers carry payment terms (net days), invoice email
+addresses, MC and DOT numbers and a credit limit, which is shown against what
+the customer owes and has booked but never blocks a load.
 
 Every change to a load changes only the fields it names. Changing a stop's
 notes, for instance, never touches the load's miles or its other stops, and a
@@ -483,7 +497,9 @@ per customer among loads that are not cancelled, so a cancelled load can be
 tendered again under its number. Customers are archived, never deleted; an
 archived one keeps its loads and gets no new ones. Writes are checked against
 the caller's account as it is now, as for terminals. This feature adds no
-setting.
+setting. Upgrading past migration 0037 moves every invoiced load's number and
+date onto an invoice record and the single billing email into the invoice
+email list; see the operations guide.
 
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /

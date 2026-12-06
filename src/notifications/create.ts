@@ -24,6 +24,10 @@ export type NewNotification = {
 // so notification-writing transactions commit in id order. Nothing is
 // returned: the row does not exist until then. Call it anywhere in the
 // transaction.
+//
+// The insert's foreign key takes a key-share lock on the recipient's principal
+// row while the events lock is held. Nothing else may lock a principal row FOR
+// UPDATE (or delete one), or the lock holder could wait on it (AGENTS.md).
 export function createNotification(tx: Db, n: NewNotification): void {
   if (!(tx instanceof PgTransaction)) {
     throw new Error("createNotification runs only inside the causing write's transaction");

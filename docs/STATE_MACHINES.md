@@ -1065,7 +1065,7 @@ Invariants:
 
 ## 25. Customer
 
-Since R21 (migration 0035). One `customer` row per bill-to party; `created_by` references `principal.id`. Every write goes through `src/customers/store.ts`. States: Active (`archived_at` null), Archived. Never deleted.
+Since R21 (migration 0036). One `customer` row per bill-to party; `created_by` references `principal.id`. Every write goes through `src/customers/store.ts`. States: Active (`archived_at` null), Archived. Never deleted.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -1082,7 +1082,7 @@ Invariants:
 
 ## 26. Load
 
-Since R21 (migration 0035). One `load` row per customer order, with its planned stops (`load_stop`) and revenue lines (`load_rate_item`), both deleted with it. Every write goes through `src/loads/store.ts`, which locks the load row for update before it reads anything else of the load. Explicit: `load.status`, a generated column (`invoiced` when `invoiced_at` is set, else `cancelled` when `cancelled_at` is, else `open`), so it cannot disagree with the cancellation and invoice columns. Whether a load is assigned, dispatched or delivered is not stored: trips (R22) hold it.
+Since R21 (migration 0036). One `load` row per customer order, with its planned stops (`load_stop`) and revenue lines (`load_rate_item`), both deleted with it. Every write goes through `src/loads/store.ts`, which locks the load row for update before it reads anything else of the load. Explicit: `load.status`, a generated column (`invoiced` when `invoiced_at` is set, else `cancelled` when `cancelled_at` is, else `open`), so it cannot disagree with the cancellation and invoice columns. Whether a load is assigned, dispatched or delivered is not stored: trips (R22) hold it.
 
 | From | Event | To |
 | --- | --- | --- |

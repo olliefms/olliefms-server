@@ -28,7 +28,7 @@ disagree with them.
 
 This feature adds no environment variable and needs nothing installed. Its
 tables (`customer`, `load`, `load_stop`, `load_rate_item`,
-`load_number_counter`) come with migration 0035, which only adds: no existing
+`load_number_counter`) come with migration 0036, which only adds: no existing
 row changes. Stop servers running the older version before migrating, as
 usual.
 

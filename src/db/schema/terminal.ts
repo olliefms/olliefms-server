@@ -42,5 +42,6 @@ export const terminal = pgTable(
     uniqueIndex("terminal_one_default").on(table.isDefault).where(sql`${table.isDefault}`),
     check("terminal_default_not_archived", sql`not (${table.isDefault} and ${table.archivedAt} is not null)`),
     check("terminal_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
+    check("terminal_late_grace_range", sql`${table.lateGraceMinutes} between 0 and 1440`),
   ],
 );

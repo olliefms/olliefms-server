@@ -80,7 +80,7 @@ describe("device credentials with an external issuer", () => {
     const headers = await tokenFor([SCOPE.devicesWrite, SCOPE.meRead]);
     const res = await enrolRequest(onExt(), headers);
     expect(res.status).toBe(403);
-    expect(((await res.json()) as { requiredScope: string }).requiredScope).toBe("olliefms:trips:read:self");
+    expect(((await res.json()) as { requiredScope: string }).requiredScope).toBe("olliefms:loads:read:self");
   });
 
   it("refuses a token without devices:write", async () => {

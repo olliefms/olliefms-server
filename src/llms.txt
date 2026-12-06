@@ -197,7 +197,7 @@ A driver signed in with their own account uses GET /v1/me/driver (`me:read`) to 
 The change writes `driver.updated` like a fleet edit. Pay rates are shown there only with `pay:read`.
 
 Pay rates `payRates` are `{loadedRatePerMile, deadheadRatePerMile, extraStopFee, detentionRatePerHour,
-freeDwellMinutes}`: money as numbers with at most four decimal places, minutes an integer, null for not set. A
+freeDwellMinutes, lateGraceMinutes, tonuPay}`: money as numbers with at most four decimal places, minutes an integer, null for not set. A
 driver's rate replaces the home terminal's for that field; a trip resolves each as trip, else driver, else
 terminal. They are left out of every answer to a caller without `pay:read`, and a write that gives `payRates`
 needs `pay:write` too (403 `insufficient_scope`). In a PATCH only the rates given change.
@@ -259,7 +259,9 @@ facility's address, or null; a PATCH replaces it whole. Names are unique among a
 A load is a customer order: who pays, what moves, the planned pickups and deliveries, and the revenue lines.
 GET /v1/loads (cursor pages, oldest first; `status` open|cancelled|invoiced; `customerId`; `facilityId`, loads
 with a stop there; `tag`; `q` finds text in the load number or customer reference) and GET /v1/loads/{id} need
-`loads:read`. POST /v1/loads `{customerId, loadNumber?, kind?, customerRef?, commodity?, weightLbs?, pieceCount?,
+`loads:read`. With `loads:read:self` instead (drivers, truck devices) they answer only loads a trip of the caller's,
+not cancelled, carries on a stop not skipped, and only `{id, loadNumber, specialInstructions}` of each; the list
+then takes no filter but paging (403 `insufficient_scope` naming `loads:read`). POST /v1/loads `{customerId, loadNumber?, kind?, customerRef?, commodity?, weightLbs?, pieceCount?,
 equipmentType?, miles?, specialInstructions?, notes?, tags?, stops?, rateItems?}` and PATCH /v1/loads/{id} need
 `loads:write` (owner, fleet manager, dispatcher). Without `loadNumber` the next `LD-<year>-<n>` is used; a number
 is unique per customer among loads not cancelled, ignoring case (409 `load-number-taken`), so a cancelled load's
@@ -273,9 +275,14 @@ A PATCH changes only the fields it names: nothing else is recomputed or cleared.
 list in order: an entry with an `id` edits that stop, changing only the fields it gives; one without is a new
 stop; a stop left out is removed. Stop ids stay the same through edits and moves. To change one stop, PATCH
 /v1/loads/{id}/stops/{stopId} with just its fields. A stop is `{type, serviceType?, facilityId, timezone?,
-appointmentStart, appointmentEnd?, reference?, notes?}`: `type` pickup or delivery; `serviceType` pre_loaded,
+appointmentKind?, appointmentStart?, appointmentEnd?, reference?, label?, notes?}`: `appointmentKind` to_schedule (no
+times yet), fcfs (a first come, first served window: start and end) or appointment (a booked time or window); left
+out, appointment when a start is given, else the stop's own, else to_schedule. The first stop is a pickup and no
+delivery starts before the first pickup (400). `type` pickup or delivery; `serviceType` pre_loaded,
 live_load or relay for a pickup, live_unload, drop_and_hook or relay for a delivery, or null for not known;
-`reference` is the pickup or delivery number. A newly named facility must be active (409 `facility-unavailable`).
+`reference` is the pickup or delivery number; `label` is shown to the driver in place of the facility's name. Each
+stop answers `trip`: `{tripId, tripNumber, actualArrival, actualDeparture}` of the trip carrying it, or null. A stop a
+trip names cannot be removed (409 `load-on-trip`). A newly named facility must be active (409 `facility-unavailable`).
 `timezone` defaults to the facility's; a facility with no time zone yet needs one given (409 `facility-unavailable`).
 Appointment times are given as local time in the stop's zone (`2026-12-04T15:00`) or with an offset
 (`2026-12-04T15:00:00-06:00`); a local time the clocks skip or repeat is 400. They are answered as local time with
@@ -290,22 +297,77 @@ that gives `rateItems` needs `rates:write` too (403 `insufficient_scope`). A can
 `bookedRateItems` (with `rates:read`): its lines when it was cancelled, kept when `rateItems` are replaced and put
 back when it is reinstated; empty otherwise.
 
-`status` is `open`, `cancelled` or `invoiced`; whether a load is assigned, dispatched or delivered comes from trips
-(R22). PUT /v1/loads/{id}/cancellation `{reason, note?}` (`loads:cancel`) cancels, or changes the reason: tonu,
+`status` is `open`, `cancelled` or `invoiced`; whether a load is on a trip or delivered comes from trips: the load
+answers `deliveredAt`, the latest departure of its delivery stops once every one has been departed, else null. A
+load that a trip not cancelled carries on a stop not skipped cannot be cancelled (409 `load-on-trip`), and a stop a
+trip has arrived at keeps its type, facility, time zone and appointment (409 `load-on-trip`). PUT /v1/loads/{id}/cancellation `{reason, note?}` (`loads:cancel`) cancels, or changes the reason: tonu,
 customer_cancelled, no_driver_available, equipment_failure, weather or other (other needs a note). DELETE
 /v1/loads/{id}/cancellation reinstates it (409 `load-number-taken` if the number was tendered again meanwhile),
 putting the booked lines back under their ids; when that changes the lines it needs `rates:write` too (403).
 PUT /v1/loads/{id}/invoice `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) marks it invoiced or corrects the
 invoice; `invoicedOn` defaults to today in the default terminal's time zone. An administrative load is invoiced any
-time. An open freight load is invoiced once delivered, and deliveries are recorded on trips (R22), so until then it
-is refused (409 `load-not-delivered`). A cancelled load is invoiced only when it was cancelled as a TONU (409
+time. An open freight load is invoiced once every delivery stop has been departed on a trip, else 409
+`load-not-delivered`. A cancelled load is invoiced only when it was cancelled as a TONU (409
 `load-cancelled`); set its `rateItems` to the TONU fee first: a TONU invoice needs a `tonu` line and no linehaul
 or fuel_surcharge line (409 `load-tonu-lines`). Any invoice needs at least one line and a total above zero (409
 `load-no-revenue`). An invoiced load is
 closed: only `notes` and `tags` change (409 `load-invoiced`), and it cannot be cancelled or deleted. DELETE
 /v1/loads/{id}/invoice voids the invoice: the load is open again, or cancelled for a TONU. Cancelling, reinstating,
 invoicing and voiding answer with the load. DELETE /v1/loads/{id} (`loads:delete`, owner and fleet manager)
-answers 204 for an open load; an invoiced (409 `load-invoiced`) or cancelled (409 `load-cancelled`) load is kept.
+answers 204 for an open load no trip names (409 `load-on-trip`); an invoiced (409 `load-invoiced`) or cancelled (409
+`load-cancelled`) load is kept.
+
+## Trips
+
+A trip is one run of a truck and its driver (or a team) through stops. GET /v1/trips (cursor pages, oldest first;
+`status` planned|assigned|dispatched|in_transit|delivered|completed|cancelled; `driverId`; `truckId`; `loadId`, trips
+with a stop on that load) and GET /v1/trips/{id} need `trips:read`, or `trips:read:self` for the caller's own trips
+(driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`.
+POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
+deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`
+needs `stops:write` too and `payRates` needs `pay:write`. Without `tripNumber` the next `TR-<year>-<n>` is used
+(409 `trip-number-taken`, ignoring case). A truck newly named on a trip with no driver (or no trailers) brings the
+drivers seated in it (and the trailers hooked to it). `trailerIds` is front to back, at most three. Miles are kept as
+entered. `notes` are for the driver, `internalNotes` for the office (answered only with `trips:read`).
+
+`stops` is the whole list in order, as for loads: an entry with `id` edits that stop, one without is new, a stop left
+out is removed. A new stop is `{loadStopId}` (a load's planned stop: facility, time and pickup or delivery from the
+load; not one on a cancelled or invoiced load, 409 `load-cancelled`/`load-invoiced`, nor one another trip not
+cancelled carries, 409 `load-stop-on-trip`) or `{kind, facilityId, timezone?, appointmentStart?, appointmentEnd?}`
+with `kind` relay, empty_move, fuel, terminal, maintenance or waypoint; either may have `label` (shown in place of
+the facility's name, over the load stop's) and `notes`. Stops up to the last one reached stay first, in order (409
+`stop-order`); the rest may change freely on any open trip. PATCH /v1/trips/{id}/stops/{stopId} `{…plan fields, eta?,
+actualArrival?, actualDeparture?, skipped?}` changes one stop and needs `stops:write`, or `stops:write:self` on an own
+trip, which may give only `eta`, `actualArrival` and `actualDeparture` (anything else: 403 naming `stops:write`).
+Times are local to the stop or with an offset. An arrival waits for every earlier stop to be departed or skipped (409
+`stop-order`); actual times need a dispatched trip (409 `trip-state`) and at most 15 minutes ahead of now (400).
+Stops answer `type`, `name` (label, else the load stop's label, else the facility's name), `appointmentStart`,
+`appointmentEnd`, the actuals, `skipped`, `lateMinutes` and `dwellMinutes` (null when a side is missing), and `load`
+`{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`; `unscheduled` for a load stop still
+to be scheduled. A trip answers `unscheduledStops`; dispatch is refused while its first stop is unscheduled (409
+`stop-unscheduled`).
+
+`status` is generated: `assigned` with a truck and a driver; PUT /v1/trips/{id}/dispatch (409 `trip-state` without
+stops or assignment; 409 `on-another-trip` when its truck, drivers or trailers are on another dispatched or in-transit
+trip; asset-unavailable, driver-unavailable, load-cancelled); DELETE /v1/trips/{id}/dispatch undoes it until a stop
+is reached. Departing the first pickup makes it `in_transit` (`startedAt`); departing or skipping every stop, the
+last not a waypoint, makes it `delivered` (`deliveredAt`), and then the one assigned trip naming it as
+`previousTripId` with the same truck or driver is dispatched if it can be. PUT /v1/trips/{id}/completion closes a
+delivered trip (`completed`; then only `tripNumber` and notes change, 409 `trip-state`); DELETE reopens it. PUT
+/v1/trips/{id}/cancellation `{reason, note?, releasedAt?}` cancels a trip that has left no stop (409
+`trip-state` otherwise; a cancelled trip then takes notes only), with the load reasons; `tonu` needs a dispatched trip and departs the stop the truck waits
+at at `releasedAt` (default now). A TONU never cancels the load. DELETE /v1/trips/{id}/cancellation reinstates it (a TONU's release is cleared: the truck waits at the stop again).
+DELETE /v1/trips/{id} (`trips:delete`) answers 204 for a trip never dispatched that no trip follows (409
+`trip-in-use`). A write that would leave an invoiced load undelivered is 409 `load-invoiced`.
+
+Driver and terminal rates are copied onto the trip at dispatch, so later changes to them never reprice it; the
+trip's own rates still override. With `pay:read` a trip answers `payRates` (its own) and `pay`: per driver, each rate with its `source` (trip, driver
+or terminal), loaded and deadhead miles and amounts (loaded 0 on a cancelled trip), extra service stops beyond two
+(none on a cancelled trip), detention at service stops from the later of arrival and appointment start beyond free
+dwell (none at a stop reached more than `lateGraceMinutes` after its appointment; null for a late stop with no grace
+set), `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), and `total` (null while a needed rate is unset). Trip events are `trip.created`, `trip.updated` (`payload.changed`; a stop
+write names `stopId`; a device's write carries `onBehalfOf`, the drivers seated at that moment, or `unattributed`)
+and `trip.deleted`, shown to `trips:read` and to `trips:read:self` holders the event's `payload.owners` names.
 
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer or load writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,

@@ -102,13 +102,17 @@ change to it is a code change and shows in the API description.
 ## Pay rates
 
 The rates are: pay per loaded mile, per empty (deadhead) mile, per service stop
-beyond the first two of a trip, per hour of detention, and the free minutes at
-a stop before detention starts. Money keeps up to four decimal places exactly
+beyond the first two of a trip, per hour of detention, the free minutes at
+a stop before detention starts, the minutes a truck may be late for its
+appointment and still earn detention there (`lateGraceMinutes`), and a flat
+amount for a trip cancelled as a TONU (`tonuPay`). The last two came with R22
+and are null on existing terminals and drivers until set. Money keeps up to four decimal places exactly
 (0.525 a mile is stored as 0.5250).
 
 A terminal's rates are the defaults for drivers based there. A driver's own rate
 replaces the terminal's for that one field only; a rate left null on the driver
-falls back to the terminal. A trip will be able to override both. A rate that is
+falls back to the terminal. A trip can override both (R22,
+`docs/operations/trips.md`). A rate that is
 null on the trip, the driver and the terminal is unset, and pay for it cannot be
 worked out, so set every rate on every terminal that has drivers.
 

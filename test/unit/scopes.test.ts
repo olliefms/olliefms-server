@@ -52,10 +52,9 @@ describe("scope catalog", () => {
       ALL_SCOPES.filter((s) => SCOPE_CATALOG[s][flag]);
     expect(flagged("backlog")).toEqual(["hos:read", "hos:write", "hos:read:self"]);
     expect(flagged("serviceAccountsOnly")).toEqual(["positions:write"]);
-    expect(flagged("heldByNone")).toEqual(["loads:read:self"]);
+    expect(flagged("heldByNone")).toEqual([]);
     expect(flagged("retired")).toEqual([]);
     for (const scope of flagged("backlog")) expect(SCOPE_CATALOG[scope].reserved).toBeUndefined();
-    expect(SCOPE_CATALOG[SCOPE.loadsReadSelf].reserved).toBe("R22");
   });
 
   it("reserves each unrouted scope for the change that first enforces it", () => {
@@ -68,11 +67,10 @@ describe("scope catalog", () => {
       [/^devices:/, undefined],
       [/^events:read$/, undefined],
       [/^webhooks:/, "post-parity"],
-      [/^loads:read:self$/, "R22"],
-      [/^(loads:(?!read:self$)|rates:|customers:)/, undefined],
+      [/^(loads:|rates:|customers:)/, undefined],
       [/^pay:/, undefined],
       [/^(revenue-settlements|driver-settlements):/, "BACKFILL #396"],
-      [/^(trips|stops):/, "R22"],
+      [/^(trips|stops):/, undefined],
       [/^(check-calls|positions):/, "R23"],
       [/^(drivers|assets):/, undefined],
       [/^(facilities|terminals):/, undefined],

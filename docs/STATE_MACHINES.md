@@ -34,6 +34,7 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 24. [Seat and hitch](#24-seat-and-hitch)
 25. [Customer](#25-customer)
 26. [Load](#26-load)
+27. [Trip](#27-trip)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -925,13 +926,13 @@ Since R19 (migration 0031). One `facility` row per place; `created_by` reference
 | Active | `PATCH` `archived: true` | Archived |
 | Archived | `PATCH` `archived: false` | Active |
 | Active or Archived | `DELETE /v1/facilities/{id}` (`facilities:delete`) | Deleted |
-| Active or Archived | `DELETE` while a terminal or a load stop (later also a trip stop) refers to it | refused, 409 `facility-in-use` |
+| Active or Archived | `DELETE` while a terminal, a load stop or a trip stop refers to it | refused, 409 `facility-in-use` |
 | Active | `PATCH` `archived: true` while an active terminal is at it | refused, 409 `facility-in-use` |
 
 Invariants:
 
 - **F1.** `lat` and `lng` are both null or both set, in range (CHECKs `facility_coordinates_paired`, `facility_lat_range`, `facility_lng_range`). They come from the geocoder or are set by hand (section 20). A new address without coordinates in the same patch clears them and queues a geocode.
-- **F2.** Terminals and load stops refer to a facility (trip stops will, R22), with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays. An archived facility stays on the load stops that name it, but a stop newly given it is refused (L7).
+- **F2.** Terminals, load stops and trip stops of the trip's own refer to a facility, with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays. An archived facility stays on the load stops that name it, but a stop newly given it is refused (L7).
 - **F4.** An active terminal's facility is never archived (T4).
 - **F6.** Every terminal and facility write judges its caller with `currentAuthority` first in its read-committed transaction, so a demoted or disabled built-in account is refused (403 `insufficient_scope`) though its token still carries the scope.
 - **F5.** The address is stored in parts: line 1, city, state (uppercase) and country (ISO 3166-1 alpha-2, CHECK `facility_country_code`) required; line 2 and postal code optional. A patch replaces the whole address.
@@ -995,16 +996,16 @@ Invariants:
 
 ## 22. Driver
 
-Since R20 (migration 0033). One `driver` row per person who drives; `created_by` references `principal.id`. Every write goes through `src/drivers/store.ts`, which takes `FLEET_WRITE_LOCK` (`src/fleet/common.ts`, a transaction advisory lock shared with section 23 and 24 writes) before it reads anything. States: Active (`archived_at` null), Archived, Deleted (no row; *terminal*). Whether a driver is on a trip is not a state here: trips (R22) hold it.
+Since R20 (migration 0033). One `driver` row per person who drives; `created_by` references `principal.id`. Every write goes through `src/drivers/store.ts`, which takes `FLEET_WRITE_LOCK` (`src/fleet/common.ts`, a transaction advisory lock shared with section 23 and 24 writes) before it reads anything. States: Active (`archived_at` null), Archived, Deleted (no row; *terminal*). Whether a driver is on a trip is not a state here: trips hold it (section 27).
 
 | From | Event | To |
 | --- | --- | --- |
 | (none) | `POST /v1/drivers` | Active |
 | Active | `PATCH` `archived: true` | Archived |
-| Active | `PATCH` `archived: true` while seated in a truck | refused, 409 `driver-in-use` |
+| Active | `PATCH` `archived: true` while seated in a truck, or named on a trip not completed or cancelled | refused, 409 `driver-in-use` |
 | Archived | `PATCH` `archived: false` | Active |
 | Active or Archived | `DELETE /v1/drivers/{id}` (`drivers:delete`) | Deleted |
-| Active or Archived | `DELETE` while a seat (or, later, a trip) refers to it | refused, 409 `driver-in-use` |
+| Active or Archived | `DELETE` while a seat or a trip refers to it | refused, 409 `driver-in-use` |
 
 Invariants:
 
@@ -1019,19 +1020,19 @@ Invariants:
 
 ## 23. Truck and trailer
 
-Since R20 (migration 0033). One `truck` or `trailer` row per unit; `created_by` references `principal.id`. Every write goes through `src/assets/store.ts` under `FLEET_WRITE_LOCK`. States: Active (`archived_at` null), Archived, Deleted (no row; *terminal*); independently, In service (`out_of_service_at` null) or Out of service. Whether a unit is on a trip is not a state here: trips (R22) hold it.
+Since R20 (migration 0033). One `truck` or `trailer` row per unit; `created_by` references `principal.id`. Every write goes through `src/assets/store.ts` under `FLEET_WRITE_LOCK`. States: Active (`archived_at` null), Archived, Deleted (no row; *terminal*); independently, In service (`out_of_service_at` null) or Out of service. Whether a unit is on a trip is not a state here: trips hold it (section 27).
 
 | From | Event | To |
 | --- | --- | --- |
 | (none) | `POST /v1/trucks` or `/v1/trailers` | Active (Out of service with `outOfService: true`) |
 | Active | `PATCH` `archived: true` | Archived |
-| Active truck | `PATCH` `archived: true` with drivers seated or trailers hooked | refused, 409 `asset-in-use` |
-| Active trailer | `PATCH` `archived: true` while hooked | refused, 409 `asset-in-use` |
+| Active truck | `PATCH` `archived: true` with drivers seated or trailers hooked, or on a trip not completed or cancelled | refused, 409 `asset-in-use` |
+| Active trailer | `PATCH` `archived: true` while hooked, or on a trip not completed or cancelled | refused, 409 `asset-in-use` |
 | Archived | `PATCH` `archived: false` | Active (409 `name-taken` if an active unit has its number now) |
 | In service | `PATCH` `outOfService: true` | Out of service (`out_of_service_at` = now, reason optional) |
 | Out of service | `PATCH` `outOfService: false` | In service (reason cleared) |
 | Active or Archived | `DELETE` (`assets:delete`) | Deleted |
-| Active or Archived | `DELETE` while a seat or hitch (or, later, a trip) refers to it | refused, 409 `asset-in-use` |
+| Active or Archived | `DELETE` while a seat, hitch or trip refers to it | refused, 409 `asset-in-use` |
 
 Invariants:
 
@@ -1082,17 +1083,19 @@ Invariants:
 
 ## 26. Load
 
-Since R21 (migration 0036). One `load` row per customer order, with its planned stops (`load_stop`), revenue lines (`load_rate_item`) and, while cancelled, the lines it was booked with (`load_booked_rate_item`), all deleted with it. Every write goes through `src/loads/store.ts`, which locks the load row for update before it reads anything else of the load. Explicit: `load.status`, a generated column (`invoiced` when `invoiced_at` is set, else `cancelled` when `cancelled_at` is, else `open`), so it cannot disagree with the cancellation and invoice columns. Whether a load is assigned, dispatched or delivered is not stored: trips (R22) hold it.
+Since R21 (migration 0036). One `load` row per customer order, with its planned stops (`load_stop`), revenue lines (`load_rate_item`) and, while cancelled, the lines it was booked with (`load_booked_rate_item`), all deleted with it. Every write goes through `src/loads/store.ts`, which locks the load row for update before it reads anything else of the load. Explicit: `load.status`, a generated column (`invoiced` when `invoiced_at` is set, else `cancelled` when `cancelled_at` is, else `open`), so it cannot disagree with the cancellation and invoice columns. Whether a load is on a trip or delivered is not stored: trips hold it (section 27). Reads answer `deliveredAt` and, per stop, the trip stop that works it.
 
 | From | Event | To |
 | --- | --- | --- |
 | (none) | `POST /v1/loads` | Open |
 | Open | `PUT …/cancellation` `{reason, note?}` (`loads:cancel`) | Cancelled (revenue lines copied to `load_booked_rate_item`) |
+| Open [a trip not cancelled has a stop on it] | `PUT …/cancellation` | refused, 409 `load-on-trip` (cancel the trip first; a TONU is a trip cancellation, and the load is never cancelled with it) |
 | Cancelled | `PUT …/cancellation` | Cancelled (reason and note replaced; `cancelled_at` kept) |
 | Cancelled | `DELETE …/cancellation` | Open, with the booked lines put back as its revenue lines (409 `load-number-taken` if a live load of the customer has its number now) |
 | Open | `DELETE …/cancellation` | Open, unchanged |
 | Open [kind `administrative`] | `PUT …/invoice` `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) | Invoiced |
-| Open [kind `freight`] | `PUT …/invoice` | refused, 409 `load-not-delivered` (until R22: freight is invoiced once every delivery stop of its trips is completed) |
+| Open [kind `freight`, every delivery stop departed on a trip not cancelled] | `PUT …/invoice` | Invoiced |
+| Open [kind `freight`, otherwise] | `PUT …/invoice` | refused, 409 `load-not-delivered` |
 | Cancelled [reason `tonu`] | `PUT …/invoice` | Invoiced (still cancelled underneath), when the lines have a `tonu` line and no `linehaul` or `fuel_surcharge` (409 `load-tonu-lines`) |
 | Open or Cancelled [no lines, or a total of zero or less] | `PUT …/invoice` | refused, 409 `load-no-revenue` |
 | Cancelled [other reason] | `PUT …/invoice` | refused, 409 `load-cancelled` |
@@ -1101,19 +1104,67 @@ Since R21 (migration 0036). One `load` row per customer order, with its planned 
 | Invoiced | `PUT` or `DELETE …/cancellation` | refused, 409 `load-invoiced` |
 | Invoiced | `PATCH` anything but `notes` and `tags` that changes it | refused, 409 `load-invoiced` |
 | Open | `DELETE /v1/loads/{id}` (`loads:delete`) | Deleted (no row; *terminal*) |
+| Open [a trip, cancelled or not, has a stop on it] | `DELETE /v1/loads/{id}` | refused, 409 `load-on-trip` |
 | Cancelled | `DELETE /v1/loads/{id}` | refused, 409 `load-cancelled` (a cancelled load is a record, not a mistake) |
 | Invoiced | `DELETE /v1/loads/{id}` | refused, 409 `load-invoiced` |
 
 Invariants:
 
-- **L1.** A load number is unique per customer among loads not cancelled, ignoring case (partial unique index `load_customer_number_live`): 409 `load-number-taken`. A number left out on create is `LD-<year>-<n>` from `load_number_counter` (one row per UTC year, incremented under its row lock), skipping any number a load already has.
+- **L1.** A load number is unique per customer among loads not cancelled, ignoring case (partial unique index `load_customer_number_live`): 409 `load-number-taken`. A number left out on create is `LD-<year>-<n>` from `load_number_counter` (one row per year where the fleet is, the default terminal's time zone or UTC, incremented under its row lock), skipping any number a load already has.
 - **L2.** Cancellation columns are set together (`cancelled_at`, `cancelled_by`, `cancel_reason`), the note only with them, and reason `other` needs a note (CHECKs `load_cancellation_whole`, `load_cancel_other_note`); reasons come from the fixed list shared with trips (`CANCEL_REASONS`).
-- **L3.** Invoice columns are set together (`invoiced_at`, `invoiced_by`, `invoiced_on`), the number only with them (CHECK `load_invoice_whole`), and a cancelled load is invoiced only for reason `tonu` (CHECK `load_invoice_after_cancel`). An open freight load is invoiced only once delivered; until trips (R22) record deliveries, `invoiceLoad` refuses it (409 `load-not-delivered`), while administrative loads are invoiced any time.
+- **L3.** Invoice columns are set together (`invoiced_at`, `invoiced_by`, `invoiced_on`), the number only with them (CHECK `load_invoice_whole`), and a cancelled load is invoiced only for reason `tonu` (CHECK `load_invoice_after_cancel`). An open freight load is invoiced only once delivered: every delivery stop has a departure on a trip stop, not skipped, of a trip not cancelled (`loadDeliveredAt`, src/trips/coverage.ts); otherwise 409 `load-not-delivered`. Administrative loads are invoiced any time. A trip write that would undo a delivery of an invoiced load is refused (TR10).
 - **L4.** A partial update changes exactly the fields it names: nothing is recomputed or cleared as a side effect (issue #20; v2 lost a load's miles when its stop notes changed). A stops list edits stops named by id in place (only the fields given), adds those without an id and removes those left out; stop ids never change. A patch that changes nothing writes no row and no event, and an unchanged stops or revenue list on an invoiced load is not a change.
 - **L5.** Stop positions run 1, 2, 3 … in list order (unique index `load_stop_position`, CHECK `load_stop_position_range`); a stop's service type fits its type (CHECK `load_stop_service_type_fits`) and a window's end is not before its start (CHECK `load_stop_window_order`).
-- **L6.** Appointments are stored as instants with the stop's IANA time zone, the facility's unless given; a stop at a facility with no time zone needs one (409 `facility-unavailable`). A local time is read in that zone and refused when the zone skips or repeats it. A change of zone (given, or from a newly named facility) keeps the local clock times of appointments not given again: an 08:00 appointment moved from Chicago to Atlanta is 08:00 in Atlanta, refused (400) if that time does not exist there.
+- **L6.** Appointments are stored as instants with the stop's IANA time zone, the facility's unless given; a stop at a facility with no time zone needs one (409 `facility-unavailable`). A local time is read in that zone and refused when the zone skips or repeats it. A change of zone (given, or from a newly named facility) keeps the local clock times of appointments not given again: an 08:00 appointment moved from Chicago to Atlanta is 08:00 in Atlanta, refused (400) if that time does not exist there. Since R22 each stop has an `appointment_kind` (CHECK `load_stop_appointment_fits`): `to_schedule` has no times (not booked yet), `fcfs` a first come, first served window (start and end), `appointment` a booked time or window. Left out, the kind is `appointment` when a start is given, else the stop's own, else `to_schedule`. A load's first stop is a pickup, and no delivery is booked to start before the first pickup (400).
 - **L7.** A stop newly given a facility needs it active (409 `facility-unavailable`); the facility row is share locked for the write.
 - **L8.** An administrative load has no stops (409 `load-has-stops`; 400 on create). A load's kind is set at creation and never changes (409 `load-kind-fixed`), so a freight load cannot be emptied of stops and turned administrative to get past the delivery check.
 - **L9.** Revenue lines (exact, numeric(12, 2), negative for a deduction) are shown with `rates:read` and set with `rates:write` only. A revenue list edits lines named by id in place (only the fields given), adds those without an id and removes those left out, so a line keeps its id; a list that reads line for line as the lines are now is not a change, ids given or not. Cancelling copies the lines to `load_booked_rate_item` (answered as `bookedRateItems`, also under `rates:read`), each copy under the id of its line, so replacing them with a TONU fee keeps the booked rate; reinstating puts them back under those ids and empties the copy. Reinstating needs `rates:write` as well as `loads:cancel` when putting the booked lines back changes the lines (403 `insufficient_scope`, nothing written); when they are unchanged it writes no line. Invoicing needs at least one line and a total above zero (409 `load-no-revenue`).
 - **L10.** Each create, change and delete writes one event (`load.created`, `load.updated` with `payload.changed`, `load.deleted`) last in its transaction, shown to `loads:read`. Cancelling and invoicing name `status` with `cancellation` or `invoice` when the status changes, and `cancellation` or `invoice` alone when only its details do. Payloads never carry an amount.
-- **L11.** `loads:read:self` stays reserved: no load belongs to a driver or truck until trips exist (R22), so own reach matches none.
+- **L11.** `loads:read:self` reaches the loads with a stop on a trip, not cancelled, that the caller drives (or, for a device, its truck's), and shows only `id`, `loadNumber` and `specialInstructions` (ADR 0001 section 10.2).
+- **L12.** A load stop a trip stop names is not removed (409 `load-on-trip`; the foreign key refuses), and a load a trip uses is not deleted. Its facility, appointment and type still change on the load, and the trip stop follows them, until a trip arrives there (TR4).
+- **L13.** A load stop may carry a `label`, shown in place of the facility's name on the trip stops that name it unless the trip stop has its own (issue #20).
+
+## 27. Trip
+
+Since R22 (migration 0037). One `trip` row per run of a truck and its driver (or team) through stops, with its trailers (`trip_trailer`, front to back, at most three) and its stops (`trip_stop`), both deleted with it. A trip stop is either one of a load's planned stops (`load_stop_id`: its facility, appointment and pickup or delivery type are the load stop's) or one of the trip's own (`kind` relay, empty_move, fuel, terminal, maintenance or waypoint, with its own facility, time zone and optional planned time); either way, what happened there is on the trip stop: `eta`, `actual_arrival`, `actual_departure`, `skipped_at`. One trip can carry the stops of several loads, and a load can be split across trips (a relay). Every write goes through `src/trips/store.ts`, which takes `FLEET_WRITE_LOCK` first, then locks the trip row for update, then any load rows it links to (in id order). Explicit: `trip.status`, a generated column: `cancelled` when `cancelled_at` is set, else `completed` (`completed_at`), `delivered` (`delivered_at`), `in_transit` (`started_at`), `dispatched` (`dispatched_at`), `assigned` (a truck and a driver), else `planned`. `started_at` and `delivered_at` are never given: the store sets them from the stops' actual times after every stop write.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/trips` (`trips:write`; `stops` need `stops:write`, `payRates` need `pay:write`) | Planned, or Assigned with a truck and a driver |
+| Planned | `PATCH` giving a truck and a driver (a truck newly named brings its seated drivers and hooked trailers when none are given and the trip has none) | Assigned |
+| Assigned | `PATCH` clearing the truck or the driver | Planned |
+| Planned | `PUT …/dispatch` | refused, 409 `trip-state` |
+| Assigned | `PUT …/dispatch` [stops; truck, drivers and trailers active, truck and trailers in service; none on another dispatched or in-transit trip; no cancelled load] | Dispatched |
+| Assigned | `PUT …/dispatch` [no stops] | refused, 409 `trip-state` |
+| Assigned | `PUT …/dispatch` [the first stop not skipped is a load stop still `to_schedule`] | refused, 409 `stop-unscheduled` (later unscheduled stops are counted in `unscheduledStops`, a warning) |
+| Assigned | `PUT …/dispatch` [equipment busy] | refused, 409 `on-another-trip` |
+| Dispatched | `DELETE …/dispatch` [no stop reached or skipped] | Assigned |
+| Dispatched | `PATCH …/stops/{stopId}` departing the first pickup not skipped (on a trip with no pickup, the first stop not skipped) | In transit |
+| In transit | `PATCH …/stops/{stopId}` departing the last stop, every stop departed or skipped and the last not skipped not a waypoint | Delivered; then the one Assigned trip whose `previousTripId` is this trip, with its truck or one of its drivers, is dispatched if it passes the dispatch checks (none, or more than one: nothing) |
+| Delivered | a stop's departure cleared, or a stop added | In transit (the progress columns follow the stops) |
+| Delivered | `PUT …/completion` | Completed |
+| Completed | `DELETE …/completion` | Delivered |
+| Planned, Assigned or Dispatched [no stop departed] | `PUT …/cancellation` `{reason, note?}` | Cancelled (`dispatched_at` kept) |
+| Dispatched [a stop departed, such as a fuel stop or a relayed delivery] | `PUT …/cancellation` | refused, 409 `trip-state` (change the stops instead) |
+| Dispatched | `PUT …/cancellation` `{reason: tonu, releasedAt?}` | Cancelled; the stop the truck is waiting at (arrived, not departed) is departed at `releasedAt`, else now. The loads are not touched |
+| Planned or Assigned | `PUT …/cancellation` `{reason: tonu}` | refused, 409 `trip-state` |
+| In transit, Delivered or Completed | `PUT …/cancellation` | refused, 409 `trip-state` (stops already left: change the stops to deliver the freight somewhere) |
+| Cancelled | `DELETE …/cancellation` [loads not cancelled; its load stops not on another live trip; if it was dispatched, the dispatch checks] | the state its columns give (Planned … Dispatched); a departure the TONU wrote is cleared, so the truck is back waiting at that stop |
+| Never dispatched | `DELETE /v1/trips/{id}` (`trips:delete`) | Deleted |
+| Dispatched once, or another trip follows it | `DELETE /v1/trips/{id}` | refused, 409 `trip-in-use` |
+
+Invariants:
+
+- **TR1.** A trip number is unique ignoring case (unique index `trip_number_unique`): 409 `trip-number-taken`. One left out is `TR-<year>-<n>` from `trip_number_counter`, by the fleet's year, skipping any a trip has.
+- **TR2.** `co_driver_id` needs a `driver_id` and differs from it (CHECK `trip_co_driver`). Progress columns come in order: started needs dispatched, delivered needs started, completed needs delivered (CHECK `trip_dispatch_whole`). Cancellation columns are whole, reason `other` needs a note, a cancelled trip never had its freight aboard (CHECK `trip_cancel_before_start`), and a TONU was dispatched (CHECK `trip_tonu_dispatched`).
+- **TR3.** A trip stop is a load's stop or the trip's own, never both: `load_stop_id` set exactly when `kind`, `facility_id` and `timezone` are not, and only an own stop has planned times (CHECK `trip_stop_own_or_load`). Departure needs arrival and is not before it; a skipped stop has no arrival (CHECK `trip_stop_actuals`).
+- **TR4.** A load stop is carried by at most one trip stop that is not skipped on a trip not cancelled: 409 `load-stop-on-trip`, checked under the load row's lock. A stop of a cancelled or invoiced load is not newly put on a trip (409 `load-cancelled`, `load-invoiced`). A load stop a trip not cancelled has arrived at keeps its type, facility, time zone and appointment (a load PATCH changing them: 409 `load-on-trip`); its reference, label and notes still change. A skipped trip stop does not carry its load: it neither blocks the load's cancellation nor gives its drivers `loads:read:self` reach.
+- **TR5.** Stops are worked in order. An arrival waits for every earlier stop to be departed or skipped; a stop's times and skip do not change once a later stop is reached; actual times are recorded only on a dispatched trip (409 `trip-state`) and at most 15 minutes ahead of the server's clock (400). All 409 `stop-order` unless noted.
+- **TR6.** Editing the stop list (issue #20) keeps the stops up to the last one reached first, in their order, at the same facility or load stop (409 `stop-order`); the rest are added, removed, reordered and edited freely. Stop ids never change, and the chain (`previous_trip_id`) changes only when given.
+- **TR7.** `previous_trip_id` names another trip, not cancelled, whose own chain does not lead back to this one (409 `trip-chain`). A trip another trip follows is not deleted (the foreign key; 409 `trip-in-use`).
+- **TR8.** A truck, driver or trailer is on at most one Dispatched or In-transit trip; dispatch, reinstatement and a change of equipment on a dispatched trip check it under the fleet lock (409 `on-another-trip`). Driver, truck and trailer archiving refuses one named on a trip not completed or cancelled.
+- **TR9.** A completed or cancelled trip takes `notes`, `internalNotes` and `tripNumber` only (409 `trip-state`), so miles, pay rates and the chain of a cancelled trip are fixed until it is reinstated. A dispatched trip keeps a truck and a driver.
+- **TR10.** After every trip write, each invoiced load whose stops the trip carries must still be delivered (L3), else 409 `load-invoiced` and nothing is written.
+- **TR11.** Pay rates are the trip's own (`pay:write` to set), each resolved for each driver as the trip's, else the driver's, else the driver's terminal's. At dispatch (and auto-dispatch, and for a driver added to a dispatched trip) each driver's driver-else-terminal rates are copied to `trip_pay_snapshot`; from then on the trip resolves the trip's own rate, else the snapshot, so later driver or terminal rate changes never reprice it. Undispatch drops the snapshot; cancel and reinstate keep it. Pay is worked out per driver on the whole trip: loaded and deadhead miles (entered by hand, never recomputed) at their rates, service stops (pickups, deliveries, relays, empty moves, not skipped) beyond the first two at the extra-stop fee, and at each service stop the time from the later of arrival and appointment start to departure, beyond the free dwell time, at the detention rate; a stop arrived at more than `lateGraceMinutes` after its appointment (window end) pays no detention, and a late stop with no grace set makes detention null. A cancelled trip pays no loaded miles and no extra stops; one cancelled as `tonu` adds the flat `tonuPay`. Shown with `pay:read` only.
+- **TR12.** Each create, change and delete writes one event (`trip.created`, `trip.updated` with `payload.changed`, `trip.deleted`), with `payload.owners` naming the drivers and truck after the write; a stop write names `stopId`. An auto-dispatch writes its own `trip.updated` (`changed: ["status", "dispatch"]`, `after`: the trip that delivered). Events go to `trips:read`, and to `trips:read:self` holders who are among the owners.
+

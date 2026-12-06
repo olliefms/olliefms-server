@@ -1,8 +1,9 @@
-import { and, asc, eq, exists, gt, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, gt, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { customerFor } from "../customers/store.js";
 import type { Tx } from "../db/client.js";
 import {
+  type AppointmentKind,
   type CancelReason,
   customer,
   facility,
@@ -17,10 +18,12 @@ import {
   SERVICE_TYPES_FOR,
   type ServiceType,
   type StopType,
-  terminal,
+  trip,
+  tripStop,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
-import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { fleetToday } from "../fleet/common.js";
+import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   facilityUnavailable,
   loadCancelled,
@@ -30,9 +33,18 @@ import {
   loadNoRevenue,
   loadNotDelivered,
   loadNumberTaken,
+  loadOnTrip,
   loadTonuLines,
   Problem,
 } from "../http/problems.js";
+import {
+  carriedBy,
+  coverageOf,
+  deliveredAtOf,
+  loadDeliveredAt,
+  loadOnLiveTrip,
+  type StopCoverage,
+} from "../trips/coverage.js";
 import { parseAppointment, wallClockIn } from "./time.js";
 
 // Every write to a load, its stops and its revenue lines. Each runs in its
@@ -48,6 +60,8 @@ export type StopRow = typeof loadStop.$inferSelect & {
   facilityName: string;
   facilityCity: string;
   facilityState: string;
+  // The trip stop that works it, on a trip not cancelled; null when none.
+  trip: StopCoverage | null;
 };
 export type RateItemRow = typeof loadRateItem.$inferSelect;
 export type LoadRecord = LoadRow & {
@@ -55,6 +69,8 @@ export type LoadRecord = LoadRow & {
   stops: StopRow[];
   rateItems: RateItemRow[];
   bookedRateItems: RateItemRow[];
+  // The last delivery's departure, once every delivery stop is departed on a trip.
+  deliveredAt: Date | null;
 };
 
 export type StopFields = {
@@ -62,15 +78,18 @@ export type StopFields = {
   serviceType?: ServiceType | null | undefined;
   facilityId: string;
   timezone?: string | undefined;
-  appointmentStart: string;
+  appointmentKind?: AppointmentKind | undefined;
+  appointmentStart?: string | undefined;
   appointmentEnd?: string | null | undefined;
   reference?: string | null | undefined;
+  label?: string | null | undefined;
   notes?: string | null | undefined;
 };
 // Some of a stop's fields: for an existing stop, only those given change.
 export type StopEdit = { [K in keyof StopFields]?: StopFields[K] | undefined };
 // An entry of a load's stop list: with an id, an edit of that stop; without,
-// a new stop, which needs type, facilityId and appointmentStart.
+// a new stop, which needs type and facilityId, and appointmentStart unless it
+// is to be scheduled.
 export type StopInput = StopEdit & { id?: string | undefined };
 
 // An entry of a load's revenue lines: with an id, an edit of that line (only
@@ -153,9 +172,9 @@ async function guardNumber<T>(write: Promise<T>): Promise<T> {
 }
 
 // A number for a load created without one: LD-<year>-<n>, n counting up from
-// 1 each year, skipping any a load already carries.
+// 1 each year (the year where the fleet is), skipping any a load already carries.
 async function nextLoadNumber(tx: Tx, now: Date): Promise<string> {
-  const year = now.getUTCFullYear();
+  const year = Number((await fleetToday(tx, now)).slice(0, 4));
   for (;;) {
     const [row] = await tx
       .insert(loadNumberCounter)
@@ -207,9 +226,11 @@ type StopValues = {
   serviceType: ServiceType | null;
   facilityId: string;
   timezone: string;
-  appointmentStart: Date;
+  appointmentKind: AppointmentKind;
+  appointmentStart: Date | null;
   appointmentEnd: Date | null;
   reference: string | null;
+  label: string | null;
   notes: string | null;
 };
 
@@ -218,10 +239,22 @@ const STOP_FIELDS = [
   "serviceType",
   "facilityId",
   "timezone",
+  "appointmentKind",
   "appointmentStart",
   "appointmentEnd",
   "reference",
+  "label",
   "notes",
+] as const;
+
+// What a stop a trip has reached keeps (writeStops).
+const REACHED_FIXED = [
+  "type",
+  "facilityId",
+  "timezone",
+  "appointmentKind",
+  "appointmentStart",
+  "appointmentEnd",
 ] as const;
 
 const sameValue = (a: unknown, b: unknown) =>
@@ -247,9 +280,18 @@ async function stopValues(
 ): Promise<StopValues> {
   const facilityId = edit.facilityId ?? before?.facilityId;
   const type = edit.type ?? before?.type;
-  if (!facilityId || !type || (!before && edit.appointmentStart === undefined)) {
-    throw badInput(`stops[${index}]: a new stop needs type, facilityId and appointmentStart`);
+  if (!facilityId || !type) {
+    throw badInput(`stops[${index}]: a new stop needs type and facilityId`);
   }
+  // The kind given; else a booked appointment when a time is given (or the
+  // stop had one), else to be scheduled.
+  const appointmentKind: AppointmentKind =
+    edit.appointmentKind ??
+    (edit.appointmentStart !== undefined
+      ? before?.appointmentKind === "fcfs"
+        ? "fcfs"
+        : "appointment"
+      : (before?.appointmentKind ?? "to_schedule"));
   const place = await facilityOf(tx, facilityId, facilities);
   const newPlace = facilityId !== before?.facilityId;
   if (newPlace && place.archived) {
@@ -269,29 +311,49 @@ async function stopValues(
     before && timezone !== before.timezone
       ? appointment(wallClockIn(at, before.timezone), timezone, field, index)
       : at;
-  const appointmentStart =
-    edit.appointmentStart !== undefined
-      ? appointment(edit.appointmentStart, timezone, "appointmentStart", index)
-      : kept(before?.appointmentStart as Date, "appointmentStart");
-  const appointmentEnd =
-    edit.appointmentEnd === undefined
-      ? before?.appointmentEnd
-        ? kept(before.appointmentEnd, "appointmentEnd")
-        : null
-      : edit.appointmentEnd === null
-        ? null
-        : appointment(edit.appointmentEnd, timezone, "appointmentEnd", index);
-  if (appointmentEnd !== null && appointmentEnd < appointmentStart) {
-    throw badInput(`stops[${index}].appointmentEnd: must not be before appointmentStart`);
+  let appointmentStart: Date | null = null;
+  let appointmentEnd: Date | null = null;
+  if (appointmentKind === "to_schedule") {
+    if ((edit.appointmentStart ?? null) !== null || (edit.appointmentEnd ?? null) !== null) {
+      throw badInput(`stops[${index}]: a stop to be scheduled has no appointment times`);
+    }
+  } else {
+    appointmentStart =
+      edit.appointmentStart !== undefined
+        ? appointment(edit.appointmentStart, timezone, "appointmentStart", index)
+        : before?.appointmentStart
+          ? kept(before.appointmentStart, "appointmentStart")
+          : null;
+    appointmentEnd =
+      edit.appointmentEnd === undefined
+        ? before?.appointmentEnd
+          ? kept(before.appointmentEnd, "appointmentEnd")
+          : null
+        : edit.appointmentEnd === null
+          ? null
+          : appointment(edit.appointmentEnd, timezone, "appointmentEnd", index);
+    if (appointmentStart === null) {
+      throw badInput(`stops[${index}].appointmentStart: needed unless the stop is to be scheduled`);
+    }
+    if (appointmentKind === "fcfs" && appointmentEnd === null) {
+      throw badInput(
+        `stops[${index}].appointmentEnd: a first come, first served stop needs its window's end`,
+      );
+    }
+    if (appointmentEnd !== null && appointmentEnd < appointmentStart) {
+      throw badInput(`stops[${index}].appointmentEnd: must not be before appointmentStart`);
+    }
   }
   return {
     type,
     serviceType,
     facilityId,
     timezone,
+    appointmentKind,
     appointmentStart,
     appointmentEnd,
     reference: edit.reference !== undefined ? edit.reference : (before?.reference ?? null),
+    label: edit.label !== undefined ? edit.label : (before?.label ?? null),
     notes: edit.notes !== undefined ? edit.notes : (before?.notes ?? null),
   };
 }
@@ -324,10 +386,63 @@ async function writeStops(
     const { id: _id, ...edit } = entry;
     planned.push({ id, values: await stopValues(tx, prior, edit, index, facilities) });
   }
+  // Freight is picked up before it is delivered: the first stop is a pickup,
+  // and no delivery is booked to start before the first pickup.
+  if (planned.length) {
+    const first = planned[0]?.values;
+    if (first?.type !== "pickup") throw badInput("stops[0].type: a load's first stop is a pickup");
+    const firstPickupAt = first.appointmentStart;
+    for (const [index, p] of planned.entries()) {
+      const at = p.values.appointmentStart;
+      if (p.values.type === "delivery" && firstPickupAt && at && at < firstPickupAt) {
+        throw badInput(
+          `stops[${index}].appointmentStart: a delivery starts no earlier than the first pickup`,
+        );
+      }
+    }
+  }
+  // A stop a trip has reached is history: its type, place and appointment
+  // are what the trip's progress and the load's delivery were judged on, and
+  // detention is counted from them.
+  const reached = new Set(
+    before.length
+      ? (
+          await tx
+            .select({ id: tripStop.loadStopId })
+            .from(tripStop)
+            .innerJoin(trip, eq(trip.id, tripStop.tripId))
+            .where(
+              and(
+                inArray(
+                  tripStop.loadStopId,
+                  before.map((s) => s.id),
+                ),
+                isNotNull(tripStop.actualArrival),
+                isNull(trip.cancelledAt),
+              ),
+            )
+        ).map((r) => r.id as string)
+      : [],
+  );
+  for (const [index, p] of planned.entries()) {
+    if (p.id === null || !reached.has(p.id)) continue;
+    const prior = byId.get(p.id) as typeof loadStop.$inferSelect;
+    const moved = REACHED_FIXED.find((f) => !sameValue(prior[f], p.values[f]));
+    if (moved) {
+      throw loadOnTrip(`stops[${index}].${moved}: a trip has reached this stop; it no longer changes`);
+    }
+  }
   let changed = false;
   const gone = before.filter((s) => !seen.has(s.id)).map((s) => s.id);
   if (gone.length) {
-    await tx.delete(loadStop).where(inArray(loadStop.id, gone));
+    try {
+      await tx.delete(loadStop).where(inArray(loadStop.id, gone));
+    } catch (err) {
+      if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
+        throw loadOnTrip("A trip has a stop on a load stop being removed; take it off the trip first");
+      }
+      throw err;
+    }
     changed = true;
   }
   // Positions are unique per load: move the kept stops out of the way first.
@@ -647,6 +762,12 @@ export async function cancelLoad(
   if (c.reason === "other" && note === null)
     throw badInput("note: a cancellation for reason other needs a note");
   const fresh = before.cancelledAt === null;
+  const onTrip = fresh ? await loadOnLiveTrip(tx, id) : null;
+  if (onTrip) {
+    throw loadOnTrip(
+      `Trip ${onTrip} carries this load; cancel that trip (a TONU is a trip cancellation) or take the load's stops off it first`,
+    );
+  }
   if (!fresh && before.cancelReason === c.reason && before.cancelNote === note) return findLoad(tx, id);
   if (fresh) {
     // Keep the booked lines, so replacing them (with a TONU fee, say) loses nothing.
@@ -724,19 +845,10 @@ export async function reinstateLoad(
 
 export type Invoice = { invoiceNumber?: string | null | undefined; invoicedOn?: string | undefined };
 
-// Today's date where the fleet is: in the default terminal's time zone, or UTC.
-async function fleetToday(tx: Tx, now: Date): Promise<string> {
-  const [home] = await tx
-    .select({ timezone: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  return new Intl.DateTimeFormat("en-CA", { timeZone: home?.timezone ?? "UTC" }).format(now);
-}
-
 // Mark the load invoiced, or correct its invoice number or date. What may be
 // invoiced is what was earned: an administrative load at any time, a load
-// cancelled as a TONU, and a freight load once delivered. Deliveries are
-// recorded on trips (R22); until then an open freight load is refused.
+// cancelled as a TONU, and a freight load once every delivery stop has been
+// departed on a trip that is not cancelled.
 export async function invoiceLoad(
   tx: Tx,
   actor: SignedIn,
@@ -749,9 +861,14 @@ export async function invoiceLoad(
   if (before.cancelledAt !== null && before.cancelReason !== "tonu") {
     throw loadCancelled("A cancelled load is invoiced only when it was cancelled as a TONU");
   }
-  if (before.cancelledAt === null && before.invoicedAt === null && before.kind === "freight") {
+  if (
+    before.cancelledAt === null &&
+    before.invoicedAt === null &&
+    before.kind === "freight" &&
+    (await loadDeliveredAt(tx, id)) === null
+  ) {
     throw loadNotDelivered(
-      "A freight load is invoiced once delivered, and deliveries are recorded on trips, which are not built yet",
+      "A freight load is invoiced once every delivery stop is departed on a trip that is not cancelled",
     );
   }
   const fresh = before.invoicedAt === null;
@@ -799,7 +916,8 @@ export async function voidInvoice(tx: Tx, actor: SignedIn, id: string): Promise<
   return findLoad(tx, id);
 }
 
-// False when there is no such load. An invoiced load cannot be deleted.
+// False when there is no such load. An invoiced load cannot be deleted, and
+// nor can one a trip uses (cancelled trips included: they are history).
 export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<boolean> {
   const before = await lockLoad(tx, id);
   if (!before) return false;
@@ -807,7 +925,14 @@ export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<b
   if (before.cancelledAt !== null) {
     throw loadCancelled("A cancelled load is kept as a record; only an open load is deleted");
   }
-  await tx.delete(load).where(eq(load.id, id));
+  try {
+    await tx.delete(load).where(eq(load.id, id));
+  } catch (err) {
+    if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
+      throw loadOnTrip("A trip uses this load; take its stops off the trip (or delete the trip) first");
+    }
+    throw err;
+  }
   loadEvent(tx, actor, "deleted", id, { loadNumber: before.loadNumber });
   return true;
 }
@@ -843,9 +968,15 @@ async function withChildren(
     .from(loadBookedRateItem)
     .where(inArray(loadBookedRateItem.loadId, ids))
     .orderBy(asc(loadBookedRateItem.loadId), asc(loadBookedRateItem.position));
+  const covered = await coverageOf(db, ids);
+  const delivered = await deliveredAtOf(
+    db,
+    rows.filter((r) => r.row.kind === "freight").map((r) => r.row.id),
+  );
   return rows.map(({ row, customerName }) => ({
     ...row,
     customerName,
+    deliveredAt: delivered.get(row.id) ?? null,
     stops: stops
       .filter((s) => s.stop.loadId === row.id)
       .map((s) => ({
@@ -853,6 +984,7 @@ async function withChildren(
         facilityName: s.facilityName,
         facilityCity: s.facilityCity,
         facilityState: s.facilityState,
+        trip: covered.get(s.stop.id) ?? null,
       })),
     rateItems: rates.filter((r) => r.loadId === row.id),
     bookedRateItems: booked.filter((r) => r.loadId === row.id),
@@ -880,14 +1012,18 @@ export async function listLoads(
     facilityId?: string | undefined;
     tag?: string | undefined;
     q?: string | undefined;
+    // Only the loads on this driver's or truck's trips (own reach), or none.
+    carrier?: { driverId: string } | { truckId: string } | "none" | undefined;
   },
 ): Promise<LoadRecord[]> {
+  if (q.carrier === "none") return [];
   const rows = await db
     .select(loadColumns)
     .from(load)
     .innerJoin(customer, eq(customer.id, load.customerId))
     .where(
       and(
+        q.carrier ? carriedBy(db, load.id, q.carrier) : undefined,
         q.status ? eq(load.status, q.status) : undefined,
         q.customerId ? eq(load.customerId, q.customerId) : undefined,
         q.facilityId

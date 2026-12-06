@@ -459,18 +459,21 @@ the admin guide. Who may do what, by role:
 | | Owner | Fleet manager | Dispatcher | Driver |
 |---|---|---|---|---|
 | Read and change customers and loads | yes | yes | yes | no |
+| See the load number and driver instructions of loads on own trips | yes | yes | yes | yes |
 | See and set revenue lines (`rates:read`, `rates:write`) | yes | yes | yes | no |
 | Cancel and reinstate loads; invoice and void | yes | yes | yes | no |
-| Delete loads (not once invoiced) | yes | yes | no | no |
+| Delete loads (not once invoiced, nor once on a trip) | yes | yes | no | no |
 
-A load's status is open, cancelled or invoiced. Whether it is assigned,
-dispatched or delivered will come from its trips (R22), so it can never
-disagree with them. A TONU (truck ordered, not used) is a cancellation reason;
+A load's status is open, cancelled or invoiced. Whether it is on a trip and
+when it was delivered come from its trips (each stop shows the trip carrying
+it and the actual times there, and the load shows `deliveredAt`), so they can
+never disagree. A TONU (truck ordered, not used) is a cancellation reason;
 a load cancelled as a TONU can still be invoiced for the TONU fee. An
 administrative load can be invoiced any time. A freight load is invoiced once
-it is delivered; deliveries are recorded on trips, so until trips arrive (R22)
-an open freight load cannot be invoiced. An invoiced load is closed except for
-its notes and tags until the invoice is voided.
+every delivery stop has been departed on a trip. An invoiced load is closed
+except for its notes and tags until the invoice is voided. A load a trip still
+carries cannot be cancelled until that trip is cancelled or its stops are
+taken off it.
 
 Every change to a load changes only the fields it names. Changing a stop's
 notes, for instance, never touches the load's miles or its other stops, and a
@@ -484,6 +487,38 @@ tendered again under its number. Customers are archived, never deleted; an
 archived one keeps its loads and gets no new ones. Writes are checked against
 the caller's account as it is now, as for terminals. This feature adds no
 setting.
+
+## Trips
+
+A trip is one run of a truck and its driver (or team) through a list of stops
+(`/v1/trips`). A trip stop is either one of a load's planned stops, so one trip
+can carry several loads and one load can be relayed across trips, or a stop of
+the trip's own (relay, empty move, fuel, terminal, maintenance, waypoint). The
+load keeps the plan; the trip stop records what happened: ETA, arrival,
+departure, or that it was skipped. `src/llms.txt` has the API detail and
+`docs/operations/trips.md` the admin guide. Who may do what, by role:
+
+| | Owner | Fleet manager | Dispatcher | Driver or truck device |
+|---|---|---|---|---|
+| Read every trip and its stops | yes | yes | yes | own trips only |
+| Create and change trips, change stops, dispatch, cancel, complete | yes | yes | yes | no |
+| Record ETA, arrival and departure at stops | yes | yes | yes | own trips only |
+| See and set trip pay rates and pay (`pay:read`, `pay:write`) | yes | yes | no | no |
+| Delete a trip never dispatched | yes | yes | no | no |
+
+A trip's status follows from what has been recorded: planned, assigned (a
+truck and a driver), dispatched, in transit (the first pickup departed),
+delivered (every stop departed or skipped), completed (closed by the office)
+or cancelled. A TONU is a trip cancelled with reason `tonu` after dispatch,
+before freight is aboard; it does not cancel the load, which is cancelled as a
+TONU on its own. A trip that names the trip before it (`previousTripId`) is
+dispatched by itself when that trip delivers, if it has the same truck or
+driver. The stop list can be edited in place at any time: stops already
+reached stay first, and the rest can be added, removed, reordered, relabelled
+or skipped. Miles are entered by hand, and pay is worked out per driver from
+the trip's, else the driver's, else the terminal's rates. A driver or truck
+on a dispatched or moving trip cannot go out on another, and one on any open
+trip cannot be archived. This feature adds no setting.
 
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /

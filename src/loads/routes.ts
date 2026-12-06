@@ -2,6 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { assertStillHolds } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
+import { reachFilter } from "../core/auth/reach.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
@@ -29,6 +30,7 @@ import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad } from "../policy/loads.js";
+import { loadOwners } from "../trips/coverage.js";
 import {
   cancelLoad,
   createLoad,
@@ -65,7 +67,24 @@ const Stop = z
       .nullable()
       .openapi({ description: "The end of a window; null for a set time" }),
     reference: z.string().nullable().openapi({ description: "Pickup or delivery number" }),
+    label: z.string().nullable().openapi({
+      description: "Shown in place of the facility's name (Bldg 1A); a trip stop's own label wins",
+    }),
     notes: z.string().nullable(),
+    trip: z
+      .object({
+        id: z.string(),
+        tripNumber: z.string(),
+        actualArrival: z
+          .string()
+          .nullable()
+          .openapi({ description: "In the stop's time zone, with its offset" }),
+        actualDeparture: z.string().nullable(),
+      })
+      .nullable()
+      .openapi({
+        description: "The trip stop that works this stop, on a trip not cancelled; null when none",
+      }),
   })
   .openapi("LoadStop");
 
@@ -84,7 +103,7 @@ const Load = z
     loadNumber: z.string(),
     status: z.enum(LOAD_STATUSES).openapi({
       description:
-        "open, cancelled or invoiced. Whether it is assigned, dispatched or delivered is the trips' to say (R22).",
+        "open, cancelled or invoiced. Whether it is on a trip or delivered is the trips' to say: see deliveredAt and each stop's trip.",
     }),
     kind: z.enum(LOAD_KINDS).openapi({
       description:
@@ -105,6 +124,10 @@ const Load = z
     specialInstructions: z.string().nullable().openapi({ description: "For the driver" }),
     notes: z.string().nullable().openapi({ description: "For the office only" }),
     tags: z.array(z.string()),
+    deliveredAt: z.string().datetime().nullable().openapi({
+      description:
+        "The last delivery's departure, once every delivery stop is departed on a trip not cancelled; a freight load is invoiced from then",
+    }),
     stops: z.array(Stop).openapi({ description: "The planned pickups and deliveries, in order" }),
     rateItems: z
       .array(RateItem)
@@ -135,7 +158,10 @@ const Load = z
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
   })
-  .openapi("Load");
+  .openapi("Load", {
+    description:
+      "A caller with only loads:read:self sees id, loadNumber and specialInstructions and no other field.",
+  });
 
 const appointmentIn = z
   .string()
@@ -158,6 +184,7 @@ const stopFields = {
   appointmentStart: appointmentIn,
   appointmentEnd: appointmentIn.nullable(),
   reference: optionalLine(100),
+  label: optionalLine(100),
   notes: multiLine(10_000).nullable(),
 };
 
@@ -170,6 +197,7 @@ const NewStop = z
     appointmentStart: stopFields.appointmentStart,
     appointmentEnd: stopFields.appointmentEnd.optional(),
     reference: stopFields.reference.optional(),
+    label: stopFields.label.optional(),
     notes: stopFields.notes.optional(),
   })
   .strict()
@@ -183,6 +211,7 @@ const StopEditFields = {
   appointmentStart: stopFields.appointmentStart.optional(),
   appointmentEnd: stopFields.appointmentEnd.optional(),
   reference: stopFields.reference.optional(),
+  label: stopFields.label.optional(),
   notes: stopFields.notes.optional(),
 };
 
@@ -341,6 +370,7 @@ const LoadId = z.object({ id: z.string() });
 const StopId = z.object({ id: z.string(), stopId: z.string() });
 
 const scoped = (scope: Scope) => ({ kind: "scoped", scopes: [scope] }) as const;
+const readScoped = { kind: "scoped", scopes: [SCOPE.loadsRead, SCOPE.loadsReadSelf] } as const;
 const missing = problemResponse("No such load (not-found)");
 const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
 const loadAnswer = (description: string) => ({ description, content: json(Load) });
@@ -348,7 +378,8 @@ const loadAnswer = (description: string) => ({ description, content: json(Load) 
 const writeConflicts =
   "The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived " +
   "or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), " +
-  "an administrative load would have stops (load-has-stops), or idempotency-in-progress";
+  "an administrative load would have stops (load-has-stops), a stop being removed is on a trip (load-on-trip), " +
+  "or idempotency-in-progress";
 
 const listRoute = classifyRoute(
   createRoute({
@@ -357,7 +388,10 @@ const listRoute = classifyRoute(
     tags: ["loads"],
     operationId: "loads.list",
     summary: "List loads, oldest first",
-    middleware: [requireScope(SCOPE.loadsRead)],
+    description:
+      "With loads:read:self, only the loads with a stop on one of the caller's trips (not cancelled), each " +
+      "showing its id, load number and special instructions only.",
+    middleware: [requireScope(SCOPE.loadsRead, SCOPE.loadsReadSelf)],
     request: { query: ListQuery },
     responses: {
       200: {
@@ -367,7 +401,7 @@ const listRoute = classifyRoute(
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
     },
   }),
-  scoped(SCOPE.loadsRead),
+  readScoped,
 );
 
 const getRoute = classifyRoute(
@@ -377,11 +411,14 @@ const getRoute = classifyRoute(
     tags: ["loads"],
     operationId: "loads.get",
     summary: "Read one load",
-    middleware: [requireScope(SCOPE.loadsRead)],
+    description:
+      "With loads:read:self, a load with a stop on one of the caller's trips (not cancelled), showing its id, " +
+      "load number and special instructions only; any other is not found.",
+    middleware: [requireScope(SCOPE.loadsRead, SCOPE.loadsReadSelf)],
     request: { params: LoadId },
     responses: { 200: loadAnswer("The load"), 404: missing },
   }),
-  scoped(SCOPE.loadsRead),
+  readScoped,
 );
 
 const createLoadRoute = classifyRoute(
@@ -465,14 +502,15 @@ const deleteRoute = classifyRoute(
     summary: "Delete a load",
     description:
       "For an open load entered by mistake. An invoiced load is refused (409 load-invoiced), and so is a " +
-      `cancelled one, which is kept as a record (409 load-cancelled). ${IDEMPOTENT}`,
+      "cancelled one, which is kept as a record (409 load-cancelled), and one a trip uses, cancelled trips " +
+      `included (409 load-on-trip). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsDelete)],
     request: { params: LoadId },
     responses: {
       204: { description: "Deleted" },
       404: missing,
       409: problemResponse(
-        "The load is invoiced (load-invoiced) or cancelled (load-cancelled), or idempotency-in-progress",
+        "The load is invoiced (load-invoiced), cancelled (load-cancelled) or used by a trip (load-on-trip), or idempotency-in-progress",
       ),
       ...keyResponses,
     },
@@ -491,14 +529,17 @@ const cancelRoute = classifyRoute(
       "tonu (truck ordered, not used) is a reason like the others; a load cancelled as a TONU can still be " +
       "invoiced, for the TONU fee. An invoiced load is refused (409 load-invoiced). The load's other fields, " +
       "revenue lines included, stay as they are, and a copy of its revenue lines is kept as bookedRateItems, so " +
-      `replacing them with a TONU fee loses nothing. ${IDEMPOTENT}`,
+      "replacing them with a TONU fee loses nothing. A load a trip carries (not cancelled) is refused (409 " +
+      `load-on-trip): cancel the trip first, as a TONU when the truck was dispatched. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsCancel)],
     request: { params: LoadId, body: { content: json(CancelBody), required: true } },
     responses: {
       200: loadAnswer("The load as it is now"),
       400: problemResponse("An invalid reason, or reason other without a note (validation)"),
       404: missing,
-      409: problemResponse("The load is invoiced (load-invoiced), or idempotency-in-progress"),
+      409: problemResponse(
+        "The load is invoiced (load-invoiced) or on a trip (load-on-trip), or idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),
@@ -537,8 +578,8 @@ const invoiceRoute = classifyRoute(
     summary: "Mark a load invoiced, or correct its invoice",
     description:
       "What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU, " +
-      "and a freight load once delivered. Deliveries are recorded on trips (R22); until then an open freight " +
-      "load is refused (409 load-not-delivered). Any other cancelled load is refused (409 load-cancelled). A load " +
+      "and a freight load once every delivery stop has been departed on a trip that is not cancelled (409 " +
+      "load-not-delivered otherwise). Any other cancelled load is refused (409 load-cancelled). A load " +
       "needs revenue: at least one line and a total above zero (409 load-no-revenue). A TONU invoice bills the " +
       "TONU fee: a tonu line, and no linehaul or fuel_surcharge line (409 load-tonu-lines). An " +
       `invoiced load is closed: only its notes and tags change until the invoice is voided. ${IDEMPOTENT}`,
@@ -549,7 +590,7 @@ const invoiceRoute = classifyRoute(
       400: problemResponse("An invalid field (validation)"),
       404: missing,
       409: problemResponse(
-        "An open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no " +
+        "An open freight load not delivered yet (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no " +
           "revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or " +
           "idempotency-in-progress",
       ),
@@ -617,19 +658,25 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     const { limit, cursor, status, customerId, facilityId, tag, q } = c.req.valid("query");
-    // Own reach matches no load until trips exist.
-    const rows =
-      loadReach(p).kind === "all"
-        ? await listLoads(deps.db, {
-            limit,
-            status,
-            customerId,
-            facilityId,
-            tag,
-            q,
-            ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
-          })
-        : [];
+    const carrier = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(
+      loadReach(p),
+      {
+        all: () => undefined,
+        nothing: () => "none",
+        driver: (driverId) => ({ driverId }),
+        truck: (truckId) => ({ truckId }),
+      },
+    );
+    const rows = await listLoads(deps.db, {
+      limit,
+      status,
+      customerId,
+      facilityId,
+      tag,
+      q,
+      carrier,
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
     const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
     return c.json({ items: items.map((row) => presentLoad(p, row) as LoadBody), nextCursor }, 200);
   });
@@ -637,7 +684,9 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(getRoute, async (c) => {
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
-    const row = id && canReadLoad(p) ? await findLoad(deps.db, id) : undefined;
+    const allowed =
+      id !== null && (loadReach(p).kind === "all" || canReadLoad(p, await loadOwners(deps.db, id)));
+    const row = id && allowed ? await findLoad(deps.db, id) : undefined;
     if (!row) throw noSuchLoad();
     return c.json(presentLoad(p, row) as LoadBody, 200);
   });

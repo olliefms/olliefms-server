@@ -177,10 +177,8 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.loadsReadSelf]: {
-    description: "Read loads on a trip assigned to the caller; rate fields masked",
+    description: "Read the load number and special instructions of loads on the caller's own trips",
     reach: "own",
-    reserved: "R22",
-    heldByNone: true,
   },
   [SCOPE.loadsWrite]: {
     description: "Create and update loads, including their planned pickup and delivery stops",
@@ -240,29 +238,25 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   },
 
   // Trips, stops and check calls
-  [SCOPE.tripsRead]: { description: "List and read every trip", reach: "all", reserved: "R22" },
-  [SCOPE.tripsReadSelf]: { description: "List and read own trips", reach: "own", reserved: "R22" },
+  [SCOPE.tripsRead]: { description: "List and read every trip", reach: "all" },
+  [SCOPE.tripsReadSelf]: { description: "List and read own trips", reach: "own" },
   [SCOPE.tripsWrite]: {
     description: "Create and edit trips and run lifecycle actions",
     reach: "all",
-    reserved: "R22",
   },
   [SCOPE.tripsDelete]: {
     description: "Hard-delete a trip that has no history",
     reach: "all",
-    reserved: "R22",
   },
-  [SCOPE.stopsRead]: { description: "Read trip stops, with facility details", reach: "all", reserved: "R22" },
-  [SCOPE.stopsReadSelf]: { description: "Read the stops of own trips", reach: "own", reserved: "R22" },
+  [SCOPE.stopsRead]: { description: "Read trip stops, with facility details", reach: "all" },
+  [SCOPE.stopsReadSelf]: { description: "Read the stops of own trips", reach: "own" },
   [SCOPE.stopsWrite]: {
     description: "Edit, add and remove stops on any trip, including planned and actual times and ETA",
     reach: "all",
-    reserved: "R22",
   },
   [SCOPE.stopsWriteSelf]: {
     description: "Write only actual arrival, actual departure and ETA on own trips' stops",
     reach: "own",
-    reserved: "R22",
   },
   [SCOPE.checkCallsRead]: { description: "Read check calls", reach: "all", reserved: "R23" },
   [SCOPE.checkCallsReadSelf]: { description: "Read check calls of own trips", reach: "own", reserved: "R23" },

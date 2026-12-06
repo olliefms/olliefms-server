@@ -56,3 +56,12 @@ export const fleetEvent = (
   id: string,
   payload: Record<string, unknown>,
 ) => writeEvent(tx, { type: `${kind}.${type}`, entityKind: kind, entityId: id, actor, payload });
+
+// Today's date where the fleet is: in the default terminal's time zone, or UTC.
+export async function fleetToday(tx: Tx, now: Date): Promise<string> {
+  const [home] = await tx
+    .select({ timezone: terminal.timezone })
+    .from(terminal)
+    .where(eq(terminal.isDefault, true));
+  return new Intl.DateTimeFormat("en-CA", { timeZone: home?.timezone ?? "UTC" }).format(now);
+}

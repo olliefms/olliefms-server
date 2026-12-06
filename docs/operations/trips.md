@@ -1,0 +1,146 @@
+# Trips: setting up and running
+
+For whoever sets up and administers an olliefms server. The rules are in
+`docs/STATE_MACHINES.md` (section 27); the API is in `src/llms.txt` and
+`openapi.json`.
+
+## What there is
+
+- **Trips** (`/v1/trips`): one run of a truck and its driver, or a team of two,
+  through a list of stops, with up to three trailers (front to back), miles,
+  notes for the driver, office notes and optional pay rates of its own.
+- **Trip stops**: each is either one of a load's planned stops (its facility,
+  appointment and pickup or delivery type come from the load) or a stop of
+  the trip's own: relay, empty move, fuel, terminal, maintenance or waypoint.
+  One trip can carry several loads, and one load can be split across trips
+  (a relay). The load keeps the plan; the trip stop records what happened:
+  the ETA, the actual arrival and departure, or that the stop was skipped.
+- **Chains**: a trip can name the trip it follows (`previousTripId`). When the
+  earlier trip delivers, the one assigned trip that follows it with the same
+  truck or driver is dispatched by itself, if it passes the dispatch checks.
+
+A trip's status comes from what has been recorded, never set by hand:
+`planned`, `assigned` (it has a truck and a driver), `dispatched`,
+`in_transit` (the first pickup has been departed), `delivered` (every stop
+departed or skipped), `completed` (closed by the office) or `cancelled`.
+
+## Settings and upgrade
+
+This feature adds no environment variable and needs nothing installed. Its
+tables (`trip`, `trip_trailer`, `trip_stop`, `trip_number_counter`) and a new
+`label` column on `load_stop` come with migration 0037, which only adds: no
+existing row changes. Stop servers running the older version before
+migrating, as usual.
+
+The trip and stop scopes were already in every role bundle. One scope is new
+to bundles: `loads:read:self`, now in the owner, fleet manager and driver
+roles and in the truck device bundle, so drivers and devices see the load
+number and driver instructions of the loads on their own trips. Accounts on
+the built-in identity provider get it from their role. On an external
+identity provider, add `olliefms:loads:read:self` to the driver role (and the
+owner and fleet manager roles) as `docs/identity-providers.md` lists; without
+it a driver still sees trips and stops, but `GET /v1/loads` answers 403.
+Truck devices already enrolled keep the scopes they were enrolled with:
+re-enrol a device to give it `loads:read:self`.
+
+Who can do what:
+
+- Owners, fleet managers and dispatchers read every trip, create and change
+  trips and their stops, dispatch, cancel, reinstate, complete and reopen
+  (`trips:*`, `stops:*`).
+- Only owners and fleet managers see and set pay rates and pay
+  (`pay:read`, `pay:write`) and delete trips (`trips:delete`).
+- Drivers see their own trips (as driver or co-driver) and truck devices see
+  their truck's trips. Both may record only the ETA, arrival and departure at
+  those trips' stops; anything else is refused with 403 naming `stops:write`.
+  They never see office notes or pay.
+
+A service account that runs dispatch needs `trips:read`, `trips:write`,
+`stops:read` and `stops:write`, plus `loads:read` to look up loads
+(`docs/scopes.md`).
+
+## Setting up
+
+1. Set up drivers, trucks and trailers, and seat drivers in trucks and hook
+   trailers to them (`docs/operations/drivers-and-assets.md`). Naming a truck
+   on a trip with no driver or trailers brings along whoever is seated in it
+   and whatever is hooked to it.
+2. Set pay rates on terminals and drivers if you want pay worked out. A trip
+   can override any of them (`payRates`, `pay:write`).
+3. Create loads with their planned stops (`docs/operations/loads-and-customers.md`).
+
+## Day to day
+
+- **Building a trip**: `POST /v1/trips` with a truck and driver (or just a
+  truck), and `stops`, each either `{ "loadStopId": … }` for a load's stop or
+  `{ "kind": "fuel", "facilityId": … }` for a stop of the trip's own. Without
+  a `tripNumber` the trip is numbered `TR-<year>-<n>`, by the fleet's year.
+  A load stop rides on one trip at a time (409 `load-stop-on-trip`), and a
+  cancelled or invoiced load's stops cannot be added (409 `load-cancelled`,
+  `load-invoiced`).
+- **Labels**: a stop's `label` is shown to the driver in place of the
+  facility's name ("Dock 4, north gate"). Set it on the trip stop, or on the
+  load's stop for every trip that carries it; the trip stop's wins.
+- **Changing stops** (issue #20): send the whole `stops` list on
+  `PATCH /v1/trips/{id}`, naming existing stops by `id`; a stop left out is
+  removed and one without an `id` is added. Stops already reached stay first
+  and in order (409 `stop-order`); everything after them can be added,
+  removed, reordered and edited, on a dispatched or moving trip too. This is
+  also how a load is diverted. To change one stop, or to skip it, use
+  `PATCH /v1/trips/{id}/stops/{stopId}`. Stop ids never change, and the
+  trip's chain is not touched.
+- **Dispatching**: `PUT /v1/trips/{id}/dispatch` sends an assigned trip with
+  stops to its driver. Its truck, drivers and trailers must be active, in
+  service and not on another dispatched or moving trip (409
+  `on-another-trip`). `DELETE` on the same path undoes it until a stop is
+  reached.
+- **On the road**: the driver, the truck's device or the office records the
+  ETA, arrival and departure at each stop, in order (409 `stop-order`), and
+  no more than 15 minutes ahead of the server's clock. Times are local to the
+  stop, or given with an offset. A device's writes record the drivers seated
+  in the truck at that moment; with nobody seated they are marked
+  unattributed in the event journal.
+- **Delivered**: when the last stop is departed the trip is delivered, and
+  each load whose delivery stops are all departed shows `deliveredAt` and can
+  be invoiced. Clearing a departure takes it back to in transit, but not
+  while an invoiced load depends on it (409 `load-invoiced`).
+- **Completing**: `PUT /v1/trips/{id}/completion` closes a delivered trip for
+  pay and settlement; after that only its number and notes change.
+  `DELETE` on the same path reopens it.
+- **Cancelling**: `PUT /v1/trips/{id}/cancellation` with a reason (the load
+  reasons: tonu, customer_cancelled, no_driver_available, equipment_failure,
+  weather, or other with a note), only before the freight is aboard. After
+  that, change the stops instead. `DELETE` on the same path reinstates the
+  trip if its equipment and load stops are still free.
+- **TONU** (truck ordered, not used): cancel a dispatched trip with reason
+  `tonu`, and `releasedAt` when the truck left (now when left out). The stop
+  the truck waited at gets that departure, so its detention counts. The load
+  is not cancelled with it: cancel the load as a TONU separately, which first
+  needs the trip cancelled (409 `load-on-trip`).
+- **A trip entered by mistake**: `DELETE /v1/trips/{id}` (`trips:delete`)
+  while it has never been dispatched and no trip follows it (409
+  `trip-in-use`). Otherwise cancel it.
+- **Archiving**: a driver, truck or trailer on a trip that is not completed
+  or cancelled cannot be archived (409 `driver-in-use`, `asset-in-use`).
+
+## Pay
+
+Pay is shown with `pay:read` only, per driver (a team's two drivers each at
+their own rates on the whole trip). Each rate (`loadedRatePerMile`,
+`deadheadRatePerMile`, `extraStopFee`, `detentionRatePerHour`,
+`freeDwellMinutes`) is the trip's, else the driver's, else the driver's
+terminal's, and the answer says which. Pay is loaded and deadhead miles (as
+entered, never recomputed) at their rates, service stops beyond the first two
+at the extra-stop fee, and each stop's time from arrival to departure beyond
+the free dwell at the detention rate. While a rate it needs is not set, the
+total is null.
+
+## Inspecting
+
+- Trips by status: `GET /v1/trips?status=in_transit`.
+- A driver's or truck's trips: `GET /v1/trips?driverId=<id>` or `?truckId=<id>`.
+- The trips carrying a load: `GET /v1/trips?loadId=<id>`.
+- A trip's history: `GET /v1/events?entityId=<trip id>` shows every create,
+  change (with the fields that changed and, for a stop, which stop), dispatch,
+  cancellation and completion, and who made it, including automatic
+  dispatches from a chain.

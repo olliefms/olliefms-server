@@ -1,0 +1,284 @@
+import type { SignedIn } from "../core/auth/principal.js";
+import { inReach, type RecordOwners, reachOf } from "../core/auth/reach.js";
+import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { PAY_RATE_FIELDS, type PayRateField, SERVICE_STOP_KINDS } from "../db/schema/index.js";
+import { registerEventVisibility } from "../events/policy.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import { formatInZone } from "../loads/time.js";
+import { type PayRates, payRatesOf } from "../pay/rates.js";
+import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
+import { fields, internal, present } from "./present.js";
+import { scopeMask } from "./scopeMask.js";
+import type { FieldSet } from "./types.js";
+
+// Who may see trips, and what of a trip is shown. trips:read reaches every
+// trip, trips:read:self the trips the caller drives (or, for a truck device,
+// its truck's). Everyone reached sees the trip, its equipment and its driver
+// notes; the office notes need trips:read itself, and the pay rates and the
+// pay worked out from them need pay:read. The stops show with stops:read, or
+// stops:read:self on the caller's own trip. A load's stop on a trip shows the
+// load's number and special instructions; its reference and notes need
+// loads:read (ADR 0001 section 10.2).
+
+export type TripStopView = {
+  id: string;
+  position: number;
+  type: string;
+  // What the driver sees the stop called: its label, else the load stop's, else the facility's name.
+  name: string;
+  label: string | null;
+  facility: { id: string; name: string; city: string; state: string };
+  timezone: string;
+  appointmentStart: string | null;
+  appointmentEnd: string | null;
+  load: { id: string; loadNumber: string; specialInstructions: string | null } | null;
+  loadStop: { id: string; reference: string | null; label: string | null; notes: string | null } | null;
+  notes: string | null;
+  eta: string | null;
+  actualArrival: string | null;
+  actualDeparture: string | null;
+  skipped: boolean;
+  lateMinutes: number | null;
+  dwellMinutes: number | null;
+};
+
+type Rate = { value: number | null; source: "trip" | typeof DRIVER_KIND | "terminal" | null };
+export type DriverPayView = {
+  driverId: string;
+  rates: { [K in PayRateField]: Rate };
+  loaded: { miles: number | null; amount: number | null };
+  deadhead: { miles: number | null; amount: number | null };
+  extraStops: { count: number; amount: number | null };
+  detention: { minutes: number | null; amount: number | null };
+  total: number | null;
+};
+
+export type TripView = {
+  id: string;
+  tripNumber: string;
+  status: string;
+  truck: { id: string; unitNumber: string } | null;
+  drivers: Array<{ id: string; name: string }>;
+  trailers: Array<{ id: string; unitNumber: string }>;
+  previousTripId: string | null;
+  loadedMiles: number | null;
+  deadheadMiles: number | null;
+  notes: string | null;
+  internalNotes: string | null;
+  payRates: PayRates;
+  pay: DriverPayView[];
+  stops: TripStopView[];
+  dispatch: { dispatchedAt: string; dispatchedBy: string } | null;
+  startedAt: string | null;
+  deliveredAt: string | null;
+  completion: { completedAt: string; completedBy: string } | null;
+  cancellation: { reason: string; note: string | null; cancelledAt: string; cancelledBy: string } | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const BASE = fields<TripView>()(
+  "id",
+  "tripNumber",
+  "status",
+  "truck",
+  "drivers",
+  "trailers",
+  "previousTripId",
+  "loadedMiles",
+  "deadheadMiles",
+  "notes",
+  "dispatch",
+  "startedAt",
+  "deliveredAt",
+  "completion",
+  "cancellation",
+  "createdBy",
+  "createdAt",
+  "updatedAt",
+);
+const OFFICE = fields<TripView>()("internalNotes");
+const PAY = fields<TripView>()("payRates", "pay");
+
+export const ownersOfTrip = (row: Pick<TripRecord, "driverId" | "coDriverId" | "truckId">): RecordOwners => ({
+  driverProfileIds: [row.driverId, row.coDriverId],
+  truckId: row.truckId,
+});
+
+export const tripReach = (p: SignedIn) => reachOf(p, SCOPE.tripsRead);
+export const canReadTrip = (p: SignedIn, row: Pick<TripRecord, "driverId" | "coDriverId" | "truckId">) =>
+  inReach(tripReach(p), ownersOfTrip(row));
+
+// The fields shown of this trip: the stops only to a caller whose stop reach
+// takes in the trip.
+export function tripFieldMask(p: SignedIn, row: TripRecord, stopsOnly = false): FieldSet<TripView> {
+  const stopsShown =
+    hasScope(p.scopes, SCOPE.stopsWrite) || inReach(reachOf(p, SCOPE.stopsRead), ownersOfTrip(row));
+  if (stopsOnly) return new Set(stopsShown ? (["stops"] as const) : []);
+  const reached = covers(p.scopes, SCOPE.tripsReadSelf) || covers(p.scopes, SCOPE.tripsWrite);
+  if (!reached) return new Set();
+  const mask = new Set<keyof TripView & string>(
+    scopeMask(p.scopes, BASE, [
+      { scope: SCOPE.tripsRead, fields: OFFICE },
+      { scope: SCOPE.payRead, fields: PAY },
+    ]),
+  );
+  if (stopsShown) mask.add("stops");
+  return mask;
+}
+
+const minutesBetween = (from: Date | null, to: Date | null) =>
+  from && to ? Math.round((to.getTime() - from.getTime()) / 60_000) : null;
+
+// Money rounded to the cent; null when a rate it needs is not set.
+const money = (quantity: number | null, rate: number | null) =>
+  quantity === null
+    ? null
+    : quantity === 0
+      ? 0
+      : rate === null
+        ? null
+        : Math.round(quantity * rate * 100) / 100;
+
+// Each driver is paid at their own rates, each rate resolved as the trip's,
+// else the driver's, else the driver's terminal's. Extra stops are service
+// stops (pickups, deliveries, relays, empty moves) beyond the first two;
+// detention is the time at each stop beyond the free dwell time.
+export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
+  const tripRates = payRatesOf(row);
+  const driverRates = payRatesOf(d.rates);
+  const terminalRates = d.terminalRates ? payRatesOf(d.terminalRates) : null;
+  const rates = {} as DriverPayView["rates"];
+  for (const field of PAY_RATE_FIELDS) {
+    rates[field] =
+      tripRates[field] !== null
+        ? { value: tripRates[field], source: "trip" }
+        : driverRates[field] !== null
+          ? { value: driverRates[field], source: DRIVER_KIND }
+          : terminalRates && terminalRates[field] !== null
+            ? { value: terminalRates[field], source: "terminal" }
+            : { value: null, source: null };
+  }
+  const live = row.stops.filter((s) => s.skippedAt === null);
+  const service = live.filter((s) => SERVICE_STOP_KINDS.includes(s.type)).length;
+  const extra = Math.max(0, service - 2);
+  const free = rates.freeDwellMinutes.value;
+  const dwells = live
+    .map((s) => minutesBetween(s.actualArrival, s.actualDeparture))
+    .filter((m): m is number => m !== null);
+  const detentionMinutes =
+    free === null && dwells.length ? null : dwells.reduce((sum, m) => sum + Math.max(0, m - (free ?? 0)), 0);
+  const loadedMiles = row.loadedMiles === null ? null : Number(row.loadedMiles);
+  const deadheadMiles = row.deadheadMiles === null ? null : Number(row.deadheadMiles);
+  const detentionRate = rates.detentionRatePerHour.value;
+  const loaded = { miles: loadedMiles, amount: money(loadedMiles, rates.loadedRatePerMile.value) };
+  const deadhead = { miles: deadheadMiles, amount: money(deadheadMiles, rates.deadheadRatePerMile.value) };
+  const extraStops = { count: extra, amount: money(extra, rates.extraStopFee.value) };
+  const detention = {
+    minutes: detentionMinutes,
+    amount: money(detentionMinutes === null ? null : detentionMinutes / 60, detentionRate),
+  };
+  const parts = [loaded.amount, deadhead.amount, extraStops.amount, detention.amount];
+  const total = parts.some((a) => a === null)
+    ? null
+    : Math.round(parts.reduce((sum: number, a) => sum + (a as number), 0) * 100) / 100;
+  return { driverId: d.id, rates, loaded, deadhead, extraStops, detention, total };
+}
+
+function stopView(s: TripStopRecord, office: boolean): TripStopView {
+  const at = (d: Date | null) => (d ? formatInZone(d, s.zone) : null);
+  // Late: minutes after the window's end (or the set time) the truck arrived.
+  const due = s.plannedEnd ?? s.plannedStart;
+  const late = minutesBetween(due, s.actualArrival);
+  return {
+    id: s.id,
+    position: s.position,
+    type: s.type,
+    name: s.label ?? s.loadStop?.label ?? s.place.name,
+    label: s.label,
+    facility: s.place,
+    timezone: s.zone,
+    appointmentStart: at(s.plannedStart),
+    appointmentEnd: at(s.plannedEnd),
+    load: s.loadStop
+      ? {
+          id: s.loadStop.loadId,
+          loadNumber: s.loadStop.loadNumber,
+          specialInstructions: s.loadStop.specialInstructions,
+        }
+      : null,
+    loadStop:
+      s.loadStop && s.loadStopId && office
+        ? {
+            id: s.loadStopId,
+            reference: s.loadStop.reference,
+            label: s.loadStop.label,
+            notes: s.loadStop.notes,
+          }
+        : null,
+    notes: s.notes,
+    eta: at(s.eta),
+    actualArrival: at(s.actualArrival),
+    actualDeparture: at(s.actualDeparture),
+    skipped: s.skippedAt !== null,
+    lateMinutes: late === null ? null : Math.max(0, late),
+    dwellMinutes: minutesBetween(s.actualArrival, s.actualDeparture),
+  };
+}
+
+function viewOf(row: TripRecord, office: boolean): TripView {
+  return {
+    id: row.id,
+    tripNumber: row.tripNumber,
+    status: row.status,
+    truck: row.truck,
+    drivers: row.drivers.map((d) => ({ id: d.id, name: d.name })),
+    trailers: row.trailers,
+    previousTripId: row.previousTripId,
+    loadedMiles: row.loadedMiles === null ? null : Number(row.loadedMiles),
+    deadheadMiles: row.deadheadMiles === null ? null : Number(row.deadheadMiles),
+    notes: row.notes,
+    internalNotes: row.internalNotes,
+    payRates: payRatesOf(row),
+    pay: row.drivers.map((d) => payOf(row, d)),
+    stops: row.stops.map((s) => stopView(s, office)),
+    dispatch:
+      row.dispatchedAt && row.dispatchedBy
+        ? { dispatchedAt: row.dispatchedAt.toISOString(), dispatchedBy: row.dispatchedBy }
+        : null,
+    startedAt: row.startedAt ? row.startedAt.toISOString() : null,
+    deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
+    completion:
+      row.completedAt && row.completedBy
+        ? { completedAt: row.completedAt.toISOString(), completedBy: row.completedBy }
+        : null,
+    cancellation:
+      row.cancelledAt && row.cancelReason && row.cancelledBy
+        ? {
+            reason: row.cancelReason,
+            note: row.cancelNote,
+            cancelledAt: row.cancelledAt.toISOString(),
+            cancelledBy: row.cancelledBy,
+          }
+        : null,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+// stopsOnly: just the stops, for GET /v1/trips/{id}/stops.
+export const presentTrip = (p: SignedIn, row: TripRecord, opts: { stopsOnly?: boolean } = {}) =>
+  present(internal(viewOf(row, hasScope(p.scopes, SCOPE.loadsRead))), tripFieldMask(p, row, opts.stopsOnly));
+
+// A trip's events go to whoever reaches the trip: they name its drivers and
+// truck after the write (payload.owners), and the fields that changed, never
+// a value.
+registerEventVisibility(TRIP_KIND, (p, e) => {
+  if (p.kind === "anonymous") return false;
+  const reach = tripReach(p);
+  if (reach.kind !== "own") return reach.kind === "all";
+  const owners = (e.payload as { owners?: { driverIds?: string[]; truckId?: string | null } } | null)?.owners;
+  return inReach(reach, { driverProfileIds: owners?.driverIds ?? [], truckId: owners?.truckId ?? null });
+});

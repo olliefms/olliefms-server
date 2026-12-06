@@ -15,14 +15,18 @@ For whoever sets up and administers an olliefms server. The rules are in
   tags; its planned stops; and its revenue lines.
 - **Planned stops**: the pickups and deliveries on a load, each at a facility,
   with an appointment time or window, a service type (live load, drop and hook
-  and so on) and a pickup or delivery number. What actually happens at a stop
-  (arrival, departure, ETA) belongs to trips, a later release.
+  and so on), a pickup or delivery number and an optional label shown to the
+  driver in place of the facility's name. What actually happens at a stop
+  (arrival, departure, ETA) is recorded on the trip that carries it
+  (`docs/operations/trips.md`); the load's stop shows that trip and its
+  actual times as `trip`.
 - **Revenue lines**: what the customer pays, line by line (linehaul, fuel
   surcharge, detention, layover, lumper, stop-off, TONU, accessorial, other).
 
-A load's status is `open`, `cancelled` or `invoiced`. Nothing records whether a
-load is assigned, dispatched or delivered: trips will say that, so it can never
-disagree with them.
+A load's status is `open`, `cancelled` or `invoiced`. Nothing on the load
+records whether it is dispatched or delivered: its trips say that, so it can
+never disagree with them. The load shows `deliveredAt` once every delivery
+stop has been departed on a trip.
 
 ## Settings and upgrade
 
@@ -35,7 +39,10 @@ usual.
 The scopes it uses were already in every role bundle, so no account needs
 changing: owners, fleet managers and dispatchers can work with customers and
 loads, see and set revenue lines, cancel and invoice; only owners and fleet
-managers can delete a load. Drivers and truck devices see no loads. A service
+managers can delete a load. Since R22 (migration 0037), drivers and truck
+devices hold `loads:read:self` and see the loads on their own trips, with only
+the load number and the instructions for the driver; nothing else of the load
+(customer, commodity, revenue, notes) reaches them. A service
 account or external identity provider that should work with loads needs
 `loads:read` and `loads:write`, plus `rates:read` and `rates:write` for revenue,
 `customers:read` and `customers:write` for customers, and `loads:cancel` and
@@ -77,21 +84,27 @@ account or external identity provider that should work with loads needs
   (detention or other charges may go with it, linehaul and fuel surcharge may
   not: 409 `load-tonu-lines`), then invoice. The booked rate stays readable as
   `bookedRateItems`. Any other cancelled load cannot be invoiced (409
-  `load-cancelled`).
+  `load-cancelled`). A load a trip still carries (a trip not cancelled with
+  any of its stops on it) cannot be cancelled (409 `load-on-trip`):
+  cancel the trip, or take the load's stops off it, first. A trip TONU never
+  cancels the load.
 - **Invoicing**: `PUT /v1/loads/{id}/invoice`, with the invoice number and date
   if you have them (the date defaults to today in the default terminal's time
   zone). The same call corrects them later. A load with no revenue lines, or
   a total of zero or less, is refused (409 `load-no-revenue`). Administrative
   loads can be
-  invoiced any time. A freight load is invoiced once delivered; deliveries are
-  recorded on trips, which arrive in R22, so until then an open freight load is
-  refused (409 `load-not-delivered`) and only TONU-cancelled freight loads can
-  be invoiced. An invoiced load is closed: only
+  invoiced any time. An open freight load is invoiced once every delivery
+  stop has been departed on a trip; until then it is refused (409
+  `load-not-delivered`). Proof of delivery is not checked yet. An invoiced
+  load is closed: only
   its notes and tags change, and it cannot be cancelled or deleted (409
   `load-invoiced`). `DELETE /v1/loads/{id}/invoice` voids the invoice.
 - **A load entered by mistake**: `DELETE /v1/loads/{id}` (`loads:delete`,
-  owners and fleet managers) while it is open. A cancelled or invoiced load is
-  a record and is kept (409 `load-cancelled` or `load-invoiced`). Its stops and revenue
+  owners and fleet managers) while it is open and no trip names any of its
+  stops (409 `load-on-trip`; delete or change the trip first). A cancelled or
+  invoiced load is a record and is kept (409 `load-cancelled` or
+  `load-invoiced`). A stop a trip names cannot be removed from the load
+  either (409 `load-on-trip`). Its stops and revenue
   lines go with it; the event journal keeps `load.deleted`.
 - **Wrong kind**: a load's kind (freight or administrative) cannot change
   (409 `load-kind-fixed`). Cancel it and create a load of the right kind.
@@ -112,6 +125,7 @@ never carry an amount.
 ## Inspecting
 
 - Loads by status: `GET /v1/loads?status=cancelled`.
+- The trips carrying a load: `GET /v1/trips?loadId=<id>`.
 - A customer's loads: `GET /v1/loads?customerId=<id>`.
 - Loads stopping at a facility: `GET /v1/loads?facilityId=<id>`.
 - A load's history: `GET /v1/events?entityId=<load id>` shows every

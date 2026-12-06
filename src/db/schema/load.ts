@@ -146,8 +146,8 @@ export const SERVICE_TYPES_FOR: Record<StopType, readonly ServiceType[]> = {
 };
 
 // A planned pickup or delivery on a load, at a facility, with its appointment.
-// What actually happened there (arrival, departure, ETA) belongs to the trip's
-// stops (R22), not to the order.
+// What actually happened there (arrival, departure, ETA) belongs to the trip
+// stops that name it (src/db/schema/trip.ts), not to the order.
 export const loadStop = pgTable(
   "load_stop",
   {
@@ -173,6 +173,9 @@ export const loadStop = pgTable(
     appointmentEnd: timestamp("appointment_end", { withTimezone: true }),
     // The facility's or customer's number for this stop (pickup or delivery number).
     reference: text("reference"),
+    // Shown in place of the facility's name, for two stops at one facility
+    // (Bldg 1A, Bldg 2A-DC). A trip stop's own label wins (issue #20).
+    label: text("label"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })

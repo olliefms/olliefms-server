@@ -17,10 +17,10 @@ import {
   SERVICE_TYPES_FOR,
   type ServiceType,
   type StopType,
-  terminal,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
-import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { fleetToday } from "../fleet/common.js";
+import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   facilityUnavailable,
   loadCancelled,
@@ -30,9 +30,18 @@ import {
   loadNoRevenue,
   loadNotDelivered,
   loadNumberTaken,
+  loadOnTrip,
   loadTonuLines,
   Problem,
 } from "../http/problems.js";
+import {
+  carriedBy,
+  coverageOf,
+  deliveredAtOf,
+  loadDeliveredAt,
+  loadOnLiveTrip,
+  type StopCoverage,
+} from "../trips/coverage.js";
 import { parseAppointment, wallClockIn } from "./time.js";
 
 // Every write to a load, its stops and its revenue lines. Each runs in its
@@ -48,6 +57,8 @@ export type StopRow = typeof loadStop.$inferSelect & {
   facilityName: string;
   facilityCity: string;
   facilityState: string;
+  // The trip stop that works it, on a trip not cancelled; null when none.
+  trip: StopCoverage | null;
 };
 export type RateItemRow = typeof loadRateItem.$inferSelect;
 export type LoadRecord = LoadRow & {
@@ -55,6 +66,8 @@ export type LoadRecord = LoadRow & {
   stops: StopRow[];
   rateItems: RateItemRow[];
   bookedRateItems: RateItemRow[];
+  // The last delivery's departure, once every delivery stop is departed on a trip.
+  deliveredAt: Date | null;
 };
 
 export type StopFields = {
@@ -65,6 +78,7 @@ export type StopFields = {
   appointmentStart: string;
   appointmentEnd?: string | null | undefined;
   reference?: string | null | undefined;
+  label?: string | null | undefined;
   notes?: string | null | undefined;
 };
 // Some of a stop's fields: for an existing stop, only those given change.
@@ -146,9 +160,9 @@ async function guardNumber<T>(write: Promise<T>): Promise<T> {
 }
 
 // A number for a load created without one: LD-<year>-<n>, n counting up from
-// 1 each year, skipping any a load already carries.
+// 1 each year (the year where the fleet is), skipping any a load already carries.
 async function nextLoadNumber(tx: Tx, now: Date): Promise<string> {
-  const year = now.getUTCFullYear();
+  const year = Number((await fleetToday(tx, now)).slice(0, 4));
   for (;;) {
     const [row] = await tx
       .insert(loadNumberCounter)
@@ -203,6 +217,7 @@ type StopValues = {
   appointmentStart: Date;
   appointmentEnd: Date | null;
   reference: string | null;
+  label: string | null;
   notes: string | null;
 };
 
@@ -214,6 +229,7 @@ const STOP_FIELDS = [
   "appointmentStart",
   "appointmentEnd",
   "reference",
+  "label",
   "notes",
 ] as const;
 
@@ -285,6 +301,7 @@ async function stopValues(
     appointmentStart,
     appointmentEnd,
     reference: edit.reference !== undefined ? edit.reference : (before?.reference ?? null),
+    label: edit.label !== undefined ? edit.label : (before?.label ?? null),
     notes: edit.notes !== undefined ? edit.notes : (before?.notes ?? null),
   };
 }
@@ -320,7 +337,14 @@ async function writeStops(
   let changed = false;
   const gone = before.filter((s) => !seen.has(s.id)).map((s) => s.id);
   if (gone.length) {
-    await tx.delete(loadStop).where(inArray(loadStop.id, gone));
+    try {
+      await tx.delete(loadStop).where(inArray(loadStop.id, gone));
+    } catch (err) {
+      if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
+        throw loadOnTrip("A trip has a stop on a load stop being removed; take it off the trip first");
+      }
+      throw err;
+    }
     changed = true;
   }
   // Positions are unique per load: move the kept stops out of the way first.
@@ -582,6 +606,12 @@ export async function cancelLoad(
   if (c.reason === "other" && note === null)
     throw badInput("note: a cancellation for reason other needs a note");
   const fresh = before.cancelledAt === null;
+  const onTrip = fresh ? await loadOnLiveTrip(tx, id) : null;
+  if (onTrip) {
+    throw loadOnTrip(
+      `Trip ${onTrip} carries this load; cancel that trip (a TONU is a trip cancellation) or take the load's stops off it first`,
+    );
+  }
   if (!fresh && before.cancelReason === c.reason && before.cancelNote === note) return findLoad(tx, id);
   if (fresh) {
     // Keep the booked lines, so replacing them (with a TONU fee, say) loses nothing.
@@ -645,19 +675,10 @@ export async function reinstateLoad(tx: Tx, actor: SignedIn, id: string): Promis
 
 export type Invoice = { invoiceNumber?: string | null | undefined; invoicedOn?: string | undefined };
 
-// Today's date where the fleet is: in the default terminal's time zone, or UTC.
-async function fleetToday(tx: Tx, now: Date): Promise<string> {
-  const [home] = await tx
-    .select({ timezone: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  return new Intl.DateTimeFormat("en-CA", { timeZone: home?.timezone ?? "UTC" }).format(now);
-}
-
 // Mark the load invoiced, or correct its invoice number or date. What may be
 // invoiced is what was earned: an administrative load at any time, a load
-// cancelled as a TONU, and a freight load once delivered. Deliveries are
-// recorded on trips (R22); until then an open freight load is refused.
+// cancelled as a TONU, and a freight load once every delivery stop has been
+// departed on a trip that is not cancelled.
 export async function invoiceLoad(
   tx: Tx,
   actor: SignedIn,
@@ -670,9 +691,14 @@ export async function invoiceLoad(
   if (before.cancelledAt !== null && before.cancelReason !== "tonu") {
     throw loadCancelled("A cancelled load is invoiced only when it was cancelled as a TONU");
   }
-  if (before.cancelledAt === null && before.invoicedAt === null && before.kind === "freight") {
+  if (
+    before.cancelledAt === null &&
+    before.invoicedAt === null &&
+    before.kind === "freight" &&
+    (await loadDeliveredAt(tx, id)) === null
+  ) {
     throw loadNotDelivered(
-      "A freight load is invoiced once delivered, and deliveries are recorded on trips, which are not built yet",
+      "A freight load is invoiced once every delivery stop is departed on a trip that is not cancelled",
     );
   }
   const fresh = before.invoicedAt === null;
@@ -720,7 +746,8 @@ export async function voidInvoice(tx: Tx, actor: SignedIn, id: string): Promise<
   return findLoad(tx, id);
 }
 
-// False when there is no such load. An invoiced load cannot be deleted.
+// False when there is no such load. An invoiced load cannot be deleted, and
+// nor can one a trip uses (cancelled trips included: they are history).
 export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<boolean> {
   const before = await lockLoad(tx, id);
   if (!before) return false;
@@ -728,7 +755,14 @@ export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<b
   if (before.cancelledAt !== null) {
     throw loadCancelled("A cancelled load is kept as a record; only an open load is deleted");
   }
-  await tx.delete(load).where(eq(load.id, id));
+  try {
+    await tx.delete(load).where(eq(load.id, id));
+  } catch (err) {
+    if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
+      throw loadOnTrip("A trip uses this load; take its stops off the trip (or delete the trip) first");
+    }
+    throw err;
+  }
   loadEvent(tx, actor, "deleted", id, { loadNumber: before.loadNumber });
   return true;
 }
@@ -764,9 +798,15 @@ async function withChildren(
     .from(loadBookedRateItem)
     .where(inArray(loadBookedRateItem.loadId, ids))
     .orderBy(asc(loadBookedRateItem.loadId), asc(loadBookedRateItem.position));
+  const covered = await coverageOf(db, ids);
+  const delivered = await deliveredAtOf(
+    db,
+    rows.filter((r) => r.row.kind === "freight").map((r) => r.row.id),
+  );
   return rows.map(({ row, customerName }) => ({
     ...row,
     customerName,
+    deliveredAt: delivered.get(row.id) ?? null,
     stops: stops
       .filter((s) => s.stop.loadId === row.id)
       .map((s) => ({
@@ -774,6 +814,7 @@ async function withChildren(
         facilityName: s.facilityName,
         facilityCity: s.facilityCity,
         facilityState: s.facilityState,
+        trip: covered.get(s.stop.id) ?? null,
       })),
     rateItems: rates.filter((r) => r.loadId === row.id),
     bookedRateItems: booked.filter((r) => r.loadId === row.id),
@@ -801,14 +842,18 @@ export async function listLoads(
     facilityId?: string | undefined;
     tag?: string | undefined;
     q?: string | undefined;
+    // Only the loads on this driver's or truck's trips (own reach), or none.
+    carrier?: { driverId: string } | { truckId: string } | "none" | undefined;
   },
 ): Promise<LoadRecord[]> {
+  if (q.carrier === "none") return [];
   const rows = await db
     .select(loadColumns)
     .from(load)
     .innerJoin(customer, eq(customer.id, load.customerId))
     .where(
       and(
+        q.carrier ? carriedBy(db, load.id, q.carrier) : undefined,
         q.status ? eq(load.status, q.status) : undefined,
         q.customerId ? eq(load.customerId, q.customerId) : undefined,
         q.facilityId

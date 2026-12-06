@@ -15,3 +15,4 @@ export * from "./payRates.js";
 export * from "./principal.js";
 export * from "./settings.js";
 export * from "./terminal.js";
+export * from "./trip.js";

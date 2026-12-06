@@ -1,0 +1,244 @@
+import { type SQL, sql } from "drizzle-orm";
+import {
+  type AnyPgColumn,
+  check,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { uuidv7 } from "../../ids.js";
+import { trailer, truck } from "./asset.js";
+import { driver } from "./driver.js";
+import { facility } from "./facility.js";
+import { CANCEL_REASONS, loadStop } from "./load.js";
+import { payRateColumns } from "./payRates.js";
+import { principal } from "./principal.js";
+
+const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+
+// Where a trip is. Nothing stores it: it follows from the trip's own columns
+// (the generated trip.status), and the progress columns follow from its stops'
+// actual times, which src/trips/store.ts keeps in step.
+// planned: no truck or no driver yet. assigned: a truck and a driver.
+// dispatched: sent to the driver. in_transit: the freight is aboard (the
+// first pickup departed; with no pickup, the first stop). delivered: every
+// stop departed or skipped. completed: closed by the office. cancelled: with a
+// reason; tonu is one of them, for a truck dispatched and released unused.
+export const TRIP_STATUSES = [
+  "planned",
+  "assigned",
+  "dispatched",
+  "in_transit",
+  "delivered",
+  "completed",
+  "cancelled",
+] as const;
+export type TripStatus = (typeof TRIP_STATUSES)[number];
+
+// A trip stop that is not one of a load's planned stops. pickup and delivery
+// come only from a load: such a trip stop names the load stop instead.
+// relay: freight handed over or taken on between trips (a cross-dock).
+// empty_move: an empty trailer picked up or dropped. waypoint: somewhere the
+// truck must pass or wait where nothing is serviced (a hold).
+export const TRIP_STOP_KINDS = [
+  "relay",
+  "empty_move",
+  "fuel",
+  "terminal",
+  "maintenance",
+  "waypoint",
+] as const;
+export type TripStopKind = (typeof TRIP_STOP_KINDS)[number];
+
+// Stops that are freight work, for the extra-stop fee: a load's pickups and
+// deliveries, relays and empty moves.
+export const SERVICE_STOP_KINDS: readonly string[] = ["pickup", "delivery", "relay", "empty_move"];
+
+// One run of a truck and its driver (or team) through a list of stops. Its
+// stops carry what actually happened (arrival, departure, ETA); the plan for a
+// load's pickups and deliveries stays on the load's stops, which trip stops
+// name. src/trips/store.ts is the code that writes all three tables.
+export const trip = pgTable(
+  "trip",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    // TR-<year>-<n> unless given; unique, ignoring case.
+    tripNumber: text("trip_number").notNull(),
+    truckId: uuid("truck_id").references(() => truck.id),
+    driverId: uuid("driver_id").references(() => driver.id),
+    // The second driver of a team.
+    coDriverId: uuid("co_driver_id").references(() => driver.id),
+    // The trip this one follows in the truck's run: where its deadhead
+    // starts, and the trip whose delivery dispatches this one.
+    previousTripId: uuid("previous_trip_id").references((): AnyPgColumn => trip.id),
+    // As entered; nothing recomputes them.
+    loadedMiles: numeric("loaded_miles", { precision: 8, scale: 1 }),
+    deadheadMiles: numeric("deadhead_miles", { precision: 8, scale: 1 }),
+    // For the driver.
+    notes: text("notes"),
+    // For the office only.
+    internalNotes: text("internal_notes"),
+    // The trip's own pay rates; one not set falls back to the driver's, then
+    // the driver's terminal's.
+    ...payRateColumns(),
+    dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+    dispatchedBy: uuid("dispatched_by").references(() => principal.id),
+    // The departure that put the freight aboard, and the last departure.
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    completedBy: uuid("completed_by").references(() => principal.id),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledBy: uuid("cancelled_by").references(() => principal.id),
+    cancelReason: text("cancel_reason", { enum: CANCEL_REASONS }),
+    cancelNote: text("cancel_note"),
+    status: text("status", { enum: TRIP_STATUSES })
+      .notNull()
+      .generatedAlwaysAs(
+        (): SQL =>
+          sql`case when cancelled_at is not null then 'cancelled' when completed_at is not null then 'completed' when delivered_at is not null then 'delivered' when started_at is not null then 'in_transit' when dispatched_at is not null then 'dispatched' when truck_id is not null and driver_id is not null then 'assigned' else 'planned' end`,
+      ),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => principal.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("trip_number_unique").on(sql`lower(${table.tripNumber})`),
+    index("trip_status_idx").on(table.status),
+    index("trip_truck_idx").on(table.truckId),
+    index("trip_driver_idx").on(table.driverId),
+    index("trip_co_driver_idx").on(table.coDriverId),
+    index("trip_previous_idx").on(table.previousTripId),
+    check(
+      "trip_co_driver",
+      sql`${table.coDriverId} is null or (${table.driverId} is not null and ${table.coDriverId} <> ${table.driverId})`,
+    ),
+    check(
+      "trip_not_own_previous",
+      sql`${table.previousTripId} is null or ${table.previousTripId} <> ${table.id}`,
+    ),
+    check("trip_loaded_miles_range", sql`${table.loadedMiles} >= 0`),
+    check("trip_deadhead_miles_range", sql`${table.deadheadMiles} >= 0`),
+    check("trip_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
+    check(
+      "trip_dispatch_whole",
+      sql`(${table.dispatchedAt} is null) = (${table.dispatchedBy} is null)
+        and (${table.dispatchedAt} is not null or ${table.startedAt} is null)
+        and (${table.startedAt} is not null or ${table.deliveredAt} is null)
+        and (${table.deliveredAt} is not null or ${table.completedAt} is null)`,
+    ),
+    check("trip_completion_whole", sql`(${table.completedAt} is null) = (${table.completedBy} is null)`),
+    check(
+      "trip_cancellation_whole",
+      sql`(${table.cancelledAt} is null) = (${table.cancelledBy} is null)
+        and (${table.cancelledAt} is null) = (${table.cancelReason} is null)
+        and (${table.cancelledAt} is not null or ${table.cancelNote} is null)`,
+    ),
+    check("trip_cancel_reason_known", sql`${table.cancelReason} in (${listOf(CANCEL_REASONS)})`),
+    check("trip_cancel_other_note", sql`${table.cancelReason} <> 'other' or ${table.cancelNote} is not null`),
+    // Freight aboard is never cancelled (it is delivered somewhere, or the
+    // stops are changed), and a TONU is a truck that was dispatched.
+    check("trip_cancel_before_start", sql`${table.cancelledAt} is null or ${table.startedAt} is null`),
+    check("trip_tonu_dispatched", sql`${table.cancelReason} <> 'tonu' or ${table.dispatchedAt} is not null`),
+  ],
+);
+
+// The trailers a trip pulls, front to back.
+export const tripTrailer = pgTable(
+  "trip_trailer",
+  {
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => trip.id, { onDelete: "cascade" }),
+    trailerId: uuid("trailer_id")
+      .notNull()
+      .references(() => trailer.id),
+    // 0 is the lead trailer.
+    position: integer("position").notNull(),
+  },
+  (table) => [
+    uniqueIndex("trip_trailer_position").on(table.tripId, table.position),
+    uniqueIndex("trip_trailer_once").on(table.tripId, table.trailerId),
+    index("trip_trailer_trailer_idx").on(table.trailerId),
+    check("trip_trailer_position_range", sql`${table.position} between 0 and 2`),
+  ],
+);
+
+// A stop on a trip. Either one of a load's planned stops (load_stop_id: the
+// facility, appointment and pickup or delivery type are the load stop's) or a
+// stop of the trip's own (kind, facility, time zone and an optional planned
+// time here). What happened there is here in both cases. A stop keeps its id
+// through every edit (issue #20).
+export const tripStop = pgTable(
+  "trip_stop",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => trip.id, { onDelete: "cascade" }),
+    // 1 is the first stop.
+    position: integer("position").notNull(),
+    loadStopId: uuid("load_stop_id").references(() => loadStop.id),
+    kind: text("kind", { enum: TRIP_STOP_KINDS }),
+    facilityId: uuid("facility_id").references(() => facility.id),
+    timezone: text("timezone"),
+    appointmentStart: timestamp("appointment_start", { withTimezone: true }),
+    appointmentEnd: timestamp("appointment_end", { withTimezone: true }),
+    // Shown to the driver in place of the facility's name (issue #20).
+    label: text("label"),
+    notes: text("notes"),
+    eta: timestamp("eta", { withTimezone: true }),
+    actualArrival: timestamp("actual_arrival", { withTimezone: true }),
+    actualDeparture: timestamp("actual_departure", { withTimezone: true }),
+    // Passed by on purpose: it does not hold up the stops after it.
+    skippedAt: timestamp("skipped_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("trip_stop_position").on(table.tripId, table.position),
+    index("trip_stop_load_stop_idx").on(table.loadStopId),
+    index("trip_stop_facility_idx").on(table.facilityId),
+    check("trip_stop_position_range", sql`${table.position} >= 1`),
+    check("trip_stop_kind_known", sql`${table.kind} in (${listOf(TRIP_STOP_KINDS)})`),
+    check(
+      "trip_stop_own_or_load",
+      sql`(${table.loadStopId} is null) = (${table.kind} is not null)
+        and (${table.loadStopId} is null) = (${table.facilityId} is not null)
+        and (${table.facilityId} is null) = (${table.timezone} is null)
+        and (${table.loadStopId} is null or ${table.appointmentStart} is null)`,
+    ),
+    check(
+      "trip_stop_window",
+      sql`(${table.appointmentEnd} is null or (${table.appointmentStart} is not null and ${table.appointmentEnd} >= ${table.appointmentStart}))`,
+    ),
+    check(
+      "trip_stop_actuals",
+      sql`(${table.actualDeparture} is null or (${table.actualArrival} is not null and ${table.actualDeparture} >= ${table.actualArrival}))
+        and (${table.skippedAt} is null or ${table.actualArrival} is null)`,
+    ),
+  ],
+);
+
+// The last number given out for each year, for trips created without one.
+export const tripNumberCounter = pgTable("trip_number_counter", {
+  year: integer("year").primaryKey(),
+  last: integer("last").notNull(),
+});

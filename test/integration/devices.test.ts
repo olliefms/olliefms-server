@@ -188,6 +188,7 @@ describe("enrolling a device", () => {
     const plain = [
       SCOPE.devicesWrite,
       SCOPE.meRead,
+      SCOPE.loadsRead,
       SCOPE.tripsRead,
       SCOPE.stopsRead,
       SCOPE.stopsWrite,
@@ -206,7 +207,7 @@ describe("enrolling a device", () => {
   it("bounds a narrowed session by what it narrowed to", async () => {
     const narrowed = await person(["owner"], undefined, [SCOPE.devicesWrite, SCOPE.meRead]);
     const body = await problem(await enrolRequest(t, narrowed.headers), 403, "insufficient_scope");
-    expect(body.requiredScope).toBe("olliefms:trips:read:self");
+    expect(body.requiredScope).toBe("olliefms:loads:read:self");
   });
 
   it("refuses an Idempotency-Key with 400, so no secret is ever stored for a replay", async () => {

@@ -149,9 +149,9 @@ describe("customers", () => {
     expect(cleared.billingAddress).toBeNull();
   });
 
-  it("refuses a driver", async () => {
+  it("refuses a driver customers, and shows them no load they are not hauling", async () => {
     expect((await send(driverUser, "GET", "/v1/customers")).status).toBe(403);
-    expect((await send(driverUser, "GET", "/v1/loads")).status).toBe(403);
+    expect((await ok(send(driverUser, "GET", "/v1/loads"))).items).toEqual([]);
   });
 });
 

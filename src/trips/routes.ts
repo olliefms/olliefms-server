@@ -1,0 +1,732 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Context } from "hono";
+import { assertStillHolds } from "../core/auth/authority.js";
+import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
+import { inReach, reachFilter, reachOf } from "../core/auth/reach.js";
+import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import type { AppDeps } from "../core/http/deps.js";
+import type { Tx } from "../db/client.js";
+import { CANCEL_REASONS, PAY_RATE_FIELDS, TRIP_STATUSES, TRIP_STOP_KINDS } from "../db/schema/index.js";
+import {
+  authorityFor,
+  caller,
+  IDEMPOTENT,
+  idField,
+  idOf,
+  keyResponses,
+  optionalLine,
+} from "../fleet/http.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
+import { replayOrRun } from "../http/idempotency.js";
+import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { notFound } from "../http/problems.js";
+import { APPOINTMENT_FORMAT } from "../loads/time.js";
+import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
+import { classifyRoute } from "../policy/credentials.js";
+import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
+import { canReadTrip, ownersOfTrip, presentTrip, tripReach } from "../policy/trips.js";
+import {
+  cancelTrip,
+  completeTrip,
+  createTrip,
+  deleteTrip,
+  dispatchTrip,
+  findTrip,
+  listTrips,
+  reinstateTrip,
+  reopenTrip,
+  type TripRecord,
+  undispatchTrip,
+  updateTrip,
+  updateTripStop,
+} from "./store.js";
+
+// Trips over HTTP: list, read, create, change and delete; change one stop in
+// place (its plan, ETA, actual times, or skipping it); dispatch and
+// undispatch; cancel and reinstate; complete and reopen. Every PATCH changes
+// only the fields it names (issue #20).
+
+const at = z
+  .string()
+  .nullable()
+  .openapi({ description: "Local time in the stop's time zone, with its offset" });
+
+const TripStop = z
+  .object({
+    id: z.string().openapi({ description: "Stable through every edit of the stop" }),
+    position: z.number().int().openapi({ description: "1 is the first stop" }),
+    type: z.enum(["pickup", "delivery", ...TRIP_STOP_KINDS]).openapi({
+      description: "pickup or delivery for a load's stop; otherwise the trip stop's own kind",
+    }),
+    name: z
+      .string()
+      .openapi({ description: "The label, else the load stop's label, else the facility's name" }),
+    label: z.string().nullable(),
+    facility: z.object({ id: z.string(), name: z.string(), city: z.string(), state: z.string() }),
+    timezone: z.string(),
+    appointmentStart: at.openapi({
+      description: "The load stop's appointment, or the trip stop's planned time",
+    }),
+    appointmentEnd: at,
+    load: z
+      .object({ id: z.string(), loadNumber: z.string(), specialInstructions: z.string().nullable() })
+      .nullable()
+      .openapi({ description: "The load this stop serves; null for a stop of the trip's own" }),
+    loadStop: z
+      .object({
+        id: z.string(),
+        reference: z.string().nullable(),
+        label: z.string().nullable(),
+        notes: z.string().nullable(),
+      })
+      .nullable()
+      .openapi({ description: "The planned load stop's details. With loads:read only; null otherwise." }),
+    notes: z.string().nullable(),
+    eta: at,
+    actualArrival: at,
+    actualDeparture: at,
+    skipped: z.boolean(),
+    lateMinutes: z.number().int().nullable().openapi({
+      description:
+        "Minutes the arrival came after the appointment (its window's end); 0 on time; null when either is missing",
+    }),
+    dwellMinutes: z.number().int().nullable().openapi({ description: "From arrival to departure" }),
+  })
+  .openapi("TripStop");
+
+const Rate = z.object({
+  value: z.number().nullable(),
+  source: z.enum(["trip", DRIVER_KIND, "terminal"]).nullable(),
+});
+const DriverPay = z
+  .object({
+    driverId: z.string(),
+    rates: z.object(Object.fromEntries(PAY_RATE_FIELDS.map((f) => [f, Rate]))),
+    loaded: z.object({ miles: z.number().nullable(), amount: z.number().nullable() }),
+    deadhead: z.object({ miles: z.number().nullable(), amount: z.number().nullable() }),
+    extraStops: z.object({ count: z.number().int(), amount: z.number().nullable() }),
+    detention: z.object({ minutes: z.number().int().nullable(), amount: z.number().nullable() }),
+    total: z.number().nullable().openapi({ description: "Null while a rate it needs is not set" }),
+  })
+  .openapi("TripDriverPay");
+
+const Trip = z
+  .object({
+    id: z.string(),
+    tripNumber: z.string(),
+    status: z.enum(TRIP_STATUSES),
+    truck: z.object({ id: z.string(), unitNumber: z.string() }).nullable(),
+    drivers: z
+      .array(z.object({ id: z.string(), name: z.string() }))
+      .openapi({ description: "The driver, then a team's second" }),
+    trailers: z
+      .array(z.object({ id: z.string(), unitNumber: z.string() }))
+      .openapi({ description: "Front to back" }),
+    previousTripId: z
+      .string()
+      .nullable()
+      .openapi({ description: "The trip this one follows in the truck's run" }),
+    loadedMiles: z.number().nullable().openapi({ description: "As entered; nothing recomputes it" }),
+    deadheadMiles: z.number().nullable(),
+    notes: z.string().nullable().openapi({ description: "For the driver" }),
+    internalNotes: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ description: "For the office. With trips:read only." }),
+    payRates: PayRatesSchema.optional().openapi({
+      description:
+        "The trip's own rates; one not set is the driver's, then the terminal's. With pay:read only.",
+    }),
+    pay: z
+      .array(DriverPay)
+      .optional()
+      .openapi({ description: "Each driver's pay for the trip. With pay:read only." }),
+    stops: z.array(TripStop).optional().openapi({
+      description: "In order. With stops:read, or stops:read:self on the caller's own trip.",
+    }),
+    dispatch: z.object({ dispatchedAt: z.string().datetime(), dispatchedBy: z.string() }).nullable(),
+    startedAt: z.string().datetime().nullable().openapi({ description: "When the freight came aboard" }),
+    deliveredAt: z.string().datetime().nullable().openapi({ description: "The last stop's departure" }),
+    completion: z.object({ completedAt: z.string().datetime(), completedBy: z.string() }).nullable(),
+    cancellation: z
+      .object({
+        reason: z.enum(CANCEL_REASONS),
+        note: z.string().nullable(),
+        cancelledAt: z.string().datetime(),
+        cancelledBy: z.string(),
+      })
+      .nullable(),
+    createdBy: z.string(),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .openapi("Trip");
+
+const timeIn = z
+  .string()
+  .max(40)
+  .openapi({ description: `A local time in the stop's time zone, or with an offset: ${APPOINTMENT_FORMAT}` });
+
+const stopPlanFields = {
+  kind: z.enum(TRIP_STOP_KINDS).openapi({ description: "For a stop of the trip's own" }),
+  facilityId: idField.openapi({
+    description: "For a stop of the trip's own; a newly named one must be active",
+  }),
+  timezone: timeZone.openapi({
+    description: "Left out: the facility's when it is new to the stop, else the stop's own",
+  }),
+  appointmentStart: timeIn.nullable(),
+  appointmentEnd: timeIn.nullable(),
+  label: optionalLine(100).openapi({ description: "Shown to the driver in place of the facility's name" }),
+  notes: multiLine(10_000).nullable().openapi({ description: "For the driver" }),
+};
+
+const StopEntry = z
+  .object({
+    id: idField.optional().openapi({
+      description: "An existing stop of this trip: only the fields given change. Left out: a new stop.",
+    }),
+    loadStopId: idField.optional().openapi({
+      description:
+        "A load's planned stop: its facility, appointment and type come from the load. Not on a cancelled or " +
+        "invoiced load (409), nor one another trip not cancelled carries (409 load-stop-on-trip).",
+    }),
+    kind: stopPlanFields.kind.optional(),
+    facilityId: stopPlanFields.facilityId.optional(),
+    timezone: stopPlanFields.timezone.optional(),
+    appointmentStart: stopPlanFields.appointmentStart.optional(),
+    appointmentEnd: stopPlanFields.appointmentEnd.optional(),
+    label: stopPlanFields.label.optional(),
+    notes: stopPlanFields.notes.optional(),
+  })
+  .strict()
+  .openapi("TripStopEntry");
+
+const StopPatch = z
+  .object({
+    kind: stopPlanFields.kind.optional(),
+    facilityId: stopPlanFields.facilityId.optional(),
+    timezone: stopPlanFields.timezone.optional(),
+    appointmentStart: stopPlanFields.appointmentStart.optional(),
+    appointmentEnd: stopPlanFields.appointmentEnd.optional(),
+    label: stopPlanFields.label.optional(),
+    notes: stopPlanFields.notes.optional(),
+    eta: timeIn.nullable().optional(),
+    actualArrival: timeIn.nullable().optional().openapi({
+      description:
+        "Waits for every earlier stop to be departed or skipped (409 stop-order); not in the future",
+    }),
+    actualDeparture: timeIn.nullable().optional().openapi({ description: "Needs an arrival, not after it" }),
+    skipped: z.boolean().optional().openapi({ description: "Passed by on purpose; only a stop not reached" }),
+  })
+  .strict()
+  .openapi("TripStopPatch");
+
+const miles = z
+  .number()
+  .min(0)
+  .max(9_999_999)
+  .refine((n) => Math.abs(Math.round(n * 10) - n * 10) < 1e-6, "at most one decimal place")
+  .nullable();
+
+const tripFields = {
+  tripNumber: singleLine(64).openapi({ description: "Unique, ignoring case (409 trip-number-taken)" }),
+  truckId: idField.nullable().openapi({
+    description:
+      "An active truck. Newly named on a trip with no driver (or no trailers), it brings the drivers seated " +
+      "in it (and the trailers hooked to it) unless those are given too.",
+  }),
+  driverId: idField.nullable(),
+  coDriverId: idField.nullable().openapi({ description: "A team's second driver" }),
+  trailerIds: z.array(idField).max(3).openapi({ description: "Front to back; the whole list" }),
+  previousTripId: idField.nullable().openapi({
+    description: "The trip this one follows; its delivery dispatches this one when the truck or driver match",
+  }),
+  loadedMiles: miles,
+  deadheadMiles: miles,
+  notes: multiLine(10_000).nullable(),
+  internalNotes: multiLine(10_000).nullable(),
+  stops: z
+    .array(StopEntry)
+    .max(60)
+    .openapi({
+      description:
+        "The whole list of stops, in order: an entry with an id edits that stop, one without is a new stop, a " +
+        "stop left out is removed. Stops up to the last one reached stay first, in their order (409 stop-order). " +
+        "Needs stops:write as well.",
+    }),
+};
+
+const CreateBody = z
+  .object({
+    tripNumber: tripFields.tripNumber.optional().openapi({ description: "Left out: the next TR-<year>-<n>" }),
+    truckId: tripFields.truckId.optional(),
+    driverId: tripFields.driverId.optional(),
+    coDriverId: tripFields.coDriverId.optional(),
+    trailerIds: tripFields.trailerIds.optional(),
+    previousTripId: tripFields.previousTripId.optional(),
+    loadedMiles: tripFields.loadedMiles.optional(),
+    deadheadMiles: tripFields.deadheadMiles.optional(),
+    notes: tripFields.notes.optional(),
+    internalNotes: tripFields.internalNotes.optional(),
+    payRates: PayRatesPatchSchema.optional().openapi({ description: "Needs pay:write as well" }),
+    stops: tripFields.stops.optional(),
+  })
+  .strict()
+  .openapi("TripCreate");
+
+const PatchBody = CreateBody.extend({ tripNumber: tripFields.tripNumber.optional() }).openapi("TripPatch");
+
+const CancelBody = z
+  .object({
+    reason: z.enum(CANCEL_REASONS).openapi({
+      description:
+        "tonu: the truck was dispatched and released unused. The load is not cancelled with the trip.",
+    }),
+    note: multiLine(2_000).nullable().optional().openapi({ description: "Needed for reason other" }),
+    releasedAt: timeIn.optional().openapi({
+      description: "For a TONU: when the truck left the stop it was waiting at; now when left out",
+    }),
+  })
+  .strict()
+  .refine((b) => b.reason !== "other" || (b.note ?? null) !== null, {
+    message: "reason other needs a note",
+    path: ["note"],
+  })
+  .openapi("TripCancellation");
+
+const ListQuery = listParamsSchema.extend({
+  status: z.enum(TRIP_STATUSES).optional(),
+  driverId: idField.optional(),
+  truckId: idField.optional(),
+  loadId: idField.optional().openapi({ description: "Only trips with a stop on this load" }),
+});
+const TripId = z.object({ id: z.string() });
+const StopId = z.object({ id: z.string(), stopId: z.string() });
+
+const scoped = (...scopes: Scope[]) => ({ kind: "scoped", scopes }) as const;
+const missing = problemResponse("No such trip (not-found)");
+const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
+const tripAnswer = (description: string) => ({ description, content: json(Trip) });
+
+const writeConflicts =
+  "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, " +
+  "facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled " +
+  "(trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, " +
+  "load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another " +
+  "moving trip (on-another-trip), or idempotency-in-progress";
+
+const listRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/trips",
+    tags: ["trips"],
+    operationId: "trips.list",
+    summary: "List trips, oldest first",
+    description:
+      "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck).",
+    middleware: [requireScope(SCOPE.tripsRead, SCOPE.tripsReadSelf)],
+    request: { query: ListQuery },
+    responses: {
+      200: {
+        description: "Trips",
+        content: json(z.object({ items: z.array(Trip), nextCursor: z.string().nullable() })),
+      },
+      400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+    },
+  }),
+  scoped(SCOPE.tripsRead, SCOPE.tripsReadSelf),
+);
+
+const getRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/trips/{id}",
+    tags: ["trips"],
+    operationId: "trips.get",
+    summary: "Read one trip",
+    middleware: [requireScope(SCOPE.tripsRead, SCOPE.tripsReadSelf)],
+    request: { params: TripId },
+    responses: { 200: tripAnswer("The trip"), 404: missing },
+  }),
+  scoped(SCOPE.tripsRead, SCOPE.tripsReadSelf),
+);
+
+const stopsRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/trips/{id}/stops",
+    tags: ["trips"],
+    operationId: "trips.stops",
+    summary: "Read a trip's stops",
+    description:
+      "The stops alone, in order, as a trip shows them: with stops:read for any trip, or stops:read:self for " +
+      "the caller's own.",
+    middleware: [requireScope(SCOPE.stopsRead, SCOPE.stopsReadSelf)],
+    request: { params: TripId },
+    responses: {
+      200: { description: "The stops", content: json(z.object({ items: z.array(TripStop) })) },
+      404: missing,
+    },
+  }),
+  scoped(SCOPE.stopsRead, SCOPE.stopsReadSelf),
+);
+
+const createTripRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/trips",
+    tags: ["trips"],
+    operationId: "trips.create",
+    summary: "Create a trip",
+    description: `Planned, or assigned once it has a truck and a driver. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.tripsWrite)],
+    request: { body: { content: json(CreateBody), required: true } },
+    responses: {
+      201: tripAnswer("The new trip"),
+      400: problemResponse("An invalid field, time or stop (validation)"),
+      403: problemResponse("stops without stops:write, or payRates without pay:write (insufficient_scope)"),
+      409: problemResponse(writeConflicts),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.tripsWrite),
+);
+
+const updateRoute = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/trips/{id}",
+    tags: ["trips"],
+    operationId: "trips.update",
+    summary: "Change a trip",
+    description:
+      "Only the fields given change; the chain (previousTripId) changes only when given. A completed or " +
+      "cancelled trip takes notes, internalNotes and tripNumber only (409 trip-state). A dispatched trip " +
+      "keeps a truck and a driver, and new equipment on it must be in service and free. A patch that changes " +
+      `nothing writes nothing. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.tripsWrite)],
+    request: { params: TripId, body: { content: json(PatchBody), required: true } },
+    responses: {
+      200: tripAnswer("The trip as it is now"),
+      400: problemResponse("An invalid field, time or stop (validation)"),
+      403: problemResponse("stops without stops:write, or payRates without pay:write (insufficient_scope)"),
+      404: missing,
+      409: problemResponse(writeConflicts),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.tripsWrite),
+);
+
+const updateStopRoute = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/trips/{id}/stops/{stopId}",
+    tags: ["trips"],
+    operationId: "trips.updateStop",
+    summary: "Change one stop: its plan, ETA, actual times, or skip it",
+    description:
+      "Only the fields given change, on this stop alone. stops:write:self writes eta, actualArrival and " +
+      "actualDeparture on the caller's own trips only; anything else needs stops:write. Actual times are " +
+      "recorded on a dispatched trip, in order: an arrival waits for every earlier stop to be departed or " +
+      "skipped, and a stop with a later stop reached keeps its times (409 stop-order). Departing the first " +
+      "pickup puts the trip in transit; departing the last stop delivers it, and then dispatches the one " +
+      `assigned trip that follows it with the same truck or driver, when nothing stands in the way. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.stopsWrite, SCOPE.stopsWriteSelf)],
+    request: { params: StopId, body: { content: json(StopPatch), required: true } },
+    responses: {
+      200: tripAnswer("The trip as it is now"),
+      400: problemResponse("An invalid field or time (validation)"),
+      403: problemResponse("A field stops:write:self does not cover (insufficient_scope)"),
+      404: problemResponse("No such trip or stop, or not the caller's trip (not-found)"),
+      409: problemResponse(
+        "stop-order, trip-state, a delivery of an invoiced load undone (load-invoiced), load-stop-on-trip, or idempotency-in-progress",
+      ),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.stopsWrite, SCOPE.stopsWriteSelf),
+);
+
+const deleteRoute = classifyRoute(
+  createRoute({
+    method: "delete",
+    path: "/v1/trips/{id}",
+    tags: ["trips"],
+    operationId: "trips.delete",
+    summary: "Delete a trip that has no history",
+    description:
+      "For a trip never dispatched. One dispatched is kept (cancel it instead), and so is one another trip " +
+      `follows (409 trip-in-use). ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.tripsDelete)],
+    request: { params: TripId },
+    responses: {
+      204: { description: "Deleted" },
+      404: missing,
+      409: problemResponse("trip-in-use, or idempotency-in-progress"),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.tripsDelete),
+);
+
+const action = (
+  method: "put" | "delete",
+  suffix: string,
+  operationId: string,
+  summary: string,
+  description: string,
+  conflicts: string,
+  body?: z.ZodTypeAny,
+) =>
+  classifyRoute(
+    createRoute({
+      method,
+      path: `/v1/trips/{id}/${suffix}`,
+      tags: ["trips"],
+      operationId,
+      summary,
+      description: `${description} ${IDEMPOTENT}`,
+      middleware: [requireScope(SCOPE.tripsWrite)],
+      request: body ? { params: TripId, body: { content: json(body), required: true } } : { params: TripId },
+      responses: {
+        200: tripAnswer("The trip as it is now"),
+        ...(body ? { 400: problemResponse("An invalid field (validation)") } : {}),
+        404: missing,
+        409: problemResponse(`${conflicts}, or idempotency-in-progress`),
+        ...keyResponses,
+      },
+    }),
+    scoped(SCOPE.tripsWrite),
+  );
+
+const dispatchRoute = action(
+  "put",
+  "dispatch",
+  "trips.dispatch",
+  "Dispatch a trip",
+  "An assigned trip with stops goes to its driver. Its truck, drivers and trailers must be active and in " +
+    "service and on no other dispatched or moving trip, and its loads not cancelled. A dispatched trip is left as it is.",
+  "Not assigned (trip-state), asset-unavailable, driver-unavailable, on-another-trip, load-cancelled",
+);
+const undispatchRoute = action(
+  "delete",
+  "dispatch",
+  "trips.undispatch",
+  "Undispatch a trip",
+  "Back to assigned, while no stop has been reached or skipped. A trip not dispatched is left as it is.",
+  "A stop reached, or the trip under way or closed (trip-state)",
+);
+const cancelRoute = action(
+  "put",
+  "cancellation",
+  "trips.cancel",
+  "Cancel a trip, or change why",
+  "Only before the freight is aboard. tonu needs a dispatched trip; the stop the truck waits at is departed " +
+    "at releasedAt. The loads stay as they are: cancel a load as a TONU on its own.",
+  "The freight is aboard, or tonu on a trip not dispatched (trip-state)",
+  CancelBody,
+);
+const reinstateRoute = action(
+  "delete",
+  "cancellation",
+  "trips.reinstate",
+  "Reinstate a cancelled trip",
+  "As it was before; a trip that was dispatched must have its equipment free and in service again, and its " +
+    "load stops not taken by another trip.",
+  "load-stop-on-trip, load-cancelled, asset-unavailable, driver-unavailable, on-another-trip",
+);
+const completeRoute = action(
+  "put",
+  "completion",
+  "trips.complete",
+  "Complete a delivered trip",
+  "Closed by the office: its stops and assignment no longer change until it is reopened.",
+  "Not delivered (trip-state)",
+);
+const reopenRoute = action(
+  "delete",
+  "completion",
+  "trips.reopen",
+  "Reopen a completed trip",
+  "Back to delivered. A trip not completed is left as it is.",
+  "",
+);
+
+const noSuchTrip = () => notFound("Trip not found");
+type TripBody = z.infer<typeof Trip>;
+
+export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  const write = async (
+    c: Context<PrincipalEnv>,
+    scope: Scope,
+    method: string,
+    path: string,
+    run: (tx: Tx, current: SignedIn) => Promise<TripRecord | undefined>,
+  ) => {
+    const p = caller(c);
+    const authority = authorityFor(deps, c, p, scope);
+    const { body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      method,
+      path,
+      async (tx, current) => {
+        const row = await run(tx, current);
+        if (!row) throw noSuchTrip();
+        return { status: 200, body: presentTrip(current, row) };
+      },
+      authority.config,
+      authority.current,
+    );
+    return body as TripBody;
+  };
+  const tripPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
+    id === null ? c.req.path : `/v1/trips/${id}${suffix}`;
+  const prefix = (c: Context<PrincipalEnv>) => c.get("scopePrefix");
+
+  app.openapi(listRoute, async (c) => {
+    const p = caller(c);
+    const { limit, cursor, status, driverId, truckId, loadId } = c.req.valid("query");
+    const owner = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(tripReach(p), {
+      all: () => undefined,
+      nothing: () => "none",
+      driver: (id) => ({ driverId: id }),
+      truck: (id) => ({ truckId: id }),
+    });
+    const rows = await listTrips(deps.db, {
+      limit,
+      status,
+      driverId,
+      truckId,
+      loadId,
+      owner,
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
+    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentTrip(p, row) as TripBody), nextCursor }, 200);
+  });
+
+  app.openapi(getRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const row = id ? await findTrip(deps.db, id) : undefined;
+    if (!row || !canReadTrip(p, row)) throw noSuchTrip();
+    return c.json(presentTrip(p, row) as TripBody, 200);
+  });
+
+  app.openapi(stopsRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const row = id ? await findTrip(deps.db, id) : undefined;
+    if (!row || !inReach(reachOf(p, SCOPE.stopsRead), ownersOfTrip(row))) throw noSuchTrip();
+    const shown = presentTrip(p, row, { stopsOnly: true }) as TripBody;
+    return c.json({ items: shown.stops ?? [] }, 200);
+  });
+
+  app.openapi(createTripRoute, async (c) => {
+    const p = caller(c);
+    const input = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.tripsWrite);
+    const { status, body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "POST",
+      "/v1/trips",
+      async (tx, current) => {
+        if (input.stops) assertStillHolds(current, SCOPE.stopsWrite, prefix(c));
+        if (input.payRates) assertStillHolds(current, SCOPE.payWrite, prefix(c));
+        const row = await createTrip(tx, current, input);
+        return { status: 201, body: presentTrip(current, row) };
+      },
+      authority.config,
+      authority.current,
+    );
+    return c.json(body as TripBody, status as 201);
+  });
+
+  app.openapi(updateRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const patch = c.req.valid("json");
+    const body = await write(c, SCOPE.tripsWrite, "PATCH", tripPath(c, id), async (tx, current) => {
+      if (patch.stops) assertStillHolds(current, SCOPE.stopsWrite, prefix(c));
+      if (patch.payRates) assertStillHolds(current, SCOPE.payWrite, prefix(c));
+      return id === null ? undefined : updateTrip(tx, current, id, patch);
+    });
+    return c.json(body, 200);
+  });
+
+  app.openapi(updateStopRoute, async (c) => {
+    const params = c.req.valid("param");
+    const id = idOf(params.id);
+    const stopId = idOf(params.stopId);
+    const edit = c.req.valid("json");
+    // Every key the caller sent, before parsing could drop any.
+    const sent = Object.keys((await c.req.json()) as Record<string, unknown>);
+    const path = id === null || stopId === null ? c.req.path : `/v1/trips/${id}/stops/${stopId}`;
+    const body = await write(c, SCOPE.stopsWriteSelf, "PATCH", path, async (tx, current) => {
+      const allowed = checkStopWrite(current.scopes, { op: "update", fields: sent });
+      if ("deny" in allowed) throw stopWriteRefusal(allowed, prefix(c));
+      if (id === null || stopId === null) return undefined;
+      const before = await findTrip(tx, id);
+      if (!before || !inReach(reachOf(current, SCOPE.stopsWrite), ownersOfTrip(before))) return undefined;
+      return updateTripStop(tx, current, id, stopId, edit);
+    });
+    return c.json(body, 200);
+  });
+
+  app.openapi(deleteRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const authority = authorityFor(deps, c, p, SCOPE.tripsDelete);
+    await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "DELETE",
+      tripPath(c, id),
+      async (tx, current) => {
+        if (id === null || !(await deleteTrip(tx, current, id))) throw noSuchTrip();
+        return { status: 204, body: {} };
+      },
+      authority.config,
+      authority.current,
+    );
+    return c.body(null, 204);
+  });
+
+  const simple = (
+    route: typeof dispatchRoute,
+    method: string,
+    suffix: string,
+    run: (tx: Tx, current: SignedIn, id: string) => Promise<TripRecord | undefined>,
+  ) =>
+    app.openapi(route, async (c) => {
+      const id = idOf(c.req.param("id") ?? "");
+      const body = await write(c, SCOPE.tripsWrite, method, tripPath(c, id, suffix), (tx, current) =>
+        id === null ? Promise.resolve(undefined) : run(tx, current, id),
+      );
+      return c.json(body, 200);
+    });
+
+  simple(dispatchRoute, "PUT", "/dispatch", (tx, current, id) => dispatchTrip(tx, current, id));
+  simple(undispatchRoute, "DELETE", "/dispatch", (tx, current, id) => undispatchTrip(tx, current, id));
+  simple(reinstateRoute, "DELETE", "/cancellation", (tx, current, id) => reinstateTrip(tx, current, id));
+  simple(completeRoute, "PUT", "/completion", (tx, current, id) => completeTrip(tx, current, id));
+  simple(reopenRoute, "DELETE", "/completion", (tx, current, id) => reopenTrip(tx, current, id));
+
+  app.openapi(cancelRoute, async (c) => {
+    const id = idOf(c.req.param("id") ?? "");
+    // Validated already by the route; parsed again only for its type.
+    const input = CancelBody.parse(await c.req.json());
+    const body = await write(c, SCOPE.tripsWrite, "PUT", tripPath(c, id, "/cancellation"), (tx, current) =>
+      id === null ? Promise.resolve(undefined) : cancelTrip(tx, current, id, input),
+    );
+    return c.json(body, 200);
+  });
+}

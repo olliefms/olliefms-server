@@ -1,0 +1,1349 @@
+import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, ne, or, type SQL, sql } from "drizzle-orm";
+import { crewOf, rosterAt } from "../assets/store.js";
+import type { SignedIn } from "../core/auth/principal.js";
+import type { Tx } from "../db/client.js";
+import {
+  type CancelReason,
+  driver,
+  facility,
+  load,
+  loadStop,
+  type PayRateField,
+  type StopType,
+  type TripStatus,
+  type TripStopKind,
+  terminal,
+  trailer,
+  trip,
+  tripNumberCounter,
+  tripStop,
+  tripTrailer,
+  truck,
+} from "../db/schema/index.js";
+import { writeEvent } from "../events/journal.js";
+import { fleetToday, lockFleet } from "../fleet/common.js";
+import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import {
+  assetUnavailable,
+  driverUnavailable,
+  facilityUnavailable,
+  loadCancelled,
+  loadInvoiced,
+  loadStopOnTrip,
+  onAnotherTrip,
+  Problem,
+  stopOrder,
+  tripChain,
+  tripInUse,
+  tripNumberTaken,
+  tripState,
+} from "../http/problems.js";
+import { parseAppointment } from "../loads/time.js";
+import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
+import { loadDeliveredAt } from "./coverage.js";
+
+// Every write to a trip, its trailers and its stops. Each takes the fleet
+// write lock first (assignments and dispatch are decided one writer at a time,
+// with driver and asset writes), then locks the trip row, then any load row it
+// links to, and writes its one event, which the journal writes at commit. A
+// partial update changes exactly the fields it names (issue #20): a stop keeps
+// its id through every edit, and editing stops never touches the trip's chain.
+// Status is never written: it follows from the trip's columns, and the
+// progress columns (started, delivered) follow from the stops' actual times.
+
+export const TRIP_KIND = "trip" as const;
+
+// How far ahead of the server's clock an actual time may be (device clocks drift).
+const FUTURE_SLACK_MS = 15 * 60_000;
+const MAX_CHAIN = 1000;
+
+export type TripRow = typeof trip.$inferSelect;
+export type TripStopRow = typeof tripStop.$inferSelect;
+type PayRateColumns = Pick<TripRow, PayRateField>;
+
+export type TripStopRecord = TripStopRow & {
+  // pickup or delivery for a load's stop, else the trip stop's own kind.
+  type: StopType | TripStopKind;
+  place: { id: string; name: string; city: string; state: string };
+  // The stop's time zone and planned times: the load stop's for a load's stop.
+  zone: string;
+  plannedStart: Date | null;
+  plannedEnd: Date | null;
+  loadStop: {
+    loadId: string;
+    loadNumber: string;
+    loadStatus: string;
+    specialInstructions: string | null;
+    reference: string | null;
+    label: string | null;
+    notes: string | null;
+  } | null;
+};
+
+export type TripDriver = {
+  id: string;
+  name: string;
+  rates: PayRateColumns;
+  terminalRates: PayRateColumns | null;
+};
+
+export type TripRecord = TripRow & {
+  truck: { id: string; unitNumber: string } | null;
+  drivers: TripDriver[];
+  trailers: Array<{ id: string; unitNumber: string }>;
+  stops: TripStopRecord[];
+};
+
+// A stop of a trip being written: one of a load's planned stops, or one of
+// the trip's own (kind and facility). With an id, an edit of that stop.
+export type TripStopInput = {
+  id?: string | undefined;
+  loadStopId?: string | undefined;
+  kind?: TripStopKind | undefined;
+  facilityId?: string | undefined;
+  timezone?: string | undefined;
+  appointmentStart?: string | null | undefined;
+  appointmentEnd?: string | null | undefined;
+  label?: string | null | undefined;
+  notes?: string | null | undefined;
+};
+
+export type TripStopEdit = Omit<TripStopInput, "id" | "loadStopId"> & {
+  eta?: string | null | undefined;
+  actualArrival?: string | null | undefined;
+  actualDeparture?: string | null | undefined;
+  skipped?: boolean | undefined;
+};
+
+export type TripInput = {
+  tripNumber?: string | undefined;
+  truckId?: string | null | undefined;
+  driverId?: string | null | undefined;
+  coDriverId?: string | null | undefined;
+  trailerIds?: string[] | undefined;
+  previousTripId?: string | null | undefined;
+  loadedMiles?: number | null | undefined;
+  deadheadMiles?: number | null | undefined;
+  notes?: string | null | undefined;
+  internalNotes?: string | null | undefined;
+  payRates?: PayRatesPatch | undefined;
+  stops?: TripStopInput[] | undefined;
+};
+export type TripPatch = TripInput;
+
+const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
+
+// A trip holds its truck, drivers and trailers from dispatch until delivery.
+const HOLDING: readonly TripStatus[] = ["dispatched", "in_transit"];
+
+type Owners = { driverIds: string[]; truckId: string | null };
+const ownersOf = (row: Pick<TripRow, "driverId" | "coDriverId" | "truckId">): Owners => ({
+  driverIds: [row.driverId, row.coDriverId].filter((d): d is string => d !== null),
+  truckId: row.truckId,
+});
+
+// An event names the drivers and truck the trip has after the write, so a
+// caller who reaches only their own trips sees the events of those.
+const tripEvent = (
+  tx: Tx,
+  actor: SignedIn,
+  type: "created" | "updated" | "deleted",
+  row: Pick<TripRow, "id" | "driverId" | "coDriverId" | "truckId">,
+  payload: Record<string, unknown>,
+) =>
+  writeEvent(tx, {
+    type: `${TRIP_KIND}.${type}`,
+    entityKind: TRIP_KIND,
+    entityId: row.id,
+    actor,
+    payload: { ...payload, owners: ownersOf(row) },
+  });
+
+async function guardNumber<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } catch (err) {
+    const { code, constraint } = pgErrorOf(err);
+    if (code === UNIQUE_VIOLATION && constraint === "trip_number_unique") {
+      throw tripNumberTaken("Another trip has this number");
+    }
+    throw err;
+  }
+}
+
+// TR-<year>-<n>, n counting up from 1 each year where the fleet is, skipping
+// any a trip already carries.
+async function nextTripNumber(tx: Tx, now: Date): Promise<string> {
+  const year = Number((await fleetToday(tx, now)).slice(0, 4));
+  for (;;) {
+    const [row] = await tx
+      .insert(tripNumberCounter)
+      .values({ year, last: 1 })
+      .onConflictDoUpdate({
+        target: tripNumberCounter.year,
+        set: { last: sql`${tripNumberCounter.last} + 1` },
+      })
+      .returning({ last: tripNumberCounter.last });
+    if (!row) throw new Error("nextTripNumber: no counter row");
+    const candidate = `TR-${year}-${String(row.last).padStart(4, "0")}`;
+    const [taken] = await tx
+      .select({ id: trip.id })
+      .from(trip)
+      .where(eq(sql`lower(${trip.tripNumber})`, candidate.toLowerCase()))
+      .limit(1);
+    if (!taken) return candidate;
+  }
+}
+
+const milesColumn = (miles: number | null) => (miles === null ? null : miles.toFixed(1));
+const sameMiles = (a: string | null, b: string | null) =>
+  (a === null ? null : Number(a)) === (b === null ? null : Number(b));
+
+function timeIn(given: string, zone: string, field: string): Date {
+  const parsed = parseAppointment(given, zone);
+  if (!parsed.ok) throw badInput(`${field}: ${parsed.reason}`);
+  return parsed.at;
+}
+
+// ---- reads ----
+
+const stopColumns = {
+  stop: tripStop,
+  loadStopType: loadStop.type,
+  loadStopZone: loadStop.timezone,
+  loadStopStart: loadStop.appointmentStart,
+  loadStopEnd: loadStop.appointmentEnd,
+  loadStopReference: loadStop.reference,
+  loadStopLabel: loadStop.label,
+  loadStopNotes: loadStop.notes,
+  loadId: load.id,
+  loadNumber: load.loadNumber,
+  loadStatus: load.status,
+  specialInstructions: load.specialInstructions,
+  facilityId: facility.id,
+  facilityName: facility.name,
+  facilityCity: facility.city,
+  facilityState: facility.state,
+};
+
+async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripStopRecord[]> {
+  if (!tripIds.length) return [];
+  const rows = await db
+    .select(stopColumns)
+    .from(tripStop)
+    .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+    .leftJoin(load, eq(load.id, loadStop.loadId))
+    .innerJoin(facility, eq(facility.id, sql`coalesce(${tripStop.facilityId}, ${loadStop.facilityId})`))
+    .where(inArray(tripStop.tripId, tripIds))
+    .orderBy(asc(tripStop.tripId), asc(tripStop.position));
+  return rows.map((r) => ({
+    ...r.stop,
+    type: (r.loadStopType ?? r.stop.kind) as StopType | TripStopKind,
+    place: { id: r.facilityId, name: r.facilityName, city: r.facilityCity, state: r.facilityState },
+    zone: (r.stop.timezone ?? r.loadStopZone) as string,
+    plannedStart: r.stop.loadStopId ? r.loadStopStart : r.stop.appointmentStart,
+    plannedEnd: r.stop.loadStopId ? r.loadStopEnd : r.stop.appointmentEnd,
+    loadStop:
+      r.stop.loadStopId && r.loadId && r.loadNumber && r.loadStatus
+        ? {
+            loadId: r.loadId,
+            loadNumber: r.loadNumber,
+            loadStatus: r.loadStatus,
+            specialInstructions: r.specialInstructions,
+            reference: r.loadStopReference,
+            label: r.loadStopLabel,
+            notes: r.loadStopNotes,
+          }
+        : null,
+  }));
+}
+
+const rateColumns = (t: typeof driver | typeof terminal) => ({
+  loadedRatePerMile: t.loadedRatePerMile,
+  deadheadRatePerMile: t.deadheadRatePerMile,
+  extraStopFee: t.extraStopFee,
+  detentionRatePerHour: t.detentionRatePerHour,
+  freeDwellMinutes: t.freeDwellMinutes,
+});
+
+async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<TripRecord[]> {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const truckIds = [...new Set(rows.map((r) => r.truckId).filter((v): v is string => v !== null))];
+  const driverIds = [
+    ...new Set(rows.flatMap((r) => [r.driverId, r.coDriverId]).filter((v): v is string => v !== null)),
+  ];
+  const trucks = truckIds.length
+    ? await db
+        .select({ id: truck.id, unitNumber: truck.unitNumber })
+        .from(truck)
+        .where(inArray(truck.id, truckIds))
+    : [];
+  const drivers = driverIds.length
+    ? await db
+        .select({
+          id: driver.id,
+          name: driver.name,
+          rates: rateColumns(driver),
+          terminalId: terminal.id,
+          terminalRates: rateColumns(terminal),
+        })
+        .from(driver)
+        .leftJoin(terminal, eq(terminal.id, driver.terminalId))
+        .where(inArray(driver.id, driverIds))
+    : [];
+  const trailers = await db
+    .select({ tripId: tripTrailer.tripId, id: trailer.id, unitNumber: trailer.unitNumber })
+    .from(tripTrailer)
+    .innerJoin(trailer, eq(trailer.id, tripTrailer.trailerId))
+    .where(inArray(tripTrailer.tripId, ids))
+    .orderBy(asc(tripTrailer.tripId), asc(tripTrailer.position));
+  const stops = await stopsOf(db, ids);
+  const driverOf = (id: string | null): TripDriver[] => {
+    const d = id === null ? undefined : drivers.find((x) => x.id === id);
+    return d
+      ? [{ id: d.id, name: d.name, rates: d.rates, terminalRates: d.terminalId ? d.terminalRates : null }]
+      : [];
+  };
+  return rows.map((row) => {
+    const t = trucks.find((x) => x.id === row.truckId);
+    return {
+      ...row,
+      truck: t ? { id: t.id, unitNumber: t.unitNumber } : null,
+      drivers: [...driverOf(row.driverId), ...driverOf(row.coDriverId)],
+      trailers: trailers
+        .filter((x) => x.tripId === row.id)
+        .map((x) => ({ id: x.id, unitNumber: x.unitNumber })),
+      stops: stops.filter((s) => s.tripId === row.id),
+    };
+  });
+}
+
+export async function findTrip(db: Pick<Tx, "select">, id: string): Promise<TripRecord | undefined> {
+  const rows = await db.select().from(trip).where(eq(trip.id, id));
+  return (await withChildren(db, rows))[0];
+}
+
+export type TripListQuery = {
+  limit: number;
+  after?: string | undefined;
+  status?: TripStatus | undefined;
+  driverId?: string | undefined;
+  truckId?: string | undefined;
+  loadId?: string | undefined;
+  // Only the trips of this driver or truck (own reach), or none.
+  owner?: { driverId: string } | { truckId: string } | "none" | undefined;
+};
+
+const carriesLoad = (db: Pick<Tx, "select">, loadId: string | SQL) =>
+  exists(
+    db
+      .select({ one: sql`1` })
+      .from(tripStop)
+      .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+      .where(and(eq(tripStop.tripId, trip.id), eq(loadStop.loadId, loadId))),
+  );
+
+const ofDriver = (driverId: string) => or(eq(trip.driverId, driverId), eq(trip.coDriverId, driverId));
+
+export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promise<TripRecord[]> {
+  if (q.owner === "none") return [];
+  const owner = q.owner
+    ? "driverId" in q.owner
+      ? ofDriver(q.owner.driverId)
+      : eq(trip.truckId, q.owner.truckId)
+    : undefined;
+  const rows = await db
+    .select()
+    .from(trip)
+    .where(
+      and(
+        owner,
+        q.status ? eq(trip.status, q.status) : undefined,
+        q.driverId ? ofDriver(q.driverId) : undefined,
+        q.truckId ? eq(trip.truckId, q.truckId) : undefined,
+        q.loadId ? carriesLoad(db, q.loadId) : undefined,
+        q.after ? gt(trip.id, q.after) : undefined,
+      ),
+    )
+    .orderBy(asc(trip.id))
+    .limit(q.limit + 1);
+  return withChildren(db, rows);
+}
+
+// ---- checks ----
+
+async function lockTrip(tx: Tx, id: string): Promise<TripRow | undefined> {
+  await lockFleet(tx);
+  const [row] = await tx.select().from(trip).where(eq(trip.id, id)).for("update");
+  return row;
+}
+
+const closed = (row: TripRow, doing: string) => {
+  if (row.status === "completed") throw tripState(`The trip is completed; reopen it to ${doing}`);
+  if (row.status === "cancelled") throw tripState(`The trip is cancelled; reinstate it to ${doing}`);
+};
+
+async function activeTruck(tx: Tx, id: string, inService: boolean) {
+  const [row] = await tx
+    .select({
+      archivedAt: truck.archivedAt,
+      outOfServiceAt: truck.outOfServiceAt,
+      unitNumber: truck.unitNumber,
+    })
+    .from(truck)
+    .where(eq(truck.id, id));
+  if (!row) throw assetUnavailable("No truck has this id");
+  if (row.archivedAt) throw assetUnavailable(`Truck ${row.unitNumber} is archived`);
+  if (inService && row.outOfServiceAt) throw assetUnavailable(`Truck ${row.unitNumber} is out of service`);
+}
+
+async function activeTrailers(tx: Tx, ids: string[], inService: boolean) {
+  if (!ids.length) return;
+  const rows = await tx
+    .select({
+      id: trailer.id,
+      archivedAt: trailer.archivedAt,
+      outOfServiceAt: trailer.outOfServiceAt,
+      unitNumber: trailer.unitNumber,
+    })
+    .from(trailer)
+    .where(inArray(trailer.id, ids));
+  for (const id of ids) {
+    const row = rows.find((r) => r.id === id);
+    if (!row) throw assetUnavailable("No trailer has this id");
+    if (row.archivedAt) throw assetUnavailable(`Trailer ${row.unitNumber} is archived`);
+    if (inService && row.outOfServiceAt)
+      throw assetUnavailable(`Trailer ${row.unitNumber} is out of service`);
+  }
+}
+
+async function activeDrivers(tx: Tx, ids: string[]) {
+  if (!ids.length) return;
+  const rows = await tx
+    .select({ id: driver.id, archivedAt: driver.archivedAt, name: driver.name })
+    .from(driver)
+    .where(inArray(driver.id, ids));
+  for (const id of ids) {
+    const row = rows.find((r) => r.id === id);
+    if (!row) throw driverUnavailable("No driver has this id");
+    if (row.archivedAt) throw driverUnavailable(`Driver ${row.name} is archived`);
+  }
+}
+
+const trailerIdsOf = async (tx: Pick<Tx, "select">, tripId: string) =>
+  (
+    await tx
+      .select({ id: tripTrailer.trailerId })
+      .from(tripTrailer)
+      .where(eq(tripTrailer.tripId, tripId))
+      .orderBy(asc(tripTrailer.position))
+  ).map((r) => r.id);
+
+// No driver, truck or trailer of this trip is on another trip that holds it.
+async function assertFree(tx: Tx, row: TripRow, trailerIds: string[]) {
+  const { driverIds, truckId } = ownersOf(row);
+  const conds = [
+    truckId ? eq(trip.truckId, truckId) : undefined,
+    ...driverIds.map(ofDriver),
+    trailerIds.length
+      ? exists(
+          tx
+            .select({ one: sql`1` })
+            .from(tripTrailer)
+            .where(and(eq(tripTrailer.tripId, trip.id), inArray(tripTrailer.trailerId, trailerIds))),
+        )
+      : undefined,
+  ].filter((c) => c !== undefined);
+  if (!conds.length) return;
+  const [busy] = await tx
+    .select({ tripNumber: trip.tripNumber })
+    .from(trip)
+    .where(and(ne(trip.id, row.id), inArray(trip.status, [...HOLDING]), or(...conds)))
+    .limit(1);
+  if (busy) {
+    throw onAnotherTrip(
+      `A driver, the truck or a trailer of this trip is on trip ${busy.tripNumber}, which is dispatched or under way`,
+    );
+  }
+}
+
+// What dispatching asks of a trip and its equipment, beyond being assigned.
+async function assertDispatchable(tx: Tx, row: TripRow) {
+  const stops = await stopsOf(tx, [row.id]);
+  if (!stops.length) throw tripState("A trip is dispatched with at least one stop");
+  for (const s of stops) {
+    if (s.loadStop?.loadStatus === "cancelled") {
+      throw loadCancelled(`Load ${s.loadStop.loadNumber} is cancelled; take its stops off the trip`);
+    }
+  }
+  const trailerIds = await trailerIdsOf(tx, row.id);
+  await activeTruck(tx, row.truckId as string, true);
+  await activeDrivers(tx, ownersOf(row).driverIds);
+  await activeTrailers(tx, trailerIds, true);
+  await assertFree(tx, row, trailerIds);
+}
+
+// Refuses a previous trip that is this trip, a cancelled one, or one whose
+// own chain leads back to this trip.
+async function assertChain(tx: Tx, tripId: string | null, previousId: string) {
+  if (previousId === tripId) throw tripChain("A trip cannot follow itself");
+  const [prev] = await tx.select({ cancelledAt: trip.cancelledAt }).from(trip).where(eq(trip.id, previousId));
+  if (!prev) throw tripChain("No trip has this id");
+  if (prev.cancelledAt) throw tripChain("The previous trip is cancelled");
+  if (tripId === null) return;
+  let at: string | null = previousId;
+  for (let i = 0; at !== null && i < MAX_CHAIN; i++) {
+    const [step]: Array<{ previousTripId: string | null }> = await tx
+      .select({ previousTripId: trip.previousTripId })
+      .from(trip)
+      .where(eq(trip.id, at));
+    at = step?.previousTripId ?? null;
+    if (at === tripId) throw tripChain("The previous trip already follows this one");
+  }
+}
+
+// Locks the loads named, in id order, so link checks and the invoice check
+// see a settled answer. Returns their rows.
+async function lockLoads(tx: Tx, loadIds: Iterable<string>) {
+  const ids = [...new Set(loadIds)].sort();
+  if (!ids.length) return [];
+  return tx
+    .select({ id: load.id, loadNumber: load.loadNumber, status: load.status })
+    .from(load)
+    .where(inArray(load.id, ids))
+    .orderBy(asc(load.id))
+    .for("update");
+}
+
+// An invoiced load stays delivered: a trip write that would undo one of its
+// deliveries is refused.
+async function assertInvoicedStillDelivered(tx: Tx, loadIds: Set<string>) {
+  if (!loadIds.size) return;
+  const rows = await tx
+    .select({ id: load.id, loadNumber: load.loadNumber })
+    .from(load)
+    .where(and(inArray(load.id, [...loadIds]), eq(load.status, "invoiced")));
+  for (const r of rows) {
+    if ((await loadDeliveredAt(tx, r.id)) === null) {
+      throw loadInvoiced(`Load ${r.loadNumber} is invoiced, and this would undo one of its deliveries`);
+    }
+  }
+}
+
+const loadsOfStops = async (tx: Pick<Tx, "select">, tripId: string) =>
+  new Set(
+    (
+      await tx
+        .select({ loadId: loadStop.loadId })
+        .from(tripStop)
+        .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+        .where(eq(tripStop.tripId, tripId))
+    ).map((r) => r.loadId),
+  );
+
+// Another trip that is not cancelled already carries one of these load stops.
+async function assertStopsFree(tx: Tx, tripId: string, loadStopIds: string[]) {
+  if (!loadStopIds.length) return;
+  const [taken] = await tx
+    .select({ tripNumber: trip.tripNumber })
+    .from(tripStop)
+    .innerJoin(trip, eq(trip.id, tripStop.tripId))
+    .where(
+      and(
+        inArray(tripStop.loadStopId, loadStopIds),
+        ne(trip.id, tripId),
+        isNull(trip.cancelledAt),
+        isNull(tripStop.skippedAt),
+      ),
+    )
+    .limit(1);
+  if (taken) throw loadStopOnTrip(`Trip ${taken.tripNumber} already carries this load stop`);
+}
+
+// ---- stops ----
+
+type FacilityInfo = { timezone: string | null; archived: boolean };
+
+async function facilityOf(tx: Tx, id: string): Promise<FacilityInfo> {
+  const [row] = await tx
+    .select({ timezone: facility.timezone, archivedAt: facility.archivedAt })
+    .from(facility)
+    .where(eq(facility.id, id))
+    .for("share");
+  if (!row) throw facilityUnavailable("No facility has this id");
+  return { timezone: row.timezone, archived: row.archivedAt !== null };
+}
+
+type OwnValues = {
+  loadStopId: string | null;
+  kind: TripStopKind | null;
+  facilityId: string | null;
+  timezone: string | null;
+  appointmentStart: Date | null;
+  appointmentEnd: Date | null;
+  label: string | null;
+  notes: string | null;
+};
+const OWN_FIELDS = [
+  "loadStopId",
+  "kind",
+  "facilityId",
+  "timezone",
+  "appointmentStart",
+  "appointmentEnd",
+  "label",
+  "notes",
+] as const;
+
+const sameValue = (a: unknown, b: unknown) =>
+  a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b;
+
+// A stop's planned values after an edit (before is null for a new stop).
+async function stopValues(
+  tx: Tx,
+  before: TripStopRow | null,
+  entry: TripStopInput,
+  index: number,
+): Promise<OwnValues> {
+  const at = `stops[${index}]`;
+  const loadStopId = entry.loadStopId !== undefined ? entry.loadStopId : (before?.loadStopId ?? null);
+  const label = entry.label !== undefined ? entry.label : (before?.label ?? null);
+  const notes = entry.notes !== undefined ? entry.notes : (before?.notes ?? null);
+  if (loadStopId !== null) {
+    if (
+      entry.kind !== undefined ||
+      entry.facilityId !== undefined ||
+      entry.timezone !== undefined ||
+      entry.appointmentStart !== undefined ||
+      entry.appointmentEnd !== undefined
+    ) {
+      throw badInput(
+        `${at}: a load's stop takes its facility and appointment from the load; change them there`,
+      );
+    }
+    return {
+      loadStopId,
+      kind: null,
+      facilityId: null,
+      timezone: null,
+      appointmentStart: null,
+      appointmentEnd: null,
+      label,
+      notes,
+    };
+  }
+  const own = before?.loadStopId ? null : before;
+  const kind = entry.kind ?? own?.kind ?? null;
+  const facilityId = entry.facilityId ?? own?.facilityId ?? null;
+  if (!kind || !facilityId) {
+    throw badInput(`${at}: a stop names a load stop (loadStopId), or has its own kind and facilityId`);
+  }
+  const place = await facilityOf(tx, facilityId);
+  const newPlace = facilityId !== own?.facilityId;
+  if (newPlace && place.archived)
+    throw facilityUnavailable(`${at}: the facility is archived; restore it first`);
+  const timezone = entry.timezone ?? (newPlace ? (place.timezone ?? own?.timezone) : own?.timezone) ?? null;
+  if (!timezone) {
+    throw facilityUnavailable(`${at}: the facility has no time zone yet; give the stop's timezone`);
+  }
+  const time = (given: string | null | undefined, kept: Date | null | undefined, field: string) =>
+    given === undefined ? (kept ?? null) : given === null ? null : timeIn(given, timezone, `${at}.${field}`);
+  const appointmentStart = time(entry.appointmentStart, own?.appointmentStart, "appointmentStart");
+  const appointmentEnd = time(entry.appointmentEnd, own?.appointmentEnd, "appointmentEnd");
+  if (appointmentEnd !== null && (appointmentStart === null || appointmentEnd < appointmentStart)) {
+    throw badInput(`${at}.appointmentEnd: needs an appointmentStart at or before it`);
+  }
+  return { loadStopId: null, kind, facilityId, timezone, appointmentStart, appointmentEnd, label, notes };
+}
+
+// The index of the last stop the truck reached, or -1. It and every stop
+// before it are the trip's history: they keep their places.
+const lastReached = (stops: Array<Pick<TripStopRow, "actualArrival">>) =>
+  stops.reduce((last, s, i) => (s.actualArrival ? i : last), -1);
+
+// Make the trip's stops exactly the list given, in its order. An entry with
+// an id edits that stop (only the fields it names); one without is a new
+// stop; a stop left out is removed. Stops already reached stay first, in
+// their order, at the same facility or load stop. Returns whether anything
+// changed and the loads linked before or after.
+async function writeStops(
+  tx: Tx,
+  row: TripRow,
+  list: TripStopInput[],
+): Promise<{ changed: boolean; loads: Set<string> }> {
+  const before = await tx
+    .select()
+    .from(tripStop)
+    .where(eq(tripStop.tripId, row.id))
+    .orderBy(asc(tripStop.position));
+  const byId = new Map(before.map((s) => [s.id, s]));
+  const history = lastReached(before) + 1;
+  for (let i = 0; i < history; i++) {
+    if (list[i]?.id !== before[i]?.id) {
+      throw stopOrder(
+        `stops[${i}]: the stops up to the last one reached stay first, in their order; list them as they are`,
+      );
+    }
+  }
+  const seen = new Set<string>();
+  const planned: Array<{ id: string | null; values: OwnValues }> = [];
+  for (const [index, entry] of list.entries()) {
+    const id = entry.id ?? null;
+    if (id !== null) {
+      if (!byId.has(id)) throw badInput(`stops[${index}].id: this trip has no stop with this id`);
+      if (seen.has(id)) throw badInput(`stops[${index}].id: the stop is listed twice`);
+      seen.add(id);
+    }
+    const prior = id === null ? null : (byId.get(id) ?? null);
+    const values = await stopValues(tx, prior, entry, index);
+    if (index < history && prior) {
+      if (values.loadStopId !== prior.loadStopId || values.facilityId !== prior.facilityId) {
+        throw stopOrder(`stops[${index}]: the truck has been there; its place cannot change`);
+      }
+    }
+    planned.push({ id, values });
+  }
+  const linked = planned.map((p) => p.values.loadStopId).filter((v): v is string => v !== null);
+  if (new Set(linked).size !== linked.length) throw badInput("stops: a load stop is listed twice");
+  // Load stops newly on this trip: their loads are locked and checked.
+  const fresh = planned.filter(
+    (p) =>
+      p.values.loadStopId !== null && (p.id === null || byId.get(p.id)?.loadStopId !== p.values.loadStopId),
+  );
+  const loads = await loadsOfStops(tx, row.id);
+  if (fresh.length) {
+    const ids = fresh.map((p) => p.values.loadStopId as string);
+    const found = await tx
+      .select({ id: loadStop.id, loadId: loadStop.loadId })
+      .from(loadStop)
+      .where(inArray(loadStop.id, ids));
+    for (const id of ids) {
+      if (!found.some((f) => f.id === id)) throw badInput(`stops: no load stop has the id ${id}`);
+    }
+    const loadRows = await lockLoads(tx, [...found.map((f) => f.loadId), ...loads]);
+    for (const f of found) {
+      const l = loadRows.find((r) => r.id === f.loadId);
+      if (l?.status === "cancelled") throw loadCancelled(`Load ${l.loadNumber} is cancelled`);
+      if (l?.status === "invoiced") throw loadInvoiced(`Load ${l.loadNumber} is invoiced`);
+      loads.add(f.loadId);
+    }
+    if (row.cancelledAt === null) await assertStopsFree(tx, row.id, ids);
+  } else {
+    await lockLoads(tx, loads);
+  }
+  let changed = false;
+  const gone = before.filter((s) => !seen.has(s.id)).map((s) => s.id);
+  if (gone.length) {
+    await tx.delete(tripStop).where(inArray(tripStop.id, gone));
+    changed = true;
+  }
+  const kept = planned.filter((p) => p.id !== null);
+  const moves = planned.some((p, i) => p.id !== null && byId.get(p.id)?.position !== i + 1);
+  if (moves && kept.length) {
+    await tx
+      .update(tripStop)
+      .set({ position: sql`${tripStop.position} + 10000` })
+      .where(
+        inArray(
+          tripStop.id,
+          kept.map((p) => p.id as string),
+        ),
+      );
+  }
+  for (const [i, p] of planned.entries()) {
+    const position = i + 1;
+    if (p.id === null) {
+      await tx.insert(tripStop).values({ tripId: row.id, position, ...p.values });
+      changed = true;
+      continue;
+    }
+    const prior = byId.get(p.id) as TripStopRow;
+    const diff: Record<string, unknown> = {};
+    for (const field of OWN_FIELDS) {
+      if (!sameValue(prior[field], p.values[field])) diff[field] = p.values[field];
+    }
+    if (moves) diff.position = position;
+    if (Object.keys(diff).length) {
+      await tx.update(tripStop).set(diff).where(eq(tripStop.id, p.id));
+      if (Object.keys(diff).some((k) => k !== "position") || prior.position !== position) changed = true;
+    }
+  }
+  return { changed, loads };
+}
+
+// Set started and delivered from the stops' actual times. The freight is
+// aboard when the first pickup not skipped departs (on a trip with no pickup,
+// the first stop not skipped); the trip is delivered when every stop is
+// departed or skipped, at least one departed, and the last not skipped is not
+// a waypoint (a hold is not a delivery). Returns whether the trip has just
+// become delivered.
+async function settleProgress(tx: Tx, row: TripRow): Promise<{ row: TripRow; delivered: boolean }> {
+  if (row.dispatchedAt === null || row.completedAt !== null || row.cancelledAt !== null) {
+    return { row, delivered: false };
+  }
+  const stops = await stopsOf(tx, [row.id]);
+  const live = stops.filter((s) => s.skippedAt === null);
+  const pickup = live.find((s) => s.type === "pickup") ?? live[0];
+  const startedAt = pickup?.actualDeparture ?? null;
+  const last = live.at(-1);
+  const done =
+    startedAt !== null &&
+    live.every((s) => s.actualDeparture !== null) &&
+    last !== undefined &&
+    last.type !== "waypoint";
+  const deliveredAt = done
+    ? new Date(Math.max(...live.map((s) => (s.actualDeparture as Date).getTime())))
+    : null;
+  if (sameValue(startedAt, row.startedAt) && sameValue(deliveredAt, row.deliveredAt)) {
+    return { row, delivered: false };
+  }
+  const [next] = await tx.update(trip).set({ startedAt, deliveredAt }).where(eq(trip.id, row.id)).returning();
+  return { row: next as TripRow, delivered: row.deliveredAt === null && deliveredAt !== null };
+}
+
+// After a trip delivers, the one assigned trip that follows it in the chain
+// (same truck or driver) is dispatched, if nothing stands in the way. With
+// none, or more than one, nothing is dispatched: a wrong trip on the driver's
+// screen is worse than none.
+async function dispatchNext(tx: Tx, actor: SignedIn, done: TripRow, now: Date) {
+  const next = await tx
+    .select()
+    .from(trip)
+    .where(
+      and(
+        eq(trip.previousTripId, done.id),
+        eq(trip.status, "assigned"),
+        or(
+          done.truckId ? eq(trip.truckId, done.truckId) : undefined,
+          done.driverId ? ofDriver(done.driverId) : undefined,
+        ),
+      ),
+    )
+    .for("update");
+  if (next.length !== 1) return;
+  const candidate = next[0] as TripRow;
+  await tx.execute(sql`savepoint trip_dispatch_next`);
+  try {
+    await assertDispatchable(tx, candidate);
+  } catch (err) {
+    await tx.execute(sql`rollback to savepoint trip_dispatch_next`);
+    if (err instanceof Problem) return;
+    throw err;
+  }
+  await tx.execute(sql`release savepoint trip_dispatch_next`);
+  await tx
+    .update(trip)
+    .set({ dispatchedAt: now, dispatchedBy: actor.principalId })
+    .where(eq(trip.id, candidate.id));
+  tripEvent(tx, actor, "updated", candidate, { changed: ["status", "dispatch"], after: done.id });
+}
+
+// ---- assignment ----
+
+type Assignment = {
+  truckId: string | null;
+  driverId: string | null;
+  coDriverId: string | null;
+  trailerIds: string[];
+};
+
+// The truck, drivers and trailers after the input, with checks on anything
+// newly named. A truck newly named brings its seated drivers and hooked
+// trailers when the input names none and the trip has none.
+async function assignmentOf(tx: Tx, before: Assignment, input: TripInput): Promise<Assignment> {
+  const truckId = input.truckId !== undefined ? input.truckId : before.truckId;
+  let driverId = input.driverId !== undefined ? input.driverId : before.driverId;
+  let coDriverId = input.coDriverId !== undefined ? input.coDriverId : before.coDriverId;
+  let trailerIds = input.trailerIds ?? before.trailerIds;
+  if (truckId !== null && truckId !== before.truckId) {
+    await activeTruck(tx, truckId, false);
+    const crew = (await crewOf(tx, [truckId])).get(truckId);
+    if (input.driverId === undefined && input.coDriverId === undefined && driverId === null && crew) {
+      driverId = crew.driverIds[0] ?? null;
+      coDriverId = crew.driverIds[1] ?? null;
+    }
+    if (input.trailerIds === undefined && !trailerIds.length && crew) trailerIds = crew.trailerIds;
+  }
+  if (driverId === null && coDriverId !== null) {
+    throw badInput("coDriverId: a trip with a second driver names its first (driverId)");
+  }
+  if (driverId !== null && driverId === coDriverId) throw badInput("coDriverId: must not be the driverId");
+  if (new Set(trailerIds).size !== trailerIds.length) throw badInput("trailerIds: a trailer is listed twice");
+  if (trailerIds.length > 3) throw badInput("trailerIds: at most three trailers");
+  await activeDrivers(
+    tx,
+    [driverId, coDriverId].filter(
+      (d): d is string => d !== null && d !== before.driverId && d !== before.coDriverId,
+    ),
+  );
+  await activeTrailers(
+    tx,
+    trailerIds.filter((t) => !before.trailerIds.includes(t)),
+    false,
+  );
+  return { truckId, driverId, coDriverId, trailerIds };
+}
+
+async function writeTrailers(tx: Tx, tripId: string, before: string[], after: string[]) {
+  if (before.join() === after.join()) return false;
+  await tx.delete(tripTrailer).where(eq(tripTrailer.tripId, tripId));
+  if (after.length) {
+    await tx
+      .insert(tripTrailer)
+      .values(after.map((trailerId, position) => ({ tripId, trailerId, position })));
+  }
+  return true;
+}
+
+// ---- trips ----
+
+const PLAIN = ["notes", "internalNotes"] as const;
+
+export async function createTrip(
+  tx: Tx,
+  actor: SignedIn,
+  input: TripInput,
+  now = new Date(),
+): Promise<TripRecord> {
+  await lockFleet(tx);
+  const a = await assignmentOf(
+    tx,
+    { truckId: null, driverId: null, coDriverId: null, trailerIds: [] },
+    input,
+  );
+  if (input.previousTripId) await assertChain(tx, null, input.previousTripId);
+  const rates = payRateChanges(null, input.payRates);
+  const tripNumber = input.tripNumber ?? (await nextTripNumber(tx, now));
+  const [row] = await guardNumber(
+    tx
+      .insert(trip)
+      .values({
+        tripNumber,
+        truckId: a.truckId,
+        driverId: a.driverId,
+        coDriverId: a.coDriverId,
+        previousTripId: input.previousTripId ?? null,
+        loadedMiles: milesColumn(input.loadedMiles ?? null),
+        deadheadMiles: milesColumn(input.deadheadMiles ?? null),
+        notes: input.notes ?? null,
+        internalNotes: input.internalNotes ?? null,
+        ...rates.set,
+        createdBy: actor.principalId,
+      })
+      .returning(),
+  );
+  if (!row) throw new Error("createTrip: insert returned no row");
+  await writeTrailers(tx, row.id, [], a.trailerIds);
+  if (input.stops?.length) await writeStops(tx, row, input.stops);
+  tripEvent(tx, actor, "created", row, { tripNumber: row.tripNumber });
+  return (await findTrip(tx, row.id)) as TripRecord;
+}
+
+// The trip after the patch, or undefined when there is none. Only the fields
+// given change; a patch that changes nothing writes nothing.
+export async function updateTrip(
+  tx: Tx,
+  actor: SignedIn,
+  id: string,
+  patch: TripPatch,
+  now = new Date(),
+): Promise<TripRecord | undefined> {
+  const before = await lockTrip(tx, id);
+  if (!before) return undefined;
+  const next: Partial<TripRow> = {};
+  const changed: string[] = [];
+  for (const key of PLAIN) {
+    const value = patch[key];
+    if (value !== undefined && value !== before[key]) {
+      next[key] = value;
+      changed.push(key);
+    }
+  }
+  if (patch.tripNumber !== undefined && patch.tripNumber !== before.tripNumber) {
+    next.tripNumber = patch.tripNumber;
+    changed.push("tripNumber");
+  }
+  for (const key of ["loadedMiles", "deadheadMiles"] as const) {
+    const value = patch[key];
+    if (value !== undefined && !sameMiles(milesColumn(value), before[key])) {
+      next[key] = milesColumn(value);
+      changed.push(key);
+    }
+  }
+  const rates = payRateChanges(before, patch.payRates);
+  if (rates.changed.length) {
+    Object.assign(next, rates.set);
+    changed.push("payRates");
+  }
+  if (patch.previousTripId !== undefined && patch.previousTripId !== before.previousTripId) {
+    if (patch.previousTripId !== null) await assertChain(tx, id, patch.previousTripId);
+    next.previousTripId = patch.previousTripId;
+    changed.push("previousTripId");
+  }
+  const assigning =
+    patch.truckId !== undefined ||
+    patch.driverId !== undefined ||
+    patch.coDriverId !== undefined ||
+    patch.trailerIds !== undefined;
+  const trailersBefore = await trailerIdsOf(tx, id);
+  let trailersAfter = trailersBefore;
+  if (assigning) {
+    const a = await assignmentOf(
+      tx,
+      {
+        truckId: before.truckId,
+        driverId: before.driverId,
+        coDriverId: before.coDriverId,
+        trailerIds: trailersBefore,
+      },
+      patch,
+    );
+    const moved =
+      a.truckId !== before.truckId ||
+      a.driverId !== before.driverId ||
+      a.coDriverId !== before.coDriverId ||
+      a.trailerIds.join() !== trailersBefore.join();
+    if (moved) {
+      closed(before, "change its truck, drivers or trailers");
+      if (before.dispatchedAt !== null && (a.truckId === null || a.driverId === null)) {
+        throw tripState("A dispatched trip keeps a truck and a driver; undispatch it first");
+      }
+      for (const key of ["truckId", "driverId", "coDriverId"] as const) {
+        if (a[key] !== before[key]) {
+          next[key] = a[key];
+          changed.push(key);
+        }
+      }
+      trailersAfter = a.trailerIds;
+      if (trailersAfter.join() !== trailersBefore.join()) changed.push("trailerIds");
+    }
+  }
+  let loads = new Set<string>();
+  if (patch.stops !== undefined) {
+    const stopsChanged = await (async () => {
+      const r = await writeStops(tx, before, patch.stops as TripStopInput[]);
+      loads = r.loads;
+      return r.changed;
+    })();
+    if (stopsChanged) {
+      closed(before, "change its stops");
+      changed.push("stops");
+    }
+  }
+  if (!changed.length) return findTrip(tx, id);
+  const changesHere = changed.filter((c) => !["notes", "internalNotes", "tripNumber"].includes(c));
+  if (changesHere.length && before.status === "completed") closed(before, "change it");
+  const [updated] = Object.keys(next).length
+    ? await guardNumber(tx.update(trip).set(next).where(eq(trip.id, id)).returning())
+    : await tx.update(trip).set({ updatedAt: new Date() }).where(eq(trip.id, id)).returning();
+  const row = updated as TripRow;
+  await writeTrailers(tx, id, trailersBefore, trailersAfter);
+  if (row.status === "dispatched" || row.status === "in_transit") {
+    if (changed.some((c) => ["truckId", "driverId", "coDriverId", "trailerIds"].includes(c))) {
+      await activeTruck(tx, row.truckId as string, true);
+      await activeTrailers(tx, trailersAfter, true);
+      await assertFree(tx, row, trailersAfter);
+    }
+  }
+  const progress = await settleProgress(tx, row);
+  if (progress.row.status !== row.status) changed.push("status");
+  await assertInvoicedStillDelivered(tx, loads);
+  tripEvent(tx, actor, "updated", progress.row, { changed });
+  if (progress.delivered) await dispatchNext(tx, actor, progress.row, now);
+  return findTrip(tx, id);
+}
+
+const STRUCTURAL = [
+  "kind",
+  "facilityId",
+  "timezone",
+  "appointmentStart",
+  "appointmentEnd",
+  "label",
+  "notes",
+] as const;
+
+// One stop changed in place: its plan (as listing every stop with this one
+// edited), its ETA, its actual times, or whether it is skipped. Undefined
+// when the trip or the stop does not exist.
+export async function updateTripStop(
+  tx: Tx,
+  actor: SignedIn,
+  tripId: string,
+  stopId: string,
+  edit: TripStopEdit,
+  now = new Date(),
+): Promise<TripRecord | undefined> {
+  const before = await lockTrip(tx, tripId);
+  if (!before) return undefined;
+  const ids = (
+    await tx
+      .select({ id: tripStop.id })
+      .from(tripStop)
+      .where(eq(tripStop.tripId, tripId))
+      .orderBy(asc(tripStop.position))
+  ).map((s) => s.id);
+  const index = ids.indexOf(stopId);
+  if (index < 0) return undefined;
+  const changed: string[] = [];
+  let loads = new Set<string>();
+  const structural: TripStopInput = { id: stopId };
+  for (const key of STRUCTURAL) if (edit[key] !== undefined) Object.assign(structural, { [key]: edit[key] });
+  if (Object.keys(structural).length > 1) {
+    const r = await writeStops(
+      tx,
+      before,
+      ids.map((id) => (id === stopId ? structural : { id })),
+    );
+    loads = r.loads;
+    if (r.changed) {
+      closed(before, "change its stops");
+      changed.push("stops");
+    }
+  } else {
+    loads = await loadsOfStops(tx, tripId);
+    await lockLoads(tx, loads);
+  }
+  const timed =
+    edit.eta !== undefined ||
+    edit.actualArrival !== undefined ||
+    edit.actualDeparture !== undefined ||
+    edit.skipped !== undefined;
+  if (timed && (await writeActuals(tx, before, index, edit, now))) {
+    if (!changed.includes("stops")) changed.push("stops");
+  }
+  if (!changed.length) return findTrip(tx, tripId);
+  const [row] = (await tx
+    .update(trip)
+    .set({ updatedAt: new Date() })
+    .where(eq(trip.id, tripId))
+    .returning()) as TripRow[];
+  const progress = await settleProgress(tx, row as TripRow);
+  if (progress.row.status !== before.status) changed.push("status");
+  await assertInvoicedStillDelivered(tx, loads);
+  // A truck device acts for the drivers seated in it when it writes (ADR 0001).
+  const attribution =
+    actor.kind === "device"
+      ? await rosterAt(tx, actor.truckId, now).then((ids) =>
+          ids.length ? { onBehalfOf: ids } : { onBehalfOf: ids, unattributed: true },
+        )
+      : {};
+  tripEvent(tx, actor, "updated", progress.row, { changed, stopId, ...attribution });
+  if (progress.delivered) await dispatchNext(tx, actor, progress.row, now);
+  return findTrip(tx, tripId);
+}
+
+// ETA, actual arrival and departure, and skipping, on the stop at index.
+// Stops are worked in order: arriving waits for every earlier stop to be
+// departed or skipped, and a stop with a later stop reached keeps its times.
+async function writeActuals(
+  tx: Tx,
+  row: TripRow,
+  index: number,
+  edit: TripStopEdit,
+  now: Date,
+): Promise<boolean> {
+  closed(row, "change its stops");
+  const stops = await stopsOf(tx, [row.id]);
+  const stop = stops[index] as TripStopRecord;
+  const working = row.dispatchedAt !== null;
+  const future = (at: Date, field: string) => {
+    if (at.getTime() > now.getTime() + FUTURE_SLACK_MS) throw badInput(`${field}: must not be in the future`);
+    return at;
+  };
+  const value = (given: string | null | undefined, kept: Date | null, field: string) =>
+    given === undefined ? kept : given === null ? null : timeIn(given, stop.zone, field);
+  const eta = value(edit.eta, stop.eta, "eta");
+  let arrival = value(edit.actualArrival, stop.actualArrival, "actualArrival");
+  let departure = value(edit.actualDeparture, stop.actualDeparture, "actualDeparture");
+  if (arrival && edit.actualArrival) arrival = future(arrival, "actualArrival");
+  if (departure && edit.actualDeparture) departure = future(departure, "actualDeparture");
+  const skippedAt =
+    edit.skipped === undefined ? stop.skippedAt : edit.skipped ? (stop.skippedAt ?? now) : null;
+  const timesChange =
+    !sameValue(arrival, stop.actualArrival) ||
+    !sameValue(departure, stop.actualDeparture) ||
+    !sameValue(skippedAt, stop.skippedAt);
+  if (timesChange && !working) throw tripState("Actual times are recorded on a dispatched trip");
+  if (timesChange && stops.slice(index + 1).some((s) => s.actualArrival !== null)) {
+    throw stopOrder("A later stop has been reached; clear its times first");
+  }
+  if (arrival && !stop.actualArrival) {
+    const waiting = stops.slice(0, index).find((s) => s.actualDeparture === null && s.skippedAt === null);
+    if (waiting) {
+      throw stopOrder(`Stop ${waiting.position} is not departed or skipped yet; stops are worked in order`);
+    }
+  }
+  if (departure && !arrival) throw badInput("actualDeparture: needs an actualArrival");
+  if (departure && arrival && departure < arrival)
+    throw badInput("actualDeparture: must not be before actualArrival");
+  if (skippedAt && arrival) throw stopOrder("A stop the truck reached is not skipped; clear its times first");
+  const diff: Partial<TripStopRow> = {};
+  if (!sameValue(eta, stop.eta)) diff.eta = eta;
+  if (!sameValue(arrival, stop.actualArrival)) diff.actualArrival = arrival;
+  if (!sameValue(departure, stop.actualDeparture)) diff.actualDeparture = departure;
+  if (!sameValue(skippedAt, stop.skippedAt)) diff.skippedAt = skippedAt;
+  if (!Object.keys(diff).length) return false;
+  await tx.update(tripStop).set(diff).where(eq(tripStop.id, stop.id));
+  // A skipped load stop is free for another trip; unskipping takes it back.
+  if (stop.loadStopId && diff.skippedAt === null && row.cancelledAt === null) {
+    await assertStopsFree(tx, row.id, [stop.loadStopId]);
+  }
+  return true;
+}
+
+export async function dispatchTrip(tx: Tx, actor: SignedIn, id: string, now = new Date()) {
+  const before = await lockTrip(tx, id);
+  if (!before) return undefined;
+  if (HOLDING.includes(before.status)) return findTrip(tx, id);
+  if (before.status === "planned") throw tripState("Assign a truck and a driver before dispatching");
+  if (before.status !== "assigned") throw tripState(`A ${before.status} trip is not dispatched`);
+  await assertDispatchable(tx, before);
+  const [row] = (await tx
+    .update(trip)
+    .set({ dispatchedAt: now, dispatchedBy: actor.principalId })
+    .where(eq(trip.id, id))
+    .returning()) as TripRow[];
+  tripEvent(tx, actor, "updated", row as TripRow, { changed: ["status", "dispatch"] });
+  return findTrip(tx, id);
+}
+
+// Back to assigned, while nothing has happened on it yet.
+export async function undispatchTrip(tx: Tx, actor: SignedIn, id: string) {
+  const before = await lockTrip(tx, id);
+  if (!before) return undefined;
+  if (before.status === "planned" || before.status === "assigned") return findTrip(tx, id);
+  if (before.status !== "dispatched") throw tripState(`A ${before.status} trip cannot be undispatched`);
+  const [reached] = await tx
+    .select({ id: tripStop.id })
+    .from(tripStop)
+    .where(and(eq(tripStop.tripId, id), or(isNotNull(tripStop.actualArrival), isNotNull(tripStop.skippedAt))))
+    .limit(1);
+  if (reached) throw tripState("A stop has been reached or skipped; clear its times first");
+  await tx.update(trip).set({ dispatchedAt: null, dispatchedBy: null }).where(eq(trip.id, id));
+  tripEvent(tx, actor, "updated", before, { changed: ["status", "dispatch"] });
+  return findTrip(tx, id);
+}
+
+export type TripCancellation = {
+  reason: CancelReason;
+  note?: string | null | undefined;
+  releasedAt?: string | undefined;
+};
+
+// Cancel a trip that has no freight aboard, or change why it was cancelled.
+// tonu needs a dispatched trip; the stop the truck is waiting at, if any, is
+// departed at releasedAt (now when not given) so the wait is on record. The
+// load is not touched: cancelling it is the office's own step.
+export async function cancelTrip(tx: Tx, actor: SignedIn, id: string, c: TripCancellation, now = new Date()) {
+  const before = await lockTrip(tx, id);
+  if (!before) return undefined;
+  const note = c.note ?? null;
+  if (c.reason === "other" && note === null)
+    throw badInput("note: a cancellation for reason other needs a note");
+  if (before.startedAt !== null) {
+    throw tripState("The freight is aboard; change the trip's stops to deliver it somewhere instead");
+  }
+  if (c.reason === "tonu" && before.dispatchedAt === null) {
+    throw tripState("A TONU is a truck dispatched and released unused; cancel with another reason");
+  }
+  const fresh = before.cancelledAt === null;
+  if (!fresh && before.cancelReason === c.reason && before.cancelNote === note) return findTrip(tx, id);
+  if (c.releasedAt !== undefined && (c.reason !== "tonu" || !fresh)) {
+    throw badInput("releasedAt: given only when cancelling a trip as a TONU");
+  }
+  const changed = fresh ? ["status", "cancellation"] : ["cancellation"];
+  if (fresh && c.reason === "tonu") {
+    const stops = await stopsOf(tx, [id]);
+    const waiting = stops.find((s) => s.actualArrival !== null && s.actualDeparture === null);
+    if (waiting) {
+      const released = c.releasedAt ? timeIn(c.releasedAt, waiting.zone, "releasedAt") : now;
+      if (released < (waiting.actualArrival as Date)) {
+        throw badInput("releasedAt: must not be before the arrival at the stop");
+      }
+      await tx.update(tripStop).set({ actualDeparture: released }).where(eq(tripStop.id, waiting.id));
+      changed.push("stops");
+    } else if (c.releasedAt !== undefined) {
+      throw badInput("releasedAt: the truck is not waiting at a stop");
+    }
+  }
+  await tx
+    .update(trip)
+    .set({
+      cancelReason: c.reason,
+      cancelNote: note,
+      ...(fresh ? { cancelledAt: now, cancelledBy: actor.principalId } : {}),
+    })
+    .where(eq(trip.id, id));
+  tripEvent(tx, actor, "updated", before, { changed });
+  return findTrip(tx, id);
+}
+
+// Undo a cancellation. A trip that was dispatched is dispatched again, so its
+// equipment must be free and in service, and its load stops not carried by
+// another trip meanwhile.
+export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
+  const before = await lockTrip(tx, id);
+  if (!before) return undefined;
+  if (before.cancelledAt === null) return findTrip(tx, id);
+  const loads = await loadsOfStops(tx, id);
+  const loadRows = await lockLoads(tx, loads);
+  for (const l of loadRows)
+    if (l.status === "cancelled") throw loadCancelled(`Load ${l.loadNumber} is cancelled`);
+  const linked = (
+    await tx
+      .select({ id: tripStop.loadStopId })
+      .from(tripStop)
+      .where(and(eq(tripStop.tripId, id), isNotNull(tripStop.loadStopId), isNull(tripStop.skippedAt)))
+  ).map((r) => r.id as string);
+  await assertStopsFree(tx, id, linked);
+  if (before.dispatchedAt !== null) await assertDispatchable(tx, before);
+  const [row] = (await tx
+    .update(trip)
+    .set({ cancelledAt: null, cancelledBy: null, cancelReason: null, cancelNote: null })
+    .where(eq(trip.id, id))
+    .returning()) as TripRow[];
+  await settleProgress(tx, row as TripRow);
+  tripEvent(tx, actor, "updated", before, { changed: ["status", "cancellation"] });
+  return findTrip(tx, id);
+}
+
+// Close a delivered trip; its stops and assignment are then fixed.
+export async function completeTrip(tx: Tx, actor: SignedIn, id: string, now = new Date()) {
+  const before = await lockTrip(tx, id);
+  if (!before) return undefined;
+  if (before.status === "completed") return findTrip(tx, id);
+  if (before.status !== "delivered") throw tripState("A trip is completed once delivered");
+  await tx.update(trip).set({ completedAt: now, completedBy: actor.principalId }).where(eq(trip.id, id));
+  tripEvent(tx, actor, "updated", before, { changed: ["status", "completion"] });
+  return findTrip(tx, id);
+}
+
+export async function reopenTrip(tx: Tx, actor: SignedIn, id: string) {
+  const before = await lockTrip(tx, id);
+  if (!before) return undefined;
+  if (before.completedAt === null) return findTrip(tx, id);
+  await tx.update(trip).set({ completedAt: null, completedBy: null }).where(eq(trip.id, id));
+  tripEvent(tx, actor, "updated", before, { changed: ["status", "completion"] });
+  return findTrip(tx, id);
+}
+
+// A trip that was never dispatched has no history and may be deleted; one that
+// another trip follows is kept. False when there is no such trip.
+export async function deleteTrip(tx: Tx, actor: SignedIn, id: string): Promise<boolean> {
+  const before = await lockTrip(tx, id);
+  if (!before) return false;
+  if (before.dispatchedAt !== null)
+    throw tripInUse("The trip was dispatched, so it has history; cancel it instead");
+  try {
+    await tx.delete(trip).where(eq(trip.id, id));
+  } catch (err) {
+    if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
+      throw tripInUse("Another trip follows this one; change that trip's previousTripId first");
+    }
+    throw err;
+  }
+  tripEvent(tx, actor, "deleted", before, { tripNumber: before.tripNumber });
+  return true;
+}

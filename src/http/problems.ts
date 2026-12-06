@@ -204,8 +204,8 @@ export const loadNumberTaken = (detail: string) => new Problem(409, "load-number
 export const loadInvoiced = (detail: string) => new Problem(409, "load-invoiced", "Conflict", detail);
 // A cancelled load cannot have this done: reinstate it first.
 export const loadCancelled = (detail: string) => new Problem(409, "load-cancelled", "Conflict", detail);
-// A freight load is invoiced only once delivered; until trips (R22) record
-// deliveries, an open freight load cannot be invoiced.
+// A freight load is invoiced only once every delivery stop is completed on a
+// trip that is not cancelled.
 export const loadNotDelivered = (detail: string) =>
   new Problem(409, "load-not-delivered", "Conflict", detail);
 // A load's kind is set when it is created and never changes.
@@ -216,6 +216,24 @@ export const loadNoRevenue = (detail: string) => new Problem(409, "load-no-reven
 export const loadTonuLines = (detail: string) => new Problem(409, "load-tonu-lines", "Conflict", detail);
 // An administrative load has no stops.
 export const loadHasStops = (detail: string) => new Problem(409, "load-has-stops", "Conflict", detail);
+// A trip uses the load (or this stop of it): its trip stops come off first.
+export const loadOnTrip = (detail: string) => new Problem(409, "load-on-trip", "Conflict", detail);
+// Another trip that is not cancelled already carries this load stop.
+export const loadStopOnTrip = (detail: string) => new Problem(409, "load-stop-on-trip", "Conflict", detail);
+// Another trip has this number.
+export const tripNumberTaken = (detail: string) => new Problem(409, "trip-number-taken", "Conflict", detail);
+// The trip is not in a state that allows this (dispatching a planned trip,
+// cancelling one with freight aboard, changing a completed one).
+export const tripState = (detail: string) => new Problem(409, "trip-state", "Conflict", detail);
+// Another trip follows this one, or it has history: it is kept.
+export const tripInUse = (detail: string) => new Problem(409, "trip-in-use", "Conflict", detail);
+// The previous trip named would make the chain loop, or is cancelled.
+export const tripChain = (detail: string) => new Problem(409, "trip-chain", "Conflict", detail);
+// A driver, truck or trailer is already on another dispatched or moving trip.
+export const onAnotherTrip = (detail: string) => new Problem(409, "on-another-trip", "Conflict", detail);
+// Stops are worked in order: an arrival waits for every earlier stop to be
+// departed or skipped, and a reached stop keeps its place.
+export const stopOrder = (detail: string) => new Problem(409, "stop-order", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

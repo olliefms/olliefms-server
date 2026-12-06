@@ -1,2 +1,0 @@
-CREATE INDEX "load_number_trgm_idx" ON "load" USING gin ("load_number" gin_trgm_ops);--> statement-breakpoint
-CREATE INDEX "load_customer_ref_trgm_idx" ON "load" USING gin ("customer_ref" gin_trgm_ops);

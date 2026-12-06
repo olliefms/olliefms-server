@@ -45,6 +45,10 @@ Upgrading past migration `0029` removes the legacy session bearer (see
 [Upgrading past migration 0029](#upgrading-past-migration-0029)): stop servers
 running an older version before migrating.
 
+Upgrading past migration `0035` builds an index on `events` (`entity_id`, `id`).
+Event writes wait while it builds, which takes seconds for most journals; on a
+very large one, run the upgrade at a quiet time.
+
 `AUTH_LOCAL_SIGNIN=false` turns password sign-in off at the authorization
 server's sign-in page (`/idp/sign-in`), the only place a password is accepted:
 it removes the password form and refuses a password post before any limiter

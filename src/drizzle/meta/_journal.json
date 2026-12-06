@@ -246,6 +246,13 @@
       "when": 1796419592826,
       "tag": "0034_device_truck_fk",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796552504869,
+      "tag": "0035_events_entity_id_index",
+      "breakpoints": true
     }
   ]
 }

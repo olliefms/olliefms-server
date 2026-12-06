@@ -191,6 +191,10 @@ export const assetInUse = (detail: string) => new Problem(409, "asset-in-use", "
 export const driverUnavailable = (detail: string) =>
   new Problem(409, "driver-unavailable", "Conflict", detail);
 export const assetUnavailable = (detail: string) => new Problem(409, "asset-unavailable", "Conflict", detail);
+// A backdated seat or hitch change whose effective time is before a change
+// already recorded for the truck, a driver or a trailer it names.
+export const rosterHistoryConflict = (detail: string) =>
+  new Problem(409, "roster-history-conflict", "Conflict", detail);
 // A principal that cannot be linked to a driver: missing, a device, or linked
 // to another driver.
 export const principalUnavailable = (detail: string) =>

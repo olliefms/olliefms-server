@@ -9,6 +9,8 @@ const BUNDLES: ReadonlyArray<readonly [string, ReadonlySet<Scope>]> = [
   ["O", new Set(roleScopes("owner"))],
   ["F", new Set(roleScopes("fleet_manager"))],
   ["D", new Set(roleScopes("dispatcher"))],
+  ["B", new Set(roleScopes("billing"))],
+  ["S", new Set(roleScopes("safety"))],
   ["V", new Set(roleScopes("driver"))],
   ["T", new Set(TRUCK_DEVICE_SCOPES)],
 ];
@@ -48,7 +50,7 @@ export function renderScopesDoc(): string {
     "",
     `Wire names carry the default prefix, \`${DEFAULT_SCOPE_PREFIX}\`; \`OIDC_SCOPE_PREFIX\` changes it.`,
     "",
-    "Bundles: O owner, F fleet_manager, D dispatcher, V driver, T truck device.",
+    "Bundles: O owner, F fleet_manager, D dispatcher, B billing, S safety, V driver, T truck device.",
     "",
     "Status: `in use` means a route requires the scope. `reserved: X` names the change that adds the",
     "first such route. `backlog` means no feature is planned.",
@@ -78,6 +80,16 @@ const ROLE_RULES: ReadonlyArray<readonly [string, string]> = [
     "dispatcher",
     "Operational read and write; no delete, pay, settlement, webhook, user or `system:admin` scope, and no " +
       "`:self` scope.",
+  ],
+  [
+    "billing",
+    "Loads read, invoicing, revenue lines and customers, with trips and stops read to see deliveries; no " +
+      "load write or cancel, pay, driver, asset, user or `system:admin` scope.",
+  ],
+  [
+    "safety",
+    "Drivers, trucks and trailers (read and write), compliance and maintenance; no load, rate, pay, " +
+      "settlement, user or `system:admin` scope.",
   ],
   ["driver", "The driver's own (`:self`) scopes, notifications and `me`; no plain domain scope."],
 ];

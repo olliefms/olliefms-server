@@ -37,6 +37,16 @@ export async function terminalFor(
   return terminalId;
 }
 
+// The date where the fleet is at a moment: in the default terminal's time
+// zone, or UTC when there is no default terminal. YYYY-MM-DD.
+export async function fleetToday(tx: Pick<Tx, "select">, now: Date): Promise<string> {
+  const [home] = await tx
+    .select({ timezone: terminal.timezone })
+    .from(terminal)
+    .where(eq(terminal.isDefault, true));
+  return new Intl.DateTimeFormat("en-CA", { timeZone: home?.timezone ?? "UTC" }).format(now);
+}
+
 export async function defaultTerminalId(tx: Tx): Promise<string | null> {
   const [row] = await tx
     .select({ id: terminal.id })
@@ -56,12 +66,3 @@ export const fleetEvent = (
   id: string,
   payload: Record<string, unknown>,
 ) => writeEvent(tx, { type: `${kind}.${type}`, entityKind: kind, entityId: id, actor, payload });
-
-// Today's date where the fleet is: in the default terminal's time zone, or UTC.
-export async function fleetToday(tx: Tx, now: Date): Promise<string> {
-  const [home] = await tx
-    .select({ timezone: terminal.timezone })
-    .from(terminal)
-    .where(eq(terminal.isDefault, true));
-  return new Intl.DateTimeFormat("en-CA", { timeZone: home?.timezone ?? "UTC" }).format(now);
-}

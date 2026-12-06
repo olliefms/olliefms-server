@@ -36,6 +36,7 @@ import {
   tripTrailer,
   truck,
 } from "../db/schema/index.js";
+import { isTerminated } from "../drivers/store.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
@@ -465,13 +466,22 @@ async function activeTrailers(tx: Tx, ids: string[], inService: boolean) {
 async function activeDrivers(tx: Tx, ids: string[]) {
   if (!ids.length) return;
   const rows = await tx
-    .select({ id: driver.id, archivedAt: driver.archivedAt, name: driver.name })
+    .select({
+      id: driver.id,
+      archivedAt: driver.archivedAt,
+      name: driver.name,
+      terminatedOn: driver.terminatedOn,
+    })
     .from(driver)
     .where(inArray(driver.id, ids));
+  const today = rows.some((r) => r.terminatedOn !== null) ? await fleetToday(tx, new Date()) : "";
   for (const id of ids) {
     const row = rows.find((r) => r.id === id);
     if (!row) throw driverUnavailable("No driver has this id");
     if (row.archivedAt) throw driverUnavailable(`Driver ${row.name} is archived`);
+    if (isTerminated(row.terminatedOn, today)) {
+      throw driverUnavailable(`Driver ${row.name} was terminated on ${row.terminatedOn}`);
+    }
   }
 }
 

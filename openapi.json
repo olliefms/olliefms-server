@@ -914,9 +914,18 @@
             "type": ["string", "null"],
             "description": "DOT medical card expiry, YYYY-MM-DD"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "description": "YYYY-MM-DD"
+          },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck."
           },
           "dateOfBirth": {
             "type": ["string", "null"],
@@ -981,7 +990,9 @@
           "cdlClass",
           "cdlEndorsements",
           "medicalCardExpiresOn",
+          "classification",
           "hiredOn",
+          "terminatedOn",
           "notes",
           "hasPet",
           "smokes",
@@ -1097,9 +1108,19 @@
             "type": ["string", "null"],
             "format": "date"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "format": "date"
+          },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck. Not before hiredOn (400). A date that has come cannot be set on a seated driver (409 driver-in-use)."
           },
           "dateOfBirth": {
             "type": ["string", "null"],
@@ -1184,9 +1205,19 @@
             "type": ["string", "null"],
             "format": "date"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "format": "date"
+          },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck. Not before hiredOn (400). A date that has come cannot be set on a seated driver (409 driver-in-use)."
           },
           "dateOfBirth": {
             "type": ["string", "null"],
@@ -1246,6 +1277,14 @@
           "notes": {
             "type": ["string", "null"]
           },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "description": "When the annual inspection is next due, YYYY-MM-DD"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "description": "When the registration runs out, YYYY-MM-DD"
+          },
           "outOfService": {
             "type": "boolean",
             "description": "Not to be dispatched (a breakdown, an inspection)"
@@ -1279,6 +1318,15 @@
           "model": {
             "type": ["string", "null"]
           },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "description": "Whose it is (the lessor or the owner-operator), when it is not the fleet's"
+          },
           "driverIds": {
             "type": "array",
             "items": {
@@ -1304,6 +1352,8 @@
           "plate",
           "plateState",
           "notes",
+          "inspectionDueOn",
+          "registrationExpiresOn",
           "outOfService",
           "outOfServiceAt",
           "outOfServiceReason",
@@ -1313,6 +1363,8 @@
           "createdAt",
           "updatedAt",
           "model",
+          "ownership",
+          "ownerName",
           "driverIds",
           "trailerIds"
         ]
@@ -1329,6 +1381,15 @@
           "model": {
             "type": ["string", "null"],
             "maxLength": 100
+          },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority. fleet when left out."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "maxLength": 200
           },
           "terminalId": {
             "type": ["string", "null"],
@@ -1361,6 +1422,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1388,6 +1460,15 @@
             "type": ["string", "null"],
             "maxLength": 100
           },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority. fleet when left out."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
           "terminalId": {
             "type": ["string", "null"],
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
@@ -1419,6 +1500,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1447,6 +1539,11 @@
             },
             "maxItems": 2,
             "description": "Every driver to be seated, none to 2. A driver seated in another truck moves to this one; a driver left out is unseated."
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change took effect, for one entered late: up to 7 days back, and not before the last change already recorded for this truck or anyone or anything named (409 roster-history-conflict). Now when left out. A time in the future is refused (400)."
           }
         },
         "required": ["driverIds"],
@@ -1463,6 +1560,16 @@
             },
             "maxItems": 3,
             "description": "Every trailer to be hooked, front to back, none to 3. A trailer hooked to another truck moves to this one; a trailer left out is dropped."
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change took effect, for one entered late: up to 7 days back, and not before the last change already recorded for this truck or anyone or anything named (409 roster-history-conflict). Now when left out. A time in the future is refused (400)."
+          },
+          "dropFacilityId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "Where the trailers this change drops (left out, not moved to another truck) were left: an active facility (409 facility-unavailable otherwise). Shown on each as droppedFacilityId until it is hooked again."
           }
         },
         "required": ["trailerIds"],
@@ -1499,6 +1606,14 @@
           },
           "notes": {
             "type": ["string", "null"]
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "description": "When the annual inspection is next due, YYYY-MM-DD"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "description": "When the registration runs out, YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1562,6 +1677,15 @@
           "truckId": {
             "type": ["string", "null"],
             "description": "The truck it is hooked to now"
+          },
+          "droppedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "While it is not hooked: when it was last dropped"
+          },
+          "droppedFacilityId": {
+            "type": ["string", "null"],
+            "description": "While it is not hooked: the facility it was dropped at, when the dropper said"
           }
         },
         "required": [
@@ -1574,6 +1698,8 @@
           "plate",
           "plateState",
           "notes",
+          "inspectionDueOn",
+          "registrationExpiresOn",
           "outOfService",
           "outOfServiceAt",
           "outOfServiceReason",
@@ -1586,7 +1712,9 @@
           "lengthFeet",
           "ownership",
           "ownerName",
-          "truckId"
+          "truckId",
+          "droppedAt",
+          "droppedFacilityId"
         ]
       },
       "TrailerCreate": {
@@ -1660,6 +1788,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1745,6 +1884,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -4083,7 +4233,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+              "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
             },
             "required": false,
             "name": "role",
@@ -4255,10 +4405,10 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                      "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
                     },
                     "minItems": 1,
-                    "maxItems": 4
+                    "maxItems": 6
                   },
                   "extraScopes": {
                     "type": "array",
@@ -5102,10 +5252,10 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                      "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
                     },
                     "minItems": 1,
-                    "maxItems": 4
+                    "maxItems": 6
                   }
                 },
                 "required": ["roles"],
@@ -12784,6 +12934,17 @@
             "description": "Only drivers based at this terminal",
             "name": "terminalId",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["company", "owner_operator", "lease_purchase"],
+              "description": "Only drivers of this kind"
+            },
+            "required": false,
+            "description": "Only drivers of this kind",
+            "name": "classification",
+            "in": "query"
           }
         ],
         "responses": {
@@ -13764,6 +13925,28 @@
             "required": false,
             "description": "true: out of service only; false: in service only",
             "name": "outOfService",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Only those whose inspection is due or registration runs out on or before this date"
+            },
+            "required": false,
+            "description": "Only those whose inspection is due or registration runs out on or before this date",
+            "name": "complianceDueBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["fleet", "leased", "owner_operator"],
+              "description": "Only trucks owned this way"
+            },
+            "required": false,
+            "description": "Only trucks owned this way",
+            "name": "ownership",
             "in": "query"
           }
         ],
@@ -14873,7 +15056,7 @@
             }
           },
           "409": {
-            "description": "The truck is archived (asset-unavailable), a driver is missing or archived (driver-unavailable), or idempotency-in-progress",
+            "description": "The truck is archived (asset-unavailable), a driver is missing, archived or terminated (driver-unavailable), effectiveAt is before a recorded change (roster-history-conflict), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15124,7 +15307,7 @@
             }
           },
           "409": {
-            "description": "The truck or a trailer is missing or archived (asset-unavailable), or idempotency-in-progress",
+            "description": "The truck or a trailer is missing or archived (asset-unavailable), the drop facility is missing or archived (facility-unavailable), effectiveAt is before a recorded change (roster-history-conflict), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15286,6 +15469,17 @@
           {
             "schema": {
               "type": "string",
+              "format": "date",
+              "description": "Only those whose inspection is due or registration runs out on or before this date"
+            },
+            "required": false,
+            "description": "Only those whose inspection is due or registration runs out on or before this date",
+            "name": "complianceDueBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "dry_van",
                 "reefer",
@@ -15303,6 +15497,17 @@
             },
             "required": false,
             "name": "type",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "description": "Only trailers dropped at this facility and not hooked since"
+            },
+            "required": false,
+            "description": "Only trailers dropped at this facility and not hooked since",
+            "name": "droppedFacilityId",
             "in": "query"
           }
         ],

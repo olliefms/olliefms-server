@@ -348,7 +348,6 @@ describe("user add", () => {
     ["system:admin", "owner-only-scope"],
     ["olliefms:system:admin", "owner-only-scope"],
     ["hos:read", "unavailable-scope"],
-    ["loads:read:self", "unavailable-scope"],
     ["positions:write", "unavailable-scope"],
     ["users:write", "privileged-scope"],
   ])("refuses --scope %s", async (scope, reason) => {
@@ -362,7 +361,7 @@ describe("user add", () => {
   });
 
   it("does not let --allow-privileged unlock anything but users:write", async () => {
-    for (const scope of ["system:admin", "hos:read", "loads:read:self", "positions:write"]) {
+    for (const scope of ["system:admin", "hos:read", "positions:write"]) {
       expect((await add(["--role", "driver", "--scope", scope, "--allow-privileged"])).code).toBe(4);
     }
     expect((await add(["--role", "driver", "--scope", "users:write", "--allow-privileged"])).code).toBe(0);

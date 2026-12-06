@@ -3,6 +3,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { TrailerOwnership, TrailerType, TruckOwnership } from "../db/schema/index.js";
+import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { fields, internal, present } from "./present.js";
 
@@ -121,36 +122,43 @@ function commonOf(row: TruckWithCrew | TrailerWithTruck): AssetCommon {
   };
 }
 
+const truckViewOf = (row: TruckWithCrew): TruckView => ({
+  ...commonOf(row),
+  model: row.model,
+  ownership: row.ownership as TruckOwnership,
+  ownerName: row.ownerName,
+  driverIds: row.driverIds,
+  trailerIds: row.trailerIds,
+});
+
+const trailerViewOf = (row: TrailerWithTruck): TrailerView => ({
+  ...commonOf(row),
+  type: row.type as TrailerType,
+  lengthFeet: row.lengthFeet,
+  ownership: row.ownership as TrailerOwnership,
+  ownerName: row.ownerName,
+  truckId: row.truckId,
+  droppedAt: row.droppedAt?.toISOString() ?? null,
+  droppedFacilityId: row.droppedFacilityId,
+});
+
+const truckMask = (p: SignedIn) => (mayRead(p) ? TRUCK_SHOWN : fields<TruckView>()());
+const trailerMask = (p: SignedIn) => (mayRead(p) ? TRAILER_SHOWN : fields<TrailerView>()());
+
 export const presentTruck = (p: SignedIn, row: TruckWithCrew) =>
-  present(
-    internal<TruckView>({
-      ...commonOf(row),
-      model: row.model,
-      ownership: row.ownership as TruckOwnership,
-      ownerName: row.ownerName,
-      driverIds: row.driverIds,
-      trailerIds: row.trailerIds,
-    }),
-    mayRead(p) ? TRUCK_SHOWN : fields<TruckView>()(),
-  );
+  present(internal(truckViewOf(row)), truckMask(p));
 
 export const presentTrailer = (p: SignedIn, row: TrailerWithTruck) =>
-  present(
-    internal<TrailerView>({
-      ...commonOf(row),
-      type: row.type as TrailerType,
-      lengthFeet: row.lengthFeet,
-      ownership: row.ownership as TrailerOwnership,
-      ownerName: row.ownerName,
-      truckId: row.truckId,
-      droppedAt: row.droppedAt?.toISOString() ?? null,
-      droppedFacilityId: row.droppedFacilityId,
-    }),
-    mayRead(p) ? TRAILER_SHOWN : fields<TrailerView>()(),
-  );
+  present(internal(trailerViewOf(row)), trailerMask(p));
 
-// Truck and trailer events go to whoever may read assets.
+// Truck and trailer events go to whoever may read assets, with old and new
+// values (src/events/changes.ts).
 const readsAssets = (p: Parameters<Parameters<typeof registerEventVisibility>[1]>[0]) =>
   p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.assetsRead);
 registerEventVisibility("truck", readsAssets);
 registerEventVisibility("trailer", readsAssets);
+registerChangeView<TruckWithCrew>("truck", { view: truckViewOf, mask: (p) => truckMask(p as SignedIn) });
+registerChangeView<TrailerWithTruck>("trailer", {
+  view: trailerViewOf,
+  mask: (p) => trailerMask(p as SignedIn),
+});

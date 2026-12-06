@@ -373,8 +373,9 @@ trip's own rates still override. With `pay:read` a trip answers `payRates` (its 
 or terminal), loaded and deadhead miles and amounts (loaded 0 on a cancelled trip), extra service stops beyond two
 (none on a cancelled trip), detention at service stops from the later of arrival and appointment start beyond free
 dwell (none at a stop reached more than `lateGraceMinutes` after its appointment; null for a late stop with no grace
-set), `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), and `total` (null while a needed rate is unset). Trip events are `trip.created`, `trip.updated` (`payload.changed`; a stop
-write names `stopId`; a device's write carries `onBehalfOf`, the drivers seated at that moment, or `unattributed`)
+set), `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), and `total` (null while a needed rate is unset). Trip events are `trip.created`, `trip.updated` (`payload.changed` with `before` and `after` values masked like the
+trip; `truckId`, `driverId`/`coDriverId` and `trailerIds` values are the trip's `truck`, `drivers` and `trailers`; an
+auto-dispatch names the delivered trip as `afterTrip`; a stop write names `stopId`; a device's write carries `onBehalfOf`, the drivers seated at that moment, or `unattributed`)
 and `trip.deleted`, shown to `trips:read` and to `trips:read:self` holders the event's `payload.owners` names.
 
 ## Invoices
@@ -402,10 +403,15 @@ off. `overdue` is true for an issued invoice whose `dueOn` is before today where
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,
 `driver.*`, `truck.*`, `trailer.*`, `customer.created`, `customer.updated`, `load.created`, `load.updated`,
-`load.deleted`, `invoice.created`, `invoice.updated`; `payload.changed` names the fields an update changed,
-never a pay rate's or revenue line's value; cancelling and invoicing are `load.updated` naming `status` and `cancellation` or `invoice`, and a correction or
-payment of its invoice is `load.updated` naming `invoice`;
-a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]` and the new list).
+`load.deleted`, `invoice.created`, `invoice.updated`; an update's `payload.changed` names the fields it changed, and
+`payload.before` and `payload.after` hold each one's old and new value in the record's own API shape, e.g.
+`{"changed": ["name"], "before": {"name": "A"}, "after": {"name": "B"}}`; a facility's `coordinates` value is
+`{lat, lng}`, a load's `customerId` value is its `customer`; GET /v1/events leaves out of `before` and `after` any
+value the caller could not see on the record itself, so pay rates need `pay:read` and revenue lines and invoice
+lines and totals `rates:read`, while `changed` still names them; cancelling and invoicing are `load.updated` naming
+`status` and `cancellation` or `invoice`, and a correction or payment of its invoice is `load.updated` naming
+`invoice`; a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]`, the lists
+before and after, and the new list again as `driverIds` or `trailerIds`; the event stream's frames carry no payload).
 Terminal and facility events are shown to callers holding that kind's `:read` scope, driver events to
 `drivers:read`, truck and trailer events to `assets:read`, customer events to `customers:read`, load events
 and invoice events to `loads:read`. All of these routes

@@ -1,6 +1,7 @@
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import type { Address } from "../http/address.js";
 import { INVOICE_KIND, type InvoiceRecord } from "../invoices/store.js";
@@ -124,6 +125,11 @@ function viewOf(row: InvoiceRecord, today: string): InvoiceView {
 export const presentInvoice = (p: SignedIn, row: InvoiceRecord, today: string) =>
   present(internal(viewOf(row, today)), invoiceFieldMask(p));
 
-// An invoice's events go to whoever may read loads. Payloads name what
-// changed, never an amount.
+// An invoice's events go to whoever may read loads, with old and new values
+// masked like the invoice (lines and total need rates:read). overdue is never
+// a changed name, so the view's date does not matter here.
 registerEventVisibility(INVOICE_KIND, (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.loadsRead));
+registerChangeView<InvoiceRecord>(INVOICE_KIND, {
+  view: (row) => viewOf(row, ""),
+  mask: (p) => invoiceFieldMask(p as SignedIn),
+});

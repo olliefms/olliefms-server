@@ -147,8 +147,10 @@ worked out, so set every rate on every terminal that has drivers.
 Who sees them: callers holding `pay:read` (owners and fleet managers). For
 anyone else, a driver or terminal answer leaves `payRates` out entirely.
 Setting any rate needs `pay:write` as well as the record's own write scope
-(403 `insufficient_scope` otherwise). Events name `payRates` as changed but
-never carry a value.
+(403 `insufficient_scope` otherwise). Events name `payRates` as changed to
+every reader; their old and new rates (`payload.before`, `payload.after`) are
+answered by `GET /v1/events` only to callers holding `pay:read`. The journal
+itself stores them, so anyone with database access sees them.
 
 ## Classification and ownership
 

@@ -2,6 +2,7 @@ import { and, asc, eq, gt, ilike, isNotNull, isNull, ne, sql } from "drizzle-orm
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { driver, principal, truckSeat } from "../db/schema/index.js";
+import { changePayload } from "../events/changes.js";
 import { defaultTerminalId, fleetEvent, fleetToday, lockFleet, terminalFor } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
@@ -237,7 +238,14 @@ export async function updateDriver(
   if (!changed.length) return { ...before, truckId };
   const [row] = await guardLink(tx.update(driver).set(next).where(eq(driver.id, id)).returning());
   if (!row) throw new Error("updateDriver: update returned no row");
-  fleetEvent(tx, actor, DRIVER_KIND, "updated", row.id, { changed });
+  fleetEvent(
+    tx,
+    actor,
+    DRIVER_KIND,
+    "updated",
+    row.id,
+    changePayload(DRIVER_KIND, { ...before, truckId }, { ...row, truckId }, changed),
+  );
   return { ...row, truckId };
 }
 

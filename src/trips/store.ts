@@ -37,6 +37,7 @@ import {
   truck,
 } from "../db/schema/index.js";
 import { isTerminated } from "../drivers/store.js";
+import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
@@ -181,6 +182,29 @@ const tripEvent = (
     actor,
     payload: { ...payload, owners: ownersOf(row) },
   });
+
+// The trip as it is now, read again after a write, and its update event with
+// old and new values (src/events/changes.ts). was is the trip as read just
+// after its row lock, before the write.
+async function tripUpdated(
+  tx: Tx,
+  actor: SignedIn,
+  was: TripRecord,
+  changed: string[],
+  extra: Record<string, unknown> = {},
+): Promise<TripRecord> {
+  const now = await findTrip(tx, was.id);
+  if (!now) throw new Error("trip update: the trip is gone");
+  tripEvent(tx, actor, "updated", now, { ...changePayload(TRIP_KIND, was, now, changed), ...extra });
+  return now;
+}
+
+// The whole trip, read under the row lock lockTrip took.
+async function lockedTrip(tx: Tx, id: string): Promise<TripRecord> {
+  const record = await findTrip(tx, id);
+  if (!record) throw new Error("trip update: the locked trip is gone");
+  return record;
+}
 
 async function guardNumber<T>(write: Promise<T>): Promise<T> {
   try {
@@ -909,12 +933,13 @@ async function dispatchNext(tx: Tx, actor: SignedIn, done: TripRow, now: Date) {
     throw err;
   }
   await tx.execute(sql`release savepoint trip_dispatch_next`);
+  const was = await lockedTrip(tx, candidate.id);
   await tx
     .update(trip)
     .set({ dispatchedAt: now, dispatchedBy: actor.principalId })
     .where(eq(trip.id, candidate.id));
   await snapshotPay(tx, candidate);
-  tripEvent(tx, actor, "updated", candidate, { changed: ["status", "dispatch"], after: done.id });
+  await tripUpdated(tx, actor, was, ["status", "dispatch"], { afterTrip: done.id });
 }
 
 // ---- assignment ----
@@ -1029,6 +1054,7 @@ export async function updateTrip(
 ): Promise<TripRecord | undefined> {
   const before = await lockTrip(tx, id);
   if (!before) return undefined;
+  const was = await lockedTrip(tx, id);
   const next: Partial<TripRow> = {};
   const changed: string[] = [];
   for (const key of PLAIN) {
@@ -1109,7 +1135,7 @@ export async function updateTrip(
       changed.push("stops");
     }
   }
-  if (!changed.length) return findTrip(tx, id);
+  if (!changed.length) return was;
   const changesHere = changed.filter((c) => !["notes", "internalNotes", "tripNumber"].includes(c));
   if (changesHere.length) closed(before, "change it");
   const [updated] = Object.keys(next).length
@@ -1130,9 +1156,9 @@ export async function updateTrip(
   const progress = await settleProgress(tx, row);
   if (progress.row.status !== row.status) changed.push("status");
   await assertInvoicedStillDelivered(tx, loads);
-  tripEvent(tx, actor, "updated", progress.row, { changed });
+  const record = await tripUpdated(tx, actor, was, changed);
   if (progress.delivered) await dispatchNext(tx, actor, progress.row, now);
-  return findTrip(tx, id);
+  return record;
 }
 
 const STRUCTURAL = [
@@ -1161,6 +1187,7 @@ export async function updateTripStop(
 ): Promise<TripRecord | undefined> {
   const before = await lockTrip(tx, tripId);
   if (!before || !may(before)) return undefined;
+  const was = await lockedTrip(tx, tripId);
   const ids = (
     await tx
       .select({ id: tripStop.id })
@@ -1197,7 +1224,7 @@ export async function updateTripStop(
   if (timed && (await writeActuals(tx, before, index, edit, now))) {
     if (!changed.includes("stops")) changed.push("stops");
   }
-  if (!changed.length) return findTrip(tx, tripId);
+  if (!changed.length) return was;
   const [row] = (await tx
     .update(trip)
     .set({ updatedAt: new Date() })
@@ -1213,9 +1240,9 @@ export async function updateTripStop(
           ids.length ? { onBehalfOf: ids } : { onBehalfOf: ids, unattributed: true },
         )
       : {};
-  tripEvent(tx, actor, "updated", progress.row, { changed, stopId, ...attribution });
+  const record = await tripUpdated(tx, actor, was, changed, { stopId, ...attribution });
   if (progress.delivered) await dispatchNext(tx, actor, progress.row, now);
-  return findTrip(tx, tripId);
+  return record;
 }
 
 // ETA, actual arrival and departure, and skipping, on the stop at index.
@@ -1324,14 +1351,14 @@ export async function dispatchTrip(tx: Tx, actor: SignedIn, id: string, now = ne
   if (before.status === "planned") throw tripState("Assign a truck and a driver before dispatching");
   if (before.status !== "assigned") throw tripState(`A ${before.status} trip is not dispatched`);
   await assertDispatchable(tx, before);
+  const was = await lockedTrip(tx, id);
   const [row] = (await tx
     .update(trip)
     .set({ dispatchedAt: now, dispatchedBy: actor.principalId })
     .where(eq(trip.id, id))
     .returning()) as TripRow[];
   await snapshotPay(tx, row as TripRow);
-  tripEvent(tx, actor, "updated", row as TripRow, { changed: ["status", "dispatch"] });
-  return findTrip(tx, id);
+  return tripUpdated(tx, actor, was, ["status", "dispatch"]);
 }
 
 // Back to assigned, while nothing has happened on it yet.
@@ -1346,10 +1373,10 @@ export async function undispatchTrip(tx: Tx, actor: SignedIn, id: string) {
     .where(and(eq(tripStop.tripId, id), or(isNotNull(tripStop.actualArrival), isNotNull(tripStop.skippedAt))))
     .limit(1);
   if (reached) throw tripState("A stop has been reached or skipped; clear its times first");
+  const was = await lockedTrip(tx, id);
   await tx.update(trip).set({ dispatchedAt: null, dispatchedBy: null }).where(eq(trip.id, id));
   await tx.delete(tripPaySnapshot).where(eq(tripPaySnapshot.tripId, id));
-  tripEvent(tx, actor, "updated", before, { changed: ["status", "dispatch"] });
-  return findTrip(tx, id);
+  return tripUpdated(tx, actor, was, ["status", "dispatch"]);
 }
 
 export type TripCancellation = {
@@ -1391,6 +1418,7 @@ export async function cancelTrip(tx: Tx, actor: SignedIn, id: string, c: TripCan
     throw badInput("releasedAt: given only when cancelling a trip as a TONU");
   }
   const changed = fresh ? ["status", "cancellation"] : ["cancellation"];
+  const was = await lockedTrip(tx, id);
   if (fresh && c.reason === "tonu") {
     const stops = await stopsOf(tx, [id]);
     const waiting = stops.find((s) => s.actualArrival !== null && s.actualDeparture === null);
@@ -1413,8 +1441,7 @@ export async function cancelTrip(tx: Tx, actor: SignedIn, id: string, c: TripCan
       ...(fresh ? { cancelledAt: now, cancelledBy: actor.principalId } : {}),
     })
     .where(eq(trip.id, id));
-  tripEvent(tx, actor, "updated", before, { changed });
-  return findTrip(tx, id);
+  return tripUpdated(tx, actor, was, changed);
 }
 
 // Undo a cancellation. A trip that was dispatched is dispatched again, so its
@@ -1436,6 +1463,7 @@ export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
   ).map((r) => r.id as string);
   await assertStopsFree(tx, id, linked);
   if (before.dispatchedAt !== null) await assertDispatchable(tx, before);
+  const was = await lockedTrip(tx, id);
   // No stop had been departed when the trip was cancelled (cancelTrip), so a
   // departure now is the one a TONU wrote at the stop the truck waited at: the
   // truck is back there, waiting, with nothing aboard.
@@ -1450,10 +1478,12 @@ export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
     .where(eq(trip.id, id))
     .returning()) as TripRow[];
   await settleProgress(tx, row as TripRow);
-  tripEvent(tx, actor, "updated", before, {
-    changed: tonuStops.length ? ["status", "cancellation", "stops"] : ["status", "cancellation"],
-  });
-  return findTrip(tx, id);
+  return tripUpdated(
+    tx,
+    actor,
+    was,
+    tonuStops.length ? ["status", "cancellation", "stops"] : ["status", "cancellation"],
+  );
 }
 
 // Close a delivered trip; its stops and assignment are then fixed.
@@ -1462,18 +1492,18 @@ export async function completeTrip(tx: Tx, actor: SignedIn, id: string, now = ne
   if (!before) return undefined;
   if (before.status === "completed") return findTrip(tx, id);
   if (before.status !== "delivered") throw tripState("A trip is completed once delivered");
+  const was = await lockedTrip(tx, id);
   await tx.update(trip).set({ completedAt: now, completedBy: actor.principalId }).where(eq(trip.id, id));
-  tripEvent(tx, actor, "updated", before, { changed: ["status", "completion"] });
-  return findTrip(tx, id);
+  return tripUpdated(tx, actor, was, ["status", "completion"]);
 }
 
 export async function reopenTrip(tx: Tx, actor: SignedIn, id: string) {
   const before = await lockTrip(tx, id);
   if (!before) return undefined;
   if (before.completedAt === null) return findTrip(tx, id);
+  const was = await lockedTrip(tx, id);
   await tx.update(trip).set({ completedAt: null, completedBy: null }).where(eq(trip.id, id));
-  tripEvent(tx, actor, "updated", before, { changed: ["status", "completion"] });
-  return findTrip(tx, id);
+  return tripUpdated(tx, actor, was, ["status", "completion"]);
 }
 
 // A trip that was never dispatched has no history and may be deleted; one that

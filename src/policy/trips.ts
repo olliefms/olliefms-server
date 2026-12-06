@@ -2,6 +2,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, type RecordOwners, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import { PAY_RATE_FIELDS, type PayRateField, SERVICE_STOP_KINDS } from "../db/schema/index.js";
+import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
@@ -317,12 +318,24 @@ export const presentTrip = (p: SignedIn, row: TripRecord, opts: { stopsOnly?: bo
   present(internal(viewOf(row, hasScope(p.scopes, SCOPE.loadsRead))), tripFieldMask(p, row, opts.stopsOnly));
 
 // A trip's events go to whoever reaches the trip: they name its drivers and
-// truck after the write (payload.owners), and the fields that changed, never
-// a value.
+// truck after the write (payload.owners). Old and new values
+// (src/events/changes.ts) are masked like the trip for that reader, judged on
+// those owners. Stops are viewed without their load stop's reference and
+// notes, which need loads:read and show on the load's own events.
 registerEventVisibility(TRIP_KIND, (p, e) => {
   if (p.kind === "anonymous") return false;
   const reach = tripReach(p);
   if (reach.kind !== "own") return reach.kind === "all";
   const owners = (e.payload as { owners?: { driverIds?: string[]; truckId?: string | null } } | null)?.owners;
   return inReach(reach, { driverProfileIds: owners?.driverIds ?? [], truckId: owners?.truckId ?? null });
+});
+const ownersInPayload = (payload: Record<string, unknown>) => {
+  const owners = (payload as { owners?: { driverIds?: string[]; truckId?: string | null } }).owners;
+  const [driverId = null, coDriverId = null] = owners?.driverIds ?? [];
+  return { driverId, coDriverId, truckId: owners?.truckId ?? null } as TripRecord;
+};
+registerChangeView<TripRecord>(TRIP_KIND, {
+  view: (row) => viewOf(row, false),
+  mask: (p, payload) => tripFieldMask(p as SignedIn, ownersInPayload(payload)),
+  names: { truckId: ["truck"], driverId: ["drivers"], coDriverId: ["drivers"], trailerIds: ["trailers"] },
 });

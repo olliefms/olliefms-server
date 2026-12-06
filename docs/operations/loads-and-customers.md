@@ -207,8 +207,10 @@ Revenue lines and their total are answered only to callers holding
 `rateTotal` (or `bookedRateItems`), an invoice without `lines` and `total`,
 and a customer without `creditExposure`. Setting revenue lines needs `rates:write` as well as `loads:write`
 (403 `insufficient_scope` otherwise), and so does reinstating a load when that
-would change its lines. Events name `rateItems` as changed but
-never carry an amount.
+would change its lines. A `load.updated` event names `rateItems` as changed to
+every reader, and its old and new lines (`payload.before`, `payload.after`)
+are answered by `GET /v1/events` only to callers holding `rates:read`. The
+journal itself stores them, so anyone with database access sees them.
 
 ## Inspecting
 
@@ -217,11 +219,11 @@ never carry an amount.
 - A customer's loads: `GET /v1/loads?customerId=<id>`.
 - Loads stopping at a facility: `GET /v1/loads?facilityId=<id>`.
 - A load's history: `GET /v1/events?entityId=<load id>` shows every
-  create, change (with the fields that changed), cancellation and invoice, and
-  who made it.
+  create, change (with the fields that changed and their old and new values),
+  cancellation and invoice, and who made it.
 - A customer's invoices: `GET /v1/invoices?customerId=<id>`; a load's,
   voided ones included: `GET /v1/invoices?loadId=<id>`; unpaid ones:
   `GET /v1/invoices?status=issued`.
 - An invoice's history: `GET /v1/events?entityId=<invoice id>`
   (`invoice.created`, then `invoice.updated` naming what changed: `status`
-  for a void, `payment`, or the corrected fields).
+  for a void, `payment`, or the corrected fields, with their old and new values).

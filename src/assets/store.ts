@@ -3,6 +3,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { device, driver, facility, trailer, trailerHitch, truck, truckSeat } from "../db/schema/index.js";
 import { isTerminated } from "../drivers/store.js";
+import { changePayload } from "../events/changes.js";
 import { defaultTerminalId, fleetEvent, fleetToday, lockFleet, terminalFor } from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
@@ -230,7 +231,7 @@ async function updateAsset(
     | TrailerRow
   )[];
   if (!row) throw new Error(`update ${kind}: update returned no row`);
-  fleetEvent(tx, actor, kind, "updated", row.id, { changed });
+  fleetEvent(tx, actor, kind, "updated", row.id, changePayload(kind, before, row, changed));
   return row;
 }
 
@@ -477,6 +478,14 @@ async function lockTruck(tx: Tx, id: string) {
   return row;
 }
 
+// The payload of a truck roster event: who was seated (or what was hooked)
+// before and after. The view's value is the id list itself, so no row is read.
+const rosterChange = (name: "driverIds" | "trailerIds", was: string[], now: string[]) => ({
+  changed: [name],
+  before: { [name]: was },
+  after: { [name]: now },
+});
+
 // When a seat or hitch change takes effect: now, or a time given up to
 // MAX_BACKDATE_DAYS back. A time in the future is refused, but one a little
 // ahead (a fast client clock) is taken as now.
@@ -568,6 +577,9 @@ export async function setRoster(
       .where(touched);
     assertAfterHistory(at, lastChange(history), "this truck's roster or a driver named");
   }
+  // Each truck whose roster changes, this one first, then the trucks drivers leave.
+  const others = [...new Set(ending.map((s) => s.truckId).filter((id) => id !== truckId))].sort();
+  const was = await crewOf(tx, [truckId, ...others]);
   if (ending.length) {
     await tx
       .update(truckSeat)
@@ -584,13 +596,12 @@ export async function setRoster(
       .insert(truckSeat)
       .values(adding.map((driverId) => ({ truckId, driverId, seatedAt: at, seatedBy: actor.principalId })));
   }
-  // Each truck whose roster changed, this one first, then the trucks drivers left.
-  const others = [...new Set(ending.map((s) => s.truckId).filter((id) => id !== truckId))].sort();
   const crew = await crewOf(tx, [truckId, ...others]);
   for (const id of [truckId, ...others]) {
+    const current = crew.get(id)?.driverIds ?? [];
     fleetEvent(tx, actor, "truck", "updated", id, {
-      changed: ["driverIds"],
-      driverIds: crew.get(id)?.driverIds ?? [],
+      ...rosterChange("driverIds", was.get(id)?.driverIds ?? [], current),
+      driverIds: current,
       ...(at < now ? { effectiveAt: at.toISOString() } : {}),
     });
   }
@@ -667,6 +678,8 @@ export async function setTrailers(
       .where(touched);
     assertAfterHistory(at, lastChange(history), "this truck's trailers or a trailer named");
   }
+  const others = [...new Set(ending.map((h) => h.truckId).filter((id) => id !== truckId))].sort();
+  const was = await crewOf(tx, [truckId, ...others]);
   // Dropped: left out of this truck's list, not moved to another place on it
   // or to another truck.
   const dropped = ending.filter((h) => h.truckId === truckId && !wanted.includes(h.trailerId));
@@ -696,12 +709,12 @@ export async function setTrailers(
       })),
     );
   }
-  const others = [...new Set(ending.map((h) => h.truckId).filter((id) => id !== truckId))].sort();
   const crew = await crewOf(tx, [truckId, ...others]);
   for (const id of [truckId, ...others]) {
+    const current = crew.get(id)?.trailerIds ?? [];
     fleetEvent(tx, actor, "truck", "updated", id, {
-      changed: ["trailerIds"],
-      trailerIds: crew.get(id)?.trailerIds ?? [],
+      ...rosterChange("trailerIds", was.get(id)?.trailerIds ?? [], current),
+      trailerIds: current,
       ...(at < now ? { effectiveAt: at.toISOString() } : {}),
       ...(id === truckId && dropped.length && options.dropFacilityId
         ? { droppedFacilityId: options.dropFacilityId }

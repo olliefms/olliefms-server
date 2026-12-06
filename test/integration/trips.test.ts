@@ -211,6 +211,35 @@ describe("trips", () => {
     expect((await ok(send(otherDriverUser, "GET", "/v1/trips"))).items).toEqual([]);
   });
 
+  it("journals old and new values, shown per field as the trip is", async () => {
+    const l = await newLoad();
+    const trip = await loadTrip(l);
+    await ok(
+      send(owner, "PATCH", `/v1/trips/${trip.id}`, {
+        internalNotes: "Broker pays fast now.",
+        payRates: { loadedRatePerMile: 0.7 },
+      }),
+    );
+    const updated = async (h: H) => {
+      const page = await ok(send(h, "GET", `/v1/events?entityId=${trip.id}`));
+      return (page.items as { type: string; payload: Record<string, unknown> }[]).find(
+        (e) => e.type === "trip.updated",
+      )?.payload;
+    };
+    expect(await updated(owner)).toMatchObject({
+      changed: ["internalNotes", "payRates"],
+      before: { internalNotes: "Broker is slow to pay.", payRates: { loadedRatePerMile: null } },
+      after: { internalNotes: "Broker pays fast now.", payRates: { loadedRatePerMile: 0.7 } },
+    });
+    // The dispatcher sees office notes but not pay rates on the trip, and so in its events.
+    expect(await updated(dispatcher)).toMatchObject({
+      changed: ["internalNotes", "payRates"],
+      before: { internalNotes: "Broker is slow to pay." },
+      after: { internalNotes: "Broker pays fast now." },
+    });
+    expect((await updated(dispatcher))?.after).not.toHaveProperty("payRates");
+  });
+
   it("runs a trip: dispatch, stops in order, in transit, delivered; then the load invoices", async () => {
     const l = await newLoad();
     const { truck } = await rig([dan.id as string]);

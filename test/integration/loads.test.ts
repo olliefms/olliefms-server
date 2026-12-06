@@ -331,7 +331,7 @@ describe("loads", () => {
       username: "ld-reader",
       password: PASSWORD,
       roles: [],
-      extraScopes: [SCOPE.loadsRead, SCOPE.loadsWrite],
+      extraScopes: [SCOPE.loadsRead, SCOPE.loadsWrite, SCOPE.eventsRead],
     }).then(() => accessTokenFor(t, "ld-reader"));
     const l = await newLoad();
     const seen = await ok(send(reader.headers, "GET", `/v1/loads/${l.id}`));
@@ -343,13 +343,33 @@ describe("loads", () => {
       "insufficient_scope",
     );
     await ok(send(reader.headers, "PATCH", `/v1/loads/${l.id}`, { commodity: "Paper" }));
-    // The event names the field, never a value.
+    // The event journals the old and new lines; only a rates:read caller is shown them.
     const changed = await ok(
       send(owner, "PATCH", `/v1/loads/${l.id}`, { rateItems: [{ type: "tonu", amount: 250 }] }),
     );
     expect(changed.rateTotal).toBe(250);
     const last = (await loadEvents(l.id)).at(-1);
-    expect(last?.payload).toEqual({ changed: ["rateItems"] });
+    expect(last?.payload).toMatchObject({
+      changed: ["rateItems"],
+      after: { rateItems: [{ type: "tonu", description: null, amount: 250 }] },
+    });
+    const shown = async (h: Record<string, string>) => {
+      const page = await ok(send(h, "GET", `/v1/events?entityId=${l.id}`));
+      return (page.items as { id: number; payload: unknown }[]).find((e) => e.id === last?.id)?.payload;
+    };
+    expect(await shown(owner)).toMatchObject({ after: { rateItems: [{ type: "tonu", amount: 250 }] } });
+    expect(await shown(reader.headers)).toEqual({ changed: ["rateItems"], before: {}, after: {} });
+    // A field the reader does see keeps its values.
+    const commodity = (await loadEvents(l.id)).find(
+      (e) => (e.payload as { changed: string[] }).changed?.[0] === "commodity",
+    );
+    const page = await ok(send(reader.headers, "GET", `/v1/events?entityId=${l.id}`));
+    expect(
+      (page.items as { id: number; payload: unknown }[]).find((e) => e.id === commodity?.id)?.payload,
+    ).toMatchObject({
+      before: { commodity: expect.anything() },
+      after: { commodity: "Paper" },
+    });
   });
 
   it("keeps revenue line ids through edits, cancel and reinstate", async () => {
@@ -429,8 +449,10 @@ describe("loads", () => {
     expect(still).toMatchObject({ status: "cancelled", rateTotal: 250 });
     const back = await ok(send(dispatcher, "DELETE", `/v1/loads/${l.id}/cancellation`));
     expect(back).toMatchObject({ status: "open", rateTotal: 2660.08 });
-    expect((await loadEvents(l.id)).at(-1)?.payload).toEqual({
+    expect((await loadEvents(l.id)).at(-1)?.payload).toMatchObject({
       changed: ["status", "cancellation", "rateItems"],
+      before: { status: "cancelled", cancellation: { reason: "tonu" } },
+      after: { status: "open", cancellation: null },
     });
   });
 

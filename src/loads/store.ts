@@ -22,6 +22,7 @@ import {
   trip,
   tripStop,
 } from "../db/schema/index.js";
+import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday } from "../fleet/common.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
@@ -164,6 +165,29 @@ export const loadEvent = (
   id: string,
   payload: Record<string, unknown>,
 ) => writeEvent(tx, { type: `${LOAD_KIND}.${type}`, entityKind: LOAD_KIND, entityId: id, actor, payload });
+
+// The load as it is now, read again after a write, and its update event with
+// old and new values (src/events/changes.ts). was is the load as read just
+// after its row lock, before the write.
+export async function loadUpdated(
+  tx: Tx,
+  actor: SignedIn,
+  was: LoadRecord,
+  changed: string[],
+): Promise<LoadRecord> {
+  const now = await findLoad(tx, was.id);
+  if (!now) throw new Error("load update: the load is gone");
+  loadEvent(tx, actor, "updated", was.id, changePayload(LOAD_KIND, was, now, changed));
+  return now;
+}
+
+// The whole load, read under the row lock lockLoad took (here or in the
+// invoice store, which writes load events too).
+export async function lockedRecord(tx: Tx, id: string): Promise<LoadRecord> {
+  const record = await findLoad(tx, id);
+  if (!record) throw new Error("load update: the locked load is gone");
+  return record;
+}
 
 async function guardNumber<T>(write: Promise<T>): Promise<T> {
   try {
@@ -646,6 +670,7 @@ export async function updateLoad(
 ): Promise<LoadRecord | undefined> {
   const before = await lockLoad(tx, id);
   if (!before) return undefined;
+  const was = await lockedRecord(tx, id);
   const next: Partial<LoadRow> = {};
   const changed: string[] = [];
   for (const key of PLAIN) {
@@ -705,15 +730,14 @@ export async function updateLoad(
       changed.push("rateItems");
     }
   }
-  if (!changed.length) return findLoad(tx, id);
+  if (!changed.length) return was;
   if (Object.keys(next).length) {
     await guardNumber(tx.update(load).set(next).where(eq(load.id, id)));
   } else {
     // Only stops or revenue lines changed: the load's updatedAt still moves.
     await tx.update(load).set({ updatedAt: new Date() }).where(eq(load.id, id));
   }
-  loadEvent(tx, actor, "updated", id, { changed });
-  return findLoad(tx, id);
+  return loadUpdated(tx, actor, was, changed);
 }
 
 // On an invoiced load, a stops list is accepted only when it changes nothing.
@@ -775,6 +799,7 @@ export async function cancelLoad(
     );
   }
   if (!fresh && before.cancelReason === c.reason && before.cancelNote === note) return findLoad(tx, id);
+  const was = await lockedRecord(tx, id);
   if (fresh) {
     // Keep the booked lines, so replacing them (with a TONU fee, say) loses nothing.
     const lines = await rateItemsOf(tx, id);
@@ -802,10 +827,7 @@ export async function cancelLoad(
       ...(fresh ? { cancelledAt: now, cancelledBy: actor.principalId } : {}),
     })
     .where(eq(load.id, id));
-  loadEvent(tx, actor, "updated", id, {
-    changed: fresh ? ["status", "cancellation"] : ["cancellation"],
-  });
-  return findLoad(tx, id);
+  return loadUpdated(tx, actor, was, fresh ? ["status", "cancellation"] : ["cancellation"]);
 }
 
 // Undo a cancellation. A load that is not cancelled is left as it is. The
@@ -822,6 +844,7 @@ export async function reinstateLoad(
   if (!before) return undefined;
   if (before.cancelledAt === null) return findLoad(tx, id);
   if (before.invoiceId !== null) throw loadInvoiced("The load is invoiced; void the invoice first");
+  const was = await lockedRecord(tx, id);
   const booked = await tx
     .select()
     .from(loadBookedRateItem)
@@ -843,10 +866,12 @@ export async function reinstateLoad(
   );
   await tx.delete(loadBookedRateItem).where(eq(loadBookedRateItem.loadId, id));
   const restored = !same && (await applyRateItems(tx, id, lines, planned));
-  loadEvent(tx, actor, "updated", id, {
-    changed: restored ? ["status", "cancellation", "rateItems"] : ["status", "cancellation"],
-  });
-  return findLoad(tx, id);
+  return loadUpdated(
+    tx,
+    actor,
+    was,
+    restored ? ["status", "cancellation", "rateItems"] : ["status", "cancellation"],
+  );
 }
 
 // False when there is no such load. An invoiced load cannot be deleted, nor

@@ -2,6 +2,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import { billingAddressOf, CUSTOMER_KIND, type CustomerRow } from "../customers/store.js";
+import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import type { Address } from "../http/address.js";
 import type { Exposure } from "../invoices/store.js";
@@ -110,9 +111,13 @@ function viewOf(row: CustomerRow, exposure: Exposure | undefined): CustomerView 
 export const presentCustomer = (p: SignedIn, row: CustomerRow, exposure?: Exposure) =>
   present(internal(viewOf(row, exposure)), customerFieldMask(p));
 
-// A customer's events go to whoever may read customers. Payloads name the
-// fields that changed, never a value.
+// A customer's events go to whoever may read customers, with old and new
+// values masked like the customer.
 registerEventVisibility(
   CUSTOMER_KIND,
   (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.customersRead),
 );
+registerChangeView<CustomerRow>(CUSTOMER_KIND, {
+  view: (row) => viewOf(row, undefined),
+  mask: (p) => customerFieldMask(p as SignedIn),
+});

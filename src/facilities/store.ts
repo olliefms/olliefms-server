@@ -2,6 +2,7 @@ import { and, arrayContains, asc, eq, gt, ilike, isNotNull, isNull, ne, or } fro
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { type FacilityContact, facility, type GeocodeStatus, terminal } from "../db/schema/index.js";
+import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { AddressQuery, GeocodeMatch } from "../geocoding/geocoder.js";
 import { timeZoneAt } from "../geocoding/timezone.js";
@@ -253,7 +254,7 @@ export async function updateFacility(
   if (!row) throw new Error("updateFacility: update returned no row");
   if (where?.geocodeStatus === "pending") await queueGeocode(tx, row.id);
   await handOnTimeZone(tx, actor, id, next.timezone);
-  event(tx, actor, "facility.updated", row.id, { changed });
+  event(tx, actor, "facility.updated", row.id, changePayload("facility", before, row, changed));
   return row;
 }
 
@@ -267,18 +268,25 @@ async function handOnTimeZone(
   timezone: string | null | undefined,
 ) {
   if (!timezone) return;
+  // The caller holds lockTerminals, so the zones read here are the ones replaced.
+  const previous = await tx
+    .select({ id: terminal.id, timezone: terminal.timezone })
+    .from(terminal)
+    .where(and(eq(terminal.facilityId, id), ne(terminal.timezone, timezone)));
+  if (!previous.length) return;
+  const was = new Map(previous.map((t) => [t.id, t.timezone]));
   const following = await tx
     .update(terminal)
     .set({ timezone })
     .where(and(eq(terminal.facilityId, id), ne(terminal.timezone, timezone)))
-    .returning({ id: terminal.id });
+    .returning();
   for (const t of following) {
     writeEvent(tx, {
       type: "terminal.updated",
       entityKind: "terminal",
       entityId: t.id,
       actor,
-      payload: { changed: ["timezone"] },
+      payload: changePayload("terminal", { ...t, timezone: was.get(t.id) ?? t.timezone }, t, ["timezone"]),
     });
   }
 }
@@ -323,7 +331,7 @@ export async function regeocodeFacility(
   if (!Object.keys(next).length) return before;
   const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
   if (!row) throw new Error("regeocodeFacility: update returned no row");
-  event(tx, actor, "facility.updated", row.id, { changed: changedNames(next) });
+  event(tx, actor, "facility.updated", row.id, changePayload("facility", before, row, changedNames(next)));
   return row;
 }
 
@@ -353,9 +361,16 @@ export async function applyGeocode(
     ...changedColumns(before, where),
     ...changedColumns(before, zoneFor(before.timezoneSource === "manual" ? before.timezone : null, where)),
   };
-  await tx.update(facility).set(next).where(eq(facility.id, id));
+  const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
+  if (!row) throw new Error("applyGeocode: update returned no row");
   await handOnTimeZone(tx, { kind: "system" }, id, next.timezone);
-  event(tx, { kind: "system" }, "facility.updated", id, { changed: changedNames(next) });
+  event(
+    tx,
+    { kind: "system" },
+    "facility.updated",
+    id,
+    changePayload("facility", before, row, changedNames(next)),
+  );
   return true;
 }
 

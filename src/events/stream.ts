@@ -6,6 +6,7 @@ import type { AppDeps } from "../core/http/deps.js";
 import { events } from "../db/schema/index.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { presentEventPayload } from "./changes.js";
 import type { EventRow } from "./journal.js";
 import { eventVisibleTo } from "./policy.js";
 import { type RowBus, serveStream } from "./sse.js";
@@ -105,7 +106,12 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
     // land inside the window would falsely report end-of-list.
     const { nextCursor } = page(rows, limit, (e) => ({ id: e.id }));
     const principal = c.get("principal");
-    const items = rows.slice(0, limit).filter((e) => eventVisibleTo(principal, e));
+    // Old and new values are cut down to the fields this caller sees on the
+    // record itself (src/events/changes.ts).
+    const items = rows
+      .slice(0, limit)
+      .filter((e) => eventVisibleTo(principal, e))
+      .map((e) => ({ ...e, payload: presentEventPayload(principal, e.entityKind, e.payload) }));
     return c.json({ items, nextCursor });
   });
 

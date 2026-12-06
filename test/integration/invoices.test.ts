@@ -104,7 +104,10 @@ describe("customer billing terms", () => {
     const [last] = (
       await t.db.select().from(events).where(eq(events.entityId, c.id)).orderBy(asc(events.id))
     ).slice(-1);
-    expect(last?.payload).toEqual({ changed: ["creditLimit"] });
+    expect(last?.payload).toMatchObject({ changed: ["creditLimit"], after: { creditLimit: null } });
+    expect(
+      (last?.payload as { before?: { creditLimit?: unknown } } | undefined)?.before?.creditLimit,
+    ).not.toBeNull();
   });
 
   it("shows credit exposure only with rates:read, and never enforces the limit", async () => {
@@ -284,7 +287,7 @@ describe("invoices", () => {
     ).map((e) => [e.type, e.payload]);
     expect(invoiceEvents).toEqual([
       ["invoice.created", { invoiceNumber: first.invoiceNumber, loadId: l.id }],
-      ["invoice.updated", { changed: ["status"] }],
+      ["invoice.updated", { changed: ["status"], before: { status: "issued" }, after: { status: "void" } }],
     ]);
   });
 

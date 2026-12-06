@@ -10,6 +10,7 @@ import {
   load,
   loadRateItem,
 } from "../db/schema/index.js";
+import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
@@ -24,7 +25,7 @@ import {
   loadTonuLines,
   Problem,
 } from "../http/problems.js";
-import { cents, type LoadRow, loadEvent, lockLoad, rateItemsOf } from "../loads/store.js";
+import { cents, type LoadRow, loadUpdated, lockedRecord, lockLoad, rateItemsOf } from "../loads/store.js";
 import { loadDeliveredAt } from "../trips/coverage.js";
 
 // Every write to invoices. An invoice bills one load: issuing it copies the
@@ -154,6 +155,7 @@ export async function issueInvoice(
   if (!row) return undefined;
   if (row.invoiceId !== null) throw loadInvoiced("The load is invoiced; void that invoice first");
   await assertEarned(tx, row);
+  const loadWas = await lockedRecord(tx, row.id);
   // Share locked: a billing change waits until the invoice has its copy.
   const [billTo] = await tx.select().from(customer).where(eq(customer.id, row.customerId)).for("share");
   if (!billTo) throw new Error("issueInvoice: the load's customer is missing");
@@ -202,7 +204,7 @@ export async function issueInvoice(
   );
   await tx.update(load).set({ invoiceId: created.id }).where(eq(load.id, row.id));
   invoiceEvent(tx, actor, "created", created.id, { invoiceNumber, loadId: row.id });
-  loadEvent(tx, actor, "updated", row.id, { changed: ["status", "invoice"] });
+  await loadUpdated(tx, actor, loadWas, ["status", "invoice"]);
   return findInvoice(tx, created.id);
 }
 
@@ -213,6 +215,21 @@ async function lockInvoice(tx: Tx, id: string): Promise<InvoiceRow | undefined> 
   await lockLoad(tx, peek.loadId);
   const [row] = await tx.select().from(invoice).where(eq(invoice.id, id)).for("update");
   return row;
+}
+
+// The invoice and its load as read under their locks, before a write.
+async function lockedPair(tx: Tx, row: InvoiceRow) {
+  const invoiceWas = await findInvoice(tx, row.id);
+  if (!invoiceWas) throw new Error("invoice update: the locked invoice is gone");
+  return { invoiceWas, loadWas: await lockedRecord(tx, row.loadId) };
+}
+
+// The invoice's update event, with old and new values (src/events/changes.ts).
+async function invoiceUpdated(tx: Tx, actor: SignedIn, was: InvoiceRecord, changed: string[]) {
+  const now = await findInvoice(tx, was.id);
+  if (!now) throw new Error("invoice update: the invoice is gone");
+  invoiceEvent(tx, actor, "updated", was.id, changePayload(INVOICE_KIND, was, now, changed));
+  return now;
 }
 
 const PLAIN = ["invoiceNumber", "invoicedOn", "dueOn", "notes"] as const;
@@ -241,12 +258,12 @@ export async function updateInvoice(
     throw invoiceVoid("The invoice is void; only its notes change");
   }
   refuseDueBefore(next.invoicedOn ?? before.invoicedOn, next.dueOn ?? before.dueOn);
+  const { invoiceWas, loadWas } = await lockedPair(tx, before);
   await guardNumber(tx.update(invoice).set(next).where(eq(invoice.id, id)));
-  invoiceEvent(tx, actor, "updated", id, { changed });
+  const record = await invoiceUpdated(tx, actor, invoiceWas, changed);
   const shown = changed.filter((f) => f !== "notes");
-  if (shown.length && before.voidedAt === null)
-    loadEvent(tx, actor, "updated", before.loadId, { changed: ["invoice"] });
-  return findInvoice(tx, id);
+  if (shown.length && before.voidedAt === null) await loadUpdated(tx, actor, loadWas, ["invoice"]);
+  return record;
 }
 
 // Void the invoice: it stays as a record under its number, and the load is
@@ -263,6 +280,7 @@ export async function voidInvoice(
   if (!before) return undefined;
   if (before.voidedAt !== null) return findInvoice(tx, id);
   if (before.paidOn !== null) throw invoicePaid("The invoice is paid; take the payment off first");
+  const { invoiceWas, loadWas } = await lockedPair(tx, before);
   await tx
     .update(invoice)
     .set({ voidedAt: now, voidedBy: actor.principalId, voidReason: reason })
@@ -271,9 +289,9 @@ export async function voidInvoice(
     .update(load)
     .set({ invoiceId: null })
     .where(and(eq(load.id, before.loadId), eq(load.invoiceId, id)));
-  invoiceEvent(tx, actor, "updated", id, { changed: ["status"] });
-  loadEvent(tx, actor, "updated", before.loadId, { changed: ["status", "invoice"] });
-  return findInvoice(tx, id);
+  const record = await invoiceUpdated(tx, actor, invoiceWas, ["status"]);
+  await loadUpdated(tx, actor, loadWas, ["status", "invoice"]);
+  return record;
 }
 
 // Record that the invoice was paid in full on a date, or correct that date.
@@ -289,13 +307,14 @@ export async function recordPayment(
   if (before.voidedAt !== null) throw invoiceVoid("The invoice is void");
   if (before.paidOn === paidOn) return findInvoice(tx, id);
   const fresh = before.paidOn === null;
+  const { invoiceWas, loadWas } = await lockedPair(tx, before);
   await tx
     .update(invoice)
     .set({ paidOn, ...(fresh ? { paidAt: now, paidBy: actor.principalId } : {}) })
     .where(eq(invoice.id, id));
-  invoiceEvent(tx, actor, "updated", id, { changed: fresh ? ["status", "payment"] : ["payment"] });
-  if (fresh) loadEvent(tx, actor, "updated", before.loadId, { changed: ["invoice"] });
-  return findInvoice(tx, id);
+  const record = await invoiceUpdated(tx, actor, invoiceWas, fresh ? ["status", "payment"] : ["payment"]);
+  if (fresh) await loadUpdated(tx, actor, loadWas, ["invoice"]);
+  return record;
 }
 
 // Take a recorded payment off. An invoice not paid is left as it is.
@@ -303,10 +322,11 @@ export async function clearPayment(tx: Tx, actor: SignedIn, id: string): Promise
   const before = await lockInvoice(tx, id);
   if (!before) return undefined;
   if (before.paidOn === null) return findInvoice(tx, id);
+  const { invoiceWas, loadWas } = await lockedPair(tx, before);
   await tx.update(invoice).set({ paidOn: null, paidAt: null, paidBy: null }).where(eq(invoice.id, id));
-  invoiceEvent(tx, actor, "updated", id, { changed: ["status", "payment"] });
-  loadEvent(tx, actor, "updated", before.loadId, { changed: ["invoice"] });
-  return findInvoice(tx, id);
+  const record = await invoiceUpdated(tx, actor, invoiceWas, ["status", "payment"]);
+  await loadUpdated(tx, actor, loadWas, ["invoice"]);
+  return record;
 }
 
 // ---- reads ----

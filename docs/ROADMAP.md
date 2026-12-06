@@ -15,30 +15,51 @@ Last updated 2026-12-06.
 | R19 | Terminals and facilities, facility geocoding | #23, #24 |
 | R20 | Drivers, trucks, trailers, seats and hitches, pay rates; driver declarations and self-service profile (#22) | #25 |
 | R21 | Customers, loads, planned stops and revenue lines; #20's partial-update rule | #30 |
-| R22 | Trips and trip stops (actuals, ETA, skips, labels), dispatch, TONU, completion, chained auto-dispatch and trip pay; freight loads invoiceable once every delivery stop is completed; `loads:read:self`; #20's stop editing | (this PR) |
+| R22 | Trips and trip stops (actuals, ETA, skips, labels), dispatch, TONU, completion, chained auto-dispatch and trip pay; freight loads invoiceable once every delivery stop is completed; `loads:read:self`; #20's stop editing; review D1 (pay frozen at dispatch) and D4 (stops before the appointment is booked); the trips review's detention, cancelled-trip and TONU pay rules | #32 |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands |
-| R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20) |
-| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6) |
-
-Invoicing follow-ups (the invoice record and customer billing terms are in
-place; these build on them): required documents before an invoice is released
-(R24, per customer, with POD); summary invoices covering several loads (an
-invoice-to-load link table in place of `invoice.load_id`); supplemental
-invoices for accessorials found after billing, and partial payments, short
-pays and factoring (notice of assignment, remit-to, no-buy) with settlements
-(#396); delivery method per customer (email, portal, EDI) with R25 delivery.
+| R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands. Review D7: a geofence radius per facility for automatic arrive and depart |
+| R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20). Review D3: documents a customer requires before an invoice is released |
+| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6 and the trips review). Delivery method per customer (email, portal, EDI) for invoices. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
 
 After R25: the previous version's backlog items the scope catalog marks
-"Backfill" (settlements #396, which also adds percentage-of-linehaul, hourly
-and flat driver pay for owner-operators and local drivers, keyed off the
-driver classification R20 now records (review D5), fuel #397, tolls #398, permits #399, insurance
+"Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance
 #400, scale tickets #402) and hours of service (#401, scopes still backlog).
-Those numbers are the old repository's issues.
+Those numbers are the old repository's issues. Slotted with them:
+
+- **With settlements (#396).** Percentage-of-linehaul, hourly and flat driver
+  pay, common for owner-operators and local work (review D5), keyed off the
+  driver classification and truck ownership already recorded (#35).
+  Supplemental invoices for accessorials found after billing, pointing at the
+  stable revenue line ids; partial payments and short pays. Summary invoices
+  (one invoice for several released or TONU loads, payments applied to the
+  invoice), through an invoice-to-load link table in place of
+  `invoice.load_id` (review D2).
+- **Factoring.** Notice of assignment and the factoring company's remit-to on
+  an invoice, chosen per invoice, and a customer's send-to-factor or no-buy
+  setting (review D2 and D3), with settlements. Needs R24's documents.
+- **Facility details.** Hours of operation and an appointment-required flag
+  (review D7).
+- **Computed miles.** Suggested practical miles from a routing service, with
+  the hand-entered value kept as an override (trips review).
+
+## Review follow-ups on built features
+
+The 2026-12-06 reviews of what had merged (auth to R21) and of PR #32 (R22),
+approved by Jim the same day. These change features that already exist, so
+they landed with R22 rather than waiting for a release.
+
+| Item | What | Where |
+|---|---|---|
+| Fixes | Reinstating a load needs `rates:write` when it changes the lines; revenue lines keep stable ids; load numbers count by the fleet's year; trigram indexes for load search; driver date of birth and licence number shown only with `compliance:read`; archiving a driver says their account still signs in | #33 |
+| D2, D3 | Invoice as its own record (unique number, due date, bill-to frozen at invoicing, voids kept); customer payment terms, credit limit shown and never enforced, MC and DOT numbers, invoice emails | #36 |
+| D5, D6, D8, D9, D10 | Driver classification and truck ownership; inspection and registration dates on trucks and trailers, driver termination date; the facility a trailer was dropped at; roster changes backdated up to 7 days; billing and safety roles, with an option to disable a driver's account on archive | #35 |
+| D7 | A provisional time zone for a new facility from its state when the state has one zone, so it can go on a load before geocoding answers (a third `timezone_source` value) | Not started; small, any time |
+| D11 | Old and new values in update event payloads, masked per field like the record | PR #34 |
+
 
 ## Notes on the slotted issues
 

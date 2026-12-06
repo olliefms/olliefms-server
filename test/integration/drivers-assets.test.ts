@@ -140,7 +140,7 @@ describe("drivers", () => {
       .where(and(eq(events.entityId, d.id), eq(events.type, "driver.updated")));
     expect(updated?.payload).toMatchObject({
       changed: ["payRates"],
-      before: { payRates: { loadedRatePerMile: null } },
+      before: { payRates: { loadedRatePerMile: 0.6 } },
       after: { payRates: { loadedRatePerMile: 0.65 } },
     });
     // GET /v1/events shows the values only to a caller who sees pay rates on the driver.

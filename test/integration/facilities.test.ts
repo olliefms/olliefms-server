@@ -172,11 +172,9 @@ describe("facilities", () => {
       .where(and(eq(events.entityId, sims.id), eq(events.type, "facility.updated")));
     expect(row?.payload).toMatchObject({
       changed: ["address", "coordinates", "geocode"],
-      before: { address: { line1: expect.any(String) }, coordinates: { lat: null, lng: null } },
-      after: {
-        address: { line1: "417 New Sanford Rd", city: "La Vergne" },
-        coordinates: { lat: 35.99, lng: -86.57 },
-      },
+      // The first change: a new address without coordinates clears them.
+      before: { coordinates: { lat: 35.9908, lng: -86.5749 } },
+      after: { address: { line1: "500 Other Rd", city: "La Vergne" }, coordinates: { lat: null, lng: null } },
     });
   });
 

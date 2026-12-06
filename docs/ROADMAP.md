@@ -57,7 +57,7 @@ they land before R22 merges or alongside it rather than waiting for a release.
 | D2, D3 | Invoice as its own record (unique number, due date, bill-to frozen at invoicing, voids kept); customer payment terms, credit limit shown and never enforced, MC and DOT numbers, invoice emails | In progress, before R22 opens freight invoicing |
 | D5, D6, D8, D9, D10 | Driver classification and truck ownership; inspection and registration dates on trucks and trailers, driver termination date; the facility a trailer was dropped at; roster changes backdated up to 7 days; billing and safety roles, with an option to disable a driver's account on archive | In progress |
 | D7 | A provisional time zone for a new facility from its state when the state has one zone, so it can go on a load before geocoding answers (a third `timezone_source` value) | Not started; small, any time |
-| D11 | Old and new values in update event payloads, masked per field like the record | This change |
+| D11 | Old and new values in update event payloads, masked per field like the record | PR #34 |
 
 
 ## Notes on the slotted issues

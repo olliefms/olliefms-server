@@ -2,6 +2,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { FacilityContact, facility, GeocodeStatus } from "../db/schema/index.js";
+import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { fields, internal, present } from "./present.js";
 
@@ -111,8 +112,14 @@ function viewOf(row: FacilityRow): FacilityView {
 export const presentFacility = (p: SignedIn, row: FacilityRow) =>
   present(internal(viewOf(row)), facilityFieldMask(p));
 
-// A facility's events go to whoever may read facilities.
+// A facility's events go to whoever may read facilities, with old and new
+// values. The store names the coordinates as one change (src/facilities/store.ts).
 registerEventVisibility(
   "facility",
   (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.facilitiesRead),
 );
+registerChangeView<FacilityRow>("facility", {
+  view: viewOf,
+  mask: (p) => facilityFieldMask(p as SignedIn),
+  names: { coordinates: ["lat", "lng"] },
+});

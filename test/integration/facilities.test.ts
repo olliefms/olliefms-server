@@ -170,7 +170,14 @@ describe("facilities", () => {
       .select()
       .from(events)
       .where(and(eq(events.entityId, sims.id), eq(events.type, "facility.updated")));
-    expect(row?.payload).toEqual({ changed: ["address", "coordinates", "geocode"] });
+    expect(row?.payload).toMatchObject({
+      changed: ["address", "coordinates", "geocode"],
+      before: { address: { line1: expect.any(String) }, coordinates: { lat: null, lng: null } },
+      after: {
+        address: { line1: "417 New Sanford Rd", city: "La Vergne" },
+        coordinates: { lat: 35.99, lng: -86.57 },
+      },
+    });
   });
 
   it("writes nothing when the contacts sent are the ones it has", async () => {
@@ -280,7 +287,11 @@ describe("facilities", () => {
       .select()
       .from(events)
       .where(and(eq(events.entityId, terminal.id), eq(events.type, "terminal.updated")));
-    expect(followed.map((e) => e.payload)).toContainEqual({ changed: ["timezone"] });
+    expect(followed.map((e) => e.payload)).toContainEqual({
+      changed: ["timezone"],
+      before: { timezone: expect.any(String) },
+      after: { timezone: "America/New_York" },
+    });
     // Clearing the facility's leaves the terminal's as it was.
     await send("PATCH", `/v1/facilities/${depot.id}`, dispatcher, { timezone: null });
     const kept = (await (await get(owner, `/v1/terminals/${terminal.id}`)).json()) as { timezone: string };

@@ -106,8 +106,11 @@ account or external identity provider that should work with loads needs
 Revenue lines and their total are answered only to callers holding
 `rates:read`. Anyone else reading a load gets it without `rateItems` and
 `rateTotal` (or `bookedRateItems`). Setting revenue lines needs `rates:write` as well as `loads:write`
-(403 `insufficient_scope` otherwise). Events name `rateItems` as changed but
-never carry an amount.
+(403 `insufficient_scope` otherwise). A `load.updated` event names
+`rateItems` as changed to every reader, and its old and new lines
+(`payload.before`, `payload.after`) are answered by `GET /v1/events` only to
+callers holding `rates:read`. The journal itself stores them, so anyone with
+database access sees them.
 
 ## Inspecting
 
@@ -115,5 +118,5 @@ never carry an amount.
 - A customer's loads: `GET /v1/loads?customerId=<id>`.
 - Loads stopping at a facility: `GET /v1/loads?facilityId=<id>`.
 - A load's history: `GET /v1/events?entityId=<load id>` shows every
-  create, change (with the fields that changed), cancellation and invoice, and
-  who made it.
+  create, change (with the fields that changed and their old and new values),
+  cancellation and invoice, and who made it.

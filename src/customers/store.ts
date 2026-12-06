@@ -2,6 +2,7 @@ import { and, asc, eq, gt, ilike, isNotNull, isNull } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { customer } from "../db/schema/index.js";
+import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { Address } from "../http/address.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
@@ -130,7 +131,7 @@ export async function updateCustomer(
   if (!changed.length) return before;
   const [row] = await guardName(tx.update(customer).set(next).where(eq(customer.id, id)).returning());
   if (!row) throw new Error("updateCustomer: update returned no row");
-  customerEvent(tx, actor, "updated", row.id, { changed });
+  customerEvent(tx, actor, "updated", row.id, changePayload(CUSTOMER_KIND, before, row, changed));
   return row;
 }
 

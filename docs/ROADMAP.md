@@ -5,7 +5,7 @@ catalog in `docs/adr/0001-auth.md` (section 4.2) names these items in its
 "First enforced" column; this file is the plan, the ADR is the authority on
 scopes. Update this file when an item merges or an issue is slotted.
 
-Last updated 2026-12-05.
+Last updated 2026-12-06.
 
 ## Done
 
@@ -20,15 +20,45 @@ Last updated 2026-12-05.
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20); freight loads become invoiceable once every delivery stop is completed (R21 refuses them until then) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining |
-| R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands |
-| R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20) |
-| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening |
+| R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20); freight loads become invoiceable once every delivery stop is completed (R21 refuses them until then) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining. Review D1: resolved pay frozen on the trip at dispatch. Review D4: a stop may exist before its appointment is booked, with an appointment status. Trips review: detention from the later of arrival and appointment, at pickups, deliveries and relays only; a cancelled trip pays no loaded miles, plus a flat TONU pay rate; team pay documented as each driver's share (all in PR #32) |
+| R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands. Review D7: a geofence radius per facility for automatic arrive and depart |
+| R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20). Review D3: documents a customer requires before an invoice is released |
+| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Review D6 and the trips review: warnings at dispatch and expiry notifications for licence, medical card, inspection and registration dates. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
 
 After R25: the previous version's backlog items the scope catalog marks
 "Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance
 #400, scale tickets #402) and hours of service (#401, scopes still backlog).
-Those numbers are the old repository's issues.
+Those numbers are the old repository's issues. Slotted with them:
+
+- **With settlements (#396).** Percentage-of-linehaul, hourly and flat driver
+  pay, common for owner-operators and local work (review D5; the driver
+  classification and truck ownership they key off land earlier, below).
+  Supplemental invoices for charges found after invoicing, pointing at the
+  stable revenue line ids. Summary invoices (one invoice for several released
+  or TONU loads, payments applied to the invoice), for which the invoice record
+  leaves room (review D2).
+- **Factoring.** Notice of assignment and the factoring company's remit-to on
+  an invoice, chosen per invoice, and a customer's send-to-factor or no-buy
+  setting (review D2 and D3). Needs the invoice record and R24's documents.
+- **Facility details.** Hours of operation and an appointment-required flag
+  (review D7).
+- **Computed miles.** Suggested practical miles from a routing service, with
+  the hand-entered value kept as an override (trips review).
+
+## Review follow-ups on built features
+
+The 2026-12-06 reviews of what had merged (auth to R21) and of PR #32 (R22),
+approved by Jim the same day. These change features that already exist, so
+they land before R22 merges or alongside it rather than waiting for a release.
+
+| Item | What | Where |
+|---|---|---|
+| Fixes | Reinstating a load needs `rates:write` when it changes the lines; revenue lines keep stable ids; load numbers count by the fleet's year; trigram indexes for load search; driver date of birth and licence number shown only with `compliance:read`; archiving a driver says their account still signs in | In progress |
+| D2, D3 | Invoice as its own record (unique number, due date, bill-to frozen at invoicing, voids kept); customer payment terms, credit limit shown and never enforced, MC and DOT numbers, invoice emails | In progress, before R22 opens freight invoicing |
+| D5, D6, D8, D9, D10 | Driver classification and truck ownership; inspection and registration dates on trucks and trailers, driver termination date; the facility a trailer was dropped at; roster changes backdated up to 7 days; billing and safety roles, with an option to disable a driver's account on archive | In progress |
+| D7 | A provisional time zone for a new facility from its state when the state has one zone, so it can go on a load before geocoding answers (a third `timezone_source` value) | Not started; small, any time |
+| D11 | Old and new values in update event payloads, masked per field like the record | This change |
+
 
 ## Notes on the slotted issues
 

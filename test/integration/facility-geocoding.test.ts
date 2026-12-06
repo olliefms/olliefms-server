@@ -145,7 +145,15 @@ describe("facility geocoding", () => {
     expect(await jobsFor(f.id)).toHaveLength(0);
     const [e] = await updates(f.id);
     expect(e).toMatchObject({ actorKind: "system", actorId: null });
-    expect(e?.payload).toEqual({ changed: ["coordinates", "geocode", "timezone"] });
+    expect(e?.payload).toMatchObject({
+      changed: ["coordinates", "geocode", "timezone"],
+      before: { coordinates: { lat: null, lng: null }, geocode: { status: "pending" }, timezone: null },
+      after: {
+        coordinates: { lat: 35.1495, lng: -90.049 },
+        geocode: { status: "geocoded", source: "census" },
+        timezone: "America/Chicago",
+      },
+    });
   });
 
   it("hands a time zone from geocoding on to the terminals at the facility", async () => {
@@ -168,7 +176,14 @@ describe("facility geocoding", () => {
       .select()
       .from(events)
       .where(and(eq(events.entityId, terminal.id), eq(events.type, "terminal.updated")));
-    expect(e).toMatchObject({ actorKind: "system", payload: { changed: ["timezone"] } });
+    expect(e).toMatchObject({
+      actorKind: "system",
+      payload: {
+        changed: ["timezone"],
+        before: { timezone: "America/New_York" },
+        after: { timezone: "America/Chicago" },
+      },
+    });
   });
 
   it("keeps coordinates given by hand, looks up their time zone, and queues nothing", async () => {
@@ -201,7 +216,9 @@ describe("facility geocoding", () => {
     await drain();
     expect(await read(f.id)).toMatchObject({ lat: null, geocode: { status: "not_found" }, timezone: null });
     expect(await jobsFor(f.id)).toHaveLength(0);
-    expect((await updates(f.id)).map((e) => e.payload)).toEqual([{ changed: ["geocode"] }]);
+    expect((await updates(f.id)).map((e) => (e.payload as { changed: string[] }).changed)).toEqual([
+      ["geocode"],
+    ]);
   });
 
   it("retries while the geocoders are down, then gives up as failed", async () => {

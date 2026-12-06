@@ -100,7 +100,11 @@ describe("terminals", () => {
           eq(events.type, "terminal.updated"),
         ),
       );
-    expect(moved.map((e) => e.payload)).toContainEqual({ changed: ["isDefault"] });
+    expect(moved.map((e) => e.payload)).toContainEqual({
+      changed: ["isDefault"],
+      before: { isDefault: true },
+      after: { isDefault: false },
+    });
   });
 
   it("refuses a name another terminal has, ignoring case", async () => {

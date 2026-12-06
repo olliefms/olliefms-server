@@ -129,7 +129,7 @@ describe("drivers", () => {
       403,
       "insufficient_scope",
     );
-    // A patch of other fields is fine, and a rate change names payRates, never a value.
+    // A rate change names payRates, and its old and new rates are journalled.
     const changed = await ok(
       send(owner, "PATCH", `/v1/drivers/${d.id}`, { payRates: { loadedRatePerMile: 0.65 } }),
     );
@@ -138,7 +138,19 @@ describe("drivers", () => {
       .select()
       .from(events)
       .where(and(eq(events.entityId, d.id), eq(events.type, "driver.updated")));
-    expect(updated?.payload).toEqual({ changed: ["payRates"] });
+    expect(updated?.payload).toMatchObject({
+      changed: ["payRates"],
+      before: { payRates: { loadedRatePerMile: null } },
+      after: { payRates: { loadedRatePerMile: 0.65 } },
+    });
+    // GET /v1/events shows the values only to a caller who sees pay rates on the driver.
+    const eventSeen = async (h: H) => {
+      const page = await ok(send(h, "GET", `/v1/events?entityId=${d.id}`));
+      return (page.items as { type: string; payload: unknown }[]).find((e) => e.type === "driver.updated")
+        ?.payload;
+    };
+    expect(await eventSeen(owner)).toMatchObject({ after: { payRates: { loadedRatePerMile: 0.65 } } });
+    expect(await eventSeen(dispatcher)).toEqual({ changed: ["payRates"], before: {}, after: {} });
     // The same rate again changes nothing.
     await ok(send(owner, "PATCH", `/v1/drivers/${d.id}`, { payRates: { loadedRatePerMile: 0.65 } }));
     const all = await t.db.select().from(events).where(eq(events.entityId, d.id));
@@ -228,7 +240,11 @@ describe("the driver's own profile", () => {
         .from(events)
         .where(and(eq(events.entityId, mine.id), eq(events.type, "driver.updated")))
     ).slice(-1);
-    expect(event?.payload).toEqual({ changed: ["phone", "hasPet", "smokes"] });
+    expect(event?.payload).toMatchObject({
+      changed: ["phone", "hasPet", "smokes"],
+      before: { hasPet: null, smokes: null },
+      after: { phone: "555-0199", hasPet: true, smokes: false },
+    });
     await refused(send(driverUser, "PATCH", "/v1/me/driver", { licenseNumber: "X1" }), 400, "validation");
     await refused(send(driverUser, "PATCH", "/v1/me/driver", { cdlClass: "A" }), 400, "validation");
     // The fleet sees the declaration.
@@ -326,7 +342,12 @@ describe("rosters and trailers", () => {
       .select()
       .from(events)
       .where(and(eq(events.type, "truck.updated"), eq(events.entityId, truckA.id)));
-    expect(changed.at(-1)?.payload).toEqual({ changed: ["driverIds"], driverIds: [d1.id] });
+    expect(changed.at(-1)?.payload).toEqual({
+      changed: ["driverIds"],
+      before: { driverIds: team },
+      after: { driverIds: [d1.id] },
+      driverIds: [d1.id],
+    });
     // History: d2 sat in A until the move.
     expect(await rosterAt(t.db, truckA.id, new Date(before.getTime() - 1))).toEqual(team);
     expect(await rosterAt(t.db, truckA.id, new Date())).toEqual([d1.id]);

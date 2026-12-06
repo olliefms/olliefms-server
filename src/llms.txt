@@ -306,9 +306,14 @@ answers 204 for an open load; an invoiced (409 `load-invoiced`) or cancelled (40
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer or load writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,
 `driver.*`, `truck.*`, `trailer.*`, `customer.created`, `customer.updated`, `load.created`, `load.updated`,
-`load.deleted`; `payload.changed` names the fields an update changed, never a pay rate's or revenue line's value;
+`load.deleted`; an update's `payload.changed` names the fields it changed, and `payload.before` and `payload.after`
+hold each one's old and new value in the record's own API shape, e.g. `{"changed": ["name"], "before": {"name": "A"},
+"after": {"name": "B"}}`; a facility's `coordinates` value is `{lat, lng}`, a load's `customerId` value is its
+`customer`; GET /v1/events leaves out of `before` and `after` any value the caller could not see on the record
+itself, so pay rates need `pay:read` and revenue lines `rates:read`, while `changed` still names them;
 cancelling and invoicing are `load.updated` naming `status` and `cancellation` or `invoice`;
-a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]` and the new list).
+a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]`, the lists before
+and after, and the new list again as `driverIds` or `trailerIds`; the event stream's frames carry no payload).
 Terminal and facility events are shown to callers holding that kind's `:read` scope, driver events to
 `drivers:read`, truck and trailer events to `assets:read`, customer events to `customers:read`, load events
 to `loads:read`. All of these routes

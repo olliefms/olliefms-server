@@ -2,6 +2,7 @@ import { and, asc, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { driver, facility, terminal, trailer, truck } from "../db/schema/index.js";
+import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
@@ -68,14 +69,24 @@ async function assertNameFree(tx: Tx, name: string, except?: string) {
 
 // The default terminal other than the one given, made not the default. Its
 // id, or null when there was none.
-async function clearDefault(tx: Tx, except?: string): Promise<string | null> {
+async function clearDefault(tx: Tx, except?: string): Promise<TerminalRow | null> {
   const [was] = await tx
     .update(terminal)
     .set({ isDefault: false })
     .where(and(eq(terminal.isDefault, true), except ? ne(terminal.id, except) : undefined))
-    .returning({ id: terminal.id });
-  return was?.id ?? null;
+    .returning();
+  return was ?? null;
 }
+
+// The event for the terminal that stopped being the default.
+const defaultCleared = (tx: Tx, actor: SignedIn, was: TerminalRow) =>
+  event(
+    tx,
+    actor,
+    "terminal.updated",
+    was.id,
+    changePayload("terminal", { ...was, isDefault: true }, was, ["isDefault"]),
+  );
 
 // The facility a terminal is at, or is to be at: it must exist and, when
 // active is asked for, not be archived. Share locked, so archiving it or
@@ -162,7 +173,7 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
       .returning(),
   );
   if (!row) throw new Error("createTerminal: insert returned no row");
-  if (replaced) event(tx, actor, "terminal.updated", replaced, { changed: ["isDefault"] });
+  if (replaced) defaultCleared(tx, actor, replaced);
   event(tx, actor, "terminal.created", row.id, { name: row.name, isDefault: row.isDefault });
   return row;
 }
@@ -219,8 +230,8 @@ export async function updateTerminal(
   const replaced = next.isDefault ? await clearDefault(tx, id) : null;
   const [row] = await guardName(tx.update(terminal).set(next).where(eq(terminal.id, id)).returning());
   if (!row) throw new Error("updateTerminal: update returned no row");
-  if (replaced) event(tx, actor, "terminal.updated", replaced, { changed: ["isDefault"] });
-  event(tx, actor, "terminal.updated", row.id, { changed });
+  if (replaced) defaultCleared(tx, actor, replaced);
+  event(tx, actor, "terminal.updated", row.id, changePayload("terminal", before, row, changed));
   return row;
 }
 

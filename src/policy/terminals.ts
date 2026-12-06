@@ -2,6 +2,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { terminal } from "../db/schema/index.js";
+import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { type PayRates, payRatesOf } from "../pay/rates.js";
 import { fields, internal, present } from "./present.js";
@@ -75,5 +76,7 @@ function viewOf(row: TerminalRow): TerminalView {
 export const presentTerminal = (p: SignedIn, row: TerminalRow) =>
   present(internal(viewOf(row)), terminalFieldMask(p));
 
-// A terminal's events go to whoever may read terminals.
+// A terminal's events go to whoever may read terminals, with old and new
+// values masked like the terminal (pay rates need pay:read).
 registerEventVisibility("terminal", (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.terminalsRead));
+registerChangeView<TerminalRow>("terminal", { view: viewOf, mask: (p) => terminalFieldMask(p as SignedIn) });

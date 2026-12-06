@@ -1,6 +1,7 @@
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { LOAD_KIND, type LoadRecord } from "../loads/store.js";
 import { formatInZone } from "../loads/time.js";
@@ -158,7 +159,12 @@ function viewOf(row: LoadRecord): LoadView {
 
 export const presentLoad = (p: SignedIn, row: LoadRecord) => present(internal(viewOf(row)), loadFieldMask(p));
 
-// A load's events go to whoever may read loads. Their payloads name the
-// fields that changed (rateItems among them), never a value, so rates do not
-// leak to a reader without rates:read.
+// A load's events go to whoever may read loads. Their payloads carry old and
+// new values (src/events/changes.ts) masked like the load, so revenue lines
+// still need rates:read.
 registerEventVisibility(LOAD_KIND, (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.loadsRead));
+registerChangeView<LoadRecord>(LOAD_KIND, {
+  view: viewOf,
+  mask: (p) => loadFieldMask(p as SignedIn),
+  names: { customerId: ["customer"] },
+});

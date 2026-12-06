@@ -2,6 +2,7 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { DriverWithSeat } from "../drivers/store.js";
+import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { type PayRates, payRatesOf } from "../pay/rates.js";
@@ -118,6 +119,11 @@ export const presentDriver = (p: SignedIn, row: DriverWithSeat) =>
 export const presentOwnDriver = (p: SignedIn, row: DriverWithSeat) =>
   present(internal(viewOf(row)), scopeMask(p.scopes, BASE, [{ scope: SCOPE.payRead, fields: PAY }]));
 
-// A driver's events go to whoever may read drivers. Their payloads name the
-// fields that changed, never a value, so pay rates do not leak.
+// A driver's events go to whoever may read drivers. Their payloads carry old
+// and new values (src/events/changes.ts), masked like the driver, so pay rates
+// still need pay:read.
 registerEventVisibility(DRIVER_KIND, (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.driversRead));
+registerChangeView<DriverWithSeat>(DRIVER_KIND, {
+  view: viewOf,
+  mask: (p) => driverFieldMask(p as SignedIn),
+});

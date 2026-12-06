@@ -7,6 +7,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { driverInUse, principalUnavailable } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
+import { openTripOf } from "../trips/inUse.js";
 
 // Every write to the driver table. Each runs in its caller's transaction,
 // takes the fleet lock first, and queues its events, written at commit. Seats are written by
@@ -177,6 +178,8 @@ export async function updateDriver(
     if (archived && truckId !== null) {
       throw driverInUse("The driver is seated in a truck; take them off its roster first");
     }
+    const onTrip = archived ? await openTripOf(tx, { driverId: id }) : null;
+    if (onTrip) throw driverInUse(`The driver is on trip ${onTrip}, which is not completed or cancelled`);
     next.archivedAt = archived ? now : null;
   }
   if (patch.principalId !== undefined && patch.principalId !== before.principalId) {

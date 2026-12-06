@@ -374,8 +374,8 @@ describe("review fixes (S1, minors)", () => {
     expect((await row(sa.clientId))?.disabled).toBe(false);
   });
 
-  it("refuses a scope no role or service account may hold (heldByNone)", async () => {
-    const res = await create({ name: "Nobody's", scopes: ["loads:read:self"] });
+  it("refuses a backlog scope no role or service account may hold", async () => {
+    const res = await create({ name: "Nobody's", scopes: ["hos:read"] });
     expect(res.status).toBe(422);
     expect(res.body.type).toBe(`${TYPE}unavailable-scope`);
   });

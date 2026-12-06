@@ -55,7 +55,7 @@ describe("scope catalog", () => {
     expect(flagged("heldByNone")).toEqual(["loads:read:self"]);
     expect(flagged("retired")).toEqual([]);
     for (const scope of flagged("backlog")) expect(SCOPE_CATALOG[scope].reserved).toBeUndefined();
-    expect(SCOPE_CATALOG[SCOPE.loadsReadSelf].reserved).toBe("R21");
+    expect(SCOPE_CATALOG[SCOPE.loadsReadSelf].reserved).toBe("R22");
   });
 
   it("reserves each unrouted scope for the change that first enforces it", () => {
@@ -68,7 +68,8 @@ describe("scope catalog", () => {
       [/^devices:/, undefined],
       [/^events:read$/, undefined],
       [/^webhooks:/, "post-parity"],
-      [/^(loads|rates|customers):/, "R21"],
+      [/^loads:read:self$/, "R22"],
+      [/^(loads:(?!read:self$)|rates:|customers:)/, undefined],
       [/^pay:/, undefined],
       [/^(revenue-settlements|driver-settlements):/, "BACKFILL #396"],
       [/^(trips|stops):/, "R22"],

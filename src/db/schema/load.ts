@@ -1,0 +1,272 @@
+import { type SQL, sql } from "drizzle-orm";
+import {
+  check,
+  date,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { uuidv7 } from "../../ids.js";
+import { TRAILER_TYPES } from "./asset.js";
+import { customer } from "./customer.js";
+import { facility } from "./facility.js";
+import { principal } from "./principal.js";
+
+const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
+
+// freight: goods that move, with pickup and delivery stops. administrative:
+// money on a freight bill with nothing behind it to move (a weekly guarantee,
+// detention-only or layover billing), so it has no stops.
+export const LOAD_KINDS = ["freight", "administrative"] as const;
+export type LoadKind = (typeof LOAD_KINDS)[number];
+
+// What a load is, as far as the customer and the books go. Whether it is
+// assigned, dispatched or delivered is not stored: trips (R22) say that.
+export const LOAD_STATUSES = ["open", "cancelled", "invoiced"] as const;
+export type LoadStatus = (typeof LOAD_STATUSES)[number];
+
+// Why a load (or, from R22, a trip) was cancelled. tonu (truck ordered, not
+// used) is a reason like the others, not a separate state. other needs a note.
+export const CANCEL_REASONS = [
+  "tonu",
+  "customer_cancelled",
+  "no_driver_available",
+  "equipment_failure",
+  "weather",
+  "other",
+] as const;
+export type CancelReason = (typeof CANCEL_REASONS)[number];
+
+// A customer order. Its planned stops and revenue lines are rows of their
+// own (load_stop, load_rate_item) with stable ids, so changing one stop or one
+// field never rewrites the rest. Status follows from the cancellation and
+// invoice columns and cannot disagree with them. src/loads/store.ts is the
+// code that writes it.
+export const load = pgTable(
+  "load",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    // The number the load is known by, often the customer's own. Unique per
+    // customer among loads not cancelled, ignoring case, so a cancelled and
+    // re-tendered load can carry its number again.
+    loadNumber: text("load_number").notNull(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id),
+    kind: text("kind", { enum: LOAD_KINDS }).notNull().default("freight"),
+    // The customer's reference for the load (an order, PO or pro number).
+    customerRef: text("customer_ref"),
+    commodity: text("commodity"),
+    weightLbs: integer("weight_lbs"),
+    pieceCount: integer("piece_count"),
+    equipmentType: text("equipment_type"),
+    // Billed or planned miles, as entered; nothing recomputes them.
+    miles: numeric("miles", { precision: 8, scale: 1 }),
+    // For the driver: shown with the load on a driver's trip (R22).
+    specialInstructions: text("special_instructions"),
+    // For the office only.
+    notes: text("notes"),
+    // Lowercase, trimmed and distinct, in the order given.
+    tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledBy: uuid("cancelled_by").references(() => principal.id),
+    cancelReason: text("cancel_reason", { enum: CANCEL_REASONS }),
+    cancelNote: text("cancel_note"),
+    invoicedAt: timestamp("invoiced_at", { withTimezone: true }),
+    invoicedBy: uuid("invoiced_by").references(() => principal.id),
+    invoiceNumber: text("invoice_number"),
+    invoicedOn: date("invoiced_on"),
+    status: text("status", { enum: LOAD_STATUSES })
+      .notNull()
+      .generatedAlwaysAs(
+        (): SQL =>
+          sql`case when invoiced_at is not null then 'invoiced' when cancelled_at is not null then 'cancelled' else 'open' end`,
+      ),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => principal.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("load_customer_number_live")
+      .on(table.customerId, sql`lower(${table.loadNumber})`)
+      .where(sql`${table.cancelledAt} is null`),
+    index("load_customer_idx").on(table.customerId),
+    index("load_status_idx").on(table.status),
+    index("load_number_idx").on(sql`lower(${table.loadNumber})`),
+    index("load_tags_idx").using("gin", table.tags),
+    check("load_kind_known", sql`${table.kind} in (${listOf(LOAD_KINDS)})`),
+    check("load_equipment_type_known", sql`${table.equipmentType} in (${listOf(TRAILER_TYPES)})`),
+    check("load_weight_range", sql`${table.weightLbs} between 0 and 1000000`),
+    check("load_piece_count_range", sql`${table.pieceCount} between 0 and 1000000`),
+    check("load_miles_range", sql`${table.miles} >= 0`),
+    check("load_cancel_reason_known", sql`${table.cancelReason} in (${listOf(CANCEL_REASONS)})`),
+    check(
+      "load_cancellation_whole",
+      sql`(${table.cancelledAt} is null) = (${table.cancelledBy} is null)
+        and (${table.cancelledAt} is null) = (${table.cancelReason} is null)
+        and (${table.cancelledAt} is not null or ${table.cancelNote} is null)`,
+    ),
+    check("load_cancel_other_note", sql`${table.cancelReason} <> 'other' or ${table.cancelNote} is not null`),
+    check(
+      "load_invoice_whole",
+      sql`(${table.invoicedAt} is null) = (${table.invoicedBy} is null)
+        and (${table.invoicedAt} is null) = (${table.invoicedOn} is null)
+        and (${table.invoicedAt} is not null or ${table.invoiceNumber} is null)`,
+    ),
+    // A cancelled load is invoiced only for a truck ordered and not used.
+    check(
+      "load_invoice_after_cancel",
+      sql`${table.invoicedAt} is null or ${table.cancelledAt} is null or ${table.cancelReason} = 'tonu'`,
+    ),
+  ],
+);
+
+export const STOP_TYPES = ["pickup", "delivery"] as const;
+export type StopType = (typeof STOP_TYPES)[number];
+
+// How the freight is handled at a stop. pre_loaded and live_load are pickups,
+// live_unload and drop_and_hook deliveries; relay is either.
+export const SERVICE_TYPES = ["pre_loaded", "live_load", "live_unload", "drop_and_hook", "relay"] as const;
+export type ServiceType = (typeof SERVICE_TYPES)[number];
+export const SERVICE_TYPES_FOR: Record<StopType, readonly ServiceType[]> = {
+  pickup: ["pre_loaded", "live_load", "relay"],
+  delivery: ["live_unload", "drop_and_hook", "relay"],
+};
+
+// A planned pickup or delivery on a load, at a facility, with its appointment.
+// What actually happened there (arrival, departure, ETA) belongs to the trip's
+// stops (R22), not to the order.
+export const loadStop = pgTable(
+  "load_stop",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    loadId: uuid("load_id")
+      .notNull()
+      .references(() => load.id, { onDelete: "cascade" }),
+    // 1 is the first stop.
+    position: integer("position").notNull(),
+    type: text("type", { enum: STOP_TYPES }).notNull(),
+    // Null: not known yet.
+    serviceType: text("service_type", { enum: SERVICE_TYPES }),
+    facilityId: uuid("facility_id")
+      .notNull()
+      .references(() => facility.id),
+    // The IANA time zone the appointment is kept in: the facility's when the
+    // stop was written, unless given. Appointments are shown in it.
+    timezone: text("timezone").notNull(),
+    appointmentStart: timestamp("appointment_start", { withTimezone: true }).notNull(),
+    // The end of a window; null for a set time.
+    appointmentEnd: timestamp("appointment_end", { withTimezone: true }),
+    // The facility's or customer's number for this stop (pickup or delivery number).
+    reference: text("reference"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("load_stop_position").on(table.loadId, table.position),
+    index("load_stop_facility_idx").on(table.facilityId),
+    check("load_stop_position_range", sql`${table.position} >= 1`),
+    check("load_stop_type_known", sql`${table.type} in (${listOf(STOP_TYPES)})`),
+    check(
+      "load_stop_service_type_fits",
+      sql`${table.serviceType} is null
+        or (${table.type} = 'pickup' and ${table.serviceType} in (${listOf(SERVICE_TYPES_FOR.pickup)}))
+        or (${table.type} = 'delivery' and ${table.serviceType} in (${listOf(SERVICE_TYPES_FOR.delivery)}))`,
+    ),
+    check(
+      "load_stop_window_order",
+      sql`${table.appointmentEnd} is null or ${table.appointmentEnd} >= ${table.appointmentStart}`,
+    ),
+  ],
+);
+
+// What a revenue line is for, so reports can add up linehaul, fuel and
+// accessorials without reading descriptions.
+export const RATE_ITEM_TYPES = [
+  "linehaul",
+  "fuel_surcharge",
+  "detention",
+  "layover",
+  "lumper",
+  "stop_off",
+  "tonu",
+  "accessorial",
+  "other",
+] as const;
+export type RateItemType = (typeof RATE_ITEM_TYPES)[number];
+
+// One line of what the customer pays for a load. Shown with rates:read and set
+// with rates:write only. The list is written whole: a change replaces it.
+export const loadRateItem = pgTable(
+  "load_rate_item",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    loadId: uuid("load_id")
+      .notNull()
+      .references(() => load.id, { onDelete: "cascade" }),
+    // 1 is the first line.
+    position: integer("position").notNull(),
+    type: text("type", { enum: RATE_ITEM_TYPES }).notNull(),
+    description: text("description"),
+    // Exact, in the fleet's currency; negative for a deduction (a short pay).
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("load_rate_item_position").on(table.loadId, table.position),
+    check("load_rate_item_position_range", sql`${table.position} >= 1`),
+    check("load_rate_item_type_known", sql`${table.type} in (${listOf(RATE_ITEM_TYPES)})`),
+  ],
+);
+
+// The revenue lines a load carried when it was cancelled, kept so the booked
+// rate survives when the lines are replaced (by a TONU fee, say) while the
+// load is cancelled. Written by cancelLoad, put back as the load's lines and
+// removed by reinstateLoad. Masked by rates:read like the lines themselves.
+export const loadBookedRateItem = pgTable(
+  "load_booked_rate_item",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    loadId: uuid("load_id")
+      .notNull()
+      .references(() => load.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    type: text("type", { enum: RATE_ITEM_TYPES }).notNull(),
+    description: text("description"),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("load_booked_rate_item_position").on(table.loadId, table.position),
+    check("load_booked_rate_item_position_range", sql`${table.position} >= 1`),
+    check("load_booked_rate_item_type_known", sql`${table.type} in (${listOf(RATE_ITEM_TYPES)})`),
+  ],
+);
+
+// The last number given out for each year, for loads created without one
+// (LD-2026-0001, LD-2026-0002, ...). The row lock taken by the increment
+// hands out each number once.
+export const loadNumberCounter = pgTable("load_number_counter", {
+  year: integer("year").primaryKey(),
+  last: integer("last").notNull(),
+});

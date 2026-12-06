@@ -17,7 +17,7 @@ export const GEOCODE_STATUSES = ["pending", "geocoded", "manual", "not_found", "
 export type GeocodeStatus = (typeof GEOCODE_STATUSES)[number];
 
 // A place: a shipper, a consignee, a yard, a terminal's site. Terminals
-// reference it, and stops will (R21, R22); a facility anything references
+// reference it, and so do load stops (and, from R22, trip stops); a facility anything references
 // cannot be deleted. Coordinates come from the geocoder (src/facilities/geocode.ts)
 // or are set by hand. src/facilities/store.ts is the code that writes it.
 export const facility = pgTable(

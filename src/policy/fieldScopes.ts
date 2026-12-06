@@ -8,4 +8,7 @@ export const FIELD_SCOPES_IN_USE: ReadonlySet<Scope> = new Set([
   // Pay rates on drivers and terminals (src/policy/drivers.ts, src/policy/terminals.ts).
   SCOPE.payRead,
   SCOPE.payWrite,
+  // Revenue lines on loads (src/policy/loads.ts, src/loads/routes.ts).
+  SCOPE.ratesRead,
+  SCOPE.ratesWrite,
 ]);

@@ -195,6 +195,27 @@ export const assetUnavailable = (detail: string) => new Problem(409, "asset-unav
 // to another driver.
 export const principalUnavailable = (detail: string) =>
   new Problem(409, "principal-unavailable", "Conflict", detail);
+// A customer that is missing or archived, named by a load write.
+export const customerUnavailable = (detail: string) =>
+  new Problem(409, "customer-unavailable", "Conflict", detail);
+// Another load of the same customer that is not cancelled has this number.
+export const loadNumberTaken = (detail: string) => new Problem(409, "load-number-taken", "Conflict", detail);
+// An invoiced load is closed: void the invoice first.
+export const loadInvoiced = (detail: string) => new Problem(409, "load-invoiced", "Conflict", detail);
+// A cancelled load cannot have this done: reinstate it first.
+export const loadCancelled = (detail: string) => new Problem(409, "load-cancelled", "Conflict", detail);
+// A freight load is invoiced only once delivered; until trips (R22) record
+// deliveries, an open freight load cannot be invoiced.
+export const loadNotDelivered = (detail: string) =>
+  new Problem(409, "load-not-delivered", "Conflict", detail);
+// A load's kind is set when it is created and never changes.
+export const loadKindFixed = (detail: string) => new Problem(409, "load-kind-fixed", "Conflict", detail);
+// A load is invoiced only with revenue: at least one line and a total above zero.
+export const loadNoRevenue = (detail: string) => new Problem(409, "load-no-revenue", "Conflict", detail);
+// A TONU invoice bills the TONU fee: a tonu line, and no linehaul or fuel surcharge.
+export const loadTonuLines = (detail: string) => new Problem(409, "load-tonu-lines", "Conflict", detail);
+// An administrative load has no stops.
+export const loadHasStops = (detail: string) => new Problem(409, "load-has-stops", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

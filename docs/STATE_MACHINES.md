@@ -32,6 +32,8 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 22. [Driver](#22-driver)
 23. [Truck and trailer](#23-truck-and-trailer)
 24. [Seat and hitch](#24-seat-and-hitch)
+25. [Customer](#25-customer)
+26. [Load](#26-load)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -923,13 +925,13 @@ Since R19 (migration 0031). One `facility` row per place; `created_by` reference
 | Active | `PATCH` `archived: true` | Archived |
 | Archived | `PATCH` `archived: false` | Active |
 | Active or Archived | `DELETE /v1/facilities/{id}` (`facilities:delete`) | Deleted |
-| Active or Archived | `DELETE` while a terminal (or, later, a stop) refers to it | refused, 409 `facility-in-use` |
+| Active or Archived | `DELETE` while a terminal or a load stop (later also a trip stop) refers to it | refused, 409 `facility-in-use` |
 | Active | `PATCH` `archived: true` while an active terminal is at it | refused, 409 `facility-in-use` |
 
 Invariants:
 
 - **F1.** `lat` and `lng` are both null or both set, in range (CHECKs `facility_coordinates_paired`, `facility_lat_range`, `facility_lng_range`). They come from the geocoder or are set by hand (section 20). A new address without coordinates in the same patch clears them and queues a geocode.
-- **F2.** Terminals refer to a facility, and stops (R21, R22) will, with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays.
+- **F2.** Terminals and load stops refer to a facility (trip stops will, R22), with foreign keys that refuse the delete; the store maps that refusal to 409 and the row stays. An archived facility stays on the load stops that name it, but a stop newly given it is refused (L7).
 - **F4.** An active terminal's facility is never archived (T4).
 - **F6.** Every terminal and facility write judges its caller with `currentAuthority` first in its read-committed transaction, so a demoted or disabled built-in account is refused (403 `insufficient_scope`) though its token still carries the scope.
 - **F5.** The address is stored in parts: line 1, city, state (uppercase) and country (ISO 3166-1 alpha-2, CHECK `facility_country_code`) required; line 2 and postal code optional. A patch replaces the whole address.
@@ -1060,3 +1062,58 @@ Invariants:
 - **S4.** Archived trucks, drivers and trailers get no new seat or hitch, and none with a current one is archived (sections 22 and 23), so every current seat and hitch joins active rows.
 - **S5.** Every truck whose roster or trailers changed gets one `truck.updated` (`changed: ["driverIds"]` or `["trailerIds"]`, with the new list), this truck first. A call that changes nothing writes no row and no event.
 - **S6.** `rosterAt(truck, t)` is the seats current at `t`. A device's action (R22 to R24) is credited to it, so a later roster change never rewrites who it was credited to.
+
+## 25. Customer
+
+Since R21 (migration 0036). One `customer` row per bill-to party; `created_by` references `principal.id`. Every write goes through `src/customers/store.ts`. States: Active (`archived_at` null), Archived. Never deleted.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/customers` | Active |
+| Active | `PATCH` `archived: true` | Archived |
+| Archived | `PATCH` `archived: false` | Active (409 `name-taken` if an active customer has its name now) |
+
+Invariants:
+
+- **C1.** Names are unique among active customers, ignoring case (partial unique index `customer_name_active`): 409 `name-taken`.
+- **C2.** The billing address is whole or absent: line 1, city, state and country set together, line 2 and postal code only with them (CHECK `customer_billing_address_whole`).
+- **C3.** An archived customer keeps its loads; a load is created for, or moved to, only an active one (409 `customer-unavailable`). The load write share locks the customer row and the archive locks it for update, so neither slips past the other.
+- **C4.** Each create and change writes one event (`customer.created`, `customer.updated` with `payload.changed`) last in its transaction, shown to `customers:read`. A patch that changes nothing writes no row and no event.
+
+## 26. Load
+
+Since R21 (migration 0036). One `load` row per customer order, with its planned stops (`load_stop`), revenue lines (`load_rate_item`) and, while cancelled, the lines it was booked with (`load_booked_rate_item`), all deleted with it. Every write goes through `src/loads/store.ts`, which locks the load row for update before it reads anything else of the load. Explicit: `load.status`, a generated column (`invoiced` when `invoiced_at` is set, else `cancelled` when `cancelled_at` is, else `open`), so it cannot disagree with the cancellation and invoice columns. Whether a load is assigned, dispatched or delivered is not stored: trips (R22) hold it.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/loads` | Open |
+| Open | `PUT …/cancellation` `{reason, note?}` (`loads:cancel`) | Cancelled (revenue lines copied to `load_booked_rate_item`) |
+| Cancelled | `PUT …/cancellation` | Cancelled (reason and note replaced; `cancelled_at` kept) |
+| Cancelled | `DELETE …/cancellation` | Open, with the booked lines put back as its revenue lines (409 `load-number-taken` if a live load of the customer has its number now) |
+| Open | `DELETE …/cancellation` | Open, unchanged |
+| Open [kind `administrative`] | `PUT …/invoice` `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) | Invoiced |
+| Open [kind `freight`] | `PUT …/invoice` | refused, 409 `load-not-delivered` (until R22: freight is invoiced once every delivery stop of its trips is completed) |
+| Cancelled [reason `tonu`] | `PUT …/invoice` | Invoiced (still cancelled underneath), when the lines have a `tonu` line and no `linehaul` or `fuel_surcharge` (409 `load-tonu-lines`) |
+| Open or Cancelled [no lines, or a total of zero or less] | `PUT …/invoice` | refused, 409 `load-no-revenue` |
+| Cancelled [other reason] | `PUT …/invoice` | refused, 409 `load-cancelled` |
+| Invoiced | `PUT …/invoice` | Invoiced (number and date replaced; `invoiced_at` kept) |
+| Invoiced | `DELETE …/invoice` | Open, or Cancelled when it was cancelled as a TONU |
+| Invoiced | `PUT` or `DELETE …/cancellation` | refused, 409 `load-invoiced` |
+| Invoiced | `PATCH` anything but `notes` and `tags` that changes it | refused, 409 `load-invoiced` |
+| Open | `DELETE /v1/loads/{id}` (`loads:delete`) | Deleted (no row; *terminal*) |
+| Cancelled | `DELETE /v1/loads/{id}` | refused, 409 `load-cancelled` (a cancelled load is a record, not a mistake) |
+| Invoiced | `DELETE /v1/loads/{id}` | refused, 409 `load-invoiced` |
+
+Invariants:
+
+- **L1.** A load number is unique per customer among loads not cancelled, ignoring case (partial unique index `load_customer_number_live`): 409 `load-number-taken`. A number left out on create is `LD-<year>-<n>` from `load_number_counter` (one row per UTC year, incremented under its row lock), skipping any number a load already has.
+- **L2.** Cancellation columns are set together (`cancelled_at`, `cancelled_by`, `cancel_reason`), the note only with them, and reason `other` needs a note (CHECKs `load_cancellation_whole`, `load_cancel_other_note`); reasons come from the fixed list shared with trips (`CANCEL_REASONS`).
+- **L3.** Invoice columns are set together (`invoiced_at`, `invoiced_by`, `invoiced_on`), the number only with them (CHECK `load_invoice_whole`), and a cancelled load is invoiced only for reason `tonu` (CHECK `load_invoice_after_cancel`). An open freight load is invoiced only once delivered; until trips (R22) record deliveries, `invoiceLoad` refuses it (409 `load-not-delivered`), while administrative loads are invoiced any time.
+- **L4.** A partial update changes exactly the fields it names: nothing is recomputed or cleared as a side effect (issue #20; v2 lost a load's miles when its stop notes changed). A stops list edits stops named by id in place (only the fields given), adds those without an id and removes those left out; stop ids never change. A patch that changes nothing writes no row and no event, and an unchanged stops or revenue list on an invoiced load is not a change.
+- **L5.** Stop positions run 1, 2, 3 … in list order (unique index `load_stop_position`, CHECK `load_stop_position_range`); a stop's service type fits its type (CHECK `load_stop_service_type_fits`) and a window's end is not before its start (CHECK `load_stop_window_order`).
+- **L6.** Appointments are stored as instants with the stop's IANA time zone, the facility's unless given; a stop at a facility with no time zone needs one (409 `facility-unavailable`). A local time is read in that zone and refused when the zone skips or repeats it. A change of zone (given, or from a newly named facility) keeps the local clock times of appointments not given again: an 08:00 appointment moved from Chicago to Atlanta is 08:00 in Atlanta, refused (400) if that time does not exist there.
+- **L7.** A stop newly given a facility needs it active (409 `facility-unavailable`); the facility row is share locked for the write.
+- **L8.** An administrative load has no stops (409 `load-has-stops`; 400 on create). A load's kind is set at creation and never changes (409 `load-kind-fixed`), so a freight load cannot be emptied of stops and turned administrative to get past the delivery check.
+- **L9.** Revenue lines (exact, numeric(12, 2), negative for a deduction) are shown with `rates:read` and set with `rates:write` only; the list is replaced whole. Cancelling copies the lines to `load_booked_rate_item` (answered as `bookedRateItems`, also under `rates:read`), so replacing them with a TONU fee keeps the booked rate; reinstating puts them back and empties the copy. Invoicing needs at least one line and a total above zero (409 `load-no-revenue`).
+- **L10.** Each create, change and delete writes one event (`load.created`, `load.updated` with `payload.changed`, `load.deleted`) last in its transaction, shown to `loads:read`. Cancelling and invoicing name `status` with `cancellation` or `invoice` when the status changes, and `cancellation` or `invoice` alone when only its details do. Payloads never carry an amount.
+- **L11.** `loads:read:self` stays reserved: no load belongs to a driver or truck until trips exist (R22), so own reach matches none.

@@ -1,6 +1,7 @@
 export * from "./adminAudit.js";
 export * from "./asset.js";
 export * from "./auth.js";
+export * from "./customer.js";
 export * from "./device.js";
 export * from "./driver.js";
 export * from "./events.js";
@@ -8,6 +9,7 @@ export * from "./facility.js";
 export * from "./idempotency.js";
 export * from "./idp.js";
 export * from "./job.js";
+export * from "./load.js";
 export * from "./notification.js";
 export * from "./payRates.js";
 export * from "./principal.js";

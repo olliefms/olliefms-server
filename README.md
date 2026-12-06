@@ -449,6 +449,42 @@ Archive drivers and equipment you no longer use; delete is only for a record
 created by mistake that has no history. Writes are checked against the
 caller's account as it is now, as for terminals. This feature adds no setting.
 
+## Customers and loads
+
+Customers are the bill-to parties (`/v1/customers`); loads are their orders,
+with planned pickups and deliveries and the revenue lines (`/v1/loads`).
+`src/llms.txt` has the API detail and `docs/operations/loads-and-customers.md`
+the admin guide. Who may do what, by role:
+
+| | Owner | Fleet manager | Dispatcher | Driver |
+|---|---|---|---|---|
+| Read and change customers and loads | yes | yes | yes | no |
+| See and set revenue lines (`rates:read`, `rates:write`) | yes | yes | yes | no |
+| Cancel and reinstate loads; invoice and void | yes | yes | yes | no |
+| Delete loads (not once invoiced) | yes | yes | no | no |
+
+A load's status is open, cancelled or invoiced. Whether it is assigned,
+dispatched or delivered will come from its trips (R22), so it can never
+disagree with them. A TONU (truck ordered, not used) is a cancellation reason;
+a load cancelled as a TONU can still be invoiced for the TONU fee. An
+administrative load can be invoiced any time. A freight load is invoiced once
+it is delivered; deliveries are recorded on trips, so until trips arrive (R22)
+an open freight load cannot be invoiced. An invoiced load is closed except for
+its notes and tags until the invoice is voided.
+
+Every change to a load changes only the fields it names. Changing a stop's
+notes, for instance, never touches the load's miles or its other stops, and a
+stop keeps its id through every edit. Appointment times are kept in each
+stop's time zone, the facility's by default, so a pickup in Texas and a
+delivery in Georgia show their local times.
+
+Load numbers left out are given as `LD-<year>-<n>`. A load number is unique
+per customer among loads that are not cancelled, so a cancelled load can be
+tendered again under its number. Customers are archived, never deleted; an
+archived one keeps its loads and gets no new ones. Writes are checked against
+the caller's account as it is now, as for terminals. This feature adds no
+setting.
+
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
 OpenID Connect authorization server at `IDP_ISSUER`. Its discovery document is

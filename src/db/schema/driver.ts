@@ -16,6 +16,12 @@ import { payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 import { terminal } from "./terminal.js";
 
+// company: the fleet's employee (W-2). owner_operator: drives their own truck
+// under the fleet's authority. lease_purchase: drives a truck they are buying
+// from the fleet. Settlements (#396) pay each differently; for now it is data.
+export const DRIVER_CLASSIFICATIONS = ["company", "owner_operator", "lease_purchase"] as const;
+export type DriverClassification = (typeof DRIVER_CLASSIFICATIONS)[number];
+
 // A person who drives for the fleet. Linked to at most one principal (the
 // driver's own account), which is what makes a :self scope reach this
 // driver's records. What a driver is doing now (on a trip or not) is never
@@ -44,7 +50,12 @@ export const driver = pgTable(
     cdlClass: text("cdl_class"),
     cdlEndorsements: text("cdl_endorsements").array().notNull().default(sql`'{}'::text[]`),
     medicalCardExpiresOn: date("medical_card_expires_on"),
+    classification: text("classification").notNull().default("company"),
     hiredOn: date("hired_on"),
+    // The last day of employment, apart from archiving: a driver's
+    // qualification file is kept three years after it (49 CFR 391.51). On and
+    // after it the driver cannot be seated.
+    terminatedOn: date("terminated_on"),
     dateOfBirth: date("date_of_birth"),
     notes: text("notes"),
     // What the driver declares about themselves (the fleet may set them too):
@@ -74,7 +85,13 @@ export const driver = pgTable(
       "driver_cdl_endorsements",
       sql`${table.cdlEndorsements} <@ array['H', 'N', 'P', 'S', 'T', 'X']::text[]`,
     ),
+    check(
+      "driver_classification_known",
+      sql`${table.classification} in (${sql.raw(DRIVER_CLASSIFICATIONS.map((c) => `'${c}'`).join(", "))})`,
+    ),
+    check("driver_terminated_after_hired", sql`${table.terminatedOn} >= ${table.hiredOn}`),
     check("driver_declared_by", sql`(${table.declaredAt} is null) = (${table.declaredBy} is null)`),
     check("driver_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
+    check("driver_late_grace_range", sql`${table.lateGraceMinutes} between 0 and 1440`),
   ],
 );

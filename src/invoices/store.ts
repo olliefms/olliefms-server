@@ -11,6 +11,7 @@ import {
   loadRateItem,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
+import { fleetToday } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   invoiceNumberTaken,
@@ -23,7 +24,8 @@ import {
   loadTonuLines,
   Problem,
 } from "../http/problems.js";
-import { cents, fleetToday, type LoadRow, loadEvent, lockLoad, rateItemsOf } from "../loads/store.js";
+import { cents, type LoadRow, loadEvent, lockLoad, rateItemsOf } from "../loads/store.js";
+import { loadDeliveredAt } from "../trips/coverage.js";
 
 // Every write to invoices. An invoice bills one load: issuing it copies the
 // customer's billing details and the load's revenue lines in, so nothing done
@@ -109,16 +111,16 @@ async function nextInvoiceNumber(tx: Tx, today: string): Promise<string> {
 
 // Whether the load has earned what it would bill. An administrative load has
 // at any time; a load cancelled as a TONU has, for the TONU fee; any other
-// cancelled load never has. A freight load has once delivered: trips (R22)
-// record deliveries, so until then an open freight load is refused. This is
-// the one place that rule lives.
+// cancelled load never has. A freight load has once every delivery stop is
+// departed on a trip that is not cancelled (loadDeliveredAt). This is the one
+// place that rule lives.
 export async function assertEarned(tx: Tx, row: LoadRow): Promise<void> {
   if (row.cancelledAt !== null && row.cancelReason !== "tonu") {
     throw loadCancelled("A cancelled load is invoiced only when it was cancelled as a TONU");
   }
-  if (row.cancelledAt === null && row.kind === "freight") {
+  if (row.cancelledAt === null && row.kind === "freight" && (await loadDeliveredAt(tx, row.id)) === null) {
     throw loadNotDelivered(
-      "A freight load is invoiced once delivered, and deliveries are recorded on trips, which are not built yet",
+      "A freight load is invoiced once every delivery stop is departed on a trip that is not cancelled",
     );
   }
   const lines = await rateItemsOf(tx, row.id);

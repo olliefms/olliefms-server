@@ -4,6 +4,7 @@ import { SCOPE, type Scope } from "./scopes.js";
 // record scope here is a :self one.
 export const TRUCK_DEVICE_SCOPES: readonly Scope[] = Object.freeze([
   SCOPE.meRead,
+  SCOPE.loadsReadSelf,
   SCOPE.tripsReadSelf,
   SCOPE.stopsReadSelf,
   SCOPE.stopsWriteSelf,

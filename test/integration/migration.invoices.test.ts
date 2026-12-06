@@ -7,12 +7,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
 import { endPool } from "../helpers/db.js";
 
-// Migration 0037 moves invoicing off the load row onto invoice records, and
+// Migration 0040 moves invoicing off the load row onto invoice records, and
 // customers' single billing email into invoice_emails. Every load invoiced
 // before it gets an invoice: its number (made unique, or made up from the load
 // number when it had none), its date, due that day, the customer's billing
 // details and the load's lines.
-const TARGET = 37;
+const TARGET = 40;
 
 let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;
@@ -106,7 +106,7 @@ afterAll(async () => {
   await container?.stop();
 });
 
-describe("migration 0037", () => {
+describe("migration 0040", () => {
   it("moves the billing email into invoice_emails, lowercased", async () => {
     expect(await rows("select invoice_emails from customer")).toEqual([
       { invoice_emails: ["ap@acme.example"] },

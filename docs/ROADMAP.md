@@ -5,7 +5,7 @@ catalog in `docs/adr/0001-auth.md` (section 4.2) names these items in its
 "First enforced" column; this file is the plan, the ADR is the authority on
 scopes. Update this file when an item merges or an issue is slotted.
 
-Last updated 2026-12-05.
+Last updated 2026-12-06.
 
 ## Done
 
@@ -15,15 +15,15 @@ Last updated 2026-12-05.
 | R19 | Terminals and facilities, facility geocoding | #23, #24 |
 | R20 | Drivers, trucks, trailers, seats and hitches, pay rates; driver declarations and self-service profile (#22) | #25 |
 | R21 | Customers, loads, planned stops and revenue lines; #20's partial-update rule | #30 |
+| R22 | Trips and trip stops (actuals, ETA, skips, labels), dispatch, TONU, completion, chained auto-dispatch and trip pay; freight loads invoiceable once every delivery stop is completed; `loads:read:self`; #20's stop editing | (this PR) |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R22 | Trips and stops; trip pay resolves trip, else driver, else terminal (R20); freight loads become invoiceable once every delivery stop is completed (R21 refuses them until then) | #20: per-stop label override, editing, adding, removing, reordering and skipping stops on an existing trip without breaking trip chaining |
 | R23 | Check calls and positions; positions in their own table, not the event journal | #19's fix must be merged before this lands |
 | R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20) |
-| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening |
+| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6) |
 
 Invoicing follow-ups (the invoice record and customer billing terms are in
 place; these build on them): required documents before an invoice is released
@@ -34,7 +34,9 @@ pays and factoring (notice of assignment, remit-to, no-buy) with settlements
 (#396); delivery method per customer (email, portal, EDI) with R25 delivery.
 
 After R25: the previous version's backlog items the scope catalog marks
-"Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance
+"Backfill" (settlements #396, which also adds percentage-of-linehaul, hourly
+and flat driver pay for owner-operators and local drivers, keyed off the
+driver classification R20 now records (review D5), fuel #397, tolls #398, permits #399, insurance
 #400, scale tickets #402) and hours of service (#401, scopes still backlog).
 Those numbers are the old repository's issues.
 
@@ -49,8 +51,10 @@ Those numbers are the old repository's issues.
   higher xid, so it would need two-part cursors). Positions (R23) go in their
   own table rather than the journal, which keeps the journal's write rate low.
   The change is being built separately and must merge before R23.
-- **#20, stops.** Stops do not exist yet, so per-stop labels and in-place
-  editing are designed into R22 from the start rather than added later.
+- **#20, stops.** Built in R22: per-stop label override on load and trip
+  stops, and in-place editing (add, remove, reorder, skip) of a trip's stops
+  that keeps stops already reached as a fixed prefix and never breaks the
+  trip's chain link.
 - **#5, driver resources.** Needs the blob store (R24); the "documents for
   whoever drives this truck" rule reads the R20 seat history.
 - **#4, webhooks.** Jim (2026-12-04): R25 delivery must include registering

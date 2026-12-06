@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   check,
+  date,
   doublePrecision,
   index,
   integer,
@@ -12,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { driver } from "./driver.js";
+import { facility } from "./facility.js";
 import { principal } from "./principal.js";
 import { terminal } from "./terminal.js";
 
@@ -35,6 +37,11 @@ const assetColumns = () => ({
   // The plate's state or province code, uppercase.
   plateState: text("plate_state"),
   notes: text("notes"),
+  // When the annual inspection (49 CFR 396.17) is next due, and when the
+  // registration runs out. Dispatch warnings and expiry notifications come
+  // with R25; for now they are data and a list filter.
+  inspectionDueOn: date("inspection_due_on"),
+  registrationExpiresOn: date("registration_expires_on"),
   // Set while it may not be dispatched (a breakdown, an inspection).
   outOfServiceAt: timestamp("out_of_service_at", { withTimezone: true }),
   outOfServiceReason: text("out_of_service_reason"),
@@ -49,11 +56,19 @@ const assetColumns = () => ({
     .$onUpdate(() => new Date()),
 });
 
+// fleet: the fleet's own. leased: the fleet leases it from a leasing company.
+// owner_operator: the driver's own, driven under the fleet's authority.
+export const TRUCK_OWNERSHIPS = ["fleet", "leased", "owner_operator"] as const;
+export type TruckOwnership = (typeof TRUCK_OWNERSHIPS)[number];
+
 export const truck = pgTable(
   "truck",
   {
     ...assetColumns(),
     model: text("model"),
+    ownership: text("ownership").notNull().default("fleet"),
+    // Whose it is (the lessor, or the owner-operator), when it is not the fleet's.
+    ownerName: text("owner_name"),
   },
   (table) => [
     uniqueIndex("truck_unit_number_active")
@@ -61,6 +76,10 @@ export const truck = pgTable(
       .where(sql`${table.archivedAt} is null`),
     index("truck_terminal_idx").on(table.terminalId),
     check("truck_year_range", sql`${table.year} between 1900 and 2100`),
+    check(
+      "truck_ownership_known",
+      sql`${table.ownership} in (${sql.raw(TRUCK_OWNERSHIPS.map((t) => `'${t}'`).join(", "))})`,
+    ),
     check(
       "truck_out_of_service_reason",
       sql`${table.outOfServiceReason} is null or ${table.outOfServiceAt} is not null`,
@@ -177,6 +196,9 @@ export const trailerHitch = pgTable(
       .references(() => principal.id),
     droppedAt: timestamp("dropped_at", { withTimezone: true }),
     droppedBy: uuid("dropped_by").references(() => principal.id),
+    // Where it was left, when it was dropped rather than moved to another
+    // truck and the dropper said: a yard, a shipper's lot, a drop-and-hook pool.
+    droppedFacilityId: uuid("dropped_facility_id").references(() => facility.id),
   },
   (table) => [
     uniqueIndex("trailer_hitch_trailer_current").on(table.trailerId).where(sql`${table.droppedAt} is null`),
@@ -185,5 +207,12 @@ export const trailerHitch = pgTable(
     check("trailer_hitch_position", sql`${table.position} >= 0`),
     check("trailer_hitch_order", sql`${table.droppedAt} is null or ${table.droppedAt} >= ${table.hookedAt}`),
     check("trailer_hitch_dropped_by", sql`(${table.droppedAt} is null) = (${table.droppedBy} is null)`),
+    check(
+      "trailer_hitch_dropped_facility",
+      sql`${table.droppedFacilityId} is null or ${table.droppedAt} is not null`,
+    ),
+    index("trailer_hitch_dropped_facility_idx")
+      .on(table.droppedFacilityId)
+      .where(sql`${table.droppedFacilityId} is not null`),
   ],
 );

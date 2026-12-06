@@ -3,6 +3,7 @@ import { assertStillHolds } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
+import { DRIVER_CLASSIFICATIONS } from "../db/schema/index.js";
 import {
   authorityFor,
   caller,
@@ -41,6 +42,13 @@ import {
 // any history. Who sits in which truck is the truck's roster
 // (PUT /v1/trucks/{id}/roster, src/assets/routes.ts).
 
+const CLASSIFICATION =
+  "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. " +
+  "lease_purchase: drives a truck they are buying from the fleet.";
+const TERMINATED =
+  "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after " +
+  "it). On and after it the driver cannot be seated in a truck.";
+
 const Driver = z
   .object({
     id: z.string(),
@@ -56,7 +64,9 @@ const Driver = z
     truckId: z.string().nullable().openapi({ description: "The truck the driver is seated in now" }),
     phone: z.string().nullable().openapi({ description: "Driver-editable (PATCH /v1/me/driver)." }),
     email: z.string().nullable().openapi({ description: "Driver-editable (PATCH /v1/me/driver)." }),
-    licenseNumber: z.string().nullable(),
+    licenseNumber: z.string().nullable().optional().openapi({
+      description: "Shown with compliance:read only, and to the driver on their own profile",
+    }),
     licenseState: z.string().nullable(),
     licenseExpiresOn: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
     cdlClass: z.enum(CDL_CLASSES).nullable().openapi({ description: "Commercial licence class" }),
@@ -69,8 +79,12 @@ const Driver = z
       .string()
       .nullable()
       .openapi({ description: "DOT medical card expiry, YYYY-MM-DD" }),
+    classification: z.enum(DRIVER_CLASSIFICATIONS).openapi({ description: CLASSIFICATION }),
     hiredOn: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
-    dateOfBirth: z.string().nullable().openapi({ description: "YYYY-MM-DD" }),
+    terminatedOn: z.string().nullable().openapi({ description: TERMINATED }),
+    dateOfBirth: z.string().nullable().optional().openapi({
+      description: "YYYY-MM-DD. Shown with compliance:read only, and to the driver on their own profile",
+    }),
     notes: z.string().nullable(),
     hasPet: z
       .boolean()
@@ -120,7 +134,17 @@ const fieldsIn = {
     .transform((given) => CDL_ENDORSEMENTS.filter((e) => given.includes(e)))
     .openapi({ description: "The whole list; stored each once, in the order H N P S T X" }),
   medicalCardExpiresOn: z.string().date().nullable(),
+  classification: z.enum(DRIVER_CLASSIFICATIONS).openapi({ description: CLASSIFICATION }),
   hiredOn: z.string().date().nullable(),
+  terminatedOn: z
+    .string()
+    .date()
+    .nullable()
+    .openapi({
+      description:
+        `${TERMINATED} Not before hiredOn (400). A date that has come cannot be set on a seated driver ` +
+        "(409 driver-in-use).",
+    }),
   dateOfBirth: z.string().date().nullable(),
   notes: multiLine(10_000).nullable(),
   hasPet: z.boolean().nullable().openapi({ description: "Has a pet in the truck; null: not declared" }),
@@ -143,7 +167,9 @@ const CreateBody = z
     cdlClass: fieldsIn.cdlClass.optional(),
     cdlEndorsements: fieldsIn.cdlEndorsements.optional(),
     medicalCardExpiresOn: fieldsIn.medicalCardExpiresOn.optional(),
+    classification: fieldsIn.classification.optional(),
     hiredOn: fieldsIn.hiredOn.optional(),
+    terminatedOn: fieldsIn.terminatedOn.optional(),
     dateOfBirth: fieldsIn.dateOfBirth.optional(),
     notes: fieldsIn.notes.optional(),
     hasPet: fieldsIn.hasPet.optional(),
@@ -166,7 +192,9 @@ const PatchBody = z
     cdlClass: fieldsIn.cdlClass.optional(),
     cdlEndorsements: fieldsIn.cdlEndorsements.optional(),
     medicalCardExpiresOn: fieldsIn.medicalCardExpiresOn.optional(),
+    classification: fieldsIn.classification.optional(),
     hiredOn: fieldsIn.hiredOn.optional(),
+    terminatedOn: fieldsIn.terminatedOn.optional(),
     dateOfBirth: fieldsIn.dateOfBirth.optional(),
     notes: fieldsIn.notes.optional(),
     hasPet: fieldsIn.hasPet.optional(),
@@ -178,7 +206,9 @@ const PatchBody = z
       .openapi({
         description:
           "true archives the driver, false restores them. A driver seated in a truck cannot be archived " +
-          "(409 driver-in-use). An archived driver's principal reaches nothing under :self scopes.",
+          "(409 driver-in-use). An archived driver's principal reaches nothing under :self scopes, but its " +
+          "account stays able to sign in: disable the account as well (POST /v1/principals/{id}/disable, or " +
+          "olliefms user disable) when the person leaves.",
       }),
   })
   .strict()
@@ -188,6 +218,10 @@ const ListQuery = listParamsSchema.extend({
   archived: archivedFilter,
   q: singleLine(200).optional().openapi({ description: "Text found anywhere in the name, ignoring case" }),
   terminalId: idField.optional().openapi({ description: "Only drivers based at this terminal" }),
+  classification: z
+    .enum(DRIVER_CLASSIFICATIONS)
+    .optional()
+    .openapi({ description: "Only drivers of this kind" }),
 });
 const DriverId = z.object({ id: z.string() });
 
@@ -411,12 +445,13 @@ export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, archived, q, terminalId } = c.req.valid("query");
+    const { limit, cursor, archived, q, terminalId, classification } = c.req.valid("query");
     const rows = await listDrivers(deps.db, {
       limit,
       archived,
       q,
       terminalId,
+      classification,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });
     const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));

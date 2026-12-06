@@ -129,7 +129,7 @@ the person on the host.
 | Command | What it does |
 | --- | --- |
 | `create-owner --username U [--name N] [--email E] [--password-file F \| --prompt] [--if-none]` | Create the first owner. Refused when any user, active or disabled, holds `owner`; with `--if-none` that is a silent success. |
-| `user add --username U --role R... [--scope S...] [--name N] [--email E [--email-verified]] [--password-file F] [--allow-privileged]` | Create a user. Repeat `--role` and `--scope` for each value. Roles: `owner`, `fleet_manager`, `dispatcher`, `driver`. |
+| `user add --username U --role R... [--scope S...] [--name N] [--email E [--email-verified]] [--password-file F] [--allow-privileged]` | Create a user. Repeat `--role` and `--scope` for each value. Roles: `owner`, `fleet_manager`, `dispatcher`, `billing`, `safety`, `driver` (see Roles below). |
 | `user list [--status active\|disabled] [--role R]` | List users. `active` means the user and the principal are both active; `disabled` matches every other user. |
 | `user show <user>` | One user, with counts of their credentials. When the user's status and the principal's differ, both are shown. |
 | `user disable <user> [--reason T]` | Disable and sign out everywhere. The reason goes in the audit row, so put no secrets in it. |
@@ -171,6 +171,27 @@ Scopes are the names in `docs/scopes.md`, alone or with the configured
 `OIDC_SCOPE_PREFIX`. `system:admin` comes only with the `owner` role.
 `users:write` needs `--allow-privileged`. Scopes marked backlog, held by
 nobody, or for service accounts only cannot be granted.
+
+### Roles
+
+A role is a named bundle of scopes; a user may hold several, and gets the union.
+The bundles are fixed in the code (`src/idp/roles.ts`) and listed scope by scope
+in `docs/scopes.md`.
+
+| Role | For | Holds |
+|---|---|---|
+| `owner` | The account that owns the instance | Everything a person can hold, including `system:admin` |
+| `fleet_manager` | Running the fleet | The owner's bundle without `system:admin` |
+| `dispatcher` | Planning and running loads and trips | Loads, invoicing, customers, trips, drivers and equipment; no delete, pay, user or settlement scope |
+| `billing` | Accounts receivable | Reading loads (and trips, to see deliveries), invoicing, revenue lines and customers; nothing about drivers, equipment or pay |
+| `safety` | Safety and compliance | Drivers, trucks and trailers (read and write, including rosters), compliance and maintenance; no loads, rates or pay |
+| `driver` | A driver's own app | Only the driver's own records (`:self` scopes) |
+
+Dispatchers keep invoicing, since in a small fleet one person does both; give a
+dedicated biller `billing` instead of `dispatcher`. Owners and fleet managers
+hold every scope the other roles do, so either can create and change billing
+and safety accounts. With an external identity provider, create the same roles
+there and map their scopes as `docs/identity-providers.md` shows.
 
 ### Principals
 
@@ -381,12 +402,12 @@ Terminals are the fleet's home bases; facilities are the places loads are
 picked up and delivered (`/v1/terminals`, `/v1/facilities`; `src/llms.txt` has
 the API detail). Who may do what, by role:
 
-| | Owner | Fleet manager | Dispatcher | Driver |
-|---|---|---|---|---|
-| Read terminals and facilities | yes | yes | yes | no |
-| Create and change facilities | yes | yes | yes | no |
-| Delete facilities | yes | yes | no | no |
-| Create and change terminals | yes | yes | no | no |
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read terminals and facilities | yes | yes | yes | yes | yes | no |
+| Create and change facilities | yes | yes | yes | no | no | no |
+| Delete facilities | yes | yes | no | no | no | no |
+| Create and change terminals | yes | yes | no | no | no | no |
 
 Set up at least one terminal before adding drivers and equipment: the first
 terminal created becomes the default, which new drivers, trucks and trailers
@@ -416,13 +437,14 @@ equipment (`/v1/trucks`, `/v1/trailers`). `src/llms.txt` has the API detail
 and `docs/operations/drivers-and-assets.md` the admin guide. Who may do what,
 by role:
 
-| | Owner | Fleet manager | Dispatcher | Driver |
-|---|---|---|---|---|
-| Read drivers, trucks and trailers | yes | yes | yes | no |
-| Create and change them, seat drivers, hook trailers | yes | yes | yes | no |
-| Delete them (only before they have any history) | yes | yes | no | no |
-| See and set pay rates (drivers' and terminals') | yes | yes | no | no |
-| See their own driver profile, change its driver-editable fields | - | - | - | yes |
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read drivers, trucks and trailers | yes | yes | yes | no | yes | no |
+| Create and change them, seat drivers, hook trailers | yes | yes | yes | no | yes | no |
+| Delete them (only before they have any history) | yes | yes | no | no | no | no |
+| See and set pay rates (drivers' and terminals') | yes | yes | no | no | no | no |
+| See drivers' date of birth and licence number (`compliance:read`) | yes | yes | yes | no | yes | own only |
+| See their own driver profile, change its driver-editable fields | - | - | - | - | - | yes |
 
 A truck seats one driver or a team of two (`PUT /v1/trucks/{id}/roster`) and
 pulls up to three trailers (`PUT /v1/trucks/{id}/trailers`). Every change is
@@ -436,7 +458,9 @@ where that driver is paid differently. They are hidden from anyone without
 `pay:read` (dispatchers and drivers), and only `pay:write` sets them.
 
 A driver profile holds contact and licence details, CDL class and
-endorsements, medical card expiry, hire date and date of birth, and two things
+endorsements, medical card expiry, classification (company driver,
+owner-operator or lease-purchase), hire and termination dates and date of
+birth, and two things
 the driver declares: whether they travel with a pet and whether they smoke.
 The driver, signed in with their own account, may change only the
 driver-editable fields (phone, email, pet, smoking) through
@@ -445,8 +469,28 @@ shows the driver their profile and lists the fields they may edit in
 `editableFields`, so an app can tell which to offer. The list is one constant
 in the code (`src/drivers/editable.ts`) and is not a setting.
 
+A driver's date of birth and licence number are shown only to callers holding
+`compliance:read` (owners, fleet managers, dispatchers and safety), and to the driver
+on their own profile. A service account or external identity provider token
+with `drivers:read` alone gets drivers without them.
+
+A driver's termination date is kept apart from archiving, because a driver's
+file must be kept three years after employment ends; from that date the driver
+cannot be seated in a truck. Trucks record who owns them (the fleet, a leasing
+company or an owner-operator); trucks and trailers record when their annual
+inspection is due and their registration runs out, and
+`?complianceDueBy=<date>` lists those falling due. Dropping a trailer can name
+the facility it was left at, so pool and drop-and-hook trailers can be found
+(`GET /v1/trailers?droppedFacilityId=`). A seat or hitch change entered late
+can take effect up to 7 days back (`effectiveAt`), so device actions are
+credited to the right drivers. `docs/operations/drivers-and-assets.md` has the
+detail.
+
 Archive drivers and equipment you no longer use; delete is only for a record
-created by mistake that has no history. Writes are checked against the
+created by mistake that has no history. Archiving a driver does not disable
+their user account: it reaches none of the driver's records, but it can still
+sign in. When someone leaves, disable their account too (`olliefms user
+disable <user>`, or `POST /v1/principals/{id}/disable`). Writes are checked against the
 caller's account as it is now, as for terminals. This feature adds no setting.
 
 ## Customers, loads and invoices
@@ -457,23 +501,28 @@ revenue lines (`/v1/loads`); invoices bill loads (`/v1/invoices`).
 `src/llms.txt` has the API detail and `docs/operations/loads-and-customers.md`
 the admin guide. Who may do what, by role:
 
-| | Owner | Fleet manager | Dispatcher | Driver |
-|---|---|---|---|---|
-| Read and change customers and loads | yes | yes | yes | no |
-| See and set revenue lines (`rates:read`, `rates:write`) | yes | yes | yes | no |
-| Cancel and reinstate loads | yes | yes | yes | no |
-| Issue, correct and void invoices; record payments (`loads:invoice`) | yes | yes | yes | no |
-| See invoice and customer totals (`rates:read`) | yes | yes | yes | no |
-| Delete loads (not once invoiced) | yes | yes | no | no |
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read loads | yes | yes | yes | yes | no | no |
+| Create and change loads | yes | yes | yes | no | no | no |
+| See the load number and driver instructions of loads on own trips | yes | yes | yes | no | no | yes |
+| Read and change customers | yes | yes | yes | yes | no | no |
+| See and set revenue lines (`rates:read`, `rates:write`) | yes | yes | yes | yes | no | no |
+| Issue, correct and void invoices; record payments (`loads:invoice`) | yes | yes | yes | yes | no | no |
+| See invoice and customer totals (`rates:read`) | yes | yes | yes | yes | no | no |
+| Cancel and reinstate loads | yes | yes | yes | no | no | no |
+| Delete loads (not once invoiced, nor once on a trip) | yes | yes | no | no | no | no |
 
-A load's status is open, cancelled or invoiced. Whether it is assigned,
-dispatched or delivered will come from its trips (R22), so it can never
-disagree with them. A TONU (truck ordered, not used) is a cancellation reason;
+A load's status is open, cancelled or invoiced. Whether it is on a trip and
+when it was delivered come from its trips (each stop shows the trip carrying
+it and the actual times there, and the load shows `deliveredAt`), so they can
+never disagree. A TONU (truck ordered, not used) is a cancellation reason;
 a load cancelled as a TONU can still be invoiced for the TONU fee. An
 administrative load can be invoiced any time. A freight load is invoiced once
-it is delivered; deliveries are recorded on trips, so until trips arrive (R22)
-an open freight load cannot be invoiced. An invoiced load is closed except for
-its notes and tags until the invoice is voided.
+every delivery stop has been departed on a trip. An invoiced load is closed
+except for its notes and tags until the invoice is voided. A load a trip still
+carries cannot be cancelled until that trip is cancelled or its stops are
+taken off it.
 
 An invoice is its own record: a number unique for ever (`INV-<year>-<n>` unless
 you give your own, which suits numbering carried on from an accounting
@@ -488,7 +537,11 @@ the customer owes and has booked but never blocks a load.
 
 Every change to a load changes only the fields it names. Changing a stop's
 notes, for instance, never touches the load's miles or its other stops, and a
-stop keeps its id through every edit. Appointment times are kept in each
+stop keeps its id through every edit. Revenue lines work the same way: an
+edit names lines by id, and a line keeps its id through edits, cancelling and
+reinstating. Reinstating a cancelled load whose lines were replaced while it
+was cancelled (by a TONU fee, say) puts the booked lines back, so it needs
+`rates:write` as well as `loads:cancel`. Appointment times are kept in each
 stop's time zone, the facility's by default, so a pickup in Texas and a
 delivery in Georgia show their local times.
 
@@ -497,9 +550,48 @@ per customer among loads that are not cancelled, so a cancelled load can be
 tendered again under its number. Customers are archived, never deleted; an
 archived one keeps its loads and gets no new ones. Writes are checked against
 the caller's account as it is now, as for terminals. This feature adds no
-setting. Upgrading past migration 0037 moves every invoiced load's number and
+setting. Upgrading past migration 0040 moves every invoiced load's number and
 date onto an invoice record and the single billing email into the invoice
 email list; see the operations guide.
+
+## Trips
+
+A trip is one run of a truck and its driver (or team) through a list of stops
+(`/v1/trips`). A trip stop is either one of a load's planned stops, so one trip
+can carry several loads and one load can be relayed across trips, or a stop of
+the trip's own (relay, empty move, fuel, terminal, maintenance, waypoint). The
+load keeps the plan; the trip stop records what happened: ETA, arrival,
+departure, or that it was skipped. `src/llms.txt` has the API detail and
+`docs/operations/trips.md` the admin guide. Who may do what, by role:
+
+| | Owner | Fleet manager | Dispatcher | Driver or truck device |
+|---|---|---|---|---|
+| Read every trip and its stops | yes | yes | yes | own trips only |
+| Create and change trips, change stops, dispatch, cancel, complete | yes | yes | yes | no |
+| Record ETA, arrival and departure at stops | yes | yes | yes | own trips only |
+| See and set trip pay rates and pay (`pay:read`, `pay:write`) | yes | yes | no | no |
+| Delete a trip never dispatched | yes | yes | no | no |
+
+A trip's status follows from what has been recorded: planned, assigned (a
+truck and a driver), dispatched, in transit (the first pickup departed),
+delivered (every stop departed or skipped), completed (closed by the office)
+or cancelled. A TONU is a trip cancelled with reason `tonu` after dispatch,
+before the truck has left any stop; it does not cancel the load, which is cancelled as a
+TONU on its own. A trip that names the trip before it (`previousTripId`) is
+dispatched by itself when that trip delivers, if it has the same truck or
+driver. The stop list can be edited in place at any time: stops already
+reached stay first, and the rest can be added, removed, reordered, relabelled
+or skipped. Miles are entered by hand, and pay is worked out per driver from
+the trip's, else the driver's, else the terminal's rates; detention counts at
+pickups and deliveries from the later of arrival and appointment, and a TONU
+pays a flat `tonuPay` with no loaded miles. A truck later than
+`lateGraceMinutes` for its appointment earns no detention there. Set
+`tonuPay` and `lateGraceMinutes` on each terminal after upgrading. Rates are
+copied onto a trip when it is dispatched, so a later raise never reprices it.
+A stop's appointment can be left to be scheduled; a trip is dispatched once
+its first stop is booked. A driver or truck
+on a dispatched or moving trip cannot go out on another, and one on any open
+trip cannot be archived. This feature adds no setting.
 
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
@@ -1251,7 +1343,7 @@ Until this check has been run, the client address the limiters key on is not ver
 The server needs PostgreSQL 13 or later. The compose file runs
 `pgvector/pgvector:pg17`. Migrations run at boot, as the user in
 `DATABASE_URL`, and migration 0031 runs `CREATE EXTENSION IF NOT EXISTS
-pg_trgm` for the facility search indexes. `pg_trgm` ships with PostgreSQL and
+pg_trgm` for the facility search indexes (customer and load search use it too). `pg_trgm` ships with PostgreSQL and
 is a trusted extension, so a user that owns the database (or has `CREATE` on
 it) can create it, and the compose setup needs nothing. On a managed database,
 check that `pg_trgm` is allowed before upgrading: Azure Database for PostgreSQL

@@ -5,6 +5,7 @@ import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { INVOICE_STATUSES, RATE_ITEM_TYPES } from "../db/schema/index.js";
+import { fleetToday } from "../fleet/common.js";
 import {
   authorityFor,
   caller,
@@ -19,7 +20,6 @@ import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound } from "../http/problems.js";
-import { fleetToday } from "../loads/store.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadInvoice, canReadInvoices, presentInvoice } from "../policy/invoices.js";
 import {
@@ -181,7 +181,7 @@ const getRoute = classifyRoute(
 );
 
 const earnedConflicts =
-  "an open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue " +
+  "an open freight load not delivered yet (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue " +
   "(load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines)";
 
 const createInvoiceRoute = classifyRoute(
@@ -196,8 +196,8 @@ const createInvoiceRoute = classifyRoute(
       "are copied onto the invoice, so later changes to the customer do not change it. The load is then " +
       "invoiced, and closed: only its notes and tags change until the invoice is voided. What can be invoiced " +
       "is what was earned: an administrative load at any time, a load cancelled as a TONU (for the TONU fee: a " +
-      "tonu line, no linehaul or fuel_surcharge), and a freight load once delivered (until trips record " +
-      "deliveries in R22, an open freight load is refused). Any invoice needs at least one line and a total " +
+      "tonu line, no linehaul or fuel_surcharge), and a freight load once every delivery stop has been departed " +
+      "on a trip that is not cancelled. Any invoice needs at least one line and a total " +
       `above zero. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { body: { content: json(CreateBody), required: true } },

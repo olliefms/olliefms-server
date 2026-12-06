@@ -369,6 +369,20 @@
             "maximum": 10080,
             "description": "Minutes at a stop before detention pay starts",
             "example": 120
+          },
+          "lateGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "Minutes after the appointment (its window's end) a truck may arrive and still earn detention at the stop",
+            "example": 15
+          },
+          "tonuPay": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999.9999,
+            "description": "Flat pay for a trip cancelled as a TONU (truck ordered, not used)",
+            "example": 0.55
           }
         },
         "required": [
@@ -376,7 +390,9 @@
           "deadheadRatePerMile",
           "extraStopFee",
           "detentionRatePerHour",
-          "freeDwellMinutes"
+          "freeDwellMinutes",
+          "lateGraceMinutes",
+          "tonuPay"
         ],
         "description": "The pay rates of drivers based here, where a driver sets none of their own. Shown with pay:read only."
       },
@@ -452,6 +468,20 @@
             "maximum": 10080,
             "description": "Minutes at a stop before detention pay starts",
             "example": 120
+          },
+          "lateGraceMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 1440,
+            "description": "Minutes after the appointment (its window's end) a truck may arrive and still earn detention at the stop",
+            "example": 15
+          },
+          "tonuPay": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999.9999,
+            "description": "Flat pay for a trip cancelled as a TONU (truck ordered, not used)",
+            "example": 0.55
           }
         },
         "additionalProperties": false,
@@ -857,7 +887,8 @@
             "description": "Driver-editable (PATCH /v1/me/driver)."
           },
           "licenseNumber": {
-            "type": ["string", "null"]
+            "type": ["string", "null"],
+            "description": "Shown with compliance:read only, and to the driver on their own profile"
           },
           "licenseState": {
             "type": ["string", "null"]
@@ -883,13 +914,22 @@
             "type": ["string", "null"],
             "description": "DOT medical card expiry, YYYY-MM-DD"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "description": "YYYY-MM-DD"
           },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck."
+          },
           "dateOfBirth": {
             "type": ["string", "null"],
-            "description": "YYYY-MM-DD"
+            "description": "YYYY-MM-DD. Shown with compliance:read only, and to the driver on their own profile"
           },
           "notes": {
             "type": ["string", "null"]
@@ -945,14 +985,14 @@
           "truckId",
           "phone",
           "email",
-          "licenseNumber",
           "licenseState",
           "licenseExpiresOn",
           "cdlClass",
           "cdlEndorsements",
           "medicalCardExpiresOn",
+          "classification",
           "hiredOn",
-          "dateOfBirth",
+          "terminatedOn",
           "notes",
           "hasPet",
           "smokes",
@@ -1068,9 +1108,19 @@
             "type": ["string", "null"],
             "format": "date"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "format": "date"
+          },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck. Not before hiredOn (400). A date that has come cannot be set on a seated driver (409 driver-in-use)."
           },
           "dateOfBirth": {
             "type": ["string", "null"],
@@ -1155,9 +1205,19 @@
             "type": ["string", "null"],
             "format": "date"
           },
+          "classification": {
+            "type": "string",
+            "enum": ["company", "owner_operator", "lease_purchase"],
+            "description": "company: the fleet's employee. owner_operator: drives their own truck under the fleet's authority. lease_purchase: drives a truck they are buying from the fleet."
+          },
           "hiredOn": {
             "type": ["string", "null"],
             "format": "date"
+          },
+          "terminatedOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after it). On and after it the driver cannot be seated in a truck. Not before hiredOn (400). A date that has come cannot be set on a seated driver (409 driver-in-use)."
           },
           "dateOfBirth": {
             "type": ["string", "null"],
@@ -1180,7 +1240,7 @@
           },
           "archived": {
             "type": "boolean",
-            "description": "true archives the driver, false restores them. A driver seated in a truck cannot be archived (409 driver-in-use). An archived driver's principal reaches nothing under :self scopes."
+            "description": "true archives the driver, false restores them. A driver seated in a truck cannot be archived (409 driver-in-use). An archived driver's principal reaches nothing under :self scopes, but its account stays able to sign in: disable the account as well (POST /v1/principals/{id}/disable, or olliefms user disable) when the person leaves."
           }
         },
         "additionalProperties": false
@@ -1217,6 +1277,14 @@
           "notes": {
             "type": ["string", "null"]
           },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "description": "When the annual inspection is next due, YYYY-MM-DD"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "description": "When the registration runs out, YYYY-MM-DD"
+          },
           "outOfService": {
             "type": "boolean",
             "description": "Not to be dispatched (a breakdown, an inspection)"
@@ -1250,6 +1318,15 @@
           "model": {
             "type": ["string", "null"]
           },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "description": "Whose it is (the lessor or the owner-operator), when it is not the fleet's"
+          },
           "driverIds": {
             "type": "array",
             "items": {
@@ -1275,6 +1352,8 @@
           "plate",
           "plateState",
           "notes",
+          "inspectionDueOn",
+          "registrationExpiresOn",
           "outOfService",
           "outOfServiceAt",
           "outOfServiceReason",
@@ -1284,6 +1363,8 @@
           "createdAt",
           "updatedAt",
           "model",
+          "ownership",
+          "ownerName",
           "driverIds",
           "trailerIds"
         ]
@@ -1300,6 +1381,15 @@
           "model": {
             "type": ["string", "null"],
             "maxLength": 100
+          },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority. fleet when left out."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "maxLength": 200
           },
           "terminalId": {
             "type": ["string", "null"],
@@ -1332,6 +1422,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1359,6 +1460,15 @@
             "type": ["string", "null"],
             "maxLength": 100
           },
+          "ownership": {
+            "type": "string",
+            "enum": ["fleet", "leased", "owner_operator"],
+            "description": "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven under the fleet's authority. fleet when left out."
+          },
+          "ownerName": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
           "terminalId": {
             "type": ["string", "null"],
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
@@ -1390,6 +1500,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1418,6 +1539,11 @@
             },
             "maxItems": 2,
             "description": "Every driver to be seated, none to 2. A driver seated in another truck moves to this one; a driver left out is unseated."
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change took effect, for one entered late: up to 7 days back, and not before the last change already recorded for this truck or anyone or anything named (409 roster-history-conflict). Now when left out. A time in the future is refused (400)."
           }
         },
         "required": ["driverIds"],
@@ -1434,6 +1560,16 @@
             },
             "maxItems": 3,
             "description": "Every trailer to be hooked, front to back, none to 3. A trailer hooked to another truck moves to this one; a trailer left out is dropped."
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the change took effect, for one entered late: up to 7 days back, and not before the last change already recorded for this truck or anyone or anything named (409 roster-history-conflict). Now when left out. A time in the future is refused (400)."
+          },
+          "dropFacilityId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "Where the trailers this change drops (left out, not moved to another truck) were left: an active facility (409 facility-unavailable otherwise). Shown on each as droppedFacilityId until it is hooked again."
           }
         },
         "required": ["trailerIds"],
@@ -1470,6 +1606,14 @@
           },
           "notes": {
             "type": ["string", "null"]
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "description": "When the annual inspection is next due, YYYY-MM-DD"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "description": "When the registration runs out, YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1533,6 +1677,15 @@
           "truckId": {
             "type": ["string", "null"],
             "description": "The truck it is hooked to now"
+          },
+          "droppedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "While it is not hooked: when it was last dropped"
+          },
+          "droppedFacilityId": {
+            "type": ["string", "null"],
+            "description": "While it is not hooked: the facility it was dropped at, when the dropper said"
           }
         },
         "required": [
@@ -1545,6 +1698,8 @@
           "plate",
           "plateState",
           "notes",
+          "inspectionDueOn",
+          "registrationExpiresOn",
           "outOfService",
           "outOfServiceAt",
           "outOfServiceReason",
@@ -1557,7 +1712,9 @@
           "lengthFeet",
           "ownership",
           "ownerName",
-          "truckId"
+          "truckId",
+          "droppedAt",
+          "droppedFacilityId"
         ]
       },
       "TrailerCreate": {
@@ -1631,6 +1788,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -1716,6 +1884,17 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "inspectionDueOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD",
+            "example": "2027-03-31"
+          },
+          "registrationExpiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "YYYY-MM-DD"
           },
           "outOfService": {
             "type": "boolean",
@@ -2048,7 +2227,7 @@
           "status": {
             "type": "string",
             "enum": ["open", "cancelled", "invoiced"],
-            "description": "open, cancelled or invoiced. Whether it is assigned, dispatched or delivered is the trips' to say (R22)."
+            "description": "open, cancelled or invoiced. Whether it is on a trip or delivered is the trips' to say: see deliveredAt and each stop's trip."
           },
           "kind": {
             "type": "string",
@@ -2117,6 +2296,11 @@
             "items": {
               "type": "string"
             }
+          },
+          "deliveredAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The last delivery's departure, once every delivery stop is departed on a trip not cancelled; a freight load is invoiced from then"
           },
           "stops": {
             "type": "array",
@@ -2223,13 +2407,15 @@
           "specialInstructions",
           "notes",
           "tags",
+          "deliveredAt",
           "stops",
           "cancellation",
           "invoice",
           "createdBy",
           "createdAt",
           "updatedAt"
-        ]
+        ],
+        "description": "A caller with only loads:read:self sees id, loadNumber and specialInstructions and no other field."
       },
       "LoadStop": {
         "type": "object",
@@ -2273,9 +2459,14 @@
             "type": "string",
             "description": "The IANA time zone the appointment is shown in"
           },
-          "appointmentStart": {
+          "appointmentKind": {
             "type": "string",
-            "description": "Local time in the stop's time zone, with its offset",
+            "enum": ["to_schedule", "fcfs", "appointment"],
+            "description": "to_schedule: not booked yet, no times. fcfs: first come, first served within the window. appointment: a booked time or window"
+          },
+          "appointmentStart": {
+            "type": ["string", "null"],
+            "description": "Local time in the stop's time zone, with its offset; null while to be scheduled",
             "example": "2026-12-04T15:00:00-06:00"
           },
           "appointmentEnd": {
@@ -2286,8 +2477,32 @@
             "type": ["string", "null"],
             "description": "Pickup or delivery number"
           },
+          "label": {
+            "type": ["string", "null"],
+            "description": "Shown in place of the facility's name (Bldg 1A); a trip stop's own label wins"
+          },
           "notes": {
             "type": ["string", "null"]
+          },
+          "trip": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "tripNumber": {
+                "type": "string"
+              },
+              "actualArrival": {
+                "type": ["string", "null"],
+                "description": "In the stop's time zone, with its offset"
+              },
+              "actualDeparture": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["id", "tripNumber", "actualArrival", "actualDeparture"],
+            "description": "The trip stop that works this stop, on a trip not cancelled; null when none"
           }
         },
         "required": [
@@ -2297,17 +2512,21 @@
           "serviceType",
           "facility",
           "timezone",
+          "appointmentKind",
           "appointmentStart",
           "appointmentEnd",
           "reference",
-          "notes"
+          "label",
+          "notes",
+          "trip"
         ]
       },
       "LoadRateItem": {
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Stable through every edit of the line, and through cancel and reinstate"
           },
           "type": {
             "type": "string",
@@ -2453,6 +2672,11 @@
             "description": "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
             "example": "America/Chicago"
           },
+          "appointmentKind": {
+            "type": "string",
+            "enum": ["to_schedule", "fcfs", "appointment"],
+            "description": "Left out: appointment when appointmentStart is given (fcfs stays fcfs), else the stop's own, else to_schedule for a new stop. to_schedule clears the times; fcfs needs appointmentEnd."
+          },
           "appointmentStart": {
             "type": "string",
             "maxLength": 40,
@@ -2467,12 +2691,16 @@
             "type": ["string", "null"],
             "maxLength": 100
           },
+          "label": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
           }
         },
-        "required": ["type", "facilityId", "appointmentStart"],
+        "required": ["type", "facilityId"],
         "additionalProperties": false
       },
       "LoadRateItemInput": {
@@ -2595,10 +2823,10 @@
           "rateItems": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LoadRateItemInput"
+              "$ref": "#/components/schemas/LoadRateItemEntry"
             },
             "maxItems": 100,
-            "description": "The whole list, replacing any before. Needs rates:write as well (403 insufficient_scope)."
+            "description": "The whole list of revenue lines, in order: an entry with an id edits that line (only the fields it names), one without is a new line, and a line left out is removed. A list that matches the lines as they are changes nothing. Needs rates:write as well (403 insufficient_scope)."
           }
         },
         "additionalProperties": false
@@ -2631,6 +2859,11 @@
             "description": "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
             "example": "America/Chicago"
           },
+          "appointmentKind": {
+            "type": "string",
+            "enum": ["to_schedule", "fcfs", "appointment"],
+            "description": "Left out: appointment when appointmentStart is given (fcfs stays fcfs), else the stop's own, else to_schedule for a new stop. to_schedule clears the times; fcfs needs appointmentEnd."
+          },
           "appointmentStart": {
             "type": "string",
             "maxLength": 40,
@@ -2645,9 +2878,48 @@
             "type": ["string", "null"],
             "maxLength": 100
           },
+          "label": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          }
+        },
+        "additionalProperties": false
+      },
+      "LoadRateItemEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "An existing line of this load: only the fields given change, and the line keeps its id. Left out: a new line, which needs type and amount."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "linehaul",
+              "fuel_surcharge",
+              "detention",
+              "layover",
+              "lumper",
+              "stop_off",
+              "tonu",
+              "accessorial",
+              "other"
+            ]
+          },
+          "description": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "amount": {
+            "type": "number",
+            "minimum": -999999999.99,
+            "maximum": 999999999.99,
+            "example": 2068.05
           }
         },
         "additionalProperties": false
@@ -2675,6 +2947,11 @@
             "description": "Left out: the facility's time zone when the facility is new to the stop, else the stop's own. Needed when the facility has none yet. Changing it keeps the appointment instants unless they are given too.",
             "example": "America/Chicago"
           },
+          "appointmentKind": {
+            "type": "string",
+            "enum": ["to_schedule", "fcfs", "appointment"],
+            "description": "Left out: appointment when appointmentStart is given (fcfs stays fcfs), else the stop's own, else to_schedule for a new stop. to_schedule clears the times; fcfs needs appointmentEnd."
+          },
           "appointmentStart": {
             "type": "string",
             "maxLength": 40,
@@ -2686,6 +2963,10 @@
             "description": "A local time in the stop's time zone, or with an offset: a date and time such as 2026-12-04T15:00 (in the stop's time zone) or 2026-12-04T15:00:00-06:00"
           },
           "reference": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "label": {
             "type": ["string", "null"],
             "maxLength": 100
           },
@@ -2989,6 +3270,771 @@
           }
         },
         "required": ["paidOn"],
+        "additionalProperties": false
+      },
+      "Trip": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tripNumber": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["planned", "assigned", "dispatched", "in_transit", "delivered", "completed", "cancelled"]
+          },
+          "truck": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "unitNumber": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "unitNumber"]
+          },
+          "drivers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name"]
+            },
+            "description": "The driver, then a team's second"
+          },
+          "trailers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "unitNumber": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "unitNumber"]
+            },
+            "description": "Front to back"
+          },
+          "previousTripId": {
+            "type": ["string", "null"],
+            "description": "The trip this one follows in the truck's run"
+          },
+          "loadedMiles": {
+            "type": ["number", "null"],
+            "description": "As entered; nothing recomputes it"
+          },
+          "deadheadMiles": {
+            "type": ["number", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "description": "For the driver"
+          },
+          "internalNotes": {
+            "type": ["string", "null"],
+            "description": "For the office. With trips:read only."
+          },
+          "payRates": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PayRates"
+              },
+              {
+                "description": "The trip's own rates; one not set is the driver's, then the terminal's. With pay:read only."
+              }
+            ]
+          },
+          "pay": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripDriverPay"
+            },
+            "description": "Each driver's pay for the trip. With pay:read only."
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripStop"
+            },
+            "description": "In order. With stops:read, or stops:read:self on the caller's own trip."
+          },
+          "dispatch": {
+            "type": ["object", "null"],
+            "properties": {
+              "dispatchedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "dispatchedBy": {
+                "type": "string"
+              }
+            },
+            "required": ["dispatchedAt", "dispatchedBy"]
+          },
+          "startedAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the freight came aboard"
+          },
+          "deliveredAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "The last stop's departure"
+          },
+          "unscheduledStops": {
+            "type": "integer",
+            "description": "Stops not skipped whose appointment is still to be scheduled: a warning for the office. Dispatch is refused while the first stop is one (409 stop-unscheduled)."
+          },
+          "completion": {
+            "type": ["object", "null"],
+            "properties": {
+              "completedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "completedBy": {
+                "type": "string"
+              }
+            },
+            "required": ["completedAt", "completedBy"]
+          },
+          "cancellation": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "tonu",
+                  "customer_cancelled",
+                  "no_driver_available",
+                  "equipment_failure",
+                  "weather",
+                  "other"
+                ]
+              },
+              "note": {
+                "type": ["string", "null"]
+              },
+              "cancelledAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "cancelledBy": {
+                "type": "string"
+              }
+            },
+            "required": ["reason", "note", "cancelledAt", "cancelledBy"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "tripNumber",
+          "status",
+          "truck",
+          "drivers",
+          "trailers",
+          "previousTripId",
+          "loadedMiles",
+          "deadheadMiles",
+          "notes",
+          "dispatch",
+          "startedAt",
+          "deliveredAt",
+          "unscheduledStops",
+          "completion",
+          "cancellation",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "TripDriverPay": {
+        "type": "object",
+        "properties": {
+          "driverId": {
+            "type": "string"
+          },
+          "rates": {
+            "type": "object",
+            "properties": {
+              "loadedRatePerMile": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "deadheadRatePerMile": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "extraStopFee": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "detentionRatePerHour": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "freeDwellMinutes": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "lateGraceMinutes": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "tonuPay": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": ["number", "null"]
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              }
+            },
+            "required": [
+              "loadedRatePerMile",
+              "deadheadRatePerMile",
+              "extraStopFee",
+              "detentionRatePerHour",
+              "freeDwellMinutes",
+              "lateGraceMinutes",
+              "tonuPay"
+            ]
+          },
+          "loaded": {
+            "type": "object",
+            "properties": {
+              "miles": {
+                "type": ["number", "null"]
+              },
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["miles", "amount"],
+            "description": "Amount 0 on a cancelled trip: it moved no freight"
+          },
+          "deadhead": {
+            "type": "object",
+            "properties": {
+              "miles": {
+                "type": ["number", "null"]
+              },
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["miles", "amount"]
+          },
+          "extraStops": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "integer"
+              },
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["count", "amount"]
+          },
+          "detention": {
+            "type": "object",
+            "properties": {
+              "minutes": {
+                "type": ["integer", "null"]
+              },
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["minutes", "amount"],
+            "description": "At pickups, deliveries, relays and empty moves: from the later of arrival and appointment start to departure, beyond the free dwell time"
+          },
+          "tonu": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["amount"],
+            "description": "The tonuPay rate on a trip cancelled as a TONU, else 0"
+          },
+          "total": {
+            "type": ["number", "null"],
+            "description": "Null while a rate it needs is not set"
+          }
+        },
+        "required": ["driverId", "rates", "loaded", "deadhead", "extraStops", "detention", "tonu", "total"]
+      },
+      "TripStop": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable through every edit of the stop"
+          },
+          "position": {
+            "type": "integer",
+            "description": "1 is the first stop"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "pickup",
+              "delivery",
+              "relay",
+              "empty_move",
+              "fuel",
+              "terminal",
+              "maintenance",
+              "waypoint"
+            ],
+            "description": "pickup or delivery for a load's stop; otherwise the trip stop's own kind"
+          },
+          "name": {
+            "type": "string",
+            "description": "The label, else the load stop's label, else the facility's name"
+          },
+          "label": {
+            "type": ["string", "null"]
+          },
+          "facility": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "city": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name", "city", "state"]
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "appointmentStart": {
+            "type": ["string", "null"],
+            "description": "The load stop's appointment, or the trip stop's planned time"
+          },
+          "appointmentEnd": {
+            "type": ["string", "null"],
+            "description": "Local time in the stop's time zone, with its offset"
+          },
+          "unscheduled": {
+            "type": "boolean",
+            "description": "A load's stop whose appointment is still to be scheduled (no times yet)"
+          },
+          "load": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "loadNumber": {
+                "type": "string"
+              },
+              "specialInstructions": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["id", "loadNumber", "specialInstructions"],
+            "description": "The load this stop serves; null for a stop of the trip's own"
+          },
+          "loadStop": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "reference": {
+                "type": ["string", "null"]
+              },
+              "label": {
+                "type": ["string", "null"]
+              },
+              "notes": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["id", "reference", "label", "notes"],
+            "description": "The planned load stop's details. With loads:read only; null otherwise."
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "eta": {
+            "type": ["string", "null"],
+            "description": "Local time in the stop's time zone, with its offset"
+          },
+          "actualArrival": {
+            "type": ["string", "null"],
+            "description": "Local time in the stop's time zone, with its offset"
+          },
+          "actualDeparture": {
+            "type": ["string", "null"],
+            "description": "Local time in the stop's time zone, with its offset"
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "lateMinutes": {
+            "type": ["integer", "null"],
+            "description": "Minutes the arrival came after the appointment (its window's end); 0 on time; null when either is missing"
+          },
+          "dwellMinutes": {
+            "type": ["integer", "null"],
+            "description": "From arrival to departure"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "type",
+          "name",
+          "label",
+          "facility",
+          "timezone",
+          "appointmentStart",
+          "appointmentEnd",
+          "unscheduled",
+          "load",
+          "loadStop",
+          "notes",
+          "eta",
+          "actualArrival",
+          "actualDeparture",
+          "skipped",
+          "lateMinutes",
+          "dwellMinutes"
+        ]
+      },
+      "TripCreate": {
+        "type": "object",
+        "properties": {
+          "tripNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Left out: the next TR-<year>-<n>"
+          },
+          "truckId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "An active truck. Newly named on a trip with no driver (or no trailers), it brings the drivers seated in it (and the trailers hooked to it) unless those are given too."
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "coDriverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "A team's second driver"
+          },
+          "trailerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 3,
+            "description": "Front to back; the whole list"
+          },
+          "previousTripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "The trip this one follows; its delivery dispatches this one when the truck or driver match"
+          },
+          "loadedMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "deadheadMiles": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999999
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "internalNotes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "payRates": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PayRatesPatch"
+              },
+              {
+                "description": "Needs pay:write as well"
+              }
+            ]
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripStopEntry"
+            },
+            "maxItems": 60,
+            "description": "The whole list of stops, in order: an entry with an id edits that stop, one without is a new stop, a stop left out is removed. Stops up to the last one reached stay first, in their order (409 stop-order). Needs stops:write as well."
+          }
+        },
+        "additionalProperties": false
+      },
+      "TripStopEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "An existing stop of this trip: only the fields given change. Left out: a new stop."
+          },
+          "loadStopId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "A load's planned stop: its facility, appointment and type come from the load. Not on a cancelled or invoiced load (409), nor one another trip not cancelled carries (409 load-stop-on-trip)."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["relay", "empty_move", "fuel", "terminal", "maintenance", "waypoint"],
+            "description": "For a stop of the trip's own"
+          },
+          "facilityId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "For a stop of the trip's own; a newly named one must be active"
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Left out: the facility's when it is new to the stop, else the stop's own",
+            "example": "America/Chicago"
+          },
+          "appointmentStart": {
+            "type": ["string", "null"],
+            "maxLength": 40,
+            "description": "A local time in the stop's time zone, or with an offset: a date and time such as 2026-12-04T15:00 (in the stop's time zone) or 2026-12-04T15:00:00-06:00"
+          },
+          "appointmentEnd": {
+            "type": ["string", "null"],
+            "maxLength": 40,
+            "description": "A local time in the stop's time zone, or with an offset: a date and time such as 2026-12-04T15:00 (in the stop's time zone) or 2026-12-04T15:00:00-06:00"
+          },
+          "label": {
+            "type": ["string", "null"],
+            "maxLength": 100,
+            "description": "Shown to the driver in place of the facility's name"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000,
+            "description": "For the driver"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TripPatch": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TripCreate"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "tripNumber": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "Unique, ignoring case (409 trip-number-taken)"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "TripStopPatch": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["relay", "empty_move", "fuel", "terminal", "maintenance", "waypoint"],
+            "description": "For a stop of the trip's own"
+          },
+          "facilityId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "For a stop of the trip's own; a newly named one must be active"
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Left out: the facility's when it is new to the stop, else the stop's own",
+            "example": "America/Chicago"
+          },
+          "appointmentStart": {
+            "type": ["string", "null"],
+            "maxLength": 40,
+            "description": "A local time in the stop's time zone, or with an offset: a date and time such as 2026-12-04T15:00 (in the stop's time zone) or 2026-12-04T15:00:00-06:00"
+          },
+          "appointmentEnd": {
+            "type": ["string", "null"],
+            "maxLength": 40,
+            "description": "A local time in the stop's time zone, or with an offset: a date and time such as 2026-12-04T15:00 (in the stop's time zone) or 2026-12-04T15:00:00-06:00"
+          },
+          "label": {
+            "type": ["string", "null"],
+            "maxLength": 100,
+            "description": "Shown to the driver in place of the facility's name"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000,
+            "description": "For the driver"
+          },
+          "eta": {
+            "type": ["string", "null"],
+            "maxLength": 40,
+            "description": "A local time in the stop's time zone, or with an offset: a date and time such as 2026-12-04T15:00 (in the stop's time zone) or 2026-12-04T15:00:00-06:00"
+          },
+          "actualArrival": {
+            "type": ["string", "null"],
+            "maxLength": 40,
+            "description": "Waits for every earlier stop to be departed or skipped (409 stop-order); not in the future"
+          },
+          "actualDeparture": {
+            "type": ["string", "null"],
+            "maxLength": 40,
+            "description": "Needs an arrival, not after it"
+          },
+          "skipped": {
+            "type": "boolean",
+            "description": "Passed by on purpose; only a stop not reached"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TripCancellation": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "tonu",
+              "customer_cancelled",
+              "no_driver_available",
+              "equipment_failure",
+              "weather",
+              "other"
+            ],
+            "description": "tonu: the truck was dispatched and released unused. The load is not cancelled with the trip."
+          },
+          "note": {
+            "type": ["string", "null"],
+            "maxLength": 2000,
+            "description": "Needed for reason other"
+          },
+          "releasedAt": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "For a TONU: when the truck left the stop it was waiting at; now when left out"
+          }
+        },
+        "required": ["reason"],
         "additionalProperties": false
       }
     },
@@ -3544,7 +4590,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+              "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
             },
             "required": false,
             "name": "role",
@@ -3716,10 +4762,10 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                      "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
                     },
                     "minItems": 1,
-                    "maxItems": 4
+                    "maxItems": 6
                   },
                   "extraScopes": {
                     "type": "array",
@@ -4563,10 +5609,10 @@
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "enum": ["owner", "fleet_manager", "dispatcher", "driver"]
+                      "enum": ["owner", "fleet_manager", "dispatcher", "billing", "safety", "driver"]
                     },
                     "minItems": 1,
-                    "maxItems": 4
+                    "maxItems": 6
                   }
                 },
                 "required": ["roles"],
@@ -12245,6 +13291,17 @@
             "description": "Only drivers based at this terminal",
             "name": "terminalId",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["company", "owner_operator", "lease_purchase"],
+              "description": "Only drivers of this kind"
+            },
+            "required": false,
+            "description": "Only drivers of this kind",
+            "name": "classification",
+            "in": "query"
           }
         ],
         "responses": {
@@ -13225,6 +14282,28 @@
             "required": false,
             "description": "true: out of service only; false: in service only",
             "name": "outOfService",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Only those whose inspection is due or registration runs out on or before this date"
+            },
+            "required": false,
+            "description": "Only those whose inspection is due or registration runs out on or before this date",
+            "name": "complianceDueBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["fleet", "leased", "owner_operator"],
+              "description": "Only trucks owned this way"
+            },
+            "required": false,
+            "description": "Only trucks owned this way",
+            "name": "ownership",
             "in": "query"
           }
         ],
@@ -14334,7 +15413,7 @@
             }
           },
           "409": {
-            "description": "The truck is archived (asset-unavailable), a driver is missing or archived (driver-unavailable), or idempotency-in-progress",
+            "description": "The truck is archived (asset-unavailable), a driver is missing, archived or terminated (driver-unavailable), effectiveAt is before a recorded change (roster-history-conflict), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14585,7 +15664,7 @@
             }
           },
           "409": {
-            "description": "The truck or a trailer is missing or archived (asset-unavailable), or idempotency-in-progress",
+            "description": "The truck or a trailer is missing or archived (asset-unavailable), the drop facility is missing or archived (facility-unavailable), effectiveAt is before a recorded change (roster-history-conflict), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14747,6 +15826,17 @@
           {
             "schema": {
               "type": "string",
+              "format": "date",
+              "description": "Only those whose inspection is due or registration runs out on or before this date"
+            },
+            "required": false,
+            "description": "Only those whose inspection is due or registration runs out on or before this date",
+            "name": "complianceDueBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "dry_van",
                 "reefer",
@@ -14764,6 +15854,17 @@
             },
             "required": false,
             "name": "type",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "description": "Only trailers dropped at this facility and not hooked since"
+            },
+            "required": false,
+            "description": "Only trailers dropped at this facility and not hooked since",
+            "name": "droppedFacilityId",
             "in": "query"
           }
         ],
@@ -16501,6 +17602,7 @@
         "tags": ["loads"],
         "operationId": "loads.list",
         "summary": "List loads, oldest first",
+        "description": "With loads:read:self, only the loads with a stop on one of the caller's trips (not cancelled), each showing its id, load number and special instructions only.",
         "parameters": [
           {
             "schema": {
@@ -16657,15 +17759,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "A filter other than paging with loads:read:self only (insufficient_scope naming loads:read): which loads match would show fields the caller does not see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16682,15 +17776,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -16705,9 +17790,12 @@
           },
           {
             "oidc": ["olliefms:loads:read"]
+          },
+          {
+            "oidc": ["olliefms:loads:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:read"]
+        "x-required-scopes": ["olliefms:loads:read", "olliefms:loads:read:self"]
       },
       "post": {
         "tags": ["loads"],
@@ -16819,7 +17907,7 @@
             }
           },
           "409": {
-            "description": "The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), an administrative load would have stops (load-has-stops), or idempotency-in-progress",
+            "description": "The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), an administrative load would have stops (load-has-stops), a stop being removed is on a trip (load-on-trip), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16912,6 +18000,7 @@
         "tags": ["loads"],
         "operationId": "loads.get",
         "summary": "Read one load",
+        "description": "With loads:read:self, a load with a stop on one of the caller's trips (not cancelled), showing its id, load number and special instructions only; any other is not found.",
         "parameters": [
           {
             "schema": {
@@ -17040,9 +18129,12 @@
           },
           {
             "oidc": ["olliefms:loads:read"]
+          },
+          {
+            "oidc": ["olliefms:loads:read:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:read"]
+        "x-required-scopes": ["olliefms:loads:read", "olliefms:loads:read:self"]
       },
       "patch": {
         "tags": ["loads"],
@@ -17189,7 +18281,7 @@
             }
           },
           "409": {
-            "description": "The load is invoiced (load-invoiced), its kind would change (load-kind-fixed), The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), an administrative load would have stops (load-has-stops), or idempotency-in-progress",
+            "description": "The load is invoiced (load-invoiced), its kind would change (load-kind-fixed), The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), an administrative load would have stops (load-has-stops), a stop being removed is on a trip (load-on-trip), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17280,7 +18372,7 @@
         "tags": ["loads"],
         "operationId": "loads.delete",
         "summary": "Delete a load",
-        "description": "For an open load entered by mistake. A load that is or ever was invoiced is refused (409 load-invoiced), and so is a cancelled one, which is kept as a record (409 load-cancelled). Accepts Idempotency-Key.",
+        "description": "For an open load entered by mistake. A load that is or ever was invoiced is refused (409 load-invoiced), and so is a cancelled one, which is kept as a record (409 load-cancelled), and one a trip uses, cancelled trips included (409 load-on-trip). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -17396,7 +18488,7 @@
             }
           },
           "409": {
-            "description": "The load is or was invoiced (load-invoiced) or is cancelled (load-cancelled), or idempotency-in-progress",
+            "description": "The load is or was invoiced (load-invoiced), is cancelled (load-cancelled) or is used by a trip (load-on-trip), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17655,7 +18747,7 @@
             }
           },
           "409": {
-            "description": "The load is invoiced (load-invoiced), The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), an administrative load would have stops (load-has-stops), or idempotency-in-progress",
+            "description": "The load is invoiced (load-invoiced), The customer is missing or archived (customer-unavailable), a newly named facility is missing or archived or has no time zone and none was given (facility-unavailable), the number is taken (load-number-taken), an administrative load would have stops (load-has-stops), a stop being removed is on a trip (load-on-trip), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17748,7 +18840,7 @@
         "tags": ["loads"],
         "operationId": "loads.cancel",
         "summary": "Cancel a load, or change why",
-        "description": "tonu (truck ordered, not used) is a reason like the others; a load cancelled as a TONU can still be invoiced, for the TONU fee. An invoiced load is refused (409 load-invoiced). The load's other fields, revenue lines included, stay as they are, and a copy of its revenue lines is kept as bookedRateItems, so replacing them with a TONU fee loses nothing. Accepts Idempotency-Key.",
+        "description": "tonu (truck ordered, not used) is a reason like the others; a load cancelled as a TONU can still be invoiced, for the TONU fee. An invoiced load is refused (409 load-invoiced). The load's other fields, revenue lines included, stay as they are, and a copy of its revenue lines is kept as bookedRateItems, so replacing them with a TONU fee loses nothing. A load a trip carries (not cancelled) is refused (409 load-on-trip): cancel the trip first, as a TONU when the truck was dispatched. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -17906,7 +18998,7 @@
             }
           },
           "409": {
-            "description": "The load is invoiced (load-invoiced), or idempotency-in-progress",
+            "description": "The load is invoiced (load-invoiced) or on a trip (load-on-trip), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17997,7 +19089,7 @@
         "tags": ["loads"],
         "operationId": "loads.reinstate",
         "summary": "Reinstate a cancelled load",
-        "description": "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back. A load that is not cancelled is left as it is. Refused for an invoiced load (409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). Accepts Idempotency-Key.",
+        "description": "The load is open again, with the revenue lines it had when cancelled (bookedRateItems) put back under their own ids. When that changes the lines (they were replaced while cancelled, by a TONU fee say), it needs rates:write as well (403 insufficient_scope). A load that is not cancelled is left as it is. Refused for an invoiced load (409 load-invoiced) or when another live load of the customer has its number now (409 load-number-taken). Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -18053,15 +19145,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "Putting the booked lines back would change the lines, without rates:write (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18078,15 +19162,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -18422,7 +19497,7 @@
         "tags": ["invoices"],
         "operationId": "invoices.create",
         "summary": "Invoice a load",
-        "description": "Bills the load's revenue lines as they are now to its customer's billing details as they are now; both are copied onto the invoice, so later changes to the customer do not change it. The load is then invoiced, and closed: only its notes and tags change until the invoice is voided. What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU (for the TONU fee: a tonu line, no linehaul or fuel_surcharge), and a freight load once delivered (until trips record deliveries in R22, an open freight load is refused). Any invoice needs at least one line and a total above zero. Accepts Idempotency-Key.",
+        "description": "Bills the load's revenue lines as they are now to its customer's billing details as they are now; both are copied onto the invoice, so later changes to the customer do not change it. The load is then invoiced, and closed: only its notes and tags change until the invoice is voided. What can be invoiced is what was earned: an administrative load at any time, a load cancelled as a TONU (for the TONU fee: a tonu line, no linehaul or fuel_surcharge), and a freight load once every delivery stop has been departed on a trip that is not cancelled. Any invoice needs at least one line and a total above zero. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -18570,7 +19645,7 @@
             }
           },
           "409": {
-            "description": "The load is already invoiced (load-invoiced), the number is taken (invoice-number-taken), an open freight load (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or idempotency-in-progress",
+            "description": "The load is already invoiced (load-invoiced), the number is taken (invoice-number-taken), an open freight load not delivered yet (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19759,6 +20834,2715 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:invoice"]
+      }
+    },
+    "/v1/trips": {
+      "get": {
+        "tags": ["trips"],
+        "operationId": "trips.list",
+        "summary": "List trips, oldest first",
+        "description": "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "planned",
+                "assigned",
+                "dispatched",
+                "in_transit",
+                "delivered",
+                "completed",
+                "cancelled"
+              ]
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "driverId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "description": "Only trips with a stop on this load"
+            },
+            "required": false,
+            "description": "Only trips with a stop on this load",
+            "name": "loadId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trips",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Trip"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:read"]
+          },
+          {
+            "oidc": ["olliefms:trips:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:read", "olliefms:trips:read:self"]
+      },
+      "post": {
+        "tags": ["trips"],
+        "operationId": "trips.create",
+        "summary": "Create a trip",
+        "description": "Planned, or assigned once it has a truck and a driver. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new trip",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, time or stop (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "stops without stops:write, or payRates without pay:write (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"]
+      }
+    },
+    "/v1/trips/{id}": {
+      "get": {
+        "tags": ["trips"],
+        "operationId": "trips.get",
+        "summary": "Read one trip",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trip",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:read"]
+          },
+          {
+            "oidc": ["olliefms:trips:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:read", "olliefms:trips:read:self"]
+      },
+      "patch": {
+        "tags": ["trips"],
+        "operationId": "trips.update",
+        "summary": "Change a trip",
+        "description": "Only the fields given change; the chain (previousTripId) changes only when given. A completed or cancelled trip takes notes, internalNotes and tripNumber only (409 trip-state). A dispatched trip keeps a truck and a driver, and new equipment on it must be in service and free. A patch that changes nothing writes nothing. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, time or stop (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "stops without stops:write, or payRates without pay:write (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"]
+      },
+      "delete": {
+        "tags": ["trips"],
+        "operationId": "trips.delete",
+        "summary": "Delete a trip that has no history",
+        "description": "For a trip never dispatched. One dispatched is kept (cancel it instead), and so is one another trip follows (409 trip-in-use). Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "trip-in-use, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:delete"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:delete"]
+      }
+    },
+    "/v1/trips/{id}/stops": {
+      "get": {
+        "tags": ["trips"],
+        "operationId": "trips.stops",
+        "summary": "Read a trip's stops",
+        "description": "The stops alone, in order, as a trip shows them: with stops:read for any trip, or stops:read:self for the caller's own.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stops",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TripStop"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:stops:read"]
+          },
+          {
+            "oidc": ["olliefms:stops:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:stops:read", "olliefms:stops:read:self"]
+      }
+    },
+    "/v1/trips/{id}/stops/{stopId}": {
+      "patch": {
+        "tags": ["trips"],
+        "operationId": "trips.updateStop",
+        "summary": "Change one stop: its plan, ETA, actual times, or skip it",
+        "description": "Only the fields given change, on this stop alone. stops:write:self writes eta, actualArrival and actualDeparture on the caller's own trips only; anything else needs stops:write. Actual times are recorded on a dispatched trip, in order: an arrival waits for every earlier stop to be departed or skipped, and a stop with a later stop reached keeps its times (409 stop-order). Departing the first pickup puts the trip in transit; departing the last stop delivers it, and then dispatches the one assigned trip that follows it with the same truck or driver, when nothing stands in the way. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "stopId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripStopPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field or time (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A field stops:write:self does not cover (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip or stop, or not the caller's trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "stop-order, trip-state, a delivery of an invoiced load undone (load-invoiced), load-stop-on-trip, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:stops:write"]
+          },
+          {
+            "oidc": ["olliefms:stops:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:stops:write", "olliefms:stops:write:self"]
+      }
+    },
+    "/v1/trips/{id}/dispatch": {
+      "put": {
+        "tags": ["trips"],
+        "operationId": "trips.dispatch",
+        "summary": "Dispatch a trip",
+        "description": "An assigned trip with stops goes to its driver. Its truck, drivers and trailers must be active and in service and on no other dispatched or moving trip, and its loads not cancelled. A dispatched trip is left as it is. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not assigned (trip-state), asset-unavailable, driver-unavailable, on-another-trip, load-cancelled, the first stop not yet scheduled (stop-unscheduled), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"]
+      },
+      "delete": {
+        "tags": ["trips"],
+        "operationId": "trips.undispatch",
+        "summary": "Undispatch a trip",
+        "description": "Back to assigned, while no stop has been reached or skipped. A trip not dispatched is left as it is. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A stop reached, or the trip under way or closed (trip-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"]
+      }
+    },
+    "/v1/trips/{id}/cancellation": {
+      "delete": {
+        "tags": ["trips"],
+        "operationId": "trips.reinstate",
+        "summary": "Reinstate a cancelled trip",
+        "description": "As it was before; a trip that was dispatched must have its equipment free and in service again, and its load stops not taken by another trip. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "load-stop-on-trip, load-cancelled, asset-unavailable, driver-unavailable, on-another-trip, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"]
+      },
+      "put": {
+        "tags": ["trips"],
+        "operationId": "trips.cancel",
+        "summary": "Cancel a trip, or change why",
+        "description": "Only before the truck has left any stop (else change the stops); a cancelled trip then takes notes only. Reinstating a TONU clears the release, the truck waiting at the stop again. tonu needs a dispatched trip; the stop the truck waits at is departed at releasedAt. The loads stay as they are: cancel a load as a TONU on its own. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TripCancellation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A stop already left, or tonu on a trip not dispatched (trip-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"]
+      }
+    },
+    "/v1/trips/{id}/completion": {
+      "put": {
+        "tags": ["trips"],
+        "operationId": "trips.complete",
+        "summary": "Complete a delivered trip",
+        "description": "Closed by the office: its stops and assignment no longer change until it is reopened. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not delivered (trip-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"]
+      },
+      "delete": {
+        "tags": ["trips"],
+        "operationId": "trips.reopen",
+        "summary": "Reopen a completed trip",
+        "description": "Back to delivered. A trip not completed is left as it is. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The trip as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trip"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": ", or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:trips:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:trips:write"]
       }
     }
   },

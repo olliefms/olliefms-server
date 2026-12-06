@@ -53,11 +53,54 @@ const DISPATCHER: Scope[] = [
   "scale-tickets:write",
 ];
 
+const BILLING: Scope[] = [
+  "me:read",
+  "me:write",
+  "notifications:read",
+  "notifications:write",
+  "events:read",
+  "loads:read",
+  "loads:invoice",
+  "rates:read",
+  "rates:write",
+  "customers:read",
+  "customers:write",
+  "revenue-settlements:read",
+  "revenue-settlements:write",
+  "trips:read",
+  "stops:read",
+  "facilities:read",
+  "terminals:read",
+  "blobs:read",
+];
+
+const SAFETY: Scope[] = [
+  "me:read",
+  "me:write",
+  "notifications:read",
+  "notifications:write",
+  "events:read",
+  "devices:read",
+  "drivers:read",
+  "drivers:write",
+  "assets:read",
+  "assets:write",
+  "compliance:read",
+  "compliance:write",
+  "maintenance:read",
+  "maintenance:write",
+  "facilities:read",
+  "terminals:read",
+  "blobs:read",
+  "blobs:write",
+];
+
 const DRIVER: Scope[] = [
   "me:read",
   "me:write",
   "notifications:read",
   "notifications:write",
+  "loads:read:self",
   "driver-settlements:read:self",
   "trips:read:self",
   "stops:read:self",
@@ -79,6 +122,7 @@ const DRIVER: Scope[] = [
 
 const TRUCK: Scope[] = [
   "me:read",
+  "loads:read:self",
   "trips:read:self",
   "stops:read:self",
   "stops:write:self",
@@ -100,20 +144,14 @@ describe("role bundles", () => {
 
   // A scope added to the catalog and not to the owner list fails here.
   it("owner holds every scope a person can hold, :self forms included", () => {
-    const withheld: Scope[] = [
-      "loads:read:self",
-      "positions:write",
-      "hos:read",
-      "hos:write",
-      "hos:read:self",
-    ];
+    const withheld: Scope[] = ["positions:write", "hos:read", "hos:write", "hos:read:self"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
-    expect(roleScopes("owner")).toHaveLength(81);
+    expect(roleScopes("owner")).toHaveLength(82);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
 
   it("fleet_manager is owner without system:admin", () => {
-    expect(roleScopes("fleet_manager")).toHaveLength(80);
+    expect(roleScopes("fleet_manager")).toHaveLength(81);
     expect(sorted(roleScopes("fleet_manager"))).toEqual(
       sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin)),
     );
@@ -125,8 +163,37 @@ describe("role bundles", () => {
     expect(roleScopes("dispatcher")).not.toContain(SCOPE.devicesWrite);
   });
 
+  it("billing invoices loads and keeps customers, with no load write, pay, driver or asset scope", () => {
+    expect(sorted(roleScopes("billing"))).toEqual(sorted(BILLING));
+    for (const s of [
+      SCOPE.loadsWrite,
+      SCOPE.loadsCancel,
+      SCOPE.payRead,
+      SCOPE.driversRead,
+      SCOPE.assetsRead,
+    ]) {
+      expect(roleScopes("billing")).not.toContain(s);
+    }
+  });
+
+  it("safety keeps drivers, equipment and compliance, with no load, rate or pay scope", () => {
+    expect(sorted(roleScopes("safety"))).toEqual(sorted(SAFETY));
+    for (const s of [SCOPE.loadsRead, SCOPE.ratesRead, SCOPE.payRead, SCOPE.driversDelete]) {
+      expect(roleScopes("safety")).not.toContain(s);
+    }
+  });
+
+  // A fleet manager can make and change either kind of account (dominance).
+  it.each(["billing", "safety", "dispatcher"] as const)(
+    "fleet_manager covers %s, with no :self scope",
+    (role) => {
+      expect(roleScopes(role).filter((s) => !roleScopes("fleet_manager").includes(s))).toEqual([]);
+      expect(roleScopes(role).filter((s) => s.endsWith(":self"))).toEqual([]);
+    },
+  );
+
   it("driver bundle is fixed", () => {
-    expect(roleScopes("driver")).toHaveLength(21);
+    expect(roleScopes("driver")).toHaveLength(22);
     expect(sorted(roleScopes("driver"))).toEqual(sorted(DRIVER));
   });
 
@@ -142,7 +209,7 @@ describe("role bundles", () => {
   });
 
   it("truck device bundle is fixed", () => {
-    expect(TRUCK_DEVICE_SCOPES).toHaveLength(9);
+    expect(TRUCK_DEVICE_SCOPES).toHaveLength(10);
     expect(sorted(TRUCK_DEVICE_SCOPES)).toEqual(sorted(TRUCK));
   });
 

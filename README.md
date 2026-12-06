@@ -510,7 +510,7 @@ A trip's status follows from what has been recorded: planned, assigned (a
 truck and a driver), dispatched, in transit (the first pickup departed),
 delivered (every stop departed or skipped), completed (closed by the office)
 or cancelled. A TONU is a trip cancelled with reason `tonu` after dispatch,
-before freight is aboard; it does not cancel the load, which is cancelled as a
+before the truck has left any stop; it does not cancel the load, which is cancelled as a
 TONU on its own. A trip that names the trip before it (`previousTripId`) is
 dispatched by itself when that trip delivers, if it has the same truck or
 driver. The stop list can be edited in place at any time: stops already

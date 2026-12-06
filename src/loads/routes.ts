@@ -27,7 +27,7 @@ import {
 import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad } from "../policy/loads.js";
 import { loadOwners } from "../trips/coverage.js";
@@ -399,6 +399,10 @@ const listRoute = classifyRoute(
         content: json(z.object({ items: z.array(Load), nextCursor: z.string().nullable() })),
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+      403: problemResponse(
+        "A filter other than paging with loads:read:self only (insufficient_scope naming loads:read): which " +
+          "loads match would show fields the caller does not see",
+      ),
     },
   }),
   readScoped,
@@ -667,6 +671,11 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         truck: (truckId) => ({ truckId }),
       },
     );
+    // The caller sees only id, number and instructions of its own loads; a
+    // filter on anything else would tell it the rest by what matches.
+    if (carrier !== undefined && [status, customerId, facilityId, tag, q].some((f) => f !== undefined)) {
+      throw insufficientScope(SCOPE.loadsRead, c.get("scopePrefix"));
+    }
     const rows = await listLoads(deps.db, {
       limit,
       status,

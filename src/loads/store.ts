@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, gt, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, gt, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { customerFor } from "../customers/store.js";
 import type { Tx } from "../db/client.js";
@@ -17,6 +17,8 @@ import {
   SERVICE_TYPES_FOR,
   type ServiceType,
   type StopType,
+  trip,
+  tripStop,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday } from "../fleet/common.js";
@@ -233,6 +235,9 @@ const STOP_FIELDS = [
   "notes",
 ] as const;
 
+// What a stop a trip has reached keeps (writeStops).
+const REACHED_FIXED = ["type", "facilityId", "timezone", "appointmentStart", "appointmentEnd"] as const;
+
 const sameValue = (a: unknown, b: unknown) =>
   a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b;
 
@@ -333,6 +338,37 @@ async function writeStops(
     const prior = id === null ? null : (byId.get(id) ?? null);
     const { id: _id, ...edit } = entry;
     planned.push({ id, values: await stopValues(tx, prior, edit, index, facilities) });
+  }
+  // A stop a trip has reached is history: its type, place and appointment
+  // are what the trip's progress and the load's delivery were judged on, and
+  // detention is counted from them.
+  const reached = new Set(
+    before.length
+      ? (
+          await tx
+            .select({ id: tripStop.loadStopId })
+            .from(tripStop)
+            .innerJoin(trip, eq(trip.id, tripStop.tripId))
+            .where(
+              and(
+                inArray(
+                  tripStop.loadStopId,
+                  before.map((s) => s.id),
+                ),
+                isNotNull(tripStop.actualArrival),
+                isNull(trip.cancelledAt),
+              ),
+            )
+        ).map((r) => r.id as string)
+      : [],
+  );
+  for (const [index, p] of planned.entries()) {
+    if (p.id === null || !reached.has(p.id)) continue;
+    const prior = byId.get(p.id) as typeof loadStop.$inferSelect;
+    const moved = REACHED_FIXED.find((f) => !sameValue(prior[f], p.values[f]));
+    if (moved) {
+      throw loadOnTrip(`stops[${index}].${moved}: a trip has reached this stop; it no longer changes`);
+    }
   }
   let changed = false;
   const gone = before.filter((s) => !seen.has(s.id)).map((s) => s.id);

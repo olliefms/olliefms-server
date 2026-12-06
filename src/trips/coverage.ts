@@ -13,7 +13,7 @@ const carriesLoad = (db: Pick<Tx, "select">, loadId: string) =>
       .select({ one: sql`1` })
       .from(tripStop)
       .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
-      .where(and(eq(tripStop.tripId, trip.id), eq(loadStop.loadId, loadId))),
+      .where(and(eq(tripStop.tripId, trip.id), eq(loadStop.loadId, loadId), isNull(tripStop.skippedAt))),
   );
 
 export type StopCoverage = {
@@ -122,7 +122,7 @@ export async function loadOwners(db: Pick<Tx, "select">, loadId: string): Promis
 }
 
 // A condition on a load row: a trip not cancelled, of this driver or truck,
-// has a stop on it.
+// has a stop on it that is not skipped.
 export const carriedBy = (
   db: Pick<Tx, "select">,
   loadIdColumn: SQL | AnyColumn,
@@ -138,6 +138,7 @@ export const carriedBy = (
         and(
           eq(loadStop.loadId, loadIdColumn),
           isNull(trip.cancelledAt),
+          isNull(tripStop.skippedAt),
           "driverId" in who
             ? or(eq(trip.driverId, who.driverId), eq(trip.coDriverId, who.driverId))
             : eq(trip.truckId, who.truckId),

@@ -525,9 +525,10 @@ const cancelRoute = action(
   "cancellation",
   "trips.cancel",
   "Cancel a trip, or change why",
-  "Only before the freight is aboard. tonu needs a dispatched trip; the stop the truck waits at is departed " +
+  "Only before the truck has left any stop (else change the stops); a cancelled trip then takes notes only. " +
+    "Reinstating a TONU clears the release, the truck waiting at the stop again. tonu needs a dispatched trip; the stop the truck waits at is departed " +
     "at releasedAt. The loads stay as they are: cancel a load as a TONU on its own.",
-  "The freight is aboard, or tonu on a trip not dispatched (trip-state)",
+  "A stop already left, or tonu on a trip not dispatched (trip-state)",
   CancelBody,
 );
 const reinstateRoute = action(
@@ -673,9 +674,10 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       const allowed = checkStopWrite(current.scopes, { op: "update", fields: sent });
       if ("deny" in allowed) throw stopWriteRefusal(allowed, prefix(c));
       if (id === null || stopId === null) return undefined;
-      const before = await findTrip(tx, id);
-      if (!before || !inReach(reachOf(current, SCOPE.stopsWrite), ownersOfTrip(before))) return undefined;
-      return updateTripStop(tx, current, id, stopId, edit);
+      const reach = reachOf(current, SCOPE.stopsWrite);
+      return updateTripStop(tx, current, id, stopId, edit, new Date(), (row) =>
+        inReach(reach, ownersOfTrip(row)),
+      );
     });
     return c.json(body, 200);
   });

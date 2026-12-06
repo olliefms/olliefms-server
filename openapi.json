@@ -17061,15 +17061,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "A filter other than paging with loads:read:self only (insufficient_scope naming loads:read): which loads match would show fields the caller does not see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17086,15 +17078,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -21117,7 +21100,7 @@
         "tags": ["trips"],
         "operationId": "trips.cancel",
         "summary": "Cancel a trip, or change why",
-        "description": "Only before the freight is aboard. tonu needs a dispatched trip; the stop the truck waits at is departed at releasedAt. The loads stay as they are: cancel a load as a TONU on its own. Accepts Idempotency-Key.",
+        "description": "Only before the truck has left any stop (else change the stops); a cancelled trip then takes notes only. Reinstating a TONU clears the release, the truck waiting at the stop again. tonu needs a dispatched trip; the stop the truck waits at is departed at releasedAt. The loads stay as they are: cancel a load as a TONU on its own. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -21275,7 +21258,7 @@
             }
           },
           "409": {
-            "description": "The freight is aboard, or tonu on a trip not dispatched (trip-state), or idempotency-in-progress",
+            "description": "A stop already left, or tonu on a trip not dispatched (trip-state), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

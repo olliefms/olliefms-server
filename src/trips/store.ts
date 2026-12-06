@@ -38,7 +38,7 @@ import {
   tripNumberTaken,
   tripState,
 } from "../http/problems.js";
-import { parseAppointment } from "../loads/time.js";
+import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { loadDeliveredAt } from "./coverage.js";
 
@@ -643,12 +643,25 @@ async function stopValues(
   const newPlace = facilityId !== own?.facilityId;
   if (newPlace && place.archived)
     throw facilityUnavailable(`${at}: the facility is archived; restore it first`);
-  const timezone = entry.timezone ?? (newPlace ? (place.timezone ?? own?.timezone) : own?.timezone) ?? null;
+  // A facility new to the stop brings its own zone; with none yet, the zone
+  // must be given (as for load stops), never the old place's kept.
+  const timezone = entry.timezone ?? (newPlace ? place.timezone : own?.timezone) ?? null;
   if (!timezone) {
     throw facilityUnavailable(`${at}: the facility has no time zone yet; give the stop's timezone`);
   }
+  // A time not given keeps its local clock time when the zone changes.
+  const keep = (when: Date | null | undefined, field: string) =>
+    !when
+      ? null
+      : own?.timezone && own.timezone !== timezone
+        ? timeIn(wallClockIn(when, own.timezone), timezone, `${field} (kept)`)
+        : when;
   const time = (given: string | null | undefined, kept: Date | null | undefined, field: string) =>
-    given === undefined ? (kept ?? null) : given === null ? null : timeIn(given, timezone, `${at}.${field}`);
+    given === undefined
+      ? keep(kept, `${at}.${field}`)
+      : given === null
+        ? null
+        : timeIn(given, timezone, `${at}.${field}`);
   const appointmentStart = time(entry.appointmentStart, own?.appointmentStart, "appointmentStart");
   const appointmentEnd = time(entry.appointmentEnd, own?.appointmentEnd, "appointmentEnd");
   if (appointmentEnd !== null && (appointmentStart === null || appointmentEnd < appointmentStart)) {
@@ -817,6 +830,7 @@ async function dispatchNext(tx: Tx, actor: SignedIn, done: TripRow, now: Date) {
         or(
           done.truckId ? eq(trip.truckId, done.truckId) : undefined,
           done.driverId ? ofDriver(done.driverId) : undefined,
+          done.coDriverId ? ofDriver(done.coDriverId) : undefined,
         ),
       ),
     )
@@ -1033,7 +1047,7 @@ export async function updateTrip(
   }
   if (!changed.length) return findTrip(tx, id);
   const changesHere = changed.filter((c) => !["notes", "internalNotes", "tripNumber"].includes(c));
-  if (changesHere.length && before.status === "completed") closed(before, "change it");
+  if (changesHere.length) closed(before, "change it");
   const [updated] = Object.keys(next).length
     ? await guardNumber(tx.update(trip).set(next).where(eq(trip.id, id)).returning())
     : await tx.update(trip).set({ updatedAt: new Date() }).where(eq(trip.id, id)).returning();
@@ -1074,9 +1088,12 @@ export async function updateTripStop(
   stopId: string,
   edit: TripStopEdit,
   now = new Date(),
+  // Whether the caller may write this trip's stops, judged on the locked row
+  // so a reassignment can't slip in between the check and the write.
+  may: (row: TripRow) => boolean = () => true,
 ): Promise<TripRecord | undefined> {
   const before = await lockTrip(tx, tripId);
-  if (!before) return undefined;
+  if (!before || !may(before)) return undefined;
   const ids = (
     await tx
       .select({ id: tripStop.id })
@@ -1249,6 +1266,17 @@ export async function cancelTrip(tx: Tx, actor: SignedIn, id: string, c: TripCan
     throw tripState("A TONU is a truck dispatched and released unused; cancel with another reason");
   }
   const fresh = before.cancelledAt === null;
+  // A stop already departed (a relayed load dropped before the first pickup,
+  // say) may be what an invoiced load's delivery rests on: a trip that has
+  // left a stop is diverted by changing its stops, never cancelled.
+  if (fresh) {
+    const [left] = await tx
+      .select({ id: tripStop.id })
+      .from(tripStop)
+      .where(and(eq(tripStop.tripId, id), isNotNull(tripStop.actualDeparture)))
+      .limit(1);
+    if (left) throw tripState("The trip has left a stop; change its stops instead of cancelling it");
+  }
   if (!fresh && before.cancelReason === c.reason && before.cancelNote === note) return findTrip(tx, id);
   if (c.releasedAt !== undefined && (c.reason !== "tonu" || !fresh)) {
     throw badInput("releasedAt: given only when cancelling a trip as a TONU");
@@ -1299,13 +1327,23 @@ export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
   ).map((r) => r.id as string);
   await assertStopsFree(tx, id, linked);
   if (before.dispatchedAt !== null) await assertDispatchable(tx, before);
+  // No stop had been departed when the trip was cancelled (cancelTrip), so a
+  // departure now is the one a TONU wrote at the stop the truck waited at: the
+  // truck is back there, waiting, with nothing aboard.
+  const tonuStops = await tx
+    .update(tripStop)
+    .set({ actualDeparture: null })
+    .where(and(eq(tripStop.tripId, id), isNotNull(tripStop.actualDeparture)))
+    .returning({ id: tripStop.id });
   const [row] = (await tx
     .update(trip)
     .set({ cancelledAt: null, cancelledBy: null, cancelReason: null, cancelNote: null })
     .where(eq(trip.id, id))
     .returning()) as TripRow[];
   await settleProgress(tx, row as TripRow);
-  tripEvent(tx, actor, "updated", before, { changed: ["status", "cancellation"] });
+  tripEvent(tx, actor, "updated", before, {
+    changed: tonuStops.length ? ["status", "cancellation", "stops"] : ["status", "cancellation"],
+  });
   return findTrip(tx, id);
 }
 

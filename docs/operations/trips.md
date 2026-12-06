@@ -17,7 +17,7 @@ For whoever sets up and administers an olliefms server. The rules are in
   the ETA, the actual arrival and departure, or that the stop was skipped.
 - **Chains**: a trip can name the trip it follows (`previousTripId`). When the
   earlier trip delivers, the one assigned trip that follows it with the same
-  truck or driver is dispatched by itself, if it passes the dispatch checks.
+  truck or one of the same drivers is dispatched by itself, if it passes the dispatch checks.
 
 A trip's status comes from what has been recorded, never set by hand:
 `planned`, `assigned` (it has a truck and a driver), `dispatched`,
@@ -35,7 +35,9 @@ migrating, as usual.
 The trip and stop scopes were already in every role bundle. One scope is new
 to bundles: `loads:read:self`, now in the owner, fleet manager and driver
 roles and in the truck device bundle, so drivers and devices see the load
-number and driver instructions of the loads on their own trips. Accounts on
+number and driver instructions of the loads on their own trips (their load
+list takes no filter but paging: which loads match a filter would show what
+they are not shown). Accounts on
 the built-in identity provider get it from their role. On an external
 identity provider, add `olliefms:loads:read:self` to the driver role (and the
 owner and fleet manager roles) as `docs/identity-providers.md` lists; without
@@ -109,9 +111,12 @@ A service account that runs dispatch needs `trips:read`, `trips:write`,
   `DELETE` on the same path reopens it.
 - **Cancelling**: `PUT /v1/trips/{id}/cancellation` with a reason (the load
   reasons: tonu, customer_cancelled, no_driver_available, equipment_failure,
-  weather, or other with a note), only before the freight is aboard. After
-  that, change the stops instead. `DELETE` on the same path reinstates the
-  trip if its equipment and load stops are still free.
+  weather, or other with a note), only before the truck has left any stop
+  (a fuel stop, or a relayed delivery made first, counts). After that,
+  change the stops instead. A cancelled trip takes notes only. `DELETE` on the same path reinstates the
+  trip if its equipment and load stops are still free. A TONU'd trip comes
+  back dispatched, the truck waiting at the stop again (the release time is
+  cleared).
 - **TONU** (truck ordered, not used): cancel a dispatched trip with reason
   `tonu`, and `releasedAt` when the truck left (now when left out). The stop
   the truck waited at gets that departure, so its detention counts. The load

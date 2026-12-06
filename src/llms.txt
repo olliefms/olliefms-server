@@ -258,7 +258,8 @@ A load is a customer order: who pays, what moves, the planned pickups and delive
 GET /v1/loads (cursor pages, oldest first; `status` open|cancelled|invoiced; `customerId`; `facilityId`, loads
 with a stop there; `tag`; `q` finds text in the load number or customer reference) and GET /v1/loads/{id} need
 `loads:read`. With `loads:read:self` instead (drivers, truck devices) they answer only loads a trip of the caller's,
-not cancelled, carries, and only `{id, loadNumber, specialInstructions}` of each. POST /v1/loads `{customerId, loadNumber?, kind?, customerRef?, commodity?, weightLbs?, pieceCount?,
+not cancelled, carries on a stop not skipped, and only `{id, loadNumber, specialInstructions}` of each; the list
+then takes no filter but paging (403 `insufficient_scope` naming `loads:read`). POST /v1/loads `{customerId, loadNumber?, kind?, customerRef?, commodity?, weightLbs?, pieceCount?,
 equipmentType?, miles?, specialInstructions?, notes?, tags?, stops?, rateItems?}` and PATCH /v1/loads/{id} need
 `loads:write` (owner, fleet manager, dispatcher). Without `loadNumber` the next `LD-<year>-<n>` is used; a number
 is unique per customer among loads not cancelled, ignoring case (409 `load-number-taken`), so a cancelled load's
@@ -292,7 +293,8 @@ back when it is reinstated; empty otherwise.
 
 `status` is `open`, `cancelled` or `invoiced`; whether a load is on a trip or delivered comes from trips: the load
 answers `deliveredAt`, the latest departure of its delivery stops once every one has been departed, else null. A
-load that a trip not cancelled carries cannot be cancelled (409 `load-on-trip`). PUT /v1/loads/{id}/cancellation `{reason, note?}` (`loads:cancel`) cancels, or changes the reason: tonu,
+load that a trip not cancelled carries on a stop not skipped cannot be cancelled (409 `load-on-trip`), and a stop a
+trip has arrived at keeps its type, facility, time zone and appointment (409 `load-on-trip`). PUT /v1/loads/{id}/cancellation `{reason, note?}` (`loads:cancel`) cancels, or changes the reason: tonu,
 customer_cancelled, no_driver_available, equipment_failure, weather or other (other needs a note). DELETE
 /v1/loads/{id}/cancellation reinstates it (409 `load-number-taken` if the number was tendered again meanwhile).
 PUT /v1/loads/{id}/invoice `{invoiceNumber?, invoicedOn?}` (`loads:invoice`) marks it invoiced or corrects the
@@ -332,8 +334,8 @@ actualArrival?, actualDeparture?, skipped?}` changes one stop and needs `stops:w
 trip, which may give only `eta`, `actualArrival` and `actualDeparture` (anything else: 403 naming `stops:write`).
 Times are local to the stop or with an offset. An arrival waits for every earlier stop to be departed or skipped (409
 `stop-order`); actual times need a dispatched trip (409 `trip-state`) and at most 15 minutes ahead of now (400).
-Stops answer `type`, `name` (label, else the load stop's label, else the facility's name), `plannedStart`,
-`plannedEnd`, the actuals, `skipped`, `lateMinutes` and `dwellMinutes` (null when a side is missing), and `load`
+Stops answer `type`, `name` (label, else the load stop's label, else the facility's name), `appointmentStart`,
+`appointmentEnd`, the actuals, `skipped`, `lateMinutes` and `dwellMinutes` (null when a side is missing), and `load`
 `{id, loadNumber, specialInstructions}`; `loadStop` detail only with `loads:read`.
 
 `status` is generated: `assigned` with a truck and a driver; PUT /v1/trips/{id}/dispatch (409 `trip-state` without
@@ -343,9 +345,9 @@ is reached. Departing the first pickup makes it `in_transit` (`startedAt`); depa
 last not a waypoint, makes it `delivered` (`deliveredAt`), and then the one assigned trip naming it as
 `previousTripId` with the same truck or driver is dispatched if it can be. PUT /v1/trips/{id}/completion closes a
 delivered trip (`completed`; then only `tripNumber` and notes change, 409 `trip-state`); DELETE reopens it. PUT
-/v1/trips/{id}/cancellation `{reason, note?, releasedAt?}` cancels a trip whose freight is not aboard (409
-`trip-state` otherwise), with the load reasons; `tonu` needs a dispatched trip and departs the stop the truck waits
-at at `releasedAt` (default now). A TONU never cancels the load. DELETE /v1/trips/{id}/cancellation reinstates it.
+/v1/trips/{id}/cancellation `{reason, note?, releasedAt?}` cancels a trip that has left no stop (409
+`trip-state` otherwise; a cancelled trip then takes notes only), with the load reasons; `tonu` needs a dispatched trip and departs the stop the truck waits
+at at `releasedAt` (default now). A TONU never cancels the load. DELETE /v1/trips/{id}/cancellation reinstates it (a TONU's release is cleared: the truck waits at the stop again).
 DELETE /v1/trips/{id} (`trips:delete`) answers 204 for a trip never dispatched that no trip follows (409
 `trip-in-use`). A write that would leave an invoiced load undelivered is 409 `load-invoiced`.
 

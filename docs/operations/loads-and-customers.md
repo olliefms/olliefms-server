@@ -85,7 +85,7 @@ account or external identity provider that should work with loads needs
   not: 409 `load-tonu-lines`), then invoice. The booked rate stays readable as
   `bookedRateItems`. Any other cancelled load cannot be invoiced (409
   `load-cancelled`). A load a trip still carries (a trip not cancelled with
-  any of its stops on it) cannot be cancelled (409 `load-on-trip`):
+  one of its stops on it, not skipped) cannot be cancelled (409 `load-on-trip`):
   cancel the trip, or take the load's stops off it, first. A trip TONU never
   cancels the load.
 - **Invoicing**: `PUT /v1/loads/{id}/invoice`, with the invoice number and date
@@ -104,7 +104,9 @@ account or external identity provider that should work with loads needs
   stops (409 `load-on-trip`; delete or change the trip first). A cancelled or
   invoiced load is a record and is kept (409 `load-cancelled` or
   `load-invoiced`). A stop a trip names cannot be removed from the load
-  either (409 `load-on-trip`). Its stops and revenue
+  either (409 `load-on-trip`), and once a trip has arrived at a stop, its
+  type, facility, time zone and appointment no longer change (409
+  `load-on-trip`); its reference, label and notes still do. Its stops and revenue
   lines go with it; the event journal keeps `load.deleted`.
 - **Wrong kind**: a load's kind (freight or administrative) cannot change
   (409 `load-kind-fixed`). Cancel it and create a load of the right kind.

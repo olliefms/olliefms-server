@@ -153,6 +153,12 @@ const loadTrip = (l: Rec, extra: Record<string, unknown> = {}) =>
 const stop = (h: H, trip: Rec, i: number, body: Record<string, unknown>) =>
   send(h, "PATCH", `/v1/trips/${trip.id}/stops/${stopsOf(trip)[i]?.id}`, body);
 
+// A driver of their own, on no other trip.
+const freshDriver = async () => {
+  n += 1;
+  return ok(send(owner, "POST", "/v1/drivers", { name: `Fresh ${n}` }), 201);
+};
+
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
 describe("trips", () => {
@@ -367,6 +373,118 @@ describe("trips", () => {
     trip = await ok(stop(dispatcher, trip, 2, { actualArrival: minutesAgo(5) }));
     expect(stopsOf(trip)[1]?.skipped).toBe(true);
     expect(trip.status).toBe("in_transit");
+  });
+
+  it("never undoes a delivery or a TONU by cancelling or reinstating, and fixes reached load stops", async () => {
+    const l = await newLoad();
+    const { truck } = await rig([]);
+    // A fuel stop first: leaving it is not freight aboard, but it is history.
+    let trip = await ok(
+      send(dispatcher, "POST", "/v1/trips", {
+        truckId: truck.id,
+        driverId: (await freshDriver()).id,
+        stops: [{ kind: "fuel", facilityId: atlanta }, ...stopsOf(l).map((s) => ({ loadStopId: s.id }))],
+      }),
+      201,
+    );
+    trip = await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    trip = await ok(
+      stop(dispatcher, trip, 0, { actualArrival: minutesAgo(300), actualDeparture: minutesAgo(290) }),
+    );
+    expect(trip.status).toBe("dispatched");
+    await refused(
+      send(dispatcher, "PUT", `/v1/trips/${trip.id}/cancellation`, { reason: "weather" }),
+      409,
+      "trip-state",
+    );
+    // The load's pickup, once reached, keeps its type, place and time; its notes still change.
+    trip = await ok(stop(dispatcher, trip, 1, { actualArrival: minutesAgo(200) }));
+    const pickup = stopsOf(l)[0] as StopRec;
+    await refused(
+      send(owner, "PATCH", `/v1/loads/${l.id}/stops/${pickup.id}`, { facilityId: atlanta }),
+      409,
+      "load-on-trip",
+    );
+    await refused(
+      send(owner, "PATCH", `/v1/loads/${l.id}/stops/${pickup.id}`, { appointmentStart: "2026-12-04T16:00" }),
+      409,
+      "load-on-trip",
+    );
+    await ok(send(owner, "PATCH", `/v1/loads/${l.id}/stops/${pickup.id}`, { notes: "Dock 9" }));
+    // The delivery, not reached, still moves.
+    await ok(send(owner, "PATCH", `/v1/loads/${l.id}/stops/${stopsOf(l)[1]?.id}`, { facilityId: atlanta }));
+  });
+
+  it("brings a TONU'd trip back waiting at the stop, with nothing aboard", async () => {
+    const l = await newLoad();
+    const { truck } = await rig([]);
+    let trip = await loadTrip(l, { truckId: truck.id, driverId: (await freshDriver()).id });
+    trip = await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    trip = await ok(stop(dispatcher, trip, 0, { actualArrival: minutesAgo(200) }));
+    trip = await ok(
+      send(dispatcher, "PUT", `/v1/trips/${trip.id}/cancellation`, {
+        reason: "tonu",
+        releasedAt: minutesAgo(20),
+      }),
+    );
+    expect(stopsOf(trip)[0]?.actualDeparture).not.toBeNull();
+    // A cancelled trip takes notes only.
+    await refused(send(dispatcher, "PATCH", `/v1/trips/${trip.id}`, { loadedMiles: 500 }), 409, "trip-state");
+    await ok(send(dispatcher, "PATCH", `/v1/trips/${trip.id}`, { notes: "Shipper not ready" }));
+    trip = await ok(send(dispatcher, "DELETE", `/v1/trips/${trip.id}/cancellation`));
+    expect(trip.status).toBe("dispatched");
+    expect(trip.startedAt).toBeNull();
+    expect(stopsOf(trip)[0]).toMatchObject({ actualDeparture: null });
+    expect(stopsOf(trip)[0]?.actualArrival).not.toBeNull();
+  });
+
+  it("lets a skipped stop go, and keeps a driver's load list to paging", async () => {
+    const l = await newLoad();
+    const { truck } = await rig([dan.id as string]);
+    let trip = await loadTrip(l, { truckId: truck.id });
+    expect(((await ok(send(driverUser, "GET", "/v1/loads"))).items as Rec[]).map((x) => x.id)).toContain(
+      l.id,
+    );
+    for (const query of [
+      "q=PU",
+      `customerId=${customerId}`,
+      "status=open",
+      "tag=x",
+      `facilityId=${fortWorth}`,
+    ]) {
+      await refused(send(driverUser, "GET", `/v1/loads?${query}`), 403, "insufficient_scope");
+    }
+    // Skipping both stops lets the load go.
+    trip = await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    trip = await ok(stop(dispatcher, trip, 0, { skipped: true }));
+    trip = await ok(stop(dispatcher, trip, 1, { skipped: true }));
+    expect(((await ok(send(driverUser, "GET", "/v1/loads"))).items as Rec[]).map((x) => x.id)).not.toContain(
+      l.id,
+    );
+    await ok(send(owner, "PUT", `/v1/loads/${l.id}/cancellation`, { reason: "weather" }));
+    // Dan is free again for the tests after this one.
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/cancellation`, { reason: "customer_cancelled" }));
+  });
+
+  it("asks for a time zone when a trip's own stop moves to a place without one, keeping local times", async () => {
+    const nowhere = (
+      await ok(
+        send(owner, "POST", "/v1/facilities", {
+          name: "New Yard",
+          address: { line1: "2 Main St", city: "X", state: "GA" },
+        }),
+        201,
+      )
+    ).id;
+    let trip = await ok(
+      send(dispatcher, "POST", "/v1/trips", {
+        stops: [{ kind: "terminal", facilityId: fortWorth, appointmentStart: "2026-12-10T08:00" }],
+      }),
+      201,
+    );
+    await refused(stop(dispatcher, trip, 0, { facilityId: nowhere }), 409, "facility-unavailable");
+    trip = await ok(stop(dispatcher, trip, 0, { facilityId: atlanta }));
+    expect(stopsOf(trip)[0]?.appointmentStart).toBe("2026-12-10T08:00:00-05:00");
   });
 
   it("dispatches the next trip in the chain on delivery, and keeps equipment on one moving trip", async () => {

@@ -276,7 +276,8 @@ no delete.
 
 A load is a customer order: who pays, what moves, the planned pickups and deliveries, and the revenue lines.
 GET /v1/loads (cursor pages, oldest first; `status` open|cancelled|invoiced; `customerId`; `facilityId`, loads
-with a stop there; `tag`; `q` finds text in the load number or customer reference) and GET /v1/loads/{id} need
+with a stop there; `tag`; `q` finds text in the load number or customer reference; `pickupFrom`/`pickupTo`, dates
+YYYY-MM-DD the first pickup's appointment falls between in the stop's time zone, unscheduled first pickups never match) and GET /v1/loads/{id} need
 `loads:read`. With `loads:read:self` instead (drivers, truck devices) they answer only loads a trip of the caller's,
 not cancelled, carries on a stop not skipped, and only `{id, loadNumber, specialInstructions}` of each; the list
 then takes no filter but paging (403 `insufficient_scope` naming `loads:read`). POST /v1/loads `{customerId, loadNumber?, kind?, customerRef?, commodity?, weightLbs?, pieceCount?,

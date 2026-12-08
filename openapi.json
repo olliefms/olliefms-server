@@ -18023,6 +18023,28 @@
             "description": "Text found anywhere in the load number or the customer's reference, ignoring case",
             "name": "q",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Only loads whose first pickup's appointment falls on or after this date (YYYY-MM-DD) in the stop's own time zone. A load whose first pickup is still to be scheduled never matches a pickup-date filter."
+            },
+            "required": false,
+            "description": "Only loads whose first pickup's appointment falls on or after this date (YYYY-MM-DD) in the stop's own time zone. A load whose first pickup is still to be scheduled never matches a pickup-date filter.",
+            "name": "pickupFrom",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Only loads whose first pickup's appointment falls on or before this date (YYYY-MM-DD), as pickupFrom"
+            },
+            "required": false,
+            "description": "Only loads whose first pickup's appointment falls on or before this date (YYYY-MM-DD), as pickupFrom",
+            "name": "pickupTo",
+            "in": "query"
           }
         ],
         "responses": {

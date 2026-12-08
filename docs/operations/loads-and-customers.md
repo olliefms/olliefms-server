@@ -218,6 +218,10 @@ journal itself stores them, so anyone with database access sees them.
 - The trips carrying a load: `GET /v1/trips?loadId=<id>`.
 - A customer's loads: `GET /v1/loads?customerId=<id>`.
 - Loads stopping at a facility: `GET /v1/loads?facilityId=<id>`.
+- Loads picking up in a date range: `GET /v1/loads?pickupFrom=2026-12-09&pickupTo=2026-12-12`.
+  The dates are the first pickup's appointment date in that stop's own time
+  zone, both ends included; a load whose first pickup is still to be
+  scheduled is left out.
 - A load's history: `GET /v1/events?entityId=<load id>` shows every
   create, change (with the fields that changed and their old and new values),
   cancellation and invoice, and who made it.

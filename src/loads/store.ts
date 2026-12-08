@@ -985,6 +985,11 @@ export async function listLoads(
     facilityId?: string | undefined;
     tag?: string | undefined;
     q?: string | undefined;
+    // Dates (YYYY-MM-DD) the first pickup's appointment falls between, both
+    // ends included, in the stop's own time zone. The first stop is always a
+    // pickup (D4), so it is the stop at position 1.
+    pickupFrom?: string | undefined;
+    pickupTo?: string | undefined;
     // Only the loads on this driver's or truck's trips (own reach), or none.
     carrier?: { driverId: string } | { truckId: string } | "none" | undefined;
   },
@@ -1011,6 +1016,26 @@ export async function listLoads(
         q.tag ? sql`${load.tags} @> array[${q.tag}]::text[]` : undefined,
         q.q
           ? or(ilike(load.loadNumber, containing(q.q)), ilike(load.customerRef, containing(q.q)))
+          : undefined,
+        q.pickupFrom || q.pickupTo
+          ? exists(
+              db
+                .select({ one: sql`1` })
+                .from(loadStop)
+                .where(
+                  and(
+                    eq(loadStop.loadId, load.id),
+                    eq(loadStop.position, 1),
+                    isNotNull(loadStop.appointmentStart),
+                    q.pickupFrom
+                      ? sql`(${loadStop.appointmentStart} at time zone ${loadStop.timezone})::date >= ${q.pickupFrom}::date`
+                      : undefined,
+                    q.pickupTo
+                      ? sql`(${loadStop.appointmentStart} at time zone ${loadStop.timezone})::date <= ${q.pickupTo}::date`
+                      : undefined,
+                  ),
+                ),
+            )
           : undefined,
         q.after ? gt(load.id, q.after) : undefined,
       ),

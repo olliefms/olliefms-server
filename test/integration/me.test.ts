@@ -129,7 +129,8 @@ describe.each([
       status: "active",
     });
     expect(entry(SCOPE.checkCallsRead)?.status).toBe("active");
-    expect(entry(SCOPE.blobsRead)?.status).toBe("reserved");
+    expect(entry(SCOPE.blobsRead)?.status).toBe("active");
+    expect(entry(SCOPE.revenueSettlementsRead)?.status).toBe("reserved");
     expect(entry(SCOPE.hosRead)?.status).toBe("backlog");
     expect(text).not.toMatch(/reserved:|BACKFILL|post-parity/);
   });

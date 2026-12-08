@@ -33,6 +33,7 @@
     "@hono/zod-openapi": "^1.6.3",
     "@photostructure/tz-lookup": "11.8.0",
     "@simplewebauthn/server": "13.3.3",
+    "aws4fetch": "1.0.20",
     "better-auth": "1.7.29",
     "better-call": "1.4.6",
     "drizzle-orm": "^0.45",

@@ -1,5 +1,6 @@
 import type { Config } from "../../config.js";
 import type { Db } from "../../db/client.js";
+import type { BlobStore } from "../../documents/blobStore.js";
 import type { NotificationBus } from "../../events/bus.js";
 import type { EventBus } from "../../events/stream.js";
 import type { BuiltinAccounts } from "../auth/builtin.js";
@@ -35,4 +36,6 @@ export type AppDeps = {
   // not wait for its next poll. Absent: jobs are found at the next poll, by
   // whichever instance runs one.
   jobs?: { wake(): void };
+  // Where document bytes live. Defaults to the store DOCUMENT_STORE names.
+  blobStore?: BlobStore;
 };

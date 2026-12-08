@@ -13,7 +13,12 @@ import { stubApp } from "../helpers/stubApp.js";
 const PROBE = "POST /v1/probes/{id}/probe";
 
 // Operations in the document.
-const PUBLIC_OPERATIONS = ["GET /v1/system/health", "GET /v1/system/version", "POST /v1/devices/{id}/unlock"];
+const PUBLIC_OPERATIONS = [
+  "GET /v1/system/health",
+  "GET /v1/system/version",
+  "POST /v1/devices/{id}/unlock",
+  "GET /v1/document-links/{id}/{page}",
+];
 
 const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions"];
 
@@ -86,6 +91,13 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "POST /v1/positions": any(SCOPE.positionsWrite, SCOPE.positionsWriteSelf),
   "GET /v1/positions": any(SCOPE.positionsRead),
   "GET /v1/positions/latest": any(SCOPE.positionsRead),
+  "POST /v1/documents": any(SCOPE.blobsWrite, SCOPE.blobsWriteSelf),
+  "GET /v1/documents": any(SCOPE.blobsRead, SCOPE.blobsReadSelf),
+  "GET /v1/documents/{id}": any(SCOPE.blobsRead, SCOPE.blobsReadSelf),
+  "PATCH /v1/documents/{id}": any(SCOPE.blobsWrite, SCOPE.blobsWriteSelf),
+  "DELETE /v1/documents/{id}": any(SCOPE.blobsDelete, SCOPE.blobsWrite, SCOPE.blobsWriteSelf),
+  "GET /v1/documents/{id}/pages/{page}/content": any(SCOPE.blobsRead, SCOPE.blobsReadSelf),
+  "POST /v1/documents/{id}/pages/{page}/link": any(SCOPE.blobsRead, SCOPE.blobsReadSelf),
   "POST /v1/trips": any(SCOPE.tripsWrite),
   "GET /v1/trips/{id}": any(SCOPE.tripsRead, SCOPE.tripsReadSelf),
   "PATCH /v1/trips/{id}": any(SCOPE.tripsWrite),

@@ -1,0 +1,165 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { AwsClient } from "aws4fetch";
+import type { DocumentsConfig } from "../config.js";
+
+// Where a document's bytes live. Files are content-addressed: the key is the
+// SHA-256 of the bytes, lowercase hex, so the same bytes are kept once and a
+// stored file can never change under its records. Every record about a file
+// (its pages, links, who uploaded it) is in Postgres; the store holds bytes
+// only, and is never listed or searched.
+//
+// put is idempotent (the same key always means the same bytes). No call here
+// runs inside a database transaction: a route writes the bytes first, then
+// the rows, so a row never names bytes that are missing. Bytes whose rows were
+// never written are left behind (harmless, and an admin purge removes bytes no
+// page names).
+
+export interface BlobStore {
+  readonly kind: "fs" | "s3";
+  put(sha256: string, bytes: Uint8Array): Promise<void>;
+  // Null when the store has no such key.
+  get(sha256: string): Promise<Uint8Array | null>;
+  delete(sha256: string): Promise<void>;
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+export function sha256Of(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function checkedKey(sha256: string): string {
+  if (!SHA256_HEX.test(sha256)) throw new Error("blob key is not a SHA-256");
+  return sha256;
+}
+
+// ab/cd/abcd…: two levels of 256 directories keep each directory small.
+const shardOf = (sha256: string) => join(sha256.slice(0, 2), sha256.slice(2, 4), sha256);
+
+export function fsBlobStore(root: string): BlobStore {
+  const base = resolve(root);
+  const pathOf = (sha256: string) => join(base, shardOf(checkedKey(sha256)));
+  return {
+    kind: "fs",
+    async put(sha256, bytes) {
+      const target = pathOf(sha256);
+      if (await exists(target)) return;
+      await mkdir(dirname(target), { recursive: true });
+      // Written whole to a temporary name, flushed, then renamed: a reader sees
+      // the whole file or none.
+      const temp = `${target}.${randomUUID()}.tmp`;
+      const handle = await open(temp, "wx", 0o640);
+      try {
+        await handle.writeFile(bytes);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(temp, target);
+    },
+    async get(sha256) {
+      try {
+        return new Uint8Array(await readFile(pathOf(sha256)));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw err;
+      }
+    },
+    async delete(sha256) {
+      await rm(pathOf(sha256), { force: true });
+    },
+  };
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+export class BlobStoreError extends Error {}
+
+type S3Settings = NonNullable<DocumentsConfig["s3"]>;
+type Secret = S3Settings["accessKeyId"];
+
+async function secretOf(secret: Secret): Promise<string> {
+  if ("value" in secret) return secret.value;
+  return (await readFile(secret.file, "utf8")).trim();
+}
+
+// An S3-compatible bucket (AWS S3, Cloudflare R2, MinIO, Backblaze B2, Wasabi),
+// signed with SigV4. Objects are written under documents/<shard>, private;
+// the server streams them to callers, so the bucket never needs a public URL.
+export function s3BlobStore(settings: S3Settings, fetcher: typeof fetch = fetch): BlobStore {
+  let client: Promise<AwsClient> | undefined;
+  const clientOf = () => {
+    client ??= (async () =>
+      new AwsClient({
+        accessKeyId: await secretOf(settings.accessKeyId),
+        secretAccessKey: await secretOf(settings.secretAccessKey),
+        region: settings.region,
+        service: "s3",
+        retries: 2,
+      }))().catch((err) => {
+      client = undefined;
+      throw err;
+    });
+    return client;
+  };
+  const urlOf = (sha256: string) => {
+    const key = `documents/${shardOf(checkedKey(sha256))}`;
+    const endpoint = new URL(settings.endpoint);
+    if (settings.forcePathStyle)
+      return `${endpoint.origin}${endpoint.pathname.replace(/\/$/, "")}/${settings.bucket}/${key}`;
+    return `${endpoint.protocol}//${settings.bucket}.${endpoint.host}${endpoint.pathname.replace(/\/$/, "")}/${key}`;
+  };
+  const send = async (method: string, sha256: string, body?: Uint8Array) => {
+    const aws = await clientOf();
+    const init: RequestInit = { method };
+    if (body) {
+      init.body = body as Uint8Array<ArrayBuffer>;
+      init.headers = {
+        "content-type": "application/octet-stream",
+        "x-amz-content-sha256": createHash("sha256").update(body).digest("hex"),
+      };
+    }
+    const request = await aws.sign(urlOf(sha256), init);
+    return fetcher(request);
+  };
+  return {
+    kind: "s3",
+    async put(sha256, bytes) {
+      const res = await send("PUT", sha256, bytes);
+      if (!res.ok) throw new BlobStoreError(`S3 PUT answered ${res.status}`);
+      await res.body?.cancel();
+    },
+    async get(sha256) {
+      const res = await send("GET", sha256);
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return null;
+      }
+      if (!res.ok) throw new BlobStoreError(`S3 GET answered ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    async delete(sha256) {
+      const res = await send("DELETE", sha256);
+      await res.body?.cancel();
+      if (!res.ok && res.status !== 404) throw new BlobStoreError(`S3 DELETE answered ${res.status}`);
+    },
+  };
+}
+
+export function blobStoreFor(config: DocumentsConfig): BlobStore {
+  if (config.store === "s3") {
+    if (!config.s3) throw new Error("DOCUMENT_STORE=s3 without S3 settings");
+    return s3BlobStore(config.s3);
+  }
+  return fsBlobStore(config.path ?? "./data/documents");
+}

@@ -590,6 +590,81 @@ function positionsConfig(env: NodeJS.ProcessEnv) {
 }
 export type PositionsConfig = ReturnType<typeof positionsConfig>;
 
+export const DOCUMENT_STORES = ["fs", "s3"] as const;
+export type DocumentStoreKind = (typeof DOCUMENT_STORES)[number];
+const MIB = 1024 * 1024;
+
+// Documents (src/documents/). DOCUMENT_STORE fs keeps files under
+// DOCUMENT_STORE_PATH; s3 keeps them in an S3-compatible bucket, which every
+// instance of a multi-instance deployment must share. Each S3 secret may be
+// given in a file instead (S3_ACCESS_KEY_ID_FILE, S3_SECRET_ACCESS_KEY_FILE),
+// read when the store is first used. DOCUMENT_ACCESS_LOG_RETENTION_DAYS 0
+// keeps the access log for ever.
+function documentsConfig(env: NodeJS.ProcessEnv) {
+  const kind = isSet(env.DOCUMENT_STORE) ? (env.DOCUMENT_STORE as string) : "fs";
+  if (!(DOCUMENT_STORES as readonly string[]).includes(kind)) fail("DOCUMENT_STORE", "must be fs or s3");
+  const s3Names = [
+    "S3_ENDPOINT",
+    "S3_BUCKET",
+    "S3_REGION",
+    "S3_ACCESS_KEY_ID",
+    "S3_ACCESS_KEY_ID_FILE",
+    "S3_SECRET_ACCESS_KEY",
+    "S3_SECRET_ACCESS_KEY_FILE",
+    "S3_FORCE_PATH_STYLE",
+  ] as const;
+  let s3: {
+    endpoint: string;
+    bucket: string;
+    region: string;
+    accessKeyId: { value: string } | { file: string };
+    secretAccessKey: { value: string } | { file: string };
+    forcePathStyle: boolean;
+  } | null = null;
+  if (kind === "s3") {
+    const secret = (name: "S3_ACCESS_KEY_ID" | "S3_SECRET_ACCESS_KEY") => {
+      const file = pathSetting(env, `${name}_FILE`);
+      const value = env[name];
+      if (file && isSet(value)) fail(name, `set it or ${name}_FILE, not both`);
+      if (file) return { file };
+      if (!isSet(value)) return fail(name, "is needed with DOCUMENT_STORE=s3 (or set " + `${name}_FILE)`);
+      return { value };
+    };
+    const bucket = env.S3_BUCKET;
+    if (!isSet(bucket)) fail("S3_BUCKET", "is needed with DOCUMENT_STORE=s3");
+    if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket as string))
+      fail("S3_BUCKET", "is not a valid bucket name");
+    if (!isSet(env.S3_ENDPOINT)) fail("S3_ENDPOINT", "is needed with DOCUMENT_STORE=s3");
+    s3 = {
+      endpoint: serviceUrl("S3_ENDPOINT", env.S3_ENDPOINT, ""),
+      bucket: bucket as string,
+      region: isSet(env.S3_REGION) ? (env.S3_REGION as string) : "us-east-1",
+      accessKeyId: secret("S3_ACCESS_KEY_ID"),
+      secretAccessKey: secret("S3_SECRET_ACCESS_KEY"),
+      forcePathStyle: isSet(env.S3_FORCE_PATH_STYLE)
+        ? onOff("S3_FORCE_PATH_STYLE", env.S3_FORCE_PATH_STYLE)
+        : true,
+    };
+  } else {
+    for (const name of s3Names) if (isSet(env[name])) fail(name, "is only read with DOCUMENT_STORE=s3");
+  }
+  return {
+    store: kind as DocumentStoreKind,
+    path: kind === "fs" ? (pathSetting(env, "DOCUMENT_STORE_PATH") ?? "./data/documents") : null,
+    s3,
+    maxBytes: wholeIn("DOCUMENT_MAX_MB", env.DOCUMENT_MAX_MB, 1, 200, 25) * MIB,
+    linkTtlSeconds: wholeIn("DOCUMENT_LINK_TTL_SECONDS", env.DOCUMENT_LINK_TTL_SECONDS, 30, 3600, 300),
+    accessLogRetentionDays: wholeIn(
+      "DOCUMENT_ACCESS_LOG_RETENTION_DAYS",
+      env.DOCUMENT_ACCESS_LOG_RETENTION_DAYS,
+      0,
+      36500,
+      365,
+    ),
+  };
+}
+export type DocumentsConfig = ReturnType<typeof documentsConfig>;
+
 export type Config = ReturnType<typeof loadConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv) {
@@ -638,5 +713,6 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     jobs: onOff("JOBS", env.JOBS),
     geocoding: geocodingConfig(env),
     positions: positionsConfig(env),
+    documents: documentsConfig(env),
   };
 }

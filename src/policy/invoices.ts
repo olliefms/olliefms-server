@@ -36,6 +36,7 @@ export type InvoiceView = {
   notes: string | null;
   payment: { paidOn: string; recordedAt: string; recordedBy: string } | null;
   voided: { reason: string; voidedAt: string; voidedBy: string } | null;
+  documentsWaived: { reason: string } | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -55,6 +56,7 @@ const BASE = fields<InvoiceView>()(
   "notes",
   "payment",
   "voided",
+  "documentsWaived",
   "createdBy",
   "createdAt",
   "updatedAt",
@@ -115,6 +117,7 @@ function viewOf(row: InvoiceRecord, today: string): InvoiceView {
       row.voidedAt && row.voidedBy && row.voidReason
         ? { reason: row.voidReason, voidedAt: row.voidedAt.toISOString(), voidedBy: row.voidedBy }
         : null,
+    documentsWaived: row.documentsWaivedReason ? { reason: row.documentsWaivedReason } : null,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

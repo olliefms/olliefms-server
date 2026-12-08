@@ -5,6 +5,7 @@ import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { Tx } from "../db/client.js";
 import { type DocumentType, DRIVER_UPLOAD_TYPES, MONEY_DOCUMENT_TYPES } from "../db/schema/index.js";
 import {
+  type AudienceRef,
   DOCUMENT_KIND,
   type DocumentRecord,
   isOwnDocument,
@@ -73,15 +74,17 @@ async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]
 }
 
 // Whether the caller may create a document of this type with these links.
+// An audience (driver resources) is set only with blobs:write.
 export async function mayCreateDocument(
   db: Pick<Tx, "select">,
   p: SignedIn,
   type: DocumentType,
   links: LinkRef[],
+  audience: AudienceRef[] = [],
 ): Promise<boolean> {
   const reach = documentWriteReach(p);
   if (reach.kind === "all") return !hiddenTypesFor(p).includes(type);
-  if (reach.kind === "none") return false;
+  if (reach.kind === "none" || audience.length > 0) return false;
   if (!DRIVER_UPLOAD_TYPES.includes(type)) return false;
   return linksAreOwn(db, p, links);
 }
@@ -95,12 +98,13 @@ export async function mayUpdateDocument(
   before: DocumentRecord,
   type: DocumentType,
   links: LinkRef[],
+  audienceChanged = false,
   now = new Date(),
 ): Promise<boolean> {
   if (!(await canReadDocument(db, p, before))) return false;
   const reach = documentWriteReach(p);
   if (reach.kind === "all") return !hiddenTypesFor(p).includes(type);
-  if (reach.kind === "none" || !ownRecent(p, before, now)) return false;
+  if (reach.kind === "none" || audienceChanged || !ownRecent(p, before, now)) return false;
   if (!DRIVER_UPLOAD_TYPES.includes(type)) return false;
   return linksAreOwn(db, p, links);
 }
@@ -130,6 +134,7 @@ export type DocumentView = {
   tags: string[];
   pages: DocumentPageView[];
   links: LinkRef[];
+  audience: AudienceRef[];
   uploadedBy: string;
   onBehalfOf: string[] | null;
   archivedAt: string | null;
@@ -148,6 +153,7 @@ const SHOWN = fields<DocumentView>()(
   "tags",
   "pages",
   "links",
+  "audience",
   "uploadedBy",
   "onBehalfOf",
   "archivedAt",
@@ -175,6 +181,7 @@ function viewOf(row: DocumentRecord, now: Date): DocumentView {
       sha256: pg.sha256,
     })),
     links: row.links,
+    audience: row.audience,
     uploadedBy: row.uploadedBy,
     onBehalfOf: row.onBehalfOf,
     archivedAt: row.archivedAt?.toISOString() ?? null,

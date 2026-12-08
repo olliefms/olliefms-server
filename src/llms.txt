@@ -270,7 +270,10 @@ for due on receipt) sets an invoice's due date. `mcNumber` and `dotNumber` are s
 `{overdue, invoiced, uninvoiced, total, overLimit}`: issued invoices past due, issued invoices not yet due, and the
 revenue of open loads not invoiced. Names are unique among active customers, ignoring case (409 `name-taken`).
 `archived: true` archives: the customer keeps its loads but gets no new ones (409 `customer-unavailable`). There is
-no delete.
+no delete. `requiredDocuments` (document types, any but `other`, each once) are needed on a delivered freight load
+before it is invoiced; `podFromBol: true` lets a BOL stand in for the POD. A new customer that names neither takes
+the fleet default: GET /v1/settings/required-documents (`customers:read`) and PUT (`customers:write`)
+`{requiredDocuments, podFromBol}`; changing it leaves existing customers alone and writes `settings.updated`.
 
 ## Loads
 
@@ -416,6 +419,35 @@ GET /v1/check-calls `{tripId?, since?, cursor?, limit?}` (oldest first) and GET 
 `check-calls:read`, or `check-calls:read:self` for the caller's own trips. Each writes `check_call.created` with
 `tripId`, `status`, `delayReason`, `tripStopId`, `eta` and `owners`, shown to whoever reaches the trip's check calls.
 
+## Documents
+
+A document is one paper (`type`: rate_confirmation, bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
+toll_receipt, parking_receipt, receipt, accessorial, invoice_backup, permit, registration, insurance, inspection,
+ifta, license, medical_card, manual, policy, other) with ordered `pages` and `links` to what it is about
+(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer). POST /v1/documents is
+multipart: a `metadata` part (JSON `{type, title?, notes?, tags?, expiresOn?, links?, audience?}`) and one `file`
+part per page, in order (PDF, JPEG, PNG, HEIC, WebP, TIFF, judged by their bytes, else 415
+`unsupported-media-type`; at most 50 pages and DOCUMENT_MAX_MB in all, else 413). GET /v1/documents (cursor pages,
+newest first; `type`, `loadId`, `loadStopId`, `tripId`, `tripStopId`, `driverId`, `truckId`, `trailerId`,
+`customerId`, `tag`, `q`,
+`archived`) and GET /v1/documents/{id} need `blobs:read` (every document) or `blobs:read:self`. PATCH
+/v1/documents/{id} changes only what it names (`links` and `audience` are whole lists). DELETE archives (204): an
+archived document leaves the lists unless `archived=true`; one backing a live invoice is 409 `document-in-use`.
+`blobs:write` changes any document and `blobs:delete` archives any; others change and archive their own upload for
+24 hours. Money documents (rate_confirmation, accessorial, invoice_backup) also need `rates:read`, else they are
+absent. A `:self` caller (driver, truck device) sees what it uploaded, what is linked to its own trips not
+cancelled (and their trip stops, and the loads and load stops they carry on stops not skipped), and driver
+resources whose audience reaches it; it uploads bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
+toll_receipt, parking_receipt, receipt and other to those trips only, and a device's upload records `onBehalfOf`.
+`audience` (`blobs:write` holders only) is a list of `{kind: allDrivers}`, `{kind: driver|terminal|truck|trailer,
+id}`: a terminal reaches its drivers, a truck the drivers seated in it now and its device, a trailer the drivers
+whose truck has it hitched now. `expired` is true past `expiresOn`; the document stays visible.
+GET /v1/documents/{id}/pages/{n}/content streams a page (ETag the SHA-256, immutable; 304 on If-None-Match).
+POST /v1/documents/{id}/pages/{n}/link answers `{url, expiresAt}`: a URL that serves that page with no bearer for
+DOCUMENT_LINK_TTL_SECONDS. Every page served is logged; GET /v1/documents/{id}/accesses (`blobs:read`) answers the
+newest 500 `{page, principalId, via: bearer|link, accessedAt}`. Writes accept Idempotency-Key and write
+`document.created`, `document.updated` (with before and after) and `document.archived`.
+
 ## Invoices
 
 An invoice bills one load. GET /v1/invoices (cursor pages, oldest first; `status` issued|paid|void; `overdue=true`
@@ -431,7 +463,11 @@ invoiced is what was earned: an administrative load any time; an open freight lo
 been departed on a trip not cancelled, else 409 `load-not-delivered`; a load cancelled as a TONU,
 for its fee: a `tonu` line and no linehaul or fuel_surcharge line (409 `load-tonu-lines`); no other cancelled load
 (409 `load-cancelled`). Any invoice needs at least one line and a total above zero (409 `load-no-revenue`), and a
-load already invoiced is 409 `load-invoiced`. PATCH /v1/invoices/{id} `{invoiceNumber?, invoicedOn?, dueOn?,
+load already invoiced is 409 `load-invoiced`. An open freight load also needs its customer's `requiredDocuments`
+among the documents (not archived) linked to the load, its stops, the trip stops serving them or the trips carrying
+them, else 409 `documents-missing` with `missing: [types]`; `waiveDocuments: {reason}` issues anyway, and the invoice
+answers `documentsWaived: {reason}` (null otherwise), the `invoice.created` event carrying the reason and the
+missing types. PATCH /v1/invoices/{id} `{invoiceNumber?, invoicedOn?, dueOn?,
 notes?}` changes only what it names (a new date does not move the due date). POST /v1/invoices/{id}/void
 `{reason}` voids it: it stays, under its number, and the load is open again (or cancelled, for a TONU) to be
 corrected and invoiced anew; a paid invoice is refused (409 `invoice-paid`). A void invoice takes `notes` only (409

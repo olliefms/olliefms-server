@@ -98,6 +98,10 @@ managers and dispatchers hold.
    invoices go to (`invoiceEmails`), and for a broker its MC number (shown on
    its invoices) and DOT number. A credit limit is optional; it is shown
    against what the customer owes and never stops a load being booked.
+   Set `requiredDocuments` (such as `["pod"]`) for a customer that needs
+   paperwork with each invoice, and `podFromBol` if a signed BOL will do. The
+   fleet default for new customers is at `/v1/settings/required-documents`;
+   see `docs/operations/documents.md`.
 3. Create loads. Without a `loadNumber` a load is numbered `LD-<year>-<n>`,
    counting up each year. With your own numbers (often the broker's), a number
    is unique per customer among loads that are not cancelled.

@@ -1263,3 +1263,26 @@ Invariants:
 - **P2.** Points are in range, not (0, 0), and at most 15 minutes ahead of the server. Points older than ones held are stored; order is by `recorded_at`.
 - **P3.** A position write never takes `FLEET_WRITE_LOCK`. It queues `trip.geofence` (dedupe key `trip.geofence:<trip id>`) only for a trip whose current stop its new points could change: a point inside before an arrival, or outside after one. The job reads up to 48 hours of the truck's points (a trip with no truck: its driver's) from the previous stop's departure or the dispatch, and writes through `applyGeofenceTimes` (TR13), going on through at most 10 stops while a backlog covers them.
 - **P4.** `positions.prune` is queued at boot (dedupe key `positions.prune`) when retention is not 0, deletes 10,000 oldest rows past retention per run, and queues itself again at once while there were that many, else a day later.
+
+## 31. Document
+
+Since R24 (migration 0042). One `document` row per paper, its pages in `document_page` (each naming a `blob` by SHA-256), its links in `document_link` and its audience in `document_audience`. Written through `src/documents/store.ts`. Explicit: `archived_at` (with `archived_by`, CHECK `document_archived_together`).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/documents` (`blobs:write`, or `:self` within its rules) | Live |
+| Live | `PATCH /v1/documents/{id}` | Live, only the named fields changed |
+| Live | `DELETE /v1/documents/{id}` [backs no live invoice] | Archived |
+| Live | `DELETE` [linked to an invoiced load, one of its stops, a trip stop serving one, or a trip carrying one] | refused, 409 `document-in-use` |
+| Archived | `DELETE` | Archived, unchanged (204) |
+| Archived | `olliefms document purge --archived-before D` [archived before D, backs no live invoice] | Deleted with its pages, links, audience and access log; files no other page names deleted from the store after commit |
+
+Invariants:
+
+- **DOC1.** A blob row exists for every stored file, written to the store before the row (a crash leaves only a file no page names). A file's bytes never change: its name is its SHA-256.
+- **DOC2.** Each link and audience entry names exactly one record (CHECKs), by foreign key, once per document (unique indexes). `allDrivers` is a boolean entry.
+- **DOC3.** Money types (rate_confirmation, accessorial, invoice_backup) are never answered to a caller without `rates:read`, and never have an audience.
+- **DOC4.** `:self` reach is computed at read time from the trips, roster (`truck_seat` not unseated, `trailer_hitch` not dropped) and terminal as they are now.
+- **DOC5.** Every page served writes one `document_access` row; the `documents.access-prune` job deletes rows older than `DOCUMENT_ACCESS_LOG_RETENTION_DAYS` (not 0).
+- **DOC6.** Issuing an invoice for an open freight load (section 28) checks the customer's `required_documents` against the live documents reaching the load as in the archive rule; missing types are 409 `documents-missing` unless `waiveDocuments.reason` is given, which is stored as `invoice.documents_waived_reason`.
+

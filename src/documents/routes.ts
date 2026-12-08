@@ -1,10 +1,11 @@
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import { DOCUMENT_TYPES, LINK_KINDS } from "../db/schema/index.js";
+import { AUDIENCE_KINDS, DOCUMENT_TYPES, documentAccess, LINK_KINDS } from "../db/schema/index.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, optionalLine } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
@@ -57,6 +58,19 @@ const Link = z
   .strict()
   .openapi("DocumentLink", { description: "A record the document is about" });
 
+const Audience = z
+  .object({ kind: z.enum(AUDIENCE_KINDS), id: idField.optional() })
+  .strict()
+  .refine((a) => (a.kind === "allDrivers") === (a.id === undefined), {
+    message: "allDrivers takes no id; every other kind needs one",
+    path: ["id"],
+  })
+  .openapi("DocumentAudience", {
+    description:
+      "Drivers who may read it as a resource: allDrivers, one driver, a terminal's drivers, whoever is seated " +
+      "in a truck now, or whoever's truck pulls a trailer now",
+  });
+
 const tags = z
   .array(singleLine(64))
   .max(50)
@@ -83,6 +97,7 @@ const Document = z
     tags: z.array(z.string()),
     pages: z.array(Page),
     links: z.array(Link),
+    audience: z.array(Audience),
     uploadedBy: z.string().openapi({ description: "The principal that uploaded it" }),
     onBehalfOf: z
       .array(z.string())
@@ -103,6 +118,7 @@ const Metadata = z
     expiresOn: z.string().date().nullable().optional(),
     tags: tags.optional(),
     links: z.array(Link).max(50).optional(),
+    audience: z.array(Audience).max(50).optional().openapi({ description: "blobs:write only" }),
   })
   .strict()
   .openapi("DocumentCreate");
@@ -119,6 +135,11 @@ const PatchBody = z
       .max(50)
       .optional()
       .openapi({ description: "The whole list, replacing the one before" }),
+    audience: z
+      .array(Audience)
+      .max(50)
+      .optional()
+      .openapi({ description: "The whole list, replacing the one before; blobs:write only" }),
   })
   .strict()
   .openapi("DocumentPatch");
@@ -321,7 +342,11 @@ const signedRoute = classifyRoute(
     description: "Public: the exp and sig query parameters from POST …/link are the credential.",
     request: {
       params: PageParams,
-      query: z.object({ exp: z.coerce.number().int(), sig: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
+      query: z.object({
+        exp: z.coerce.number().int(),
+        by: z.string().regex(/^[0-9a-f-]{36}$/),
+        sig: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+      }),
     },
     responses: {
       200: { description: "The page's bytes" },
@@ -330,6 +355,35 @@ const signedRoute = classifyRoute(
     },
   }),
   { kind: "public" },
+);
+
+const Access = z
+  .object({
+    page: z.number().int(),
+    principalId: z.string(),
+    via: z
+      .enum(["bearer", "link"])
+      .openapi({ description: "link: through a signed link the principal asked for" }),
+    accessedAt: z.string().datetime(),
+  })
+  .openapi("DocumentAccess");
+
+const accessesRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/documents/{id}/accesses",
+    tags: ["documents"],
+    operationId: "documents.accesses",
+    summary: "Who opened a document's pages, newest first",
+    description: "Kept for DOCUMENT_ACCESS_LOG_RETENTION_DAYS (default 365). At most the newest 500.",
+    middleware: [requireScope(SCOPE.blobsRead)],
+    request: { params: DocId },
+    responses: {
+      200: { description: "Accesses", content: json(z.object({ items: z.array(Access) })) },
+      404: missing,
+    },
+  }),
+  scoped(SCOPE.blobsRead),
 );
 
 type DocumentBody = z.infer<typeof Document>;
@@ -352,8 +406,8 @@ function linkFilter(q: z.infer<typeof ListQuery>): LinkRef | undefined {
 // rotating the secret ends every outstanding link.
 const linkKey = (secret: string) =>
   Buffer.from(hkdfSync("sha256", secret, "olliefms", "document page link v1", 32));
-const signatureOf = (key: Buffer, id: string, pageNumber: number, exp: number) =>
-  createHmac("sha256", key).update(`${id}\n${pageNumber}\n${exp}`).digest("base64url");
+const signatureOf = (key: Buffer, id: string, pageNumber: number, exp: number, by: string) =>
+  createHmac("sha256", key).update(`${id}\n${pageNumber}\n${exp}\n${by}`).digest("base64url");
 
 function payloadTooLarge(maxBytes: number) {
   return new Problem(
@@ -419,7 +473,12 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     return derived;
   };
 
-  const serve = async (c: Context<PrincipalEnv>, row: DocumentRecord, pageNumber: number) => {
+  const serve = async (
+    c: Context<PrincipalEnv>,
+    row: DocumentRecord,
+    pageNumber: number,
+    access: { principalId: string; via: "bearer" | "link" },
+  ) => {
     const pg = row.pages.find((p) => p.position === pageNumber);
     if (!pg) throw notFound("Document page not found");
     const etag = `"${pg.sha256}"`;
@@ -440,16 +499,25 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     let bytes: Uint8Array | null;
     try {
       bytes = await store.get(pg.sha256);
-    } catch {
+    } catch (err) {
+      console.warn(`document store read failed: ${(err as Error).message}`);
       throw new Problem(503, "store-unavailable", "Service Unavailable", "The document store did not answer");
     }
-    if (!bytes)
+    if (!bytes) {
+      console.warn(`document store has no file ${pg.sha256} (page ${pageNumber} of ${row.id})`);
       throw new Problem(
         503,
         "store-unavailable",
         "Service Unavailable",
         "The page's file is missing from the document store",
       );
+    }
+    await deps.db.insert(documentAccess).values({
+      documentId: row.id,
+      page: pageNumber,
+      principalId: access.principalId,
+      via: access.via,
+    });
     const filename = (pg.filename ?? `page-${pageNumber}`).replace(/["\\\r\n]/g, "_");
     return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
       ...headers,
@@ -493,7 +561,8 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       const sha256 = sha256Of(bytes);
       try {
         await store.put(sha256, bytes);
-      } catch {
+      } catch (err) {
+        console.warn(`document store write failed: ${(err as Error).message}`);
         throw new Problem(
           503,
           "store-unavailable",
@@ -512,7 +581,7 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       DOCUMENT_UPLOAD_PATH,
       async (tx, current) => {
         const row = await createDocument(tx, current, input, pages, (links) =>
-          mayCreateDocument(tx, current, input.type, links),
+          mayCreateDocument(tx, current, input.type, links, input.audience ?? []),
         );
         return { status: 201, body: presentDocument(current, row) };
       },
@@ -565,7 +634,14 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
                   if (!(await canReadDocument(tx, current, before))) return false;
                   throw new Problem(409, "document-archived", "Conflict", "The document is archived");
                 }
-                return mayUpdateDocument(tx, current, before, input.type ?? before.type, links);
+                return mayUpdateDocument(
+                  tx,
+                  current,
+                  before,
+                  input.type ?? before.type,
+                  links,
+                  input.audience !== undefined,
+                );
               });
         if (!row) throw notFound("Document not found");
         return { status: 200, body: presentDocument(current, row) };
@@ -604,25 +680,46 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
 
   app.openapi(contentRoute, async (c) => {
     const params = c.req.valid("param");
-    const { row } = await readable(c, idOf(params.id));
-    return serve(c, row, params.page);
+    const { p, row } = await readable(c, idOf(params.id));
+    return serve(c, row, params.page, { principalId: p.principalId, via: "bearer" });
   });
 
   app.openapi(linkRoute, async (c) => {
     const params = c.req.valid("param");
-    const { row } = await readable(c, idOf(params.id));
+    const { p, row } = await readable(c, idOf(params.id));
     if (!row.pages.some((pg) => pg.position === params.page)) throw notFound("Document page not found");
     const exp = Math.floor(Date.now() / 1000) + cfg.linkTtlSeconds;
-    const sig = signatureOf(key(), row.id, params.page, exp);
-    const url = `${deps.config.publicBaseUrl}/v1/document-links/${row.id}/${params.page}?exp=${exp}&sig=${sig}`;
+    const sig = signatureOf(key(), row.id, params.page, exp, p.principalId);
+    const url = `${deps.config.publicBaseUrl}/v1/document-links/${row.id}/${params.page}?exp=${exp}&by=${p.principalId}&sig=${sig}`;
     return c.json({ url, expiresAt: new Date(exp * 1000).toISOString() }, 200);
+  });
+
+  app.openapi(accessesRoute, async (c) => {
+    const { row } = await readable(c, idOf(c.req.valid("param").id));
+    const rows = await deps.db
+      .select()
+      .from(documentAccess)
+      .where(eq(documentAccess.documentId, row.id))
+      .orderBy(desc(documentAccess.accessedAt), desc(documentAccess.id))
+      .limit(500);
+    return c.json(
+      {
+        items: rows.map((r) => ({
+          page: r.page,
+          principalId: r.principalId,
+          via: r.via,
+          accessedAt: r.accessedAt.toISOString(),
+        })),
+      },
+      200,
+    );
   });
 
   app.openapi(signedRoute, async (c) => {
     const params = c.req.valid("param");
-    const { exp, sig } = c.req.valid("query");
+    const { exp, by, sig } = c.req.valid("query");
     const id = idOf(params.id);
-    const expected = id ? signatureOf(key(), id, params.page, exp) : "";
+    const expected = id ? signatureOf(key(), id, params.page, exp, by) : "";
     const genuine =
       id !== null &&
       expected.length === sig.length &&
@@ -632,6 +729,6 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     }
     const row = await findDocument(deps.db, id);
     if (!row) throw notFound("Document not found");
-    return serve(c, row, params.page);
+    return serve(c, row, params.page, { principalId: by, via: "link" });
   });
 }

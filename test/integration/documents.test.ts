@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { events, principal } from "../../src/db/schema/index.js";
+import { document, events, principal } from "../../src/db/schema/index.js";
+import { purgeArchived } from "../../src/documents/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -330,12 +331,255 @@ describe("documents", () => {
     expect(res.status).toBe(200);
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(PDF);
     // Another page, a changed expiry, or a changed signature.
-    const other = url.pathname.replace(/\/1$/, "/2");
-    expect((await t.app.request(`${other}${url.search}`)).status).toBe(403);
+    const page2 = url.pathname.replace(/\/1$/, "/2");
+    expect((await t.app.request(`${page2}${url.search}`)).status).toBe(403);
     const later = new URLSearchParams(url.search);
     later.set("exp", String(Number(later.get("exp")) + 60));
     expect((await t.app.request(`${url.pathname}?${later}`)).status).toBe(403);
     const past = Math.floor(Date.now() / 1000) - 10;
-    expect((await t.app.request(`${url.pathname}?exp=${past}&sig=${"A".repeat(43)}`)).status).toBe(403);
+    const by = url.searchParams.get("by");
+    expect((await t.app.request(`${url.pathname}?exp=${past}&by=${by}&sig=${"A".repeat(43)}`)).status).toBe(
+      403,
+    );
+    // A link credited to someone else is not genuine either.
+    const other = new URLSearchParams(url.search);
+    other.set("by", "0190d5a0-0000-7000-8000-000000000000");
+    expect((await t.app.request(`${url.pathname}?${other}`)).status).toBe(403);
+  });
+});
+
+describe("driver resources", () => {
+  it("follows the roster: truck, trailer, terminal, driver and all-driver audiences", async () => {
+    const terminal = await ok(
+      send(owner, "POST", "/v1/terminals", { name: "Docs yard", timezone: "America/Chicago" }),
+      201,
+    );
+    const [principalRow] = await t.db
+      .select({ id: principal.id })
+      .from(principal)
+      .where(eq(principal.username, "doc-driver"));
+    expect(principalRow).toBeDefined();
+    await ok(send(owner, "PATCH", `/v1/drivers/${dan.id}`, { terminalId: terminal.id }));
+    const own = await danTrip();
+    const otherTruck = await ok(send(owner, "POST", "/v1/trucks", { unitNumber: `DOC-R-${n}` }), 201);
+    const trailer = await ok(
+      send(owner, "POST", "/v1/trailers", { unitNumber: `DOC-T-${n}`, type: "dry_van" }),
+      201,
+    );
+    const resource = (title: string, audience: unknown[]) =>
+      ok(upload(dispatcher, { type: "manual", title, audience }, [PDF]), 201);
+    const everyone = await resource("Handbook", [{ kind: "allDrivers" }]);
+    const forDan = await resource("Dan's sheet", [{ kind: "driver", id: dan.id }]);
+    const forYard = await resource("Yard rules", [{ kind: "terminal", id: terminal.id }]);
+    const forTruck = await resource("Truck permit", [{ kind: "truck", id: own.truck.id }]);
+    const forOtherTruck = await resource("Other permit", [{ kind: "truck", id: otherTruck.id }]);
+    const forTrailer = await resource("Trailer registration", [{ kind: "trailer", id: trailer.id }]);
+    const mine = async (h: H) => idsOf(await ok(send(h, "GET", "/v1/documents?type=manual&limit=200")));
+
+    expect(await mine(driverUser)).toEqual(
+      expect.arrayContaining([everyone.id, forDan.id, forYard.id, forTruck.id]),
+    );
+    expect(await mine(driverUser)).not.toContain(forOtherTruck.id);
+    expect(await mine(driverUser)).not.toContain(forTrailer.id);
+    // The device sees what its seated driver sees.
+    expect(await mine(own.device)).toEqual(
+      expect.arrayContaining([everyone.id, forDan.id, forYard.id, forTruck.id]),
+    );
+
+    // Hooking the trailer to Dan's truck shows its registration; access ends
+    // the moment it is dropped.
+    await ok(send(owner, "PUT", `/v1/trucks/${own.truck.id}/trailers`, { trailerIds: [trailer.id] }));
+    expect(await mine(driverUser)).toContain(forTrailer.id);
+    await ok(send(owner, "PUT", `/v1/trucks/${own.truck.id}/trailers`, { trailerIds: [] }));
+    expect(await mine(driverUser)).not.toContain(forTrailer.id);
+
+    // Only blobs:write sets an audience.
+    await refused(
+      upload(
+        driverUser,
+        { type: "pod", links: [{ kind: "trip", id: own.trip.id }], audience: [{ kind: "allDrivers" }] },
+        [JPEG],
+      ),
+      403,
+      "forbidden",
+    );
+    await refused(
+      upload(dispatcher, { type: "manual", audience: [{ kind: "allDrivers", id: dan.id }] }, [PDF]),
+      400,
+      "validation",
+    );
+    await refused(
+      upload(
+        dispatcher,
+        { type: "manual", audience: [{ kind: "truck", id: "0190d5a0-0000-7000-8000-000000000000" }] },
+        [PDF],
+      ),
+      422,
+      "audience-unavailable",
+    );
+    // An expired resource stays, marked.
+    const expired = await ok(
+      send(dispatcher, "PATCH", `/v1/documents/${forTruck.id}`, { expiresOn: "2020-01-01" }),
+    );
+    expect(expired.expired).toBe(true);
+    expect(await mine(driverUser)).toContain(forTruck.id);
+    // Taking the truck's audience away takes it from the driver.
+    await ok(send(dispatcher, "PATCH", `/v1/documents/${forTruck.id}`, { audience: [] }));
+    expect(await mine(driverUser)).not.toContain(forTruck.id);
+  });
+
+  it("logs who opened which page, through a bearer or a signed link", async () => {
+    const doc = await ok(
+      upload(dispatcher, { type: "policy", title: "Fuel policy", audience: [{ kind: "allDrivers" }] }, [
+        PDF,
+        PNG,
+      ]),
+      201,
+    );
+    expect((await send(driverUser, "GET", `/v1/documents/${doc.id}/pages/2/content`)).status).toBe(200);
+    const link = await ok(send(driverUser, "POST", `/v1/documents/${doc.id}/pages/1/link`));
+    const url = new URL(link.url as string);
+    expect((await t.app.request(`${url.pathname}${url.search}`)).status).toBe(200);
+    const log = await ok(send(owner, "GET", `/v1/documents/${doc.id}/accesses`));
+    const [driverPrincipal] = await t.db
+      .select({ id: principal.id })
+      .from(principal)
+      .where(eq(principal.username, "doc-driver"));
+    expect((log.items as Rec[]).map((a) => [a.page, a.via, a.principalId])).toEqual([
+      [1, "link", driverPrincipal?.id],
+      [2, "bearer", driverPrincipal?.id],
+    ]);
+    // Drivers don't read the log.
+    expect((await send(driverUser, "GET", `/v1/documents/${doc.id}/accesses`)).status).toBe(403);
+  });
+});
+
+describe("documents required before an invoice", () => {
+  let backingId = "";
+  const deliver = async (trip: Rec) => {
+    for (const s of trip.stops as Rec[]) {
+      await ok(
+        send(dispatcher, "PATCH", `/v1/trips/${trip.id}/stops/${s.id}`, {
+          actualArrival: new Date().toISOString(),
+        }),
+      );
+      await ok(
+        send(dispatcher, "PATCH", `/v1/trips/${trip.id}/stops/${s.id}`, {
+          actualDeparture: new Date().toISOString(),
+        }),
+      );
+    }
+  };
+
+  it("refuses an invoice until the customer's documents are on the load, or a reason waives them", async () => {
+    // The fleet default reaches customers created after it.
+    expect(await ok(send(owner, "GET", "/v1/settings/required-documents"))).toEqual({
+      requiredDocuments: [],
+      podFromBol: false,
+    });
+    await ok(
+      send(owner, "PUT", "/v1/settings/required-documents", {
+        requiredDocuments: ["pod", "bol", "pod"],
+        podFromBol: false,
+      }),
+    );
+    const strict = await ok(send(owner, "POST", "/v1/customers", { name: "Strict Shipper" }), 201);
+    expect(strict).toMatchObject({ requiredDocuments: ["pod", "bol"], podFromBol: false });
+    const old = await ok(send(owner, "GET", `/v1/customers/${customerId}`));
+    expect(old.requiredDocuments).toEqual([]);
+    await refused(
+      send(owner, "PUT", "/v1/settings/required-documents", {
+        requiredDocuments: ["other"],
+        podFromBol: false,
+      }),
+      400,
+      "validation",
+    );
+    await ok(
+      send(owner, "PUT", "/v1/settings/required-documents", { requiredDocuments: [], podFromBol: false }),
+    );
+
+    const trip = await dispatchedTrip();
+    await ok(send(owner, "PATCH", `/v1/loads/${trip.load.id}`, { customerId: strict.id }));
+    await deliver(trip.trip);
+    const issue = (body: Record<string, unknown> = {}) =>
+      send(owner, "POST", "/v1/invoices", { loadId: trip.load.id, ...body });
+    const first = await issue();
+    expect(first.status).toBe(409);
+    expect(await first.json()).toMatchObject({
+      type: `${PROBLEM}documents-missing`,
+      missing: ["pod", "bol"],
+    });
+
+    // A BOL on the trip stop counts; a BOL standing in for the POD only with podFromBol.
+    const stopId = (trip.trip.stops as Rec[])[0]?.id as string;
+    await ok(upload(dispatcher, { type: "bol", links: [{ kind: "tripStop", id: stopId }] }, [PDF]), 201);
+    const second = await issue();
+    expect(await second.json()).toMatchObject({ missing: ["pod"] });
+    await ok(send(owner, "PATCH", `/v1/customers/${strict.id}`, { podFromBol: true }));
+    const issued = await ok(issue({ invoiceNumber: `DOCS-${n}` }), 201);
+    expect(issued.documentsWaived).toBeNull();
+
+    // An archived document no longer counts, and one backing the live invoice can't be archived.
+    const docs = await ok(send(owner, "GET", `/v1/documents?tripStopId=${stopId}`));
+    const bolId = (docs.items as Rec[])[0]?.id as string;
+    await refused(send(owner, "DELETE", `/v1/documents/${bolId}`), 409, "document-in-use");
+    backingId = bolId;
+  });
+
+  it("issues with a waiver and records why", async () => {
+    const strict = await ok(
+      send(owner, "POST", "/v1/customers", { name: `Waived Shipper ${n}`, requiredDocuments: ["pod"] }),
+      201,
+    );
+    const trip = await dispatchedTrip();
+    await ok(send(owner, "PATCH", `/v1/loads/${trip.load.id}`, { customerId: strict.id }));
+    await deliver(trip.trip);
+    await refused(
+      send(owner, "POST", "/v1/invoices", { loadId: trip.load.id, waiveDocuments: { reason: "" } }),
+      400,
+      "validation",
+    );
+    const issued = await ok(
+      send(owner, "POST", "/v1/invoices", {
+        loadId: trip.load.id,
+        waiveDocuments: { reason: "Customer emailed: bill it" },
+      }),
+      201,
+    );
+    expect(issued.documentsWaived).toEqual({ reason: "Customer emailed: bill it" });
+    const [created] = await t.db.select().from(events).where(eq(events.entityId, issued.id));
+    expect(created?.payload).toMatchObject({
+      documentsWaived: { reason: "Customer emailed: bill it", missing: ["pod"] },
+    });
+  });
+
+  it("purges old archived documents for good, never one backing a live invoice", async () => {
+    expect(backingId).not.toBe("");
+    const unique = new TextEncoder().encode(`%PDF-1.7\n%purge me ${Date.now()}\n`);
+    const old = await ok(upload(owner, { type: "other", title: "Old scan" }, [unique]), 201);
+    expect((await send(owner, "DELETE", `/v1/documents/${old.id}`)).status).toBe(204);
+    const longAgo = new Date("2020-01-01T00:00:00Z");
+    await t.db.update(document).set({ archivedAt: longAgo }).where(eq(document.id, old.id));
+    // Forced past the API's refusal, to prove purge keeps it anyway.
+    const [ownerRow] = await t.db
+      .select({ id: principal.id })
+      .from(principal)
+      .where(eq(principal.username, "doc-owner"));
+    await t.db
+      .update(document)
+      .set({ archivedAt: longAgo, archivedBy: ownerRow?.id ?? null })
+      .where(eq(document.id, backingId));
+    const cutoff = new Date("2021-01-01T00:00:00Z");
+
+    const dry = await t.db.transaction((tx) => purgeArchived(tx, cutoff, true));
+    expect(dry).toMatchObject({ documents: 1, kept: 1 });
+    expect(dry.blobs).toHaveLength(1);
+    expect(await t.db.select().from(document).where(eq(document.id, old.id))).toHaveLength(1);
+
+    const done = await t.db.transaction((tx) => purgeArchived(tx, cutoff, false));
+    expect(done).toMatchObject({ documents: 1, kept: 1 });
+    expect(await t.db.select().from(document).where(eq(document.id, old.id))).toHaveLength(0);
+    expect(await t.db.select().from(document).where(eq(document.id, backingId))).toHaveLength(1);
   });
 });

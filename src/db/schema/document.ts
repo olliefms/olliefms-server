@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   check,
   date,
   index,
@@ -18,6 +19,7 @@ import { customer } from "./customer.js";
 import { driver } from "./driver.js";
 import { load, loadStop } from "./load.js";
 import { principal } from "./principal.js";
+import { terminal } from "./terminal.js";
 import { trip, tripStop } from "./trip.js";
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
@@ -50,6 +52,12 @@ export const DOCUMENT_TYPES = [
   "other",
 ] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
+
+// What a customer may require before invoicing: every type but other.
+export const REQUIRABLE_TYPES = DOCUMENT_TYPES.filter((t) => t !== "other") as [
+  DocumentType,
+  ...DocumentType[],
+];
 
 // Documents that show money: read only with rates:read as well.
 export const MONEY_DOCUMENT_TYPES: readonly DocumentType[] = [
@@ -214,3 +222,68 @@ export const LINK_KINDS = [
   "customer",
 ] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
+
+// Driver resources (#5): who among the drivers may read a document, beside
+// its links. One row per audience: every driver, one driver, a terminal's
+// drivers, whoever is seated in a truck now, or whoever's truck pulls a
+// trailer now. Access follows the roster: a driver moved off a truck stops
+// seeing that truck's resources at once.
+export const documentAudience = pgTable(
+  "document_audience",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => document.id),
+    allDrivers: boolean("all_drivers").notNull().default(false),
+    driverId: uuid("driver_id").references(() => driver.id, { onDelete: "cascade" }),
+    terminalId: uuid("terminal_id").references(() => terminal.id, { onDelete: "cascade" }),
+    truckId: uuid("truck_id").references(() => truck.id, { onDelete: "cascade" }),
+    trailerId: uuid("trailer_id").references(() => trailer.id, { onDelete: "cascade" }),
+  },
+  (table) => [
+    index("document_audience_document_idx").on(table.documentId),
+    uniqueIndex("document_audience_once").on(
+      table.documentId,
+      sql`coalesce(${table.driverId}, ${table.terminalId}, ${table.truckId}, ${table.trailerId})`,
+    ),
+    uniqueIndex("document_audience_all_once").on(table.documentId).where(sql`${table.allDrivers}`),
+    check(
+      "document_audience_one",
+      sql`num_nonnulls(${table.driverId}, ${table.terminalId}, ${table.truckId}, ${table.trailerId}) + (case when ${table.allDrivers} then 1 else 0 end) = 1`,
+    ),
+  ],
+);
+
+export const AUDIENCE_KINDS = ["allDrivers", DRIVER_KIND, "terminal", "truck", "trailer"] as const;
+export type AudienceKind = (typeof AUDIENCE_KINDS)[number];
+
+// Who opened which page, and when: every download, with the caller's bearer
+// or through a signed link (the principal that asked for the link). Pruned by
+// the documents.access-prune job after DOCUMENT_ACCESS_LOG_RETENTION_DAYS.
+// Not in the event journal.
+export const DOCUMENT_ACCESS_VIA = ["bearer", "link"] as const;
+export const documentAccess = pgTable(
+  "document_access",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => document.id),
+    page: integer("page").notNull(),
+    principalId: uuid("principal_id")
+      .notNull()
+      .references(() => principal.id),
+    via: text("via", { enum: DOCUMENT_ACCESS_VIA }).notNull(),
+    accessedAt: timestamp("accessed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("document_access_document_idx").on(table.documentId, table.accessedAt),
+    index("document_access_at_idx").on(table.accessedAt),
+    check("document_access_via_known", sql`${table.via} in (${listOf(DOCUMENT_ACCESS_VIA)})`),
+  ],
+);

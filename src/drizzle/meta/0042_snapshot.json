@@ -1,5 +1,5 @@
 {
-  "id": "c1617ff9-2493-43a8-97f3-ca06aacea944",
+  "id": "2829841e-0f2e-496e-b7f7-5a90b585b8be",
   "prevId": "99373d2a-72e2-4bf1-9501-99e51e615bdd",
   "version": "7",
   "dialect": "postgresql",
@@ -2036,6 +2036,20 @@
           "primaryKey": false,
           "notNull": false
         },
+        "required_documents": {
+          "name": "required_documents",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "pod_from_bol": {
+          "name": "pod_from_bol",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "archived_at": {
           "name": "archived_at",
           "type": "timestamp with time zone",
@@ -2562,6 +2576,305 @@
         "document_archived_together": {
           "name": "document_archived_together",
           "value": "(\"document\".\"archived_at\" is null) = (\"document\".\"archived_by\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.document_access": {
+      "name": "document_access",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "page": {
+          "name": "page",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "principal_id": {
+          "name": "principal_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "via": {
+          "name": "via",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accessed_at": {
+          "name": "accessed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "document_access_document_idx": {
+          "name": "document_access_document_idx",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "accessed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "document_access_at_idx": {
+          "name": "document_access_at_idx",
+          "columns": [
+            {
+              "expression": "accessed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "document_access_document_id_document_id_fk": {
+          "name": "document_access_document_id_document_id_fk",
+          "tableFrom": "document_access",
+          "tableTo": "document",
+          "columnsFrom": [
+            "document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "document_access_principal_id_principal_id_fk": {
+          "name": "document_access_principal_id_principal_id_fk",
+          "tableFrom": "document_access",
+          "tableTo": "principal",
+          "columnsFrom": [
+            "principal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "document_access_via_known": {
+          "name": "document_access_via_known",
+          "value": "\"document_access\".\"via\" in ('bearer', 'link')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.document_audience": {
+      "name": "document_audience",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "all_drivers": {
+          "name": "all_drivers",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "driver_id": {
+          "name": "driver_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "terminal_id": {
+          "name": "terminal_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "truck_id": {
+          "name": "truck_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trailer_id": {
+          "name": "trailer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "document_audience_document_idx": {
+          "name": "document_audience_document_idx",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "document_audience_once": {
+          "name": "document_audience_once",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "coalesce(\"driver_id\", \"terminal_id\", \"truck_id\", \"trailer_id\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "document_audience_all_once": {
+          "name": "document_audience_all_once",
+          "columns": [
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"document_audience\".\"all_drivers\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "document_audience_document_id_document_id_fk": {
+          "name": "document_audience_document_id_document_id_fk",
+          "tableFrom": "document_audience",
+          "tableTo": "document",
+          "columnsFrom": [
+            "document_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "document_audience_driver_id_driver_id_fk": {
+          "name": "document_audience_driver_id_driver_id_fk",
+          "tableFrom": "document_audience",
+          "tableTo": "driver",
+          "columnsFrom": [
+            "driver_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "document_audience_terminal_id_terminal_id_fk": {
+          "name": "document_audience_terminal_id_terminal_id_fk",
+          "tableFrom": "document_audience",
+          "tableTo": "terminal",
+          "columnsFrom": [
+            "terminal_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "document_audience_truck_id_truck_id_fk": {
+          "name": "document_audience_truck_id_truck_id_fk",
+          "tableFrom": "document_audience",
+          "tableTo": "truck",
+          "columnsFrom": [
+            "truck_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "document_audience_trailer_id_trailer_id_fk": {
+          "name": "document_audience_trailer_id_trailer_id_fk",
+          "tableFrom": "document_audience",
+          "tableTo": "trailer",
+          "columnsFrom": [
+            "trailer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "document_audience_one": {
+          "name": "document_audience_one",
+          "value": "num_nonnulls(\"document_audience\".\"driver_id\", \"document_audience\".\"terminal_id\", \"document_audience\".\"truck_id\", \"document_audience\".\"trailer_id\") + (case when \"document_audience\".\"all_drivers\" then 1 else 0 end) = 1"
         }
       },
       "isRLSEnabled": false
@@ -5420,6 +5733,12 @@
         },
         "void_reason": {
           "name": "void_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "documents_waived_reason": {
+          "name": "documents_waived_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false

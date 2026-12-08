@@ -10,6 +10,7 @@ import {
   load,
   loadRateItem,
 } from "../db/schema/index.js";
+import { missingDocuments } from "../documents/store.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { fleetToday } from "../fleet/common.js";
@@ -47,6 +48,8 @@ export type InvoiceInput = {
   invoicedOn?: string | undefined;
   dueOn?: string | undefined;
   notes?: string | null | undefined;
+  // Issue without the customer's required documents, saying why (review D3).
+  waiveDocuments?: { reason: string } | undefined;
 };
 
 export type InvoicePatch = {
@@ -159,6 +162,22 @@ export async function issueInvoice(
   // Share locked: a billing change waits until the invoice has its copy.
   const [billTo] = await tx.select().from(customer).where(eq(customer.id, row.customerId)).for("share");
   if (!billTo) throw new Error("issueInvoice: the load's customer is missing");
+  // The customer's required documents (review D3), for freight that moved:
+  // a TONU or an administrative load delivered nothing to have paper for.
+  const missing =
+    row.cancelledAt === null && row.kind === "freight"
+      ? await missingDocuments(tx, row.id, billTo.requiredDocuments, billTo.podFromBol)
+      : [];
+  if (missing.length > 0 && !input.waiveDocuments) {
+    throw new Problem(
+      409,
+      "documents-missing",
+      "Conflict",
+      `The customer requires ${missing.join(", ")} on the load before it is invoiced; upload and link them, or issue with waiveDocuments and a reason`,
+      { missing },
+    );
+  }
+  const waived = missing.length > 0 && input.waiveDocuments ? input.waiveDocuments.reason : null;
   const today = await fleetToday(tx, now);
   const invoicedOn = input.invoicedOn ?? today;
   const terms = billTo.paymentTermsDays;
@@ -188,6 +207,7 @@ export async function issueInvoice(
         billToMcNumber: billTo.mcNumber,
         total: (total / 100).toFixed(2),
         notes: input.notes ?? null,
+        documentsWaivedReason: waived,
         createdBy: actor.principalId,
       })
       .returning({ id: invoice.id }),
@@ -203,7 +223,11 @@ export async function issueInvoice(
     })),
   );
   await tx.update(load).set({ invoiceId: created.id }).where(eq(load.id, row.id));
-  invoiceEvent(tx, actor, "created", created.id, { invoiceNumber, loadId: row.id });
+  invoiceEvent(tx, actor, "created", created.id, {
+    invoiceNumber,
+    loadId: row.id,
+    ...(waived ? { documentsWaived: { reason: waived, missing } } : {}),
+  });
   await loadUpdated(tx, actor, loadWas, ["status", "invoice"]);
   return findInvoice(tx, created.id);
 }

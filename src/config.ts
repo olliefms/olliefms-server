@@ -598,8 +598,7 @@ const MIB = 1024 * 1024;
 // DOCUMENT_STORE_PATH; s3 keeps them in an S3-compatible bucket, which every
 // instance of a multi-instance deployment must share. Each S3 secret may be
 // given in a file instead (S3_ACCESS_KEY_ID_FILE, S3_SECRET_ACCESS_KEY_FILE),
-// read when the store is first used. DOCUMENT_ACCESS_LOG_RETENTION_DAYS 0
-// keeps the access log for ever.
+// read when the store is first used.
 function documentsConfig(env: NodeJS.ProcessEnv) {
   const kind = isSet(env.DOCUMENT_STORE) ? (env.DOCUMENT_STORE as string) : "fs";
   if (!(DOCUMENT_STORES as readonly string[]).includes(kind)) fail("DOCUMENT_STORE", "must be fs or s3");
@@ -627,7 +626,7 @@ function documentsConfig(env: NodeJS.ProcessEnv) {
       const value = env[name];
       if (file && isSet(value)) fail(name, `set it or ${name}_FILE, not both`);
       if (file) return { file };
-      if (!isSet(value)) return fail(name, "is needed with DOCUMENT_STORE=s3 (or set " + `${name}_FILE)`);
+      if (!isSet(value)) return fail(name, `is needed with DOCUMENT_STORE=s3 (or set ${name}_FILE)`);
       return { value };
     };
     const bucket = env.S3_BUCKET;
@@ -654,6 +653,7 @@ function documentsConfig(env: NodeJS.ProcessEnv) {
     s3,
     maxBytes: wholeIn("DOCUMENT_MAX_MB", env.DOCUMENT_MAX_MB, 1, 200, 25) * MIB,
     linkTtlSeconds: wholeIn("DOCUMENT_LINK_TTL_SECONDS", env.DOCUMENT_LINK_TTL_SECONDS, 30, 3600, 300),
+    // 0 keeps the access log for ever.
     accessLogRetentionDays: wholeIn(
       "DOCUMENT_ACCESS_LOG_RETENTION_DAYS",
       env.DOCUMENT_ACCESS_LOG_RETENTION_DAYS,

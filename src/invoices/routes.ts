@@ -87,6 +87,10 @@ const Invoice = z
     voided: z
       .object({ reason: z.string(), voidedAt: z.string().datetime(), voidedBy: z.string() })
       .nullable(),
+    documentsWaived: z
+      .object({ reason: z.string() })
+      .nullable()
+      .openapi({ description: "Issued without the customer's required documents, and why" }),
     createdBy: z.string().openapi({ description: "The principal that issued it" }),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
@@ -104,6 +108,15 @@ const CreateBody = z
     invoicedOn: day("The invoice date. Left out: today in the default terminal's time zone").optional(),
     dueOn: day("Left out: the invoice date plus the customer's payment terms").optional(),
     notes: multiLine(10_000).nullable().optional(),
+    waiveDocuments: z
+      .object({ reason: singleLine(500).min(1) })
+      .strict()
+      .optional()
+      .openapi({
+        description:
+          "Issue even though the customer's required documents are not all on the load, saying why. Recorded on " +
+          "the invoice and in its event; ignored when nothing is missing",
+      }),
   })
   .strict()
   .openapi("InvoiceCreate");
@@ -206,7 +219,7 @@ const createInvoiceRoute = classifyRoute(
       400: problemResponse("An invalid field, or a due date before the invoice date (validation)"),
       404: problemResponse("No such load (not-found)"),
       409: problemResponse(
-        `The load is already invoiced (load-invoiced), the number is taken (invoice-number-taken), ${earnedConflicts}, or idempotency-in-progress`,
+        `The load is already invoiced (load-invoiced), the number is taken (invoice-number-taken), ${earnedConflicts}, the customer's required documents are not all on the load (documents-missing, naming them in missing), or idempotency-in-progress`,
       ),
       ...keyResponses,
     },

@@ -1929,6 +1929,46 @@
         },
         "additionalProperties": false
       },
+      "RequiredDocumentDefaults": {
+        "type": "object",
+        "properties": {
+          "requiredDocuments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "rate_confirmation",
+                "bol",
+                "pod",
+                "lumper_receipt",
+                "scale_ticket",
+                "fuel_receipt",
+                "toll_receipt",
+                "parking_receipt",
+                "receipt",
+                "accessorial",
+                "invoice_backup",
+                "permit",
+                "registration",
+                "insurance",
+                "inspection",
+                "ifta",
+                "license",
+                "medical_card",
+                "manual",
+                "policy"
+              ]
+            },
+            "maxItems": 20,
+            "description": "Replaces the whole list. Left out on create: the fleet default (GET /v1/settings/required-documents)"
+          },
+          "podFromBol": {
+            "type": "boolean"
+          }
+        },
+        "required": ["requiredDocuments", "podFromBol"],
+        "additionalProperties": false
+      },
       "Customer": {
         "type": "object",
         "properties": {
@@ -2018,6 +2058,40 @@
           "notes": {
             "type": ["string", "null"]
           },
+          "requiredDocuments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "rate_confirmation",
+                "bol",
+                "pod",
+                "lumper_receipt",
+                "scale_ticket",
+                "fuel_receipt",
+                "toll_receipt",
+                "parking_receipt",
+                "receipt",
+                "accessorial",
+                "invoice_backup",
+                "permit",
+                "registration",
+                "insurance",
+                "inspection",
+                "ifta",
+                "license",
+                "medical_card",
+                "manual",
+                "policy",
+                "other"
+              ]
+            },
+            "description": "Document types an invoice for this customer needs on the load first (409 documents-missing)"
+          },
+          "podFromBol": {
+            "type": "boolean",
+            "description": "A BOL stands in for a missing POD"
+          },
           "archived": {
             "type": "boolean"
           },
@@ -2049,6 +2123,8 @@
           "mcNumber",
           "dotNumber",
           "notes",
+          "requiredDocuments",
+          "podFromBol",
           "archived",
           "archivedAt",
           "createdBy",
@@ -2138,6 +2214,39 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "requiredDocuments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "rate_confirmation",
+                "bol",
+                "pod",
+                "lumper_receipt",
+                "scale_ticket",
+                "fuel_receipt",
+                "toll_receipt",
+                "parking_receipt",
+                "receipt",
+                "accessorial",
+                "invoice_backup",
+                "permit",
+                "registration",
+                "insurance",
+                "inspection",
+                "ifta",
+                "license",
+                "medical_card",
+                "manual",
+                "policy"
+              ]
+            },
+            "maxItems": 20,
+            "description": "Replaces the whole list. Left out on create: the fleet default (GET /v1/settings/required-documents)"
+          },
+          "podFromBol": {
+            "type": "boolean"
           }
         },
         "required": ["name"],
@@ -2224,6 +2333,39 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "requiredDocuments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "rate_confirmation",
+                "bol",
+                "pod",
+                "lumper_receipt",
+                "scale_ticket",
+                "fuel_receipt",
+                "toll_receipt",
+                "parking_receipt",
+                "receipt",
+                "accessorial",
+                "invoice_backup",
+                "permit",
+                "registration",
+                "insurance",
+                "inspection",
+                "ifta",
+                "license",
+                "medical_card",
+                "manual",
+                "policy"
+              ]
+            },
+            "maxItems": 20,
+            "description": "Replaces the whole list. Left out on create: the fleet default (GET /v1/settings/required-documents)"
+          },
+          "podFromBol": {
+            "type": "boolean"
           },
           "archived": {
             "type": "boolean",
@@ -3177,6 +3319,16 @@
             },
             "required": ["reason", "voidedAt", "voidedBy"]
           },
+          "documentsWaived": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["reason"],
+            "description": "Issued without the customer's required documents, and why"
+          },
           "createdBy": {
             "type": "string",
             "description": "The principal that issued it"
@@ -3204,6 +3356,7 @@
           "notes",
           "payment",
           "voided",
+          "documentsWaived",
           "createdBy",
           "createdAt",
           "updatedAt"
@@ -3235,6 +3388,19 @@
           "notes": {
             "type": ["string", "null"],
             "maxLength": 10000
+          },
+          "waiveDocuments": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "required": ["reason"],
+            "additionalProperties": false,
+            "description": "Issue even though the customer's required documents are not all on the load, saying why. Recorded on the invoice and in its event; ignored when nothing is missing"
           }
         },
         "required": ["loadId"],
@@ -4449,6 +4615,12 @@
               "$ref": "#/components/schemas/DocumentLink"
             }
           },
+          "audience": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentAudience"
+            }
+          },
           "uploadedBy": {
             "type": "string",
             "description": "The principal that uploaded it"
@@ -4486,6 +4658,7 @@
           "tags",
           "pages",
           "links",
+          "audience",
           "uploadedBy",
           "onBehalfOf",
           "archivedAt",
@@ -4532,6 +4705,22 @@
         "required": ["kind", "id"],
         "additionalProperties": false,
         "description": "A record the document is about"
+      },
+      "DocumentAudience": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["allDrivers", "driver", "terminal", "truck", "trailer"]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          }
+        },
+        "required": ["kind"],
+        "additionalProperties": false,
+        "description": "Drivers who may read it as a resource: allDrivers, one driver, a terminal's drivers, whoever is seated in a truck now, or whoever's truck pulls a trailer now"
       },
       "DocumentPatch": {
         "type": "object",
@@ -4590,9 +4779,38 @@
             },
             "maxItems": 50,
             "description": "The whole list, replacing the one before"
+          },
+          "audience": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentAudience"
+            },
+            "maxItems": 50,
+            "description": "The whole list, replacing the one before; blobs:write only"
           }
         },
         "additionalProperties": false
+      },
+      "DocumentAccess": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer"
+          },
+          "principalId": {
+            "type": "string"
+          },
+          "via": {
+            "type": "string",
+            "enum": ["bearer", "link"],
+            "description": "link: through a signed link the principal asked for"
+          },
+          "accessedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["page", "principalId", "via", "accessedAt"]
       }
     },
     "parameters": {},
@@ -17368,6 +17586,298 @@
         "x-required-scopes": ["olliefms:assets:delete"]
       }
     },
+    "/v1/settings/required-documents": {
+      "get": {
+        "tags": ["customers"],
+        "operationId": "settings.requiredDocuments.get",
+        "summary": "The required documents a new customer gets",
+        "responses": {
+          "200": {
+            "description": "The defaults",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequiredDocumentDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:customers:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:customers:read"]
+      },
+      "put": {
+        "tags": ["customers"],
+        "operationId": "settings.requiredDocuments.put",
+        "summary": "Set the required documents a new customer gets",
+        "description": "Applies to customers created after, when they name none. Existing customers keep their own lists. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequiredDocumentDefaults"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The defaults",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequiredDocumentDefaults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown document type (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:customers:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:customers:write"]
+      }
+    },
     "/v1/customers": {
       "get": {
         "tags": ["customers"],
@@ -20224,7 +20734,7 @@
             }
           },
           "409": {
-            "description": "The load is already invoiced (load-invoiced), the number is taken (invoice-number-taken), an open freight load not delivered yet (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), or idempotency-in-progress",
+            "description": "The load is already invoiced (load-invoiced), the number is taken (invoice-number-taken), an open freight load not delivered yet (load-not-delivered), a load cancelled not as a TONU (load-cancelled), no revenue (load-no-revenue), a TONU without its fee or with linehaul (load-tonu-lines), the customer's required documents are not all on the load (documents-missing, naming them in missing), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -26614,6 +27124,154 @@
         "x-required-scopes": ["olliefms:blobs:read", "olliefms:blobs:read:self"]
       }
     },
+    "/v1/documents/{id}/accesses": {
+      "get": {
+        "tags": ["documents"],
+        "operationId": "documents.accesses",
+        "summary": "Who opened a document's pages, newest first",
+        "description": "Kept for DOCUMENT_ACCESS_LOG_RETENTION_DAYS (default 365). At most the newest 500.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accesses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DocumentAccess"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document, or not one the caller may see (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:blobs:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:blobs:read"]
+      }
+    },
     "/v1/document-links/{id}/{page}": {
       "get": {
         "tags": ["documents"],
@@ -26645,6 +27303,15 @@
             },
             "required": false,
             "name": "exp",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f-]{36}$"
+            },
+            "required": true,
+            "name": "by",
             "in": "query"
           },
           {

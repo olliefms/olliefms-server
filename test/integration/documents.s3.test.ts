@@ -53,6 +53,8 @@ describe("S3 blob store", () => {
       secretAccessKey: { value: SECRET },
       forcePathStyle: true,
     });
-    await expect(missingBucket.put("a".repeat(64), new Uint8Array([1]))).rejects.toThrow(/S3 PUT answered 404/);
+    await expect(missingBucket.put("a".repeat(64), new Uint8Array([1]))).rejects.toThrow(
+      /S3 PUT answered 404/,
+    );
   });
 });

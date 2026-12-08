@@ -4,6 +4,7 @@ import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
+import { DOCUMENT_TYPES, REQUIRABLE_TYPES } from "../db/schema/index.js";
 import { fleetToday } from "../fleet/common.js";
 import { authorityFor, caller, IDEMPOTENT, idOf, keyResponses, optionalLine } from "../fleet/http.js";
 import { address, addressInput } from "../http/address.js";
@@ -14,7 +15,15 @@ import { notFound } from "../http/problems.js";
 import { exposureOf } from "../invoices/store.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadCustomer, presentCustomer, seesExposure } from "../policy/customers.js";
-import { type CustomerRow, createCustomer, findCustomer, listCustomers, updateCustomer } from "./store.js";
+import {
+  type CustomerRow,
+  createCustomer,
+  documentDefaults,
+  findCustomer,
+  listCustomers,
+  setDocumentDefaults,
+  updateCustomer,
+} from "./store.js";
 
 // Customers over HTTP: list, read, create and update. A customer no longer
 // billed is archived; there is no delete, since loads keep naming it.
@@ -45,6 +54,11 @@ const Customer = z
     mcNumber: z.string().nullable().openapi({ description: "FMCSA docket (MC) number, digits only" }),
     dotNumber: z.string().nullable().openapi({ description: "USDOT number, digits only" }),
     notes: z.string().nullable(),
+    requiredDocuments: z.array(z.enum(DOCUMENT_TYPES)).openapi({
+      description:
+        "Document types an invoice for this customer needs on the load first (409 documents-missing)",
+    }),
+    podFromBol: z.boolean().openapi({ description: "A BOL stands in for a missing POD" }),
     archived: z.boolean(),
     archivedAt: z.string().datetime().nullable(),
     createdBy: z.string().openapi({ description: "The principal that created it" }),
@@ -88,6 +102,15 @@ const fieldsIn = {
   mcNumber: docketNumber("MC"),
   dotNumber: docketNumber("DOT"),
   notes: multiLine(10_000).nullable(),
+  requiredDocuments: z
+    .array(z.enum(REQUIRABLE_TYPES))
+    .max(20)
+    .transform((list) => [...new Set(list)])
+    .openapi({
+      description:
+        "Replaces the whole list. Left out on create: the fleet default (GET /v1/settings/required-documents)",
+    }),
+  podFromBol: z.boolean(),
 };
 
 const CreateBody = z
@@ -101,6 +124,8 @@ const CreateBody = z
     mcNumber: fieldsIn.mcNumber.optional(),
     dotNumber: fieldsIn.dotNumber.optional(),
     notes: fieldsIn.notes.optional(),
+    requiredDocuments: fieldsIn.requiredDocuments.optional(),
+    podFromBol: fieldsIn.podFromBol.optional(),
   })
   .strict()
   .openapi("CustomerCreate");
@@ -116,6 +141,8 @@ const PatchBody = z
     mcNumber: fieldsIn.mcNumber.optional(),
     dotNumber: fieldsIn.dotNumber.optional(),
     notes: fieldsIn.notes.optional(),
+    requiredDocuments: fieldsIn.requiredDocuments.optional(),
+    podFromBol: fieldsIn.podFromBol.optional(),
     archived: z
       .boolean()
       .optional()
@@ -232,7 +259,72 @@ async function presentAll(db: Pick<Tx, "select">, p: SignedIn, rows: CustomerRow
   return rows.map((row) => presentCustomer(p, row, exposure.get(row.id)) as CustomerBody);
 }
 
+const DocumentDefaults = z
+  .object({
+    requiredDocuments: fieldsIn.requiredDocuments,
+    podFromBol: z.boolean(),
+  })
+  .strict()
+  .openapi("RequiredDocumentDefaults");
+
+const getDefaultsRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/settings/required-documents",
+    tags: ["customers"],
+    operationId: "settings.requiredDocuments.get",
+    summary: "The required documents a new customer gets",
+    middleware: [requireScope(SCOPE.customersRead)],
+    responses: {
+      200: { description: "The defaults", content: { "application/json": { schema: DocumentDefaults } } },
+    },
+  }),
+  { kind: "scoped", scopes: [SCOPE.customersRead] },
+);
+
+const putDefaultsRoute = classifyRoute(
+  createRoute({
+    method: "put",
+    path: "/v1/settings/required-documents",
+    tags: ["customers"],
+    operationId: "settings.requiredDocuments.put",
+    summary: "Set the required documents a new customer gets",
+    description:
+      "Applies to customers created after, when they name none. Existing customers keep their own lists. " +
+      IDEMPOTENT,
+    middleware: [requireScope(SCOPE.customersWrite)],
+    request: { body: { content: { "application/json": { schema: DocumentDefaults } }, required: true } },
+    responses: {
+      200: { description: "The defaults", content: { "application/json": { schema: DocumentDefaults } } },
+      400: problemResponse("An unknown document type (validation)"),
+      ...keyResponses,
+    },
+  }),
+  { kind: "scoped", scopes: [SCOPE.customersWrite] },
+);
+
 export function mountCustomerRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  app.openapi(getDefaultsRoute, async (c) =>
+    c.json((await documentDefaults(deps.db)) as z.infer<typeof DocumentDefaults>, 200),
+  );
+
+  app.openapi(putDefaultsRoute, async (c) => {
+    const p = caller(c);
+    const input = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.customersWrite);
+    const { body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "PUT",
+      "/v1/settings/required-documents",
+      async (tx, current) => ({ status: 200, body: await setDocumentDefaults(tx, current, input) }),
+      authority.config,
+      authority.current,
+    );
+    return c.json(body as z.infer<typeof DocumentDefaults>, 200);
+  });
+
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     const { limit, cursor, archived, q } = c.req.valid("query");

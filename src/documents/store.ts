@@ -7,6 +7,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   notInArray,
   or,
   type SQL,
@@ -16,11 +17,15 @@ import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
+  AUDIENCE_KINDS,
+  type AudienceKind,
   blob,
   customer,
   type DocumentMediaType,
   type DocumentType,
   document,
+  documentAccess,
+  documentAudience,
   documentLink,
   documentPage,
   driver,
@@ -28,12 +33,16 @@ import {
   type LinkKind,
   load,
   loadStop,
+  terminal,
   trailer,
+  trailerHitch,
   trip,
   tripStop,
   truck,
+  truckSeat,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
 import { Problem } from "../http/problems.js";
 import { carriedBy } from "../trips/coverage.js";
 
@@ -49,7 +58,10 @@ export type DocumentRow = typeof document.$inferSelect;
 export type PageRow = typeof documentPage.$inferSelect & { size: number; mediaType: DocumentMediaType };
 export type LinkRef = { kind: LinkKind; id: string };
 
-export type DocumentRecord = DocumentRow & { pages: PageRow[]; links: LinkRef[] };
+// allDrivers carries no id.
+export type AudienceRef = { kind: AudienceKind; id?: string | undefined };
+
+export type DocumentRecord = DocumentRow & { pages: PageRow[]; links: LinkRef[]; audience: AudienceRef[] };
 
 export type NewPage = { sha256: string; size: number; mediaType: DocumentMediaType; filename: string | null };
 
@@ -60,7 +72,71 @@ export type DocumentInput = {
   expiresOn?: string | null | undefined;
   tags?: string[] | undefined;
   links?: LinkRef[] | undefined;
+  audience?: AudienceRef[] | undefined;
 };
+
+const AUDIENCE_COLUMN = {
+  driver: "driverId",
+  terminal: "terminalId",
+  truck: "truckId",
+  trailer: "trailerId",
+} as const;
+
+const audienceKey = (a: AudienceRef) => (a.kind === "allDrivers" ? "allDrivers" : `${a.kind}:${a.id}`);
+const dedupeAudience = (list: AudienceRef[]) => {
+  const seen = new Set<string>();
+  return list.filter((a) => {
+    const key = audienceKey(a);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+function audienceOf(row: typeof documentAudience.$inferSelect): AudienceRef {
+  if (row.allDrivers) return { kind: "allDrivers" };
+  for (const kind of AUDIENCE_KINDS) {
+    if (kind === "allDrivers") continue;
+    const id = row[AUDIENCE_COLUMN[kind]];
+    if (id) return { kind, id };
+  }
+  throw new Error("document_audience row names no audience");
+}
+
+async function checkAudience(tx: Tx, list: AudienceRef[]) {
+  const tables = {
+    driver: [driver, driver.id],
+    terminal: [terminal, terminal.id],
+    truck: [truck, truck.id],
+    trailer: [trailer, trailer.id],
+  } as const;
+  for (const kind of [DRIVER_KIND, "terminal", "truck", "trailer"] as const) {
+    const ids = list.filter((a) => a.kind === kind).map((a) => a.id as string);
+    if (ids.length === 0) continue;
+    const [table, idColumn] = tables[kind];
+    const found = await tx.select({ id: idColumn }).from(table).where(inArray(idColumn, ids));
+    const have = new Set(found.map((r) => r.id));
+    const missing = ids.find((id) => !have.has(id));
+    if (missing) {
+      throw new Problem(422, "audience-unavailable", "Unprocessable Content", `No ${kind} ${missing}`, {
+        errors: [{ path: "audience", message: `No ${kind} ${missing}` }],
+      });
+    }
+  }
+}
+
+async function insertAudience(tx: Tx, documentId: string, list: AudienceRef[]) {
+  if (list.length === 0) return;
+  await tx
+    .insert(documentAudience)
+    .values(
+      list.map((a) =>
+        a.kind === "allDrivers"
+          ? { documentId, allDrivers: true }
+          : { documentId, [AUDIENCE_COLUMN[a.kind]]: a.id },
+      ),
+    );
+}
 
 const COLUMN: Record<LinkKind, keyof typeof documentLink.$inferInsert> = {
   load: "loadId",
@@ -197,7 +273,9 @@ export async function createDocument(
 ): Promise<DocumentRecord> {
   if (pages.length === 0) throw new Error("createDocument: no pages");
   const links = dedupeLinks(input.links ?? []);
+  const audience = dedupeAudience(input.audience ?? []);
   await checkLinks(tx, links);
+  await checkAudience(tx, audience);
   if (!(await may(links))) {
     throw new Problem(
       403,
@@ -233,6 +311,7 @@ export async function createDocument(
     })),
   );
   await insertLinks(tx, created.id, links);
+  await insertAudience(tx, created.id, audience);
   writeEvent(tx, {
     type: `${DOCUMENT_KIND}.created`,
     entityKind: DOCUMENT_KIND,
@@ -242,6 +321,7 @@ export async function createDocument(
       type: created.type,
       pages: pages.length,
       links,
+      ...(audience.length ? { audience } : {}),
       ...(onBehalfOf ? { onBehalfOf, ...(onBehalfOf.length ? {} : { unattributed: true }) } : {}),
     },
   });
@@ -271,6 +351,8 @@ export async function updateDocument(
   if (!before) return undefined;
   const links = patch.links ? dedupeLinks(patch.links) : before.links;
   if (patch.links) await checkLinks(tx, links);
+  const audience = patch.audience ? dedupeAudience(patch.audience) : before.audience;
+  if (patch.audience) await checkAudience(tx, audience);
   if (!(await may(before, links))) return undefined;
   const set: Partial<typeof document.$inferInsert> = {};
   const changed: string[] = [];
@@ -289,7 +371,11 @@ export async function updateDocument(
   const linksChanged =
     patch.links !== undefined &&
     JSON.stringify(links.map(linkKey).sort()) !== JSON.stringify(before.links.map(linkKey).sort());
-  if (changed.length === 0 && !linksChanged) return before;
+  const audienceChanged =
+    patch.audience !== undefined &&
+    JSON.stringify(audience.map(audienceKey).sort()) !==
+      JSON.stringify(before.audience.map(audienceKey).sort());
+  if (changed.length === 0 && !linksChanged && !audienceChanged) return before;
   if (changed.length) await tx.update(document).set(set).where(eq(document.id, id));
   else await tx.update(document).set({ updatedAt: new Date() }).where(eq(document.id, id));
   if (linksChanged) {
@@ -298,6 +384,13 @@ export async function updateDocument(
     changed.push("links");
     old.links = before.links;
     now.links = links;
+  }
+  if (audienceChanged) {
+    await tx.delete(documentAudience).where(eq(documentAudience.documentId, id));
+    await insertAudience(tx, id, audience);
+    changed.push("audience");
+    old.audience = before.audience;
+    now.audience = audience;
   }
   writeEvent(tx, {
     type: `${DOCUMENT_KIND}.updated`,
@@ -312,12 +405,43 @@ export async function updateDocument(
 // Whether a document backs a live invoice: it is linked to a load, or one of
 // its stops, that has one.
 async function backsInvoice(tx: Tx, id: string): Promise<boolean> {
+  // Loads the document reaches through any link: the load, one of its stops,
+  // a trip stop serving one of its stops, or a trip carrying one of its stops.
+  const links = await tx.select().from(documentLink).where(eq(documentLink.documentId, id));
+  const loadIds = new Set<string>();
+  const loadStopIds: string[] = [];
+  const tripStopIds: string[] = [];
+  const tripIds: string[] = [];
+  for (const l of links) {
+    if (l.loadId) loadIds.add(l.loadId);
+    if (l.loadStopId) loadStopIds.push(l.loadStopId);
+    if (l.tripStopId) tripStopIds.push(l.tripStopId);
+    if (l.tripId) tripIds.push(l.tripId);
+  }
+  if (tripStopIds.length > 0 || tripIds.length > 0) {
+    const served = await tx
+      .select({ loadStopId: tripStop.loadStopId })
+      .from(tripStop)
+      .where(
+        or(
+          tripStopIds.length > 0 ? inArray(tripStop.id, tripStopIds) : undefined,
+          tripIds.length > 0 ? inArray(tripStop.tripId, tripIds) : undefined,
+        ),
+      );
+    for (const s of served) if (s.loadStopId) loadStopIds.push(s.loadStopId);
+  }
+  if (loadStopIds.length > 0) {
+    const stops = await tx
+      .select({ loadId: loadStop.loadId })
+      .from(loadStop)
+      .where(inArray(loadStop.id, loadStopIds));
+    for (const s of stops) loadIds.add(s.loadId);
+  }
+  if (loadIds.size === 0) return false;
   const rows = await tx
     .select({ one: sql`1` })
-    .from(documentLink)
-    .leftJoin(loadStop, eq(loadStop.id, documentLink.loadStopId))
-    .innerJoin(load, eq(load.id, sql`coalesce(${documentLink.loadId}, ${loadStop.loadId})`))
-    .where(and(eq(documentLink.documentId, id), isNotNull(load.invoiceId)))
+    .from(load)
+    .where(and(inArray(load.id, [...loadIds]), isNotNull(load.invoiceId)))
     .limit(1);
   return rows.length > 0;
 }
@@ -383,10 +507,16 @@ async function withChildren(db: Pick<Tx, "select">, rows: DocumentRow[]): Promis
     .from(documentLink)
     .where(inArray(documentLink.documentId, ids))
     .orderBy(asc(documentLink.id));
+  const audiences = await db
+    .select()
+    .from(documentAudience)
+    .where(inArray(documentAudience.documentId, ids))
+    .orderBy(asc(documentAudience.id));
   return rows.map((r) => ({
     ...r,
     pages: pages.filter((p) => p.documentId === r.id),
     links: links.filter((l) => l.documentId === r.id).map(linkOf),
+    audience: audiences.filter((a) => a.documentId === r.id).map(audienceOf),
   }));
 }
 
@@ -424,10 +554,65 @@ export function ownDocuments(
         carriedBy(db, linkedLoad, carrier),
       ),
     );
+  // Driver resources: the trucks the caller sits in now (a device: its own),
+  // the trailers they pull now, the drivers in them and their terminals.
+  const trucks =
+    "driverId" in who
+      ? db
+          .select({ id: truckSeat.truckId })
+          .from(truckSeat)
+          .where(and(eq(truckSeat.driverId, who.driverId), isNull(truckSeat.unseatedAt)))
+      : null;
+  const truckIs = (column: typeof documentAudience.truckId | typeof trailerHitch.truckId) =>
+    trucks ? inArray(column, trucks) : eq(column, (who as { truckId: string }).truckId);
+  const trailers = db
+    .select({ id: trailerHitch.trailerId })
+    .from(trailerHitch)
+    .where(and(isNull(trailerHitch.droppedAt), truckIs(trailerHitch.truckId)));
+  const seated =
+    "driverId" in who
+      ? null
+      : db
+          .select({ id: truckSeat.driverId })
+          .from(truckSeat)
+          .where(and(eq(truckSeat.truckId, who.truckId), isNull(truckSeat.unseatedAt)));
+  const driverIs = seated
+    ? inArray(documentAudience.driverId, seated)
+    : eq(documentAudience.driverId, (who as { driverId: string }).driverId);
+  const terminals = db
+    .select({ id: driver.terminalId })
+    .from(driver)
+    .where(seated ? inArray(driver.id, seated) : eq(driver.id, (who as { driverId: string }).driverId));
+  const viaAudience = db
+    .select({ id: documentAudience.documentId })
+    .from(documentAudience)
+    .where(
+      or(
+        eq(documentAudience.allDrivers, true),
+        driverIs,
+        inArray(documentAudience.terminalId, terminals),
+        truckIs(documentAudience.truckId),
+        inArray(documentAudience.trailerId, trailers),
+      ),
+    );
+  // A device also sees what is linked to its own truck (its registration,
+  // permits).
+  const viaOwnTruck =
+    "truckId" in who
+      ? inArray(
+          document.id,
+          db
+            .select({ id: documentLink.documentId })
+            .from(documentLink)
+            .where(eq(documentLink.truckId, who.truckId)),
+        )
+      : undefined;
   return or(
     eq(document.uploadedBy, who.principalId),
     inArray(document.id, viaTrip),
     inArray(document.id, viaLoad),
+    inArray(document.id, viaAudience),
+    viaOwnTruck,
   ) as SQL;
 }
 
@@ -483,4 +668,93 @@ export async function isOwnDocument(db: Pick<Tx, "select">, id: string, own: SQL
     .from(document)
     .where(and(eq(document.id, id), own));
   return rows.length > 0;
+}
+
+// The document types a load has: documents not archived linked to the load,
+// one of its stops, a trip stop on one of its stops, or a trip that carries it.
+export async function documentTypesOfLoad(
+  db: Pick<Tx, "select">,
+  loadId: string,
+): Promise<Set<DocumentType>> {
+  const stops = db.select({ id: loadStop.id }).from(loadStop).where(eq(loadStop.loadId, loadId));
+  const tripStops = db.select({ id: tripStop.id }).from(tripStop).where(inArray(tripStop.loadStopId, stops));
+  const trips = db.select({ id: tripStop.tripId }).from(tripStop).where(inArray(tripStop.loadStopId, stops));
+  const rows = await db
+    .select({ type: document.type })
+    .from(document)
+    .innerJoin(documentLink, eq(documentLink.documentId, document.id))
+    .where(
+      and(
+        isNull(document.archivedAt),
+        or(
+          eq(documentLink.loadId, loadId),
+          inArray(documentLink.loadStopId, stops),
+          inArray(documentLink.tripStopId, tripStops),
+          inArray(documentLink.tripId, trips),
+        ),
+      ),
+    );
+  return new Set(rows.map((r) => r.type));
+}
+
+// The required types a load lacks. podFromBol: a BOL counts as the POD when
+// there is no POD.
+export async function missingDocuments(
+  db: Pick<Tx, "select">,
+  loadId: string,
+  required: readonly string[],
+  podFromBol: boolean,
+): Promise<string[]> {
+  if (required.length === 0) return [];
+  const have = await documentTypesOfLoad(db, loadId);
+  return required.filter(
+    (t) => !(have.has(t as DocumentType) || (t === "pod" && podFromBol && have.has("bol"))),
+  );
+}
+
+// Deletes archived documents archived before `before`, except any that backs
+// a live invoice, with their pages, links, audiences and access rows, then
+// the blob rows no page names any more. Returns what went, and the SHA-256 of
+// each blob row deleted, whose bytes the caller removes from the store after
+// commit. dryRun counts and deletes nothing.
+export async function purgeArchived(
+  tx: Tx,
+  before: Date,
+  dryRun: boolean,
+): Promise<{ documents: number; kept: number; blobs: string[] }> {
+  const candidates = await tx
+    .select({ id: document.id })
+    .from(document)
+    .where(and(isNotNull(document.archivedAt), lt(document.archivedAt, before)))
+    .for("update");
+  const ids: string[] = [];
+  let kept = 0;
+  for (const { id } of candidates) {
+    if (await backsInvoice(tx, id)) kept += 1;
+    else ids.push(id);
+  }
+  if (ids.length === 0) return { documents: 0, kept, blobs: [] };
+  const shas = (
+    await tx
+      .select({ sha256: documentPage.sha256 })
+      .from(documentPage)
+      .where(inArray(documentPage.documentId, ids))
+  ).map((r) => r.sha256);
+  const stillUsed = new Set(
+    (
+      await tx
+        .select({ sha256: documentPage.sha256 })
+        .from(documentPage)
+        .where(and(inArray(documentPage.sha256, shas), notInArray(documentPage.documentId, ids)))
+    ).map((r) => r.sha256),
+  );
+  const unused = [...new Set(shas)].filter((s) => !stillUsed.has(s));
+  if (dryRun) return { documents: ids.length, kept, blobs: unused };
+  await tx.delete(documentAccess).where(inArray(documentAccess.documentId, ids));
+  await tx.delete(documentAudience).where(inArray(documentAudience.documentId, ids));
+  await tx.delete(documentLink).where(inArray(documentLink.documentId, ids));
+  await tx.delete(documentPage).where(inArray(documentPage.documentId, ids));
+  await tx.delete(document).where(inArray(document.id, ids));
+  if (unused.length) await tx.delete(blob).where(inArray(blob.sha256, unused));
+  return { documents: ids.length, kept, blobs: unused };
 }

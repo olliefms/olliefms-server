@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { AwsClient } from "aws4fetch";
 import type { DocumentsConfig } from "../config.js";
@@ -8,13 +8,14 @@ import type { DocumentsConfig } from "../config.js";
 // SHA-256 of the bytes, lowercase hex, so the same bytes are kept once and a
 // stored file can never change under its records. Every record about a file
 // (its pages, links, who uploaded it) is in Postgres; the store holds bytes
-// only, and is never listed or searched.
+// only. It is listed only by `document purge`, to sweep orphans.
 //
 // put is idempotent (the same key always means the same bytes). No call here
 // runs inside a database transaction: a route writes the bytes first, then
 // the rows, so a row never names bytes that are missing. Bytes whose rows were
-// never written are left behind (harmless, and an admin purge removes bytes no
-// page names).
+// never written (a crash, or a write refused after the bytes went in) are left
+// behind: harmless, and `document purge` deletes files with no blob row once
+// they are a day old.
 
 export interface BlobStore {
   readonly kind: "fs" | "s3";
@@ -22,6 +23,8 @@ export interface BlobStore {
   // Null when the store has no such key.
   get(sha256: string): Promise<Uint8Array | null>;
   delete(sha256: string): Promise<void>;
+  // Every stored key with its last change, in no particular order.
+  list(): AsyncIterable<{ sha256: string; modifiedAt: Date }>;
 }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -70,7 +73,27 @@ export function fsBlobStore(root: string): BlobStore {
     async delete(sha256) {
       await rm(pathOf(sha256), { force: true });
     },
+    async *list() {
+      for (const a of await dirOf(base)) {
+        for (const b of await dirOf(join(base, a))) {
+          for (const name of await dirOf(join(base, a, b))) {
+            if (!SHA256_HEX.test(name)) continue;
+            const info = await stat(join(base, a, b, name)).catch(() => null);
+            if (info?.isFile()) yield { sha256: name, modifiedAt: info.mtime };
+          }
+        }
+      }
+    },
   };
+}
+
+async function dirOf(path: string): Promise<string[]> {
+  try {
+    return await readdir(path);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
+  }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -119,6 +142,13 @@ export function s3BlobStore(settings: S3Settings, fetcher: typeof fetch = fetch)
       return `${endpoint.origin}${endpoint.pathname.replace(/\/$/, "")}/${settings.bucket}/${key}`;
     return `${endpoint.protocol}//${settings.bucket}.${endpoint.host}${endpoint.pathname.replace(/\/$/, "")}/${key}`;
   };
+  const bucketUrl = () => {
+    const endpoint = new URL(settings.endpoint);
+    const path = endpoint.pathname.replace(/\/$/, "");
+    return settings.forcePathStyle
+      ? `${endpoint.origin}${path}/${settings.bucket}`
+      : `${endpoint.protocol}//${settings.bucket}.${endpoint.host}${path}`;
+  };
   const send = async (method: string, sha256: string, body?: Uint8Array) => {
     const aws = await clientOf();
     const init: RequestInit = { method };
@@ -153,8 +183,37 @@ export function s3BlobStore(settings: S3Settings, fetcher: typeof fetch = fetch)
       await res.body?.cancel();
       if (!res.ok && res.status !== 404) throw new BlobStoreError(`S3 DELETE answered ${res.status}`);
     },
+    async *list() {
+      const aws = await clientOf();
+      let token: string | undefined;
+      do {
+        const url = new URL(`${bucketUrl()}/`);
+        url.searchParams.set("list-type", "2");
+        url.searchParams.set("prefix", "documents/");
+        if (token) url.searchParams.set("continuation-token", token);
+        const res = await fetcher(await aws.sign(url.toString(), { method: "GET" }));
+        if (!res.ok) {
+          await res.body?.cancel();
+          throw new BlobStoreError(`S3 LIST answered ${res.status}`);
+        }
+        const xml = await res.text();
+        for (const [, item] of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+          const key = /<Key>([^<]*)<\/Key>/.exec(item ?? "")?.[1] ?? "";
+          const modified = /<LastModified>([^<]*)<\/LastModified>/.exec(item ?? "")?.[1];
+          const name = key.slice(key.lastIndexOf("/") + 1);
+          if (SHA256_HEX.test(name) && modified) yield { sha256: name, modifiedAt: new Date(modified) };
+        }
+        token = /<IsTruncated>true<\/IsTruncated>/.test(xml)
+          ? unxml(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)?.[1])
+          : undefined;
+      } while (token);
+    },
   };
 }
+
+const XML_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const unxml = (text: string | undefined) =>
+  text?.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => XML_ENTITIES[name] ?? "");
 
 export function blobStoreFor(config: DocumentsConfig): BlobStore {
   if (config.store === "s3") {

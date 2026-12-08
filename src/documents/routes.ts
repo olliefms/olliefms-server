@@ -5,7 +5,7 @@ import type { Context } from "hono";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import { AUDIENCE_KINDS, DOCUMENT_TYPES, documentAccess, LINK_KINDS } from "../db/schema/index.js";
+import { AUDIENCE_KINDS, DOCUMENT_TYPES, documentAccess, LINK_KINDS, principal } from "../db/schema/index.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, optionalLine } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
@@ -33,6 +33,7 @@ import { type BlobStore, sha256Of } from "./blobStore.js";
 import { sniffMediaType } from "./sniff.js";
 import {
   archiveDocument,
+  checkNewDocument,
   createDocument,
   type DocumentPatch,
   type DocumentRecord,
@@ -464,6 +465,17 @@ const cleanFilename = (name: string) => {
   return clean === "" ? null : clean;
 };
 
+// RFC 6266: an ASCII fallback, and the real name as UTF-8 in filename*. A
+// header value must be Latin-1, so a name like "John’s BOL.pdf" can't go in as is.
+export function contentDisposition(filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]/gu, "_").replace(/["\\]/g, "_");
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `inline; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, store: BlobStore) {
   const cfg = deps.config.documents;
   // Derived on first use: a stub app (openapi.json) has no secret.
@@ -518,12 +530,12 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       principalId: access.principalId,
       via: access.via,
     });
-    const filename = (pg.filename ?? `page-${pageNumber}`).replace(/["\\\r\n]/g, "_");
+    const filename = pg.filename ?? `page-${pageNumber}`;
     return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
       ...headers,
       "content-type": pg.mediaType,
       "content-length": String(bytes.byteLength),
-      "content-disposition": `inline; filename="${filename}"`,
+      "content-disposition": contentDisposition(filename),
     });
   };
 
@@ -544,8 +556,9 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       );
     }
     const input = parsed.data;
-    // Bytes first, outside any transaction; the rows follow.
-    const pages: NewPage[] = [];
+    // Every page read and sniffed, and the caller's right to this document
+    // checked, before any byte is stored: a refused upload leaves nothing.
+    const read: { bytes: Uint8Array; page: NewPage }[] = [];
     for (const [i, file] of files.entries()) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (bytes.byteLength === 0) throw validation([{ path: ["page", i], message: "the page is empty" }]);
@@ -558,9 +571,27 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
           `Page ${i + 1} is not a PDF, JPEG, PNG, HEIC, WebP or TIFF`,
         );
       }
-      const sha256 = sha256Of(bytes);
+      read.push({
+        bytes,
+        page: {
+          sha256: sha256Of(bytes),
+          size: bytes.byteLength,
+          mediaType,
+          filename: cleanFilename(file.name),
+        },
+      });
+    }
+    await deps.db.transaction(
+      (tx) =>
+        checkNewDocument(tx, input, (links) =>
+          mayCreateDocument(tx, p, input.type, links, input.audience ?? []),
+        ),
+      { accessMode: "read only" },
+    );
+    // Bytes next, outside any transaction; the rows follow, checked again.
+    for (const { page, bytes } of read) {
       try {
-        await store.put(sha256, bytes);
+        await store.put(page.sha256, bytes);
       } catch (err) {
         console.warn(`document store write failed: ${(err as Error).message}`);
         throw new Problem(
@@ -570,8 +601,8 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
           "The document store did not answer",
         );
       }
-      pages.push({ sha256, size: bytes.byteLength, mediaType, filename: cleanFilename(file.name) });
     }
+    const pages = read.map((r) => r.page);
     const authority = authorityFor(deps, c, p, SCOPE.blobsWriteSelf);
     const { body } = await replayOrRun(
       deps.db,
@@ -631,7 +662,7 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
             ? undefined
             : await updateDocument(tx, current, id, input as DocumentPatch, async (before, links) => {
                 if (before.archivedAt) {
-                  if (!(await canReadDocument(tx, current, before))) return false;
+                  if (!(await canReadDocument(tx, current, before, true))) return false;
                   throw new Problem(409, "document-archived", "Conflict", "The document is archived");
                 }
                 return mayUpdateDocument(
@@ -662,7 +693,7 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         id === null
           ? undefined
           : await archiveDocument(tx, current, id, async (row) => {
-              if (!(await canReadDocument(tx, current, row))) return false;
+              if (!(await canReadDocument(tx, current, row, true))) return false;
               if (!mayArchiveDocument(current, row)) {
                 throw new Problem(
                   403,
@@ -729,6 +760,14 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     }
     const row = await findDocument(deps.db, id);
     if (!row) throw notFound("Document not found");
+    // The person who asked for the link must still be able to sign in.
+    const [asker] = await deps.db
+      .select({ status: principal.status })
+      .from(principal)
+      .where(eq(principal.id, by));
+    if (asker?.status !== "active") {
+      throw new Problem(403, "forbidden", "Forbidden", "The link is expired or not genuine");
+    }
     return serve(c, row, params.page, { principalId: by, via: "link" });
   });
 }

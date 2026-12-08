@@ -50,11 +50,16 @@ export async function canReadDocument(
   db: Pick<Tx, "select">,
   p: SignedIn,
   row: DocumentRecord,
+  // True where an archived document still counts (archiving again, or the
+  // 409 a change to it answers).
+  evenArchived = false,
 ): Promise<boolean> {
   if (hiddenTypesFor(p).includes(row.type)) return false;
   const filter = documentReadFilter(db, p);
   if (filter === "none") return false;
   if (filter === undefined) return true;
+  // An archived document is gone for a :self caller; the office still reads it.
+  if (row.archivedAt && !evenArchived) return false;
   return isOwnDocument(db, row.id, filter);
 }
 

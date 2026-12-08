@@ -144,7 +144,7 @@ the person on the host.
 | `user passkey reset <user> [--credential ID] [--link [--ttl D]]` | Delete one or all passkeys and sign out everywhere; `--link` also prints a one-time link to enrol a new passkey. |
 | `user sessions revoke <user>` | Sign out everywhere. |
 | `user unlock <user>` | Clear the user's sign-in limiter rows on every network (break-glass after failed sign-ins). |
-| `document purge --archived-before YYYY-MM-DD [--dry-run]` | Delete for good documents archived before the date, with their files, except any backing a live invoice. See [Documents](#documents-and-driver-resources). |
+| `document purge --archived-before YYYY-MM-DD [--dry-run]` | Delete for good documents archived before the date, with their files, except any backing a live invoice, and files no record names that are a day old. See [Documents](#documents-and-driver-resources). |
 
 Without `--password-file`, a command that needs a password prompts on a
 terminal and is a usage error otherwise. With `AUTH_LOCAL_SIGNIN=false` the
@@ -666,7 +666,7 @@ Settings, with their defaults:
 |---|---|---|
 | `DOCUMENT_STORE` | `fs` | `fs` (local disk) or `s3` (an S3-compatible bucket, with `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`) |
 | `DOCUMENT_STORE_PATH` | `./data/documents` (image: `/var/lib/olliefms/documents`) | `fs` only. Mount a volume here and back it up with the database |
-| `DOCUMENT_MAX_MB` | `25` | One upload, every page together (1 to 200). A proxy in front must allow it |
+| `DOCUMENT_MAX_MB` | `25` | One upload, every page together (1 to 200). A proxy in front must allow it, and the server holds up to about twice this in memory per upload |
 | `DOCUMENT_LINK_TTL_SECONDS` | `300` | How long a signed page link works (30 to 3600) |
 | `DOCUMENT_ACCESS_LOG_RETENTION_DAYS` | `365` | Older access log rows are deleted daily; `0` keeps them |
 

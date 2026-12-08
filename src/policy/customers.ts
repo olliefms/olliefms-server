@@ -130,4 +130,7 @@ registerChangeView<CustomerRow>(CUSTOMER_KIND, {
 
 // The fleet's required-document defaults (src/customers/store.ts): seen by
 // whoever reads customers.
-registerEventVisibility("settings", (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.customersRead));
+registerEventVisibility(
+  "document_defaults",
+  (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.customersRead),
+);

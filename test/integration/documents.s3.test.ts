@@ -39,6 +39,12 @@ describe("S3 blob store", () => {
     await store.put(sha, bytes);
     await store.put(sha, bytes);
     expect(await store.get(sha)).toEqual(bytes);
+    const listed: string[] = [];
+    for await (const item of store.list()) {
+      listed.push(item.sha256);
+      expect(item.modifiedAt.getTime()).toBeGreaterThan(Date.now() - 3600_000);
+    }
+    expect(listed).toContain(sha);
     await store.delete(sha);
     expect(await store.get(sha)).toBeNull();
     await store.delete(sha);

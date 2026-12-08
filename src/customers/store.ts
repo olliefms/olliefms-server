@@ -60,8 +60,8 @@ export async function setDocumentDefaults(
     .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
   if (JSON.stringify(before) !== JSON.stringify(value)) {
     writeEvent(tx, {
-      type: "settings.updated",
-      entityKind: "settings",
+      type: "document_defaults.updated",
+      entityKind: "document_defaults",
       entityId: DOCUMENT_DEFAULTS_KEY,
       actor,
       payload: { changed: [DOCUMENT_DEFAULTS_KEY], before: { ...before }, after: { ...value } },

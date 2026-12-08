@@ -263,6 +263,29 @@ export async function tripsOfLinks(
 // Creates a document with its pages and links, as the actor. may judges the
 // resolved links before anything is written (a driver may link only to its
 // own trips). The blob rows are written here; their bytes are already stored.
+// The checks a new document must pass before anything is written: its links
+// and audience name real records, and may allows them. The upload route runs
+// this before it writes any bytes, and createDocument again under its lock.
+export async function checkNewDocument(
+  tx: Pick<Tx, "select">,
+  input: DocumentInput,
+  may: (links: LinkRef[]) => Promise<boolean>,
+): Promise<{ links: LinkRef[]; audience: AudienceRef[] }> {
+  const links = dedupeLinks(input.links ?? []);
+  const audience = dedupeAudience(input.audience ?? []);
+  await checkLinks(tx as Tx, links);
+  await checkAudience(tx as Tx, audience);
+  if (!(await may(links))) {
+    throw new Problem(
+      403,
+      "forbidden",
+      "Forbidden",
+      "A document may be linked only to the caller's own trips",
+    );
+  }
+  return { links, audience };
+}
+
 export async function createDocument(
   tx: Tx,
   actor: SignedIn,
@@ -272,18 +295,7 @@ export async function createDocument(
   now = new Date(),
 ): Promise<DocumentRecord> {
   if (pages.length === 0) throw new Error("createDocument: no pages");
-  const links = dedupeLinks(input.links ?? []);
-  const audience = dedupeAudience(input.audience ?? []);
-  await checkLinks(tx, links);
-  await checkAudience(tx, audience);
-  if (!(await may(links))) {
-    throw new Problem(
-      403,
-      "forbidden",
-      "Forbidden",
-      "A document may be linked only to the caller's own trips",
-    );
-  }
+  const { links, audience } = await checkNewDocument(tx, input, may);
   await tx
     .insert(blob)
     .values(pages.map((p) => ({ sha256: p.sha256, size: p.size, mediaType: p.mediaType })))
@@ -446,7 +458,9 @@ async function backsInvoice(tx: Tx, id: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-// Archives a document: it leaves lists and reads, keeps its links and bytes.
+// Archives a document: it leaves the lists (office callers still read it by id
+// or with ?archived=true; :self callers no longer see it), keeps its links and
+// bytes.
 // Refused while it backs a live invoice (409 document-in-use). may judges the
 // locked record. Undefined when there is no such document (or may refuses).
 export async function archiveDocument(
@@ -677,8 +691,27 @@ export async function documentTypesOfLoad(
   loadId: string,
 ): Promise<Set<DocumentType>> {
   const stops = db.select({ id: loadStop.id }).from(loadStop).where(eq(loadStop.loadId, loadId));
-  const tripStops = db.select({ id: tripStop.id }).from(tripStop).where(inArray(tripStop.loadStopId, stops));
-  const trips = db.select({ id: tripStop.tripId }).from(tripStop).where(inArray(tripStop.loadStopId, stops));
+  // Trip stops serving this load's stops, not skipped, on trips not cancelled.
+  const tripStops = db
+    .select({ id: tripStop.id })
+    .from(tripStop)
+    .innerJoin(trip, eq(trip.id, tripStop.tripId))
+    .where(and(inArray(tripStop.loadStopId, stops), isNull(tripStop.skippedAt), isNull(trip.cancelledAt)));
+  // A document linked to a whole trip counts only when that trip carries no
+  // other load: on a two-load trip a POD must name its stop or load.
+  const trips = db
+    .select({ id: tripStop.tripId })
+    .from(tripStop)
+    .innerJoin(trip, eq(trip.id, tripStop.tripId))
+    .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+    .where(isNull(trip.cancelledAt))
+    .groupBy(tripStop.tripId)
+    .having(
+      and(
+        sql`bool_or(${loadStop.loadId} = ${loadId} and ${tripStop.skippedAt} is null)`,
+        sql`count(distinct ${loadStop.loadId}) = 1`,
+      ),
+    );
   const rows = await db
     .select({ type: document.type })
     .from(document)

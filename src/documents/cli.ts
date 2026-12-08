@@ -1,20 +1,67 @@
+import { inArray } from "drizzle-orm";
 import { type AuditDraft, audited } from "../cli/audit.js";
 import { usage } from "../cli/errors.js";
 import type { Command } from "../cli/runner.js";
-import { blobStoreFor } from "./blobStore.js";
+import type { Db } from "../db/client.js";
+import { blob } from "../db/schema/index.js";
+import { type BlobStore, blobStoreFor } from "./blobStore.js";
 import { purgeArchived } from "./store.js";
 
 // Documents are archived, never deleted, by the API. This is the one way to
 // delete them for good: archived documents older than a date, and the files
-// no remaining page names. Audited.
+// no remaining page names. It also sweeps orphans: files in the store with no
+// blob row, more than a day old (an upload that crashed or was refused after
+// its bytes went in). Audited.
+
+const ORPHAN_AGE_MS = 24 * 3600_000;
+const BATCH = 500;
+
+// Of these keys, those with no blob row now.
+async function withoutRow(db: Db, keys: string[]): Promise<string[]> {
+  if (keys.length === 0) return [];
+  const rows = await db.select({ sha256: blob.sha256 }).from(blob).where(inArray(blob.sha256, keys));
+  const known = new Set(rows.map((r) => r.sha256));
+  return keys.filter((k) => !known.has(k));
+}
+
+async function orphansOf(db: Db, store: BlobStore, now: number): Promise<string[]> {
+  const found: string[] = [];
+  let batch: string[] = [];
+  for await (const item of store.list()) {
+    if (now - item.modifiedAt.getTime() < ORPHAN_AGE_MS) continue;
+    batch.push(item.sha256);
+    if (batch.length >= BATCH) {
+      found.push(...(await withoutRow(db, batch)));
+      batch = [];
+    }
+  }
+  found.push(...(await withoutRow(db, batch)));
+  return found;
+}
+
+// Deletes files, each only while no blob row names it: an upload of the same
+// bytes may have recreated the row since. Returns how many the store refused.
+async function deleteFiles(db: Db, store: BlobStore, keys: string[]): Promise<number> {
+  let failed = 0;
+  for (let i = 0; i < keys.length; i += BATCH) {
+    for (const sha of await withoutRow(db, keys.slice(i, i + BATCH))) {
+      try {
+        await store.delete(sha);
+      } catch {
+        failed += 1;
+      }
+    }
+  }
+  return failed;
+}
 
 const purge: Command = {
   name: "document purge",
   synopsis: "--archived-before YYYY-MM-DD [--dry-run]",
   summary:
     "Delete for good documents archived before the date (never one that backs a live invoice), with their " +
-    "pages, links and access log, and remove files no remaining page uses from the document store. " +
-    "--dry-run counts and deletes nothing.",
+    "pages, links and access log, and remove files no remaining page uses from the document store, " +
+    "and files more than a day old that no record names. --dry-run counts and deletes nothing.",
   options: { "archived-before": { type: "string" }, "dry-run": { type: "boolean" } },
   prepare(input, { config }) {
     const value = input.string("archived-before");
@@ -25,18 +72,22 @@ const purge: Command = {
     if (before.getTime() > Date.now()) throw usage("--archived-before must not be in the future");
     const dryRun = input.flag("dry-run");
     return async ({ db }) => {
+      const store = blobStoreFor(config.documents);
       if (dryRun) {
         const counted = await db.transaction((tx) => purgeArchived(tx, before, true));
+        const orphans = await orphansOf(db, store, Date.now());
         return {
           data: {
             dryRun: true,
             documents: counted.documents,
             kept: counted.kept,
             files: counted.blobs.length,
+            orphans: orphans.length,
           },
           text: [
             `would delete ${counted.documents} archived documents and ${counted.blobs.length} files`,
             `kept (backing a live invoice): ${counted.kept}`,
+            `would delete ${orphans.length} orphaned files`,
           ],
         };
       }
@@ -51,25 +102,20 @@ const purge: Command = {
         return result;
       });
       // After commit: a file whose row is gone is never served again.
-      const store = blobStoreFor(config.documents);
-      let failed = 0;
-      for (const sha of done.blobs) {
-        try {
-          await store.delete(sha);
-        } catch {
-          failed += 1;
-        }
-      }
+      const orphans = await orphansOf(db, store, Date.now());
+      const failed = await deleteFiles(db, store, [...done.blobs, ...orphans]);
       return {
         data: {
           dryRun: false,
           documents: done.documents,
           kept: done.kept,
           files: done.blobs.length,
+          orphans: orphans.length,
           filesFailed: failed,
         },
         text: [
-          `deleted ${done.documents} archived documents and ${done.blobs.length - failed} files`,
+          `deleted ${done.documents} archived documents, ${done.blobs.length} of their files and ` +
+            `${orphans.length} orphaned files`,
           `kept (backing a live invoice): ${done.kept}`,
           ...(failed ? [`files the store refused to delete (left behind, harmless): ${failed}`] : []),
         ],

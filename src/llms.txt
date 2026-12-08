@@ -273,7 +273,7 @@ revenue of open loads not invoiced. Names are unique among active customers, ign
 no delete. `requiredDocuments` (document types, any but `other`, each once) are needed on a delivered freight load
 before it is invoiced; `podFromBol: true` lets a BOL stand in for the POD. A new customer that names neither takes
 the fleet default: GET /v1/settings/required-documents (`customers:read`) and PUT (`customers:write`)
-`{requiredDocuments, podFromBol}`; changing it leaves existing customers alone and writes `settings.updated`.
+`{requiredDocuments, podFromBol}`; changing it leaves existing customers alone and writes `document_defaults.updated`.
 
 ## Loads
 
@@ -432,7 +432,7 @@ newest first; `type`, `loadId`, `loadStopId`, `tripId`, `tripStopId`, `driverId`
 `customerId`, `tag`, `q`,
 `archived`) and GET /v1/documents/{id} need `blobs:read` (every document) or `blobs:read:self`. PATCH
 /v1/documents/{id} changes only what it names (`links` and `audience` are whole lists). DELETE archives (204): an
-archived document leaves the lists unless `archived=true`; one backing a live invoice is 409 `document-in-use`.
+archived document leaves the lists unless `archived=true`, and a `:self` caller no longer reads it; one backing a live invoice is 409 `document-in-use`.
 `blobs:write` changes any document and `blobs:delete` archives any; others change and archive their own upload for
 24 hours. Money documents (rate_confirmation, accessorial, invoice_backup) also need `rates:read`, else they are
 absent. A `:self` caller (driver, truck device) sees what it uploaded, what is linked to its own trips not
@@ -464,8 +464,8 @@ been departed on a trip not cancelled, else 409 `load-not-delivered`; a load can
 for its fee: a `tonu` line and no linehaul or fuel_surcharge line (409 `load-tonu-lines`); no other cancelled load
 (409 `load-cancelled`). Any invoice needs at least one line and a total above zero (409 `load-no-revenue`), and a
 load already invoiced is 409 `load-invoiced`. An open freight load also needs its customer's `requiredDocuments`
-among the documents (not archived) linked to the load, its stops, the trip stops serving them or the trips carrying
-them, else 409 `documents-missing` with `missing: [types]`; `waiveDocuments: {reason}` issues anyway, and the invoice
+among the documents (not archived) linked to the load, its stops, the trip stops serving them (not skipped, trips not
+cancelled) or a trip carrying it and no other load, else 409 `documents-missing` with `missing: [types]`; `waiveDocuments: {reason}` issues anyway, and the invoice
 answers `documentsWaived: {reason}` (null otherwise), the `invoice.created` event carrying the reason and the
 missing types. PATCH /v1/invoices/{id} `{invoiceNumber?, invoicedOn?, dueOn?,
 notes?}` changes only what it names (a new date does not move the due date). POST /v1/invoices/{id}/void

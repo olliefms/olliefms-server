@@ -30,8 +30,8 @@ live, and how to look into one.
   every driver, a permit for whoever drives truck 12, a terminal's yard rules.
   See "Driver resources" below.
 - **Documents are archived, not deleted, through the API.** An archived
-  document leaves the lists (`?archived=true` shows them) and keeps its pages
-  and links. One that backs a live invoice (linked to an invoiced load, one of
+  document leaves the lists (`?archived=true` shows them to the office) and
+  keeps its pages and links. Drivers and truck devices no longer see it. One that backs a live invoice (linked to an invoiced load, one of
   its stops, a trip stop serving one of them, or a trip carrying one) can't be
   archived (409 `document-in-use`); void the invoice first. Old archived
   documents can be deleted for good from the command line (see "Purging").
@@ -72,13 +72,14 @@ live, and how to look into one.
 | `S3_REGION` | `us-east-1` | `s3` only. R2 takes `auto` |
 | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | | `s3` only, required. Or `S3_ACCESS_KEY_ID_FILE` and `S3_SECRET_ACCESS_KEY_FILE`, read when the store is first used |
 | `S3_FORCE_PATH_STYLE` | `on` | `s3` only. `off` addresses the bucket as `<bucket>.<endpoint host>` |
-| `DOCUMENT_MAX_MB` | `25` | One upload, every page together (1 to 200) |
+| `DOCUMENT_MAX_MB` | `25` | One upload, every page together (1 to 200). An upload is held in memory while it is checked, about twice this per request at worst, so size the server for it |
 | `DOCUMENT_LINK_TTL_SECONDS` | `300` | How long a signed page link works (30 to 3600) |
 | `DOCUMENT_ACCESS_LOG_RETENTION_DAYS` | `365` | How long the access log keeps a row (0 to 36500; `0` keeps it for ever) |
 
 An `S3_*` setting with `DOCUMENT_STORE=fs` fails boot, so a half-finished
 switch is noticed. The S3 key needs `s3:PutObject`, `s3:GetObject` and
-`s3:DeleteObject` on `arn:aws:s3:::<bucket>/documents/*`, and nothing else.
+`s3:DeleteObject` on `arn:aws:s3:::<bucket>/documents/*`, and `s3:ListBucket`
+on `arn:aws:s3:::<bucket>` (used only by `document purge`), and nothing else.
 Objects are written under `documents/ab/cd/<sha256>`.
 
 **Egress:** with `s3`, the server calls `S3_ENDPOINT` over HTTPS (or HTTP if
@@ -99,7 +100,8 @@ a phone can't be taken back from the server. The response is sent with
 browser can't run anything.
 
 `POST /v1/documents/{id}/pages/{n}/link` returns a URL that serves that one
-page to whoever holds it for `DOCUMENT_LINK_TTL_SECONDS`, for a phone's PDF
+page to whoever holds it for `DOCUMENT_LINK_TTL_SECONDS` (and only while the
+person who asked for it can still sign in), for a phone's PDF
 viewer that can't send a bearer. The link is an HMAC signed with a key derived
 from `AUTH_SECRET`: rotating `AUTH_SECRET` ends every link at once. The
 server streams the bytes in both cases, even with S3, so the bucket stays
@@ -142,8 +144,10 @@ A customer's `requiredDocuments` lists the types an invoice for its loads
 needs (any type but `other`), such as `["pod", "bol"]`. `podFromBol: true`
 lets a BOL stand in for the POD for customers who take a signed BOL as proof
 of delivery. `POST /v1/invoices` for a delivered freight load counts the live
-documents linked to the load, its stops, the trip stops serving them and the
-trips carrying them. If any type is missing it answers 409
+documents linked to the load, its stops, the trip stops serving them (not
+skipped, on trips not cancelled) and the trips carrying it. A document linked
+to a whole trip counts only when that trip carries no other load: on a trip
+with two loads, link each POD to its stop or its load. If any type is missing it answers 409
 `documents-missing` with `missing: [...]`.
 
 - **Fleet default:** `GET`/`PUT /v1/settings/required-documents`
@@ -165,6 +169,11 @@ olliefms document purge --archived-before 2025-01-01 --dry-run
 olliefms document purge --archived-before 2025-01-01
 ```
 
+Each run also deletes **orphaned files**: files in the store that no record
+names and that are more than a day old, left by an upload that crashed
+between storing its bytes and writing its rows. Uploads are checked before
+any byte is stored, so a refused upload leaves nothing behind.
+
 `--dry-run` counts and changes nothing. A document that backs a live invoice
 is kept and counted as `kept`. The run is in the audit log
 (`document purge`). Files are removed from the store after the database
@@ -177,7 +186,8 @@ With `fs`, every instance must see the same directory (one host, or a shared
 volume): an instance that didn't receive an upload answers 503
 `store-unavailable` for its pages. Use `s3` for a deployment on several
 hosts. Uploads write the files before the records, so a crash between the two
-leaves only a file no page names, which is harmless.
+leaves only a file no page names, which is harmless and which `document
+purge` sweeps up a day later.
 
 ## Backups
 

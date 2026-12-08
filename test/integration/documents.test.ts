@@ -1,11 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { document, events, principal } from "../../src/db/schema/index.js";
-import { purgeArchived } from "../../src/documents/store.js";
+import { fsBlobStore, sha256Of } from "../../src/documents/blobStore.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { cli } from "../helpers/cli.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -194,6 +195,22 @@ describe("documents", () => {
     expect(created).toMatchObject({ type: "document.created" });
   });
 
+  it("serves a page whose file name is not Latin-1", async () => {
+    const form = new FormData();
+    form.set("metadata", JSON.stringify({ type: "bol" }));
+    form.append("page", new Blob([PDF as Uint8Array<ArrayBuffer>]), "John’s BOL 📄.pdf");
+    const doc = await ok(
+      t.app.request("/v1/documents", { method: "POST", headers: dispatcher, body: form }),
+      201,
+    );
+    expect((doc.pages as Rec[])[0]?.filename).toBe("John’s BOL 📄.pdf");
+    const res = await send(dispatcher, "GET", `/v1/documents/${doc.id}/pages/1/content`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toBe(
+      `inline; filename="John_s BOL _.pdf"; filename*=UTF-8''${encodeURIComponent("John’s BOL 📄.pdf").replace(/'/g, "%27")}`,
+    );
+  });
+
   it("refuses files that are not documents, empty pages, unknown links and oversize uploads", async () => {
     await refused(upload(dispatcher, { type: "bol" }, [TEXT]), 415, "unsupported-media-type");
     await refused(upload(dispatcher, { type: "bol" }, [new Uint8Array()]), 400, "validation");
@@ -244,6 +261,14 @@ describe("documents", () => {
       "forbidden",
     );
     await refused(upload(driverUser, { type: "pod" }, [JPEG]), 403, "forbidden");
+    // A refused upload stores no bytes.
+    const refusedBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 7, 7, 7, n]);
+    await refused(
+      upload(driverUser, { type: "pod", links: [{ kind: "trip", id: other.trip.id }] }, [refusedBytes]),
+      403,
+      "forbidden",
+    );
+    expect(await fsBlobStore(storeDir).get(sha256Of(refusedBytes))).toBeNull();
 
     // The office's BOL on the driver's load is theirs to read; the rate con
     // on it, and a document on another trip, are not.
@@ -310,6 +335,9 @@ describe("documents", () => {
     await refused(send(dispatcher, "DELETE", `/v1/documents/${receipt.id}`), 403, "forbidden");
     expect((await send(driverUser, "DELETE", `/v1/documents/${receipt.id}`)).status).toBe(204);
     expect((await send(driverUser, "DELETE", `/v1/documents/${receipt.id}`)).status).toBe(204);
+    // Archived: gone for the driver, still there for the office.
+    expect((await send(driverUser, "GET", `/v1/documents/${receipt.id}`)).status).toBe(404);
+    expect((await send(owner, "GET", `/v1/documents/${receipt.id}`)).status).toBe(200);
     expect((await send(owner, "GET", `/v1/documents/${receipt.id}`)).status).toBe(200);
     expect(idsOf(await ok(send(owner, "GET", "/v1/documents?limit=200")))).not.toContain(receipt.id);
     expect(idsOf(await ok(send(owner, "GET", "/v1/documents?archived=true&limit=200")))).toContain(
@@ -570,16 +598,77 @@ describe("documents required before an invoice", () => {
       .update(document)
       .set({ archivedAt: longAgo, archivedBy: ownerRow?.id ?? null })
       .where(eq(document.id, backingId));
-    const cutoff = new Date("2021-01-01T00:00:00Z");
+    const cutoff = "2021-01-01";
 
-    const dry = await t.db.transaction((tx) => purgeArchived(tx, cutoff, true));
-    expect(dry).toMatchObject({ documents: 1, kept: 1 });
-    expect(dry.blobs).toHaveLength(1);
+    // An orphan: bytes in the store no row names, two days old; and a fresh one, kept.
+    const store = fsBlobStore(storeDir);
+    const orphan = new TextEncoder().encode(`%PDF-1.7\n%orphan ${Date.now()}\n`);
+    const fresh = new TextEncoder().encode(`%PDF-1.7\n%fresh orphan ${Date.now()}\n`);
+    await store.put(sha256Of(orphan), orphan);
+    await store.put(sha256Of(fresh), fresh);
+    const sha = sha256Of(orphan);
+    const twoDaysAgo = new Date(Date.now() - 48 * 3600_000);
+    await utimes(join(storeDir, sha.slice(0, 2), sha.slice(2, 4), sha), twoDaysAgo, twoDaysAgo);
+    const env = { DOCUMENT_STORE_PATH: storeDir };
+    const args = ["document", "purge", "--archived-before", cutoff, "--json"];
+
+    const dry = await cli(t, [...args, "--dry-run"], { env });
+    expect(dry.code, dry.stderr).toBe(0);
+    expect(dry.json()).toMatchObject({ dryRun: true, documents: 1, kept: 1, files: 1, orphans: 1 });
     expect(await t.db.select().from(document).where(eq(document.id, old.id))).toHaveLength(1);
 
-    const done = await t.db.transaction((tx) => purgeArchived(tx, cutoff, false));
-    expect(done).toMatchObject({ documents: 1, kept: 1 });
+    const done = await cli(t, args, { env });
+    expect(done.code, done.stderr).toBe(0);
+    expect(done.json()).toMatchObject({ documents: 1, kept: 1, files: 1, orphans: 1, filesFailed: 0 });
     expect(await t.db.select().from(document).where(eq(document.id, old.id))).toHaveLength(0);
     expect(await t.db.select().from(document).where(eq(document.id, backingId))).toHaveLength(1);
+    expect(await store.get(sha256Of(unique))).toBeNull();
+    expect(await store.get(sha)).toBeNull();
+    expect(await store.get(sha256Of(fresh))).not.toBeNull();
+    expect(await readdir(storeDir)).not.toHaveLength(0);
+  });
+
+  it("counts a document on a whole trip only when the trip carries no other load", async () => {
+    const strict = await ok(
+      send(owner, "POST", "/v1/customers", { name: `Two-load Shipper ${n}`, requiredDocuments: ["pod"] }),
+      201,
+    );
+    const loadFor = async () =>
+      ok(
+        send(owner, "POST", "/v1/loads", {
+          customerId: strict.id,
+          stops: [
+            { type: "pickup", facilityId: pickup, appointmentStart: "2026-12-01T08:00" },
+            { type: "delivery", facilityId: delivery, appointmentStart: "2026-12-02T09:00" },
+          ],
+          rateItems: [{ type: "linehaul", amount: 500 }],
+        }),
+        201,
+      );
+    const a = await loadFor();
+    const b = await loadFor();
+    n += 1;
+    const crew = (await ok(send(owner, "POST", "/v1/drivers", { name: `Two-load D ${n}` }), 201)).id;
+    const truck = await ok(send(owner, "POST", "/v1/trucks", { unitNumber: `TWO-${n}` }), 201);
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [crew] }));
+    const [aPick, aDrop] = a.stops as Rec[];
+    const [bPick, bDrop] = b.stops as Rec[];
+    let trip = await ok(
+      send(dispatcher, "POST", "/v1/trips", {
+        truckId: truck.id,
+        driverId: crew,
+        stops: [aPick, bPick, aDrop, bDrop].map((s) => ({ loadStopId: s?.id })),
+      }),
+      201,
+    );
+    trip = await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    await deliver(trip);
+    await ok(upload(dispatcher, { type: "pod", links: [{ kind: "trip", id: trip.id }] }, [PNG]), 201);
+    const first = await send(owner, "POST", "/v1/invoices", { loadId: a.id });
+    expect(await first.json()).toMatchObject({ type: `${PROBLEM}documents-missing`, missing: ["pod"] });
+    // Linked to load A's delivery stop, it counts for A and not for B.
+    await ok(upload(dispatcher, { type: "pod", links: [{ kind: "loadStop", id: aDrop?.id }] }, [PNG]), 201);
+    await ok(send(owner, "POST", "/v1/invoices", { loadId: a.id }), 201);
+    await refused(send(owner, "POST", "/v1/invoices", { loadId: b.id }), 409, "documents-missing");
   });
 });

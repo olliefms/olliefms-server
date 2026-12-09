@@ -205,9 +205,9 @@ describe("facility re-geocode after a demotion", () => {
 
 // "blocked": the demotion is waiting on the owner lock the geocode transaction holds.
 // A response: the demotion committed while the coordinate update was still gated.
-async function raceDemotion(demotion: Promise<Response>): Promise<"blocked" | Response> {
+async function raceDemotion(demotion: Response | Promise<Response>): Promise<"blocked" | Response> {
   let settled: Response | undefined;
-  const done = demotion.then((res) => {
+  const done = Promise.resolve(demotion).then((res) => {
     settled = res;
     return res;
   });

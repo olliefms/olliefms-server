@@ -32,12 +32,14 @@ afterAll(async () => {
 });
 
 describe("S3 blob store", () => {
-  it("puts, gets and deletes by SHA-256, and answers null for a missing key", async () => {
+  it("puts, checks, gets and deletes by SHA-256, and answers null for a missing key", async () => {
     const bytes = new TextEncoder().encode("%PDF-1.7 s3 test");
     const sha = sha256Of(bytes);
     expect(await store.get(sha)).toBeNull();
+    expect(await store.has(sha)).toBe(false);
     await store.put(sha, bytes);
     await store.put(sha, bytes);
+    expect(await store.has(sha)).toBe(true);
     expect(await store.get(sha)).toEqual(bytes);
     const listed: string[] = [];
     for await (const item of store.list()) {

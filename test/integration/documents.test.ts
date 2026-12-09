@@ -1,10 +1,11 @@
 import { mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { document, events, principal } from "../../src/db/schema/index.js";
+import { blob, document, events, principal } from "../../src/db/schema/index.js";
 import { fsBlobStore, sha256Of } from "../../src/documents/blobStore.js";
+import { lockBlob } from "../../src/documents/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { cli } from "../helpers/cli.js";
 import { enrol, unlock } from "../helpers/devices.js";
@@ -633,6 +634,82 @@ describe("documents required before an invoice", () => {
     expect(await store.get(sha)).toBeNull();
     expect(await store.get(sha256Of(fresh))).not.toBeNull();
     expect(await readdir(storeDir)).not.toHaveLength(0);
+  });
+
+  describe("a purge and an upload of the same bytes", () => {
+    const pathOf = (sha: string) => join(storeDir, sha.slice(0, 2), sha.slice(2, 4), sha);
+    const twoDaysAgo = () => new Date(Date.now() - 48 * 3600_000);
+    // Until some transaction waits on an advisory lock.
+    async function blocked() {
+      for (let i = 0; i < 200; i++) {
+        const rows = await t.db.execute(
+          sql`select 1 from pg_locks where locktype = 'advisory' and not granted limit 1`,
+        );
+        if (rows.rows.length) return;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      throw new Error("nothing waited on the lock");
+    }
+
+    it("a purge keeps an old orphan whose upload commits while it checks", async () => {
+      const bytes = new TextEncoder().encode(`%PDF-1.7\n%purge race keep ${Date.now()}\n`);
+      const sha = sha256Of(bytes);
+      await fsBlobStore(storeDir).put(sha, bytes);
+      await utimes(pathOf(sha), twoDaysAgo(), twoDaysAgo());
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      let locked = () => {};
+      const lockTaken = new Promise<void>((r) => {
+        locked = r;
+      });
+      // An upload's transaction, between its lock and its commit.
+      const upload = t.db.transaction(async (tx) => {
+        await lockBlob(tx, sha, true);
+        await tx.insert(blob).values({ sha256: sha, size: bytes.byteLength, mediaType: "application/pdf" });
+        locked();
+        await held;
+      });
+      await lockTaken;
+      const env = { DOCUMENT_STORE_PATH: storeDir };
+      const purge = cli(t, ["document", "purge", "--archived-before", "2000-01-01", "--json"], { env });
+      await blocked();
+      release();
+      await upload;
+      const done = await purge;
+      expect(done.code, done.stderr).toBe(0);
+      expect(await fsBlobStore(storeDir).get(sha)).not.toBeNull();
+    });
+
+    it("an upload writes again bytes a purge deleted before its rows committed", async () => {
+      const bytes = new TextEncoder().encode(`%PDF-1.7\n%purge race rewrite ${Date.now()}\n`);
+      const sha = sha256Of(bytes);
+      // Already stored, so the upload's first write does nothing.
+      await fsBlobStore(storeDir).put(sha, bytes);
+      let release = () => {};
+      const held = new Promise<void>((r) => {
+        release = r;
+      });
+      let locked = () => {};
+      const lockTaken = new Promise<void>((r) => {
+        locked = r;
+      });
+      // A purge's transaction: the file's lock, then the delete.
+      const purge = t.db.transaction(async (tx) => {
+        await lockBlob(tx, sha, false);
+        locked();
+        await held;
+        await rm(pathOf(sha));
+      });
+      await lockTaken;
+      const res = upload(owner, { type: "other", title: "Raced" }, [bytes]);
+      await blocked();
+      release();
+      await purge;
+      await ok(res, 201);
+      expect(await fsBlobStore(storeDir).get(sha)).not.toBeNull();
+    });
   });
 
   it("counts a document on a whole trip only when the trip carries no other load", async () => {

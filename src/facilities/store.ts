@@ -323,13 +323,17 @@ const changedNames = (next: Partial<FacilityRow>) => [
 
 // Forget the coordinates and geocode the address again, whatever they were:
 // for an address no geocoder matched, one whose geocoding gave up, or one the
-// geocoder placed wrong. A time zone set by hand stays. Undefined when there
-// is no such facility.
+// geocoder placed wrong. A time zone set by hand stays; one looked up from the
+// old coordinates falls back to the state's (or none), and a new one is handed
+// on to the terminals at the facility, as updateFacility does. Undefined when
+// there is no such facility.
 export async function regeocodeFacility(
   tx: Tx,
   actor: SignedIn,
   id: string,
 ): Promise<FacilityRow | undefined> {
+  // Before the row lock, in the order terminal writes take them.
+  await lockTerminals(tx);
   const [before] = await tx.select().from(facility).where(eq(facility.id, id)).for("update");
   if (!before) return undefined;
   const where = located.awaiting("pending");
@@ -344,6 +348,7 @@ export async function regeocodeFacility(
   if (!Object.keys(next).length) return before;
   const [row] = await tx.update(facility).set(next).where(eq(facility.id, id)).returning();
   if (!row) throw new Error("regeocodeFacility: update returned no row");
+  await handOnTimeZone(tx, actor, id, next.timezone);
   event(tx, actor, "facility.updated", row.id, changePayload("facility", before, row, changedNames(next)));
   return row;
 }

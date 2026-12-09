@@ -15,13 +15,17 @@ import type { DocumentsConfig } from "../config.js";
 // the rows, so a row never names bytes that are missing. Bytes whose rows were
 // never written (a crash, or a write refused after the bytes went in) are left
 // behind: harmless, and `document purge` deletes files with no blob row once
-// they are a day old.
+// they are a day old. An upload of bytes already stored (an old orphan, or a
+// file whose rows a purge just deleted) can meet a purge deleting them; the
+// upload checks with `has` after its rows commit and writes them again (see
+// lockBlob in src/documents/store.ts).
 
 export interface BlobStore {
   readonly kind: "fs" | "s3";
   put(sha256: string, bytes: Uint8Array): Promise<void>;
   // Null when the store has no such key.
   get(sha256: string): Promise<Uint8Array | null>;
+  has(sha256: string): Promise<boolean>;
   delete(sha256: string): Promise<void>;
   // Every stored key with its last change, in no particular order.
   list(): AsyncIterable<{ sha256: string; modifiedAt: Date }>;
@@ -70,6 +74,7 @@ export function fsBlobStore(root: string): BlobStore {
         throw err;
       }
     },
+    has: (sha256) => exists(pathOf(sha256)),
     async delete(sha256) {
       await rm(pathOf(sha256), { force: true });
     },
@@ -177,6 +182,13 @@ export function s3BlobStore(settings: S3Settings, fetcher: typeof fetch = fetch)
       }
       if (!res.ok) throw new BlobStoreError(`S3 GET answered ${res.status}`);
       return new Uint8Array(await res.arrayBuffer());
+    },
+    async has(sha256) {
+      const res = await send("HEAD", sha256);
+      await res.body?.cancel();
+      if (res.status === 404) return false;
+      if (!res.ok) throw new BlobStoreError(`S3 HEAD answered ${res.status}`);
+      return true;
     },
     async delete(sha256) {
       const res = await send("DELETE", sha256);

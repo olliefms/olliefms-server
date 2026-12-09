@@ -1330,16 +1330,27 @@ async function writeActuals(
 // stop neither departed nor skipped), only into times nobody has set, and
 // only while nobody paused the geofence on the stop; anything else is left as
 // it is, so a person's entry always wins and a repeated job writes nothing new.
-// True when something was written.
+// `crew` is the truck and drivers whose points gave the times; when the trip
+// no longer has exactly that crew under its lock, nothing is written and the
+// answer is "crew-changed", so the caller judges again. True when something
+// was written.
 export async function applyGeofenceTimes(
   tx: Tx,
   tripId: string,
   stopId: string,
   times: { arrival?: Date | undefined; departure?: Date | undefined },
+  crew: { truckId: string | null; driverId: string | null; coDriverId: string | null },
   now = new Date(),
-): Promise<boolean> {
+): Promise<boolean | "crew-changed"> {
   const before = await lockTrip(tx, tripId);
   if (!before || (before.status !== "dispatched" && before.status !== "in_transit")) return false;
+  if (
+    before.truckId !== crew.truckId ||
+    before.driverId !== crew.driverId ||
+    before.coDriverId !== crew.coDriverId
+  ) {
+    return "crew-changed";
+  }
   const loads = await loadsOfStops(tx, tripId);
   await lockLoads(tx, loads);
   const was = await lockedTrip(tx, tripId);

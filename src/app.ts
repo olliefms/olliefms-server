@@ -1,5 +1,6 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { bodyLimit } from "hono/body-limit";
+import { createMiddleware } from "hono/factory";
 import { mountActions } from "./actions/registry.js";
 import type { Config } from "./config.js";
 import { BUILTIN_ISSUER } from "./core/auth/directory.js";
@@ -32,6 +33,8 @@ import { noteRefusal, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountCustomerRoutes } from "./customers/routes.js";
+import { blobStoreFor } from "./documents/blobStore.js";
+import { DOCUMENT_UPLOAD_PATH, mountDocumentRoutes, UPLOAD_OVERHEAD_BYTES } from "./documents/routes.js";
 import { mountDriverRoutes } from "./drivers/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
@@ -121,10 +124,30 @@ function limitUnauthenticatedAuthBody() {
 }
 
 function limitAuthenticatedBody() {
-  return bodyLimit({
+  const limit = bodyLimit({
     maxSize: AUTHENTICATED_BODY_MAX,
     onError: () => {
       throw new Problem(413, "payload-too-large", "Payload Too Large", "Request body exceeds 1 MiB");
+    },
+  });
+  // A document upload has its own, wider limit (limitDocumentUpload).
+  return createMiddleware<PrincipalEnv>(async (c, next) => {
+    if (c.req.method === "POST" && c.req.path === DOCUMENT_UPLOAD_PATH) return next();
+    return limit(c, next);
+  });
+}
+
+// DOCUMENT_MAX_MB for the files, plus the multipart envelope around them.
+function limitDocumentUpload(maxBytes: number) {
+  return bodyLimit({
+    maxSize: maxBytes + UPLOAD_OVERHEAD_BYTES,
+    onError: () => {
+      throw new Problem(
+        413,
+        "payload-too-large",
+        "Payload Too Large",
+        `The upload exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB (DOCUMENT_MAX_MB)`,
+      );
     },
   });
 }
@@ -256,6 +279,7 @@ export function buildApp(deps: AppDeps) {
   // body never reaches the wider limit that covers the authenticated routes.
   app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
+  app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
   app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));
   // A path or method no route declares requires a signed-in caller, then falls
   // through to 404 or 405.
@@ -309,6 +333,7 @@ export function buildApp(deps: AppDeps) {
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);
+  mountDocumentRoutes(app, bound, deps.blobStore ?? blobStoreFor(deps.config.documents));
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

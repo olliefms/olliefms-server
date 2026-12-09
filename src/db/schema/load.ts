@@ -341,6 +341,8 @@ export const invoice = pgTable(
     voidedAt: timestamp("voided_at", { withTimezone: true }),
     voidedBy: uuid("voided_by").references(() => principal.id),
     voidReason: text("void_reason"),
+    // Issued without the customer's required documents, and why (review D3).
+    documentsWaivedReason: text("documents_waived_reason"),
     status: text("status", { enum: INVOICE_STATUSES })
       .notNull()
       .generatedAlwaysAs(

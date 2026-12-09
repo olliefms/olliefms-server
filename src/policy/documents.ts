@@ -1,0 +1,212 @@
+import type { SQL } from "drizzle-orm";
+import type { SignedIn } from "../core/auth/principal.js";
+import { inReach, reachFilter, reachOf } from "../core/auth/reach.js";
+import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
+import type { Tx } from "../db/client.js";
+import { type DocumentType, DRIVER_UPLOAD_TYPES, MONEY_DOCUMENT_TYPES } from "../db/schema/index.js";
+import {
+  type AudienceRef,
+  DOCUMENT_KIND,
+  type DocumentRecord,
+  isOwnDocument,
+  type LinkRef,
+  ownDocuments,
+  tripsOfLinks,
+} from "../documents/store.js";
+import { registerEventVisibility } from "../events/policy.js";
+import { fields, internal, present } from "./present.js";
+
+// Who may see and change documents.
+// - blobs:read reads every document; blobs:read:self (drivers, truck devices)
+//   the caller's own: ones it uploaded, and ones linked to a trip of its own
+//   or a load such a trip carries.
+// - Money documents (rate confirmation, accessorial, invoice backup) need
+//   rates:read as well, whatever the reach: without it they are not there.
+// - blobs:write uploads and changes any document; blobs:write:self uploads a
+//   driver's paper types to its own trips, and changes its own upload for a
+//   day after.
+// - blobs:delete archives any document; an uploader archives its own for a
+//   day after (src/documents/store.ts refuses one that backs a live invoice).
+
+export const OWN_EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export const documentReadReach = (p: SignedIn) => reachOf(p, SCOPE.blobsRead);
+export const documentWriteReach = (p: SignedIn) => reachOf(p, SCOPE.blobsWrite);
+
+export const hiddenTypesFor = (p: SignedIn): readonly DocumentType[] =>
+  covers(p.scopes, SCOPE.ratesRead) ? [] : MONEY_DOCUMENT_TYPES;
+
+// The list filter for the caller's read reach: undefined for all.
+export function documentReadFilter(db: Pick<Tx, "select">, p: SignedIn): SQL | "none" | undefined {
+  return reachFilter<SQL | "none" | undefined>(documentReadReach(p), {
+    all: () => undefined,
+    nothing: () => "none",
+    driver: (driverId) => ownDocuments(db, { driverId, principalId: p.principalId }),
+    truck: (truckId) => ownDocuments(db, { truckId, principalId: p.principalId }),
+  });
+}
+
+export async function canReadDocument(
+  db: Pick<Tx, "select">,
+  p: SignedIn,
+  row: DocumentRecord,
+  // True where an archived document still counts (archiving again, or the
+  // 409 a change to it answers).
+  evenArchived = false,
+): Promise<boolean> {
+  if (hiddenTypesFor(p).includes(row.type)) return false;
+  const filter = documentReadFilter(db, p);
+  if (filter === "none") return false;
+  if (filter === undefined) return true;
+  // An archived document is gone for a :self caller; the office still reads it.
+  if (row.archivedAt && !evenArchived) return false;
+  return isOwnDocument(db, row.id, filter);
+}
+
+// Every link reaches a trip of the caller's own, and there is at least one.
+async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]): Promise<boolean> {
+  if (links.length === 0) return false;
+  const reach = documentWriteReach(p);
+  for (const link of links) {
+    if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;
+    const crews = await tripsOfLinks(db, [link]);
+    const mine = crews.some((t) =>
+      inReach(reach, { driverProfileIds: [t.driverId, t.coDriverId], truckId: t.truckId }),
+    );
+    if (!mine) return false;
+  }
+  return true;
+}
+
+// Whether the caller may create a document of this type with these links.
+// An audience (driver resources) is set only with blobs:write.
+export async function mayCreateDocument(
+  db: Pick<Tx, "select">,
+  p: SignedIn,
+  type: DocumentType,
+  links: LinkRef[],
+  audience: AudienceRef[] = [],
+): Promise<boolean> {
+  const reach = documentWriteReach(p);
+  if (reach.kind === "all") return !hiddenTypesFor(p).includes(type);
+  if (reach.kind === "none" || audience.length > 0) return false;
+  if (!DRIVER_UPLOAD_TYPES.includes(type)) return false;
+  return linksAreOwn(db, p, links);
+}
+
+const ownRecent = (p: SignedIn, row: DocumentRecord, now: Date) =>
+  row.uploadedBy === p.principalId && now.getTime() - row.createdAt.getTime() <= OWN_EDIT_WINDOW_MS;
+
+export async function mayUpdateDocument(
+  db: Pick<Tx, "select">,
+  p: SignedIn,
+  before: DocumentRecord,
+  type: DocumentType,
+  links: LinkRef[],
+  audienceChanged = false,
+  now = new Date(),
+): Promise<boolean> {
+  if (!(await canReadDocument(db, p, before))) return false;
+  const reach = documentWriteReach(p);
+  if (reach.kind === "all") return !hiddenTypesFor(p).includes(type);
+  if (reach.kind === "none" || audienceChanged || !ownRecent(p, before, now)) return false;
+  if (!DRIVER_UPLOAD_TYPES.includes(type)) return false;
+  return linksAreOwn(db, p, links);
+}
+
+// Whether the caller may archive the document; false is answered as 404 when
+// it cannot read it, 403 otherwise (the route decides).
+export function mayArchiveDocument(p: SignedIn, row: DocumentRecord, now = new Date()): boolean {
+  if (hasScope(p.scopes, SCOPE.blobsDelete)) return true;
+  return documentWriteReach(p).kind !== "none" && ownRecent(p, row, now);
+}
+
+export type DocumentPageView = {
+  number: number;
+  filename: string | null;
+  mediaType: string;
+  size: number;
+  sha256: string;
+};
+
+export type DocumentView = {
+  id: string;
+  type: DocumentType;
+  title: string | null;
+  notes: string | null;
+  expiresOn: string | null;
+  expired: boolean;
+  tags: string[];
+  pages: DocumentPageView[];
+  links: LinkRef[];
+  audience: AudienceRef[];
+  uploadedBy: string;
+  onBehalfOf: string[] | null;
+  archivedAt: string | null;
+  archivedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const SHOWN = fields<DocumentView>()(
+  "id",
+  "type",
+  "title",
+  "notes",
+  "expiresOn",
+  "expired",
+  "tags",
+  "pages",
+  "links",
+  "audience",
+  "uploadedBy",
+  "onBehalfOf",
+  "archivedAt",
+  "archivedBy",
+  "createdAt",
+  "updatedAt",
+);
+
+const today = (now: Date) => now.toISOString().slice(0, 10);
+
+function viewOf(row: DocumentRecord, now: Date): DocumentView {
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    notes: row.notes,
+    expiresOn: row.expiresOn,
+    expired: row.expiresOn !== null && row.expiresOn < today(now),
+    tags: row.tags,
+    pages: row.pages.map((pg) => ({
+      number: pg.position,
+      filename: pg.filename,
+      mediaType: pg.mediaType,
+      size: pg.size,
+      sha256: pg.sha256,
+    })),
+    links: row.links,
+    audience: row.audience,
+    uploadedBy: row.uploadedBy,
+    onBehalfOf: row.onBehalfOf,
+    archivedAt: row.archivedAt?.toISOString() ?? null,
+    archivedBy: row.archivedBy,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+// Called only for a document the caller may read: all of it is shown.
+export const presentDocument = (_p: SignedIn, row: DocumentRecord, now = new Date()) =>
+  present(internal(viewOf(row, now)), SHOWN);
+
+// A document's events: blobs:read sees them (money types only with
+// rates:read); an own reach sees those of the documents it wrote itself.
+registerEventVisibility(DOCUMENT_KIND, (p, e) => {
+  if (p.kind === "anonymous") return false;
+  const type = (e.payload as { type?: DocumentType } | null)?.type;
+  if (type && hiddenTypesFor(p).includes(type)) return false;
+  const reach = documentReadReach(p);
+  if (reach.kind === "all") return true;
+  return reach.kind === "own" && e.actorId === p.principalId;
+});

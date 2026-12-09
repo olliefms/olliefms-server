@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -46,6 +47,10 @@ export const customer = pgTable(
     mcNumber: text("mc_number"),
     dotNumber: text("dot_number"),
     notes: text("notes"),
+    // Document types every invoice for this customer needs on the load first
+    // (review D3). podFromBol: a BOL stands in for a missing POD.
+    requiredDocuments: text("required_documents").array().notNull().default(sql`'{}'::text[]`),
+    podFromBol: boolean("pod_from_bol").notNull().default(false),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
       .notNull()

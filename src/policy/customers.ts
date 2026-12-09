@@ -35,6 +35,8 @@ export type CustomerView = {
   mcNumber: string | null;
   dotNumber: string | null;
   notes: string | null;
+  requiredDocuments: string[];
+  podFromBol: boolean;
   archived: boolean;
   archivedAt: string | null;
   createdBy: string;
@@ -53,6 +55,8 @@ const ALL = fields<CustomerView>()(
   "mcNumber",
   "dotNumber",
   "notes",
+  "requiredDocuments",
+  "podFromBol",
   "archived",
   "archivedAt",
   "createdBy",
@@ -100,6 +104,8 @@ function viewOf(row: CustomerRow, exposure: Exposure | undefined): CustomerView 
     mcNumber: row.mcNumber,
     dotNumber: row.dotNumber,
     notes: row.notes,
+    requiredDocuments: row.requiredDocuments,
+    podFromBol: row.podFromBol,
     archived: row.archivedAt !== null,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdBy: row.createdBy,
@@ -121,3 +127,10 @@ registerChangeView<CustomerRow>(CUSTOMER_KIND, {
   view: (row) => viewOf(row, undefined),
   mask: (p) => customerFieldMask(p as SignedIn),
 });
+
+// The fleet's required-document defaults (src/customers/store.ts): seen by
+// whoever reads customers.
+registerEventVisibility(
+  "document_defaults",
+  (p) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.customersRead),
+);

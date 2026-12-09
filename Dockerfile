@@ -379,6 +379,10 @@ COPY package.json ./
 # write bits. node_modules is created in the runtime-deps stage as
 # 644/755, so this does not walk it.
 RUN chmod -R a+rX package.json dist
+# Where DOCUMENT_STORE=fs keeps document files in the image. Mount a volume
+# here (docker-compose.yml does), or the files go with the container.
+RUN mkdir -p /var/lib/olliefms/documents && chown -R olliefms /var/lib/olliefms && chmod 750 /var/lib/olliefms/documents
+ENV DOCUMENT_STORE_PATH=/var/lib/olliefms/documents
 # `docker compose exec server olliefms <command>`. The quoted delimiter keeps
 # "$@" for the shell that runs it.
 COPY --chmod=0755 <<"EOF" /usr/local/bin/olliefms

@@ -61,6 +61,7 @@ const DETAIL_FIELDS = {
   "principal disable": ["principalId", "previousStatus", "revoked"],
   "principal enable": ["principalId", "previousStatus", "revoked"],
   "device revoke": ["deviceId", "truckId", "changed", "credentialsDeleted"],
+  "document purge": ["archivedBefore", "documents", "kept", "files"],
   "idp key rotate": ["kid", "alg", "retired"],
   "idp client add": [
     "clientId",

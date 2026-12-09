@@ -665,6 +665,27 @@ describe("loads", () => {
     expect((byFacility.items as Rec[]).map((r) => r.id)).toContain(l.id);
     const cancelled = await ok(send(dispatcher, "GET", "/v1/loads?status=cancelled&limit=200"));
     expect((cancelled.items as Rec[]).every((r) => r.status === "cancelled")).toBe(true);
+    // Pickup dates are the first pickup's local date: 23:30 in Fort Worth on
+    // the 9th is the 10th in UTC, and still matches the 9th.
+    const late = await newLoad({
+      stops: [
+        { ...twoStops()[0], appointmentStart: "2027-03-09T23:30" },
+        { ...twoStops()[1], appointmentStart: "2027-03-11T09:00", appointmentEnd: "2027-03-11T11:00" },
+      ],
+    });
+    const on9th = await ok(
+      send(dispatcher, "GET", "/v1/loads?pickupFrom=2027-03-09&pickupTo=2027-03-09&limit=200"),
+    );
+    expect((on9th.items as Rec[]).map((r) => r.id)).toEqual([late.id]);
+    const from10th = await ok(send(dispatcher, "GET", "/v1/loads?pickupFrom=2027-03-10&limit=200"));
+    expect((from10th.items as Rec[]).map((r) => r.id)).not.toContain(late.id);
+    const until8th = await ok(send(dispatcher, "GET", "/v1/loads?pickupTo=2027-03-08&limit=200"));
+    expect((until8th.items as Rec[]).map((r) => r.id)).not.toContain(late.id);
+    expect((until8th.items as Rec[]).map((r) => r.id)).toContain(l.id);
+    expect(
+      (await send(dispatcher, "GET", "/v1/loads?pickupFrom=2027-03-10&pickupTo=2027-03-09")).status,
+    ).toBe(400);
+    expect((await send(dispatcher, "GET", "/v1/loads?pickupFrom=03/09/2027")).status).toBe(400);
     const paged = await ok(send(dispatcher, "GET", "/v1/loads?limit=1"));
     expect(paged.nextCursor).toEqual(expect.any(String));
 

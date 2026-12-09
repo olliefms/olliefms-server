@@ -1401,7 +1401,9 @@ async function snapshotPay(tx: Tx, row: TripRow) {
     const sources: Record<string, string | null> = {};
     for (const field of PAY_RATE_FIELDS) {
       const own = d.rates[field];
-      const fallback = d.terminalId ? d.terminalRates[field] : null;
+      // A terminal whose rate columns are all empty comes back from the left
+      // join as null, not as an object of nulls.
+      const fallback = d.terminalId && d.terminalRates ? d.terminalRates[field] : null;
       values[field] = own ?? fallback;
       sources[field] = own !== null ? DRIVER_KIND : fallback !== null ? "terminal" : null;
     }

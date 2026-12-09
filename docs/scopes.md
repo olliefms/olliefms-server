@@ -71,11 +71,11 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `facilities:delete` | `olliefms:facilities:delete` | all | O F | in use | Hard-delete a facility that no stop references |
 | `terminals:read` | `olliefms:terminals:read` | all | O F D B S | in use | Read terminal records |
 | `terminals:write` | `olliefms:terminals:write` | all | O F | in use | Create and update terminals |
-| `blobs:read` | `olliefms:blobs:read` | all | O F D B S | reserved: R24 | Read, list, search and download any document |
-| `blobs:write` | `olliefms:blobs:write` | all | O F D S | reserved: R24 | Upload, update and re-summarise any document |
-| `blobs:delete` | `olliefms:blobs:delete` | all | O F | reserved: R24 | Delete a document |
-| `blobs:read:self` | `olliefms:blobs:read:self` | own | O F V T | reserved: R24 | Read documents on own records and driver resources shared with the caller |
-| `blobs:write:self` | `olliefms:blobs:write:self` | own | O F V T | reserved: R24 | Upload documents to own records |
+| `blobs:read` | `olliefms:blobs:read` | all | O F D B S | in use | Read, list, search and download any document |
+| `blobs:write` | `olliefms:blobs:write` | all | O F D B S | in use | Upload and change any document |
+| `blobs:delete` | `olliefms:blobs:delete` | all | O F | in use | Archive any document |
+| `blobs:read:self` | `olliefms:blobs:read:self` | own | O F V T | in use | Read documents on own records and driver resources shared with the caller |
+| `blobs:write:self` | `olliefms:blobs:write:self` | own | O F V T | in use | Upload documents to own records |
 | `expenses:read` | `olliefms:expenses:read` | all | O F D | reserved: R25 | Read any expense |
 | `expenses:write` | `olliefms:expenses:write` | all | O F D | reserved: R25 | Create and update any expense |
 | `expenses:review` | `olliefms:expenses:review` | all | O F D | reserved: R25 | Approve or reject expenses not tied to a trip |

@@ -29,7 +29,10 @@ For whoever sets up and administers an olliefms server. The rules are in
   time, the stop gets an arrival at the moment the truck entered; when it then
   stays outside for the dwell time, it gets a departure at the moment it left.
   The stop shows `arrivalSource` and `departureSource` (`manual` or
-  `geofence`).
+  `geofence`). Only the truck's device, a telematics integration, and the
+  trip's own driver and co-driver count: points from a driver's app for a
+  truck they once sat in, when they are not on the trip now, are stored but
+  never move its stops.
 - **Running late**: a stop not yet reached whose ETA is past the end of its
   appointment window (or its set time) shows `runningLateMinutes`. It is
   worked out on every read; nothing is stored or sent. Notifications come

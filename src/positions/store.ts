@@ -27,7 +27,7 @@ export type RecordedPositions = {
   accepted: number;
   duplicates: number;
   // The trucks and drivers whose new points were stored, for the geofence.
-  points: Array<Pick<PositionRow, "truckId" | "driverId" | "recordedAt" | "lat" | "lng">>;
+  points: Array<Pick<PositionRow, "truckId" | "driverId" | "source" | "recordedAt" | "lat" | "lng">>;
 };
 
 // The truck a driver sat in at each moment, from the seat history. Null where
@@ -105,6 +105,7 @@ export async function recordPositions(
     .returning({
       truckId: position.truckId,
       driverId: position.driverId,
+      source: position.source,
       recordedAt: position.recordedAt,
       lat: position.lat,
       lng: position.lng,

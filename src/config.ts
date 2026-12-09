@@ -711,6 +711,12 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     // The background job runner (src/jobs/runner.ts). JOBS=off leaves this
     // instance's runner stopped: jobs wait for an instance that runs one.
     jobs: onOff("JOBS", env.JOBS),
+    // How many delivery jobs (push, webhooks) this instance runs at once. The
+    // geocode and default lanes run one each.
+    jobDeliveryConcurrency: wholeIn("JOBS_DELIVERY_CONCURRENCY", env.JOBS_DELIVERY_CONCURRENCY, 1, 64, 8),
+    // Open event and notification streams one principal may hold on this
+    // instance (src/events/sse.ts); one more is refused with 429.
+    streamsPerPrincipal: wholeIn("STREAMS_PER_PRINCIPAL", env.STREAMS_PER_PRINCIPAL, 1, 100, 5),
     geocoding: geocodingConfig(env),
     positions: positionsConfig(env),
     documents: documentsConfig(env),

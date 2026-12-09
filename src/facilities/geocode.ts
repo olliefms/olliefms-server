@@ -22,6 +22,7 @@ export function facilityGeocodeHandler(db: Db, geocoder: Geocoder): JobHandler {
   };
   return {
     kind: GEOCODE_JOB,
+    lane: "geocode",
     maxAttempts: GEOCODE_JOB_ATTEMPTS,
     // 30s, 1m, 2m, ... capped at an hour.
     backoff: { baseMs: 30_000, capMs: 60 * 60_000 },

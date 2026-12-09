@@ -1,6 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, eq, gt, max, type SQL } from "drizzle-orm";
-import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
+import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { events } from "../db/schema/index.js";
@@ -43,8 +43,12 @@ function entityConds(f: { entityKind?: string | undefined; entityId?: string | u
   return conds;
 }
 
-function frame(e: EventRow) {
-  return `id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(envelope(e))}\n\n`;
+// A frame carries the envelope and the payload, the payload cut down to the
+// fields this caller sees on the record itself, exactly as GET /v1/events
+// shows it (review D11).
+function frame(principal: SignedIn, e: EventRow) {
+  const data = { ...envelope(e), payload: presentEventPayload(principal, e.entityKind, e.payload) };
+  return `id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
 const ListQuery = listParamsSchema.merge(Filter);
@@ -138,7 +142,7 @@ export function mountEventRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
           return row?.top ?? 0;
         },
         visible: (e) => matches(f, e) && eventVisibleTo(principal, e),
-        frame,
+        frame: (e) => frame(principal, e),
       }),
       f.since,
     );

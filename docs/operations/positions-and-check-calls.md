@@ -109,10 +109,9 @@ runner claims it judges the stop under the trip's usual locks, so instances
 never record a stop twice. Boot queues `positions.prune` once per install by
 its key, so several instances share one daily prune.
 
-Jobs run one at a time per runner. A long run of facility geocoding (at most
-one Nominatim request a second) can hold up geofence jobs on the same
-instance for a while; run several instances with `JOBS=on`, or expect stop
-times to land a little later after a bulk facility import.
+Geofence jobs run in the runner's `default` lane, one at a time, apart from
+facility geocoding (its own lane), so a bulk facility import no longer holds
+up stop times.
 
 ## Upgrading to migration 0041
 

@@ -7,8 +7,16 @@ the code rules are in `AGENTS.md`.
 ## What runs
 
 Each server instance runs one background job runner. It takes due jobs from the
-`job` table in Postgres, one at a time, and runs them. Today there is one kind of
-job, `facility.geocode`, which looks up the coordinates of a facility that has
+`job` table in Postgres and runs them in three lanes, each with its own loops,
+so a slow job in one lane never holds up another:
+
+| Lane | Kinds | Jobs at once per instance |
+| --- | --- | --- |
+| `geocode` | `facility.geocode` | 1, which keeps the public Nominatim's one request a second |
+| `delivery` | outbound delivery (push, webhooks; none yet) | `JOBS_DELIVERY_CONCURRENCY`, default 8 |
+| `default` | everything else: `trip.geofence`, `positions.prune`, `documents.access-prune` | 1 |
+
+`facility.geocode` looks up the coordinates of a facility that has
 none. A facility's time zone is then looked up from its coordinates, inside the
 server, with no network call.
 
@@ -24,6 +32,7 @@ message naming the setting.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `JOBS` | `on` | `off` stops this instance's job runner. Jobs wait in the table for an instance that runs one. |
+| `JOBS_DELIVERY_CONCURRENCY` | `8` | Delivery jobs this instance runs at once (1 to 64). Each holds a database connection only while it reads or writes, not while it waits on a receiver. With several instances the total is the sum. |
 | `GEOCODING` | `on` | `off` stops geocoding. Facilities created without coordinates stay `pending` (their jobs wait) until it is `on` again. Coordinates set by hand, and time zones from them, still work. |
 | `GEOCODING_CONTACT` | none | An email address sent to Nominatim with each request (its `email` parameter) and in the User-Agent. The public Nominatim's usage policy asks for one from busy clients. Recommended. |
 | `NOMINATIM_URL` | `https://nominatim.openstreetmap.org` | Another Nominatim instance, such as your own. An `http` or `https` URL with no credentials, query or fragment. |

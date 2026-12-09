@@ -974,7 +974,7 @@ Migration `0032` marks existing coordinates and time zones `manual`, and queues 
 
 ## 21. Job
 
-Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), one job at a time. States: queued, running, failed; done is no row (*terminal*).
+Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), in lanes: `geocode` and `default` one job at a time, `delivery` up to `JOBS_DELIVERY_CONCURRENCY` at once. States: queued, running, failed; done is no row (*terminal*).
 
 | From | Event | To |
 | --- | --- | --- |

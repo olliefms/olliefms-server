@@ -285,6 +285,7 @@ export async function judgeTrip(db: Db, config: PositionsConfig, tripId: string,
 export function geofenceHandler(db: Db, config: PositionsConfig): JobHandler {
   return {
     kind: GEOFENCE_JOB,
+    lane: "default",
     maxAttempts: 5,
     backoff: { baseMs: 5_000, capMs: 5 * 60_000 },
     async run(payload) {

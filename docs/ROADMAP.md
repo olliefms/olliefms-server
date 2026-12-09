@@ -5,7 +5,7 @@ catalog in `docs/adr/0001-auth.md` (section 4.2) names these items in its
 "First enforced" column; this file is the plan, the ADR is the authority on
 scopes. Update this file when an item merges or an issue is slotted.
 
-Last updated 2026-12-08.
+Last updated 2026-12-09.
 
 ## Done
 
@@ -17,13 +17,13 @@ Last updated 2026-12-08.
 | R21 | Customers, loads, planned stops and revenue lines; #20's partial-update rule | #30 |
 | R22 | Trips and trip stops (actuals, ETA, skips, labels), dispatch, TONU, completion, chained auto-dispatch and trip pay; freight loads invoiceable once every delivery stop is completed; `loads:read:self`; #20's stop editing; review D1 (pay frozen at dispatch) and D4 (stops before the appointment is booked); the trips review's detention, cancelled-trip and TONU pay rules | #32 |
 | R23 | Positions in their own table (batches, repeats ignored, retention), check calls (a log, ETA written to the stop), automatic arrival and departure at a facility geofence where a person's time always wins, running-late on stops; review D7's geofence radius and provisional time zone from the state; #19's positions outside the journal | #37 |
+| R24 | Documents and the blob store; driver resources (#5); review D3's documents required before an invoice is released; the load list's pickup-date filter | #38 |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R24 | Documents (blob store) | #5: driver resources library, access following the truck roster (R20). Review D3: documents a customer requires before an invoice is released. The load list's pickup-date filter (a PR #32 follow-up). #26's passkey question (answered: no narrowed token or device can list passkeys) |
-| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6 and the trips review). Delivery method per customer (email, portal, EDI) for invoices. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
+| R25 | Notifications that are actually raised and delivered (in-app, Web Push, webhooks), in two PRs: groundwork (job lanes, stream fixes, payloads on stream frames), then delivery. Expenses, maintenance and `me` follow as their own step | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6 and the trips review). Delivery method per customer (email, portal, EDI) for invoices. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
 
 After R25: the previous version's backlog items the scope catalog marks
 "Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance

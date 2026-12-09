@@ -71,7 +71,11 @@ export async function boot(config: Config, version: string) {
   if (config.positions.retentionDays > 0) await queuePrune(db);
   // Document access log rows older than DOCUMENT_ACCESS_LOG_RETENTION_DAYS, likewise.
   if (config.documents.accessLogRetentionDays > 0) await queueAccessPrune(db);
-  const jobs = createJobRunner({ db, handlers: jobHandlers(db, config, version) });
+  const jobs = createJobRunner({
+    db,
+    handlers: jobHandlers(db, config, version),
+    lanes: { delivery: config.jobDeliveryConcurrency },
+  });
   if (config.jobs) jobs.start();
   const app = buildApp({
     db,

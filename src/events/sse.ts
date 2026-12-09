@@ -28,6 +28,19 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 // move Last-Event-ID past the dropped rows.
 export const REPLAY_LIMIT = 500;
 const LIVE_BUFFER_LIMIT = REPLAY_LIMIT;
+// Full pages of rows the caller cannot see that one request scans before it
+// ends with an id-only frame at the last row scanned (#12), so a caller who
+// sees little of a large table pays for the scan a slice at a time.
+export const HIDDEN_PAGE_LIMIT = 10;
+// Live frames written but not yet taken by the client. A client that reads
+// this slowly is ended, and resumes from Last-Event-ID (#26).
+export const PENDING_WRITE_LIMIT = 100;
+// Open streams per principal on this instance when the config says nothing.
+export const DEFAULT_STREAMS_PER_PRINCIPAL = 5;
+
+// Open streams per principal, per app (keyed by its deps object, so apps in
+// one process, as tests build them, count apart).
+const openStreams = new WeakMap<object, Map<string, number>>();
 
 // onGap means the bus lost rows it cannot redeliver. The subscriber ends, and
 // the client resumes from the table with Last-Event-ID.
@@ -75,7 +88,7 @@ function rejectLastEventId(header: string): void {
 // the query's starting cursor, if the route has one; Last-Event-ID wins over it.
 export function serveStream<R extends { id: number }>(
   c: Context<PrincipalEnv>,
-  deps: Pick<AppDeps, "db" | "sseHeartbeatMs">,
+  deps: Pick<AppDeps, "db" | "sseHeartbeatMs"> & Partial<Pick<AppDeps, "config">>,
   source: (principal: SignedIn) => StreamSource<R>,
   since?: number,
 ) {
@@ -103,6 +116,32 @@ export function serveStream<R extends { id: number }>(
   // Undefined: the stream has no cursor and starts from the present.
   let lastId: number | undefined = since;
   if (lastHeader !== undefined) lastId = Number(lastHeader);
+  // At most so many streams per principal on this instance; the count is
+  // taken now and given back when the stream ends.
+  const limit = deps.config?.streamsPerPrincipal ?? DEFAULT_STREAMS_PER_PRINCIPAL;
+  let counts = openStreams.get(deps);
+  if (!counts) {
+    counts = new Map();
+    openStreams.set(deps, counts);
+  }
+  const open = counts.get(principal.principalId) ?? 0;
+  if (open >= limit) {
+    throw new Problem(
+      429,
+      "too-many-streams",
+      "Too Many Streams",
+      `at most ${limit} open streams per caller`,
+    );
+  }
+  counts.set(principal.principalId, open + 1);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    const n = (counts.get(principal.principalId) ?? 1) - 1;
+    if (n <= 0) counts.delete(principal.principalId);
+    else counts.set(principal.principalId, n);
+  };
   const src = source(principal);
   const writeFrame = (stream: SSEStreamingApi, r: R) => stream.write(src.frame(r));
 
@@ -122,8 +161,9 @@ export function serveStream<R extends { id: number }>(
     // with the same cursor. Those pages keep being read from the table,
     // yielding between them, until a visible id goes out or the page comes
     // back short or empty. If the buffer overflowed, that close then runs
-    // and the buffered live rows are not written. Hidden rows are not sent
-    // as id-only frames; the one id-only frame is a no-cursor stream's start.
+    // and the buffered live rows are not written. After HIDDEN_PAGE_LIMIT
+    // full pages with nothing visible, the stream ends with an id-only frame
+    // at the last row read; the other id-only frame is a no-cursor stream's start.
     // An access token authorises the stream until its exp, and a device
     // bearer until its expiry, with no leeway. The client reconnects with a
     // new one and Last-Event-ID.
@@ -141,6 +181,8 @@ export function serveStream<R extends { id: number }>(
     const delivered = new DeliveredSet();
     const buffered: R[] = [];
     let bufferOverflow = false;
+    // Live writes the client has not taken yet.
+    let pending = 0;
     const unsubscribe = src.bus.subscribe(
       (r) => {
         // A row after exp is not sent, so Last-Event-ID stays before it.
@@ -154,7 +196,14 @@ export function serveStream<R extends { id: number }>(
           return;
         }
         if (!delivered.add(r.id)) return;
-        void writeFrame(stream, r);
+        if (pending >= PENDING_WRITE_LIMIT) {
+          end();
+          return;
+        }
+        pending++;
+        void writeFrame(stream, r).finally(() => {
+          pending--;
+        });
       },
       () => end(),
     );
@@ -167,6 +216,7 @@ export function serveStream<R extends { id: number }>(
     const end = () => {
       if (stop) return;
       stop = true;
+      release();
       if (heartbeat) clearTimeout(heartbeat);
       unsubscribe();
       resolveWait?.();
@@ -208,18 +258,27 @@ export function serveStream<R extends { id: number }>(
       heartbeat.unref?.();
     };
     // The next timer is armed first, so a slow check or write never delays
-    // the one after it, nor the end at exp.
+    // the one after it, nor the end at exp. A tick whose check is still
+    // running from the last one is skipped, so a slow database never piles
+    // checks up (#12).
+    let checking = false;
     const tick = () => {
       if (stop) return;
       schedule();
+      if (checking) return;
+      checking = true;
       void (async () => {
-        const live = await principalStillLive();
-        if (stop) return;
-        if (!live) {
-          end();
-          return;
+        try {
+          const live = await principalStillLive();
+          if (stop) return;
+          if (!live) {
+            end();
+            return;
+          }
+          await stream.write(": keepalive\n\n");
+        } finally {
+          checking = false;
         }
-        await stream.write(": keepalive\n\n");
       })();
     };
     stream.onAbort(end);
@@ -236,6 +295,7 @@ export function serveStream<R extends { id: number }>(
     let replayed = false;
     try {
       let sentVisible = false;
+      let hiddenPages = 0;
       let closeAndResume = false;
       // A stream with no cursor starts at the highest id there is, read after
       // subscribing, and replays after it like any cursor. It sends that id as
@@ -296,6 +356,14 @@ export function serveStream<R extends { id: number }>(
             break;
           }
           if (!full) break;
+          // Rows commit in id order, so every row at or below the cursor has
+          // been read: an id-only frame moves the client's Last-Event-ID past
+          // them without dispatching an event, and it resumes there.
+          if (++hiddenPages >= HIDDEN_PAGE_LIMIT) {
+            await stream.write(`id: ${cursor}\n\n`);
+            closeAndResume = true;
+            break;
+          }
         }
       }
       // Returning ends the SSE response normally (no error frame). The

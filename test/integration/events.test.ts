@@ -186,7 +186,8 @@ describe("events", () => {
     const frame = await pending;
     expect(frame.event).toBe("widget.poked");
     expect(frame.data).toMatchObject({ entityKind: "widget", entityId: "w9", actorKind: "user" });
-    expect(frame.data).not.toHaveProperty("payload");
+    // The payload rides on the frame, as GET /v1/events shows it (review D11).
+    expect(frame.data).toHaveProperty("payload");
   });
 
   it("does not stream to a subscriber the policy denies", async () => {

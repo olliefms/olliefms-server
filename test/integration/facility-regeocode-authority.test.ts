@@ -57,7 +57,7 @@ beforeEach(async () => {
   expect(restored.status, await restored.clone().text()).toBe(200);
 });
 
-const send = (method: string, path: string, h: H, body?: unknown, extra: H = {}) =>
+const send = async (method: string, path: string, h: H, body?: unknown, extra: H = {}) =>
   t.app.request(path, {
     method,
     headers: {

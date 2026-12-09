@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, ilike, isNotNull, isNull } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { customer } from "../db/schema/index.js";
+import { customer, settings } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { Address } from "../http/address.js";
@@ -26,13 +26,49 @@ export type CustomerInput = {
   mcNumber?: string | null | undefined;
   dotNumber?: string | null | undefined;
   notes?: string | null | undefined;
+  // Left out on create: the fleet's default (documentDefaults).
+  requiredDocuments?: string[] | undefined;
+  podFromBol?: boolean | undefined;
 };
 
 export type CustomerPatch = { [K in keyof CustomerInput]?: CustomerInput[K] | undefined } & {
   archived?: boolean | undefined;
 };
 
-const PLAIN = ["name", "phone", "paymentTermsDays", "mcNumber", "dotNumber", "notes"] as const;
+const PLAIN = ["name", "phone", "paymentTermsDays", "mcNumber", "dotNumber", "notes", "podFromBol"] as const;
+
+// The required documents a new customer gets when it names none (review D3):
+// kept in the settings table, changed through PUT /v1/settings/required-documents.
+export const DOCUMENT_DEFAULTS_KEY = "documents.required_default";
+export type DocumentDefaults = { requiredDocuments: string[]; podFromBol: boolean };
+
+export async function documentDefaults(db: Pick<Tx, "select">): Promise<DocumentDefaults> {
+  const [row] = await db.select().from(settings).where(eq(settings.key, DOCUMENT_DEFAULTS_KEY));
+  const value = (row?.value ?? {}) as Partial<DocumentDefaults>;
+  return { requiredDocuments: value.requiredDocuments ?? [], podFromBol: value.podFromBol ?? false };
+}
+
+export async function setDocumentDefaults(
+  tx: Tx,
+  actor: SignedIn,
+  value: DocumentDefaults,
+): Promise<DocumentDefaults> {
+  const before = await documentDefaults(tx);
+  await tx
+    .insert(settings)
+    .values({ key: DOCUMENT_DEFAULTS_KEY, value })
+    .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
+  if (JSON.stringify(before) !== JSON.stringify(value)) {
+    writeEvent(tx, {
+      type: "document_defaults.updated",
+      entityKind: "document_defaults",
+      entityId: DOCUMENT_DEFAULTS_KEY,
+      actor,
+      payload: { changed: [DOCUMENT_DEFAULTS_KEY], before: { ...before }, after: { ...value } },
+    });
+  }
+  return value;
+}
 
 const moneyColumn = (amount: number | null) => (amount === null ? null : amount.toFixed(2));
 const sameMoney = (a: string | null, b: string | null) =>
@@ -87,6 +123,10 @@ const customerEvent = (
   });
 
 export async function createCustomer(tx: Tx, actor: SignedIn, input: CustomerInput): Promise<CustomerRow> {
+  const defaults =
+    input.requiredDocuments === undefined || input.podFromBol === undefined
+      ? await documentDefaults(tx)
+      : null;
   const [row] = await guardName(
     tx
       .insert(customer)
@@ -100,6 +140,8 @@ export async function createCustomer(tx: Tx, actor: SignedIn, input: CustomerInp
         mcNumber: input.mcNumber ?? null,
         dotNumber: input.dotNumber ?? null,
         notes: input.notes ?? null,
+        requiredDocuments: input.requiredDocuments ?? defaults?.requiredDocuments ?? [],
+        podFromBol: input.podFromBol ?? defaults?.podFromBol ?? false,
         createdBy: actor.principalId,
       })
       .returning(),
@@ -142,6 +184,13 @@ export async function updateCustomer(
   ) {
     next.invoiceEmails = patch.invoiceEmails;
     changed.push("invoiceEmails");
+  }
+  if (
+    patch.requiredDocuments !== undefined &&
+    patch.requiredDocuments.join("\u0000") !== before.requiredDocuments.join("\u0000")
+  ) {
+    next.requiredDocuments = patch.requiredDocuments;
+    changed.push("requiredDocuments");
   }
   if (patch.creditLimit !== undefined && !sameMoney(moneyColumn(patch.creditLimit), before.creditLimit)) {
     next.creditLimit = moneyColumn(patch.creditLimit);

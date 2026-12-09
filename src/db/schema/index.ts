@@ -4,6 +4,7 @@ export * from "./auth.js";
 export * from "./checkCall.js";
 export * from "./customer.js";
 export * from "./device.js";
+export * from "./document.js";
 export * from "./driver.js";
 export * from "./events.js";
 export * from "./facility.js";

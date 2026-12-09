@@ -512,6 +512,8 @@ describe("a device bearer", () => {
     });
     const headers = (await unlock(t.app, forged.id, forged.secret)).headers;
     await problem(await get(`/v1/users/${ownerId}/credentials`, headers), 403, "forbidden");
+    // The passkey count on the admin user record too (#26).
+    await problem(await get(`/v1/idp/users/${ownerId}`, headers), 403, "forbidden");
     await problem(await get("/v1/principals", headers), 403, "forbidden");
     await problem(await post(`/v1/principals/${ownerId}/disable`, headers), 403, "forbidden");
     // /v1/auth is retired for everyone (#18).

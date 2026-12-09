@@ -387,18 +387,36 @@ const CancelBody = z
   })
   .openapi("LoadCancellation");
 
-const ListQuery = listParamsSchema.extend({
-  status: z.enum(LOAD_STATUSES).optional(),
-  customerId: idField.optional(),
-  facilityId: idField.optional().openapi({ description: "Only loads with a stop at this facility" }),
-  tag: singleLine(64)
-    .transform((t) => t.toLowerCase())
-    .optional()
-    .openapi({ description: "Only loads with this tag" }),
-  q: singleLine(200).optional().openapi({
-    description: "Text found anywhere in the load number or the customer's reference, ignoring case",
-  }),
-});
+const ListQuery = listParamsSchema
+  .extend({
+    status: z.enum(LOAD_STATUSES).optional(),
+    customerId: idField.optional(),
+    facilityId: idField.optional().openapi({ description: "Only loads with a stop at this facility" }),
+    tag: singleLine(64)
+      .transform((t) => t.toLowerCase())
+      .optional()
+      .openapi({ description: "Only loads with this tag" }),
+    q: singleLine(200).optional().openapi({
+      description: "Text found anywhere in the load number or the customer's reference, ignoring case",
+    }),
+    pickupFrom: z
+      .string()
+      .date()
+      .optional()
+      .openapi({
+        description:
+          "Only loads whose first pickup's appointment falls on or after this date (YYYY-MM-DD) in the stop's own " +
+          "time zone. A load whose first pickup is still to be scheduled never matches a pickup-date filter.",
+      }),
+    pickupTo: z.string().date().optional().openapi({
+      description:
+        "Only loads whose first pickup's appointment falls on or before this date (YYYY-MM-DD), as pickupFrom",
+    }),
+  })
+  .refine((q) => !q.pickupFrom || !q.pickupTo || q.pickupFrom <= q.pickupTo, {
+    message: "pickupTo is before pickupFrom",
+    path: ["pickupTo"],
+  });
 const LoadId = z.object({ id: z.string() });
 const StopId = z.object({ id: z.string(), stopId: z.string() });
 
@@ -646,7 +664,8 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, customerId, facilityId, tag, q } = c.req.valid("query");
+    const { limit, cursor, status, customerId, facilityId, tag, q, pickupFrom, pickupTo } =
+      c.req.valid("query");
     const carrier = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(
       loadReach(p),
       {
@@ -658,7 +677,10 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     );
     // The caller sees only id, number and instructions of its own loads; a
     // filter on anything else would tell it the rest by what matches.
-    if (carrier !== undefined && [status, customerId, facilityId, tag, q].some((f) => f !== undefined)) {
+    if (
+      carrier !== undefined &&
+      [status, customerId, facilityId, tag, q, pickupFrom, pickupTo].some((f) => f !== undefined)
+    ) {
       throw insufficientScope(SCOPE.loadsRead, c.get("scopePrefix"));
     }
     const rows = await listLoads(deps.db, {
@@ -668,6 +690,8 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       facilityId,
       tag,
       q,
+      pickupFrom,
+      pickupTo,
       carrier,
       ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
     });

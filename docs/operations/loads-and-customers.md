@@ -98,6 +98,10 @@ managers and dispatchers hold.
    invoices go to (`invoiceEmails`), and for a broker its MC number (shown on
    its invoices) and DOT number. A credit limit is optional; it is shown
    against what the customer owes and never stops a load being booked.
+   Set `requiredDocuments` (such as `["pod"]`) for a customer that needs
+   paperwork with each invoice, and `podFromBol` if a signed BOL will do. The
+   fleet default for new customers is at `/v1/settings/required-documents`;
+   see `docs/operations/documents.md`.
 3. Create loads. Without a `loadNumber` a load is numbered `LD-<year>-<n>`,
    counting up each year. With your own numbers (often the broker's), a number
    is unique per customer among loads that are not cancelled.
@@ -218,6 +222,10 @@ journal itself stores them, so anyone with database access sees them.
 - The trips carrying a load: `GET /v1/trips?loadId=<id>`.
 - A customer's loads: `GET /v1/loads?customerId=<id>`.
 - Loads stopping at a facility: `GET /v1/loads?facilityId=<id>`.
+- Loads picking up in a date range: `GET /v1/loads?pickupFrom=2026-12-09&pickupTo=2026-12-12`.
+  The dates are the first pickup's appointment date in that stop's own time
+  zone, both ends included; a load whose first pickup is still to be
+  scheduled is left out.
 - A load's history: `GET /v1/events?entityId=<load id>` shows every
   create, change (with the fields that changed and their old and new values),
   cancellation and invoice, and who made it.

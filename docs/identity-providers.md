@@ -99,12 +99,12 @@ Operational read and write; no delete, pay, settlement, webhook, user or `system
 olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:events:read olliefms:loads:read olliefms:loads:write olliefms:loads:invoice olliefms:loads:cancel olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:trips:read olliefms:trips:write olliefms:stops:read olliefms:stops:write olliefms:check-calls:read olliefms:check-calls:write olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:positions:read olliefms:facilities:read olliefms:facilities:write olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:expenses:read olliefms:expenses:write olliefms:expenses:review olliefms:maintenance:read olliefms:maintenance:write olliefms:compliance:read olliefms:fuel:read olliefms:fuel:write olliefms:tolls:read olliefms:tolls:write olliefms:scale-tickets:read olliefms:scale-tickets:write
 ```
 
-#### billing (18 scopes)
+#### billing (19 scopes)
 
 Loads read, invoicing, revenue lines and customers, with trips and stops read to see deliveries; no load write or cancel, pay, driver, asset, user or `system:admin` scope.
 
 ```text
-olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:events:read olliefms:loads:read olliefms:loads:invoice olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:revenue-settlements:read olliefms:revenue-settlements:write olliefms:trips:read olliefms:stops:read olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read
+olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:events:read olliefms:loads:read olliefms:loads:invoice olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:revenue-settlements:read olliefms:revenue-settlements:write olliefms:trips:read olliefms:stops:read olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write
 ```
 
 #### safety (18 scopes)

@@ -6,6 +6,7 @@ import { limitWarnings } from "./core/http/clientAddress.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
+import { accessPruneHandler, queueAccessPrune } from "./documents/prune.js";
 import { driverProfileIdFor } from "./drivers/store.js";
 import { createEventBus } from "./events/bus.js";
 import { facilityGeocodeHandler } from "./facilities/geocode.js";
@@ -20,7 +21,11 @@ import { pruneHandler, queuePrune } from "./positions/prune.js";
 export function jobHandlers(db: Db, config: Config, version: string): JobHandler[] {
   const handlers: JobHandler[] = [];
   if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
-  handlers.push(geofenceHandler(db, config.positions), pruneHandler(db, config.positions));
+  handlers.push(
+    geofenceHandler(db, config.positions),
+    pruneHandler(db, config.positions),
+    accessPruneHandler(db, config.documents),
+  );
   return handlers;
 }
 
@@ -64,6 +69,8 @@ export async function boot(config: Config, version: string) {
   const eventBus = await createEventBus(db, pool);
   // Positions older than POSITION_RETENTION_DAYS go at once and daily after.
   if (config.positions.retentionDays > 0) await queuePrune(db);
+  // Document access log rows older than DOCUMENT_ACCESS_LOG_RETENTION_DAYS, likewise.
+  if (config.documents.accessLogRetentionDays > 0) await queueAccessPrune(db);
   const jobs = createJobRunner({ db, handlers: jobHandlers(db, config, version) });
   if (config.jobs) jobs.start();
   const app = buildApp({

@@ -144,6 +144,7 @@ the person on the host.
 | `user passkey reset <user> [--credential ID] [--link [--ttl D]]` | Delete one or all passkeys and sign out everywhere; `--link` also prints a one-time link to enrol a new passkey. |
 | `user sessions revoke <user>` | Sign out everywhere. |
 | `user unlock <user>` | Clear the user's sign-in limiter rows on every network (break-glass after failed sign-ins). |
+| `document purge --archived-before YYYY-MM-DD [--dry-run]` | Delete for good documents archived before the date, with their files, except any backing a live invoice, and files no record names that are a day old. See [Documents](#documents-and-driver-resources). |
 
 Without `--password-file`, a command that needs a password prompts on a
 terminal and is a usage error otherwise. With `AUTH_LOCAL_SIGNIN=false` the
@@ -531,7 +532,8 @@ the bill-to details and revenue lines copied in when it is issued, so editing
 the customer later never changes an invoice that went out. Voiding keeps the
 invoice under its number and frees the load to be corrected and billed again.
 Payment in full can be recorded, and an issued invoice past its due date shows
-as overdue. Customers carry payment terms (net days), invoice email
+as overdue. A customer may require documents (a POD, a BOL) before its loads
+are invoiced; see [Documents](#documents-and-driver-resources). Customers carry payment terms (net days), invoice email
 addresses, MC and DOT numbers and a credit limit, which is shown against what
 the customer owes and has booked but never blocks a load.
 
@@ -633,6 +635,48 @@ should keep recording departures themselves. The admin guide, with how to
 look into a stop that did not arrive by itself:
 [docs/operations/positions-and-check-calls.md](docs/operations/positions-and-check-calls.md).
 
+## Documents and driver resources
+
+Documents (`/v1/documents`) are the papers of the business: rate
+confirmations, BOLs, PODs, lumper, scale, fuel, toll and parking receipts,
+receipts for repairs and parts, permits, registrations, insurance cards,
+manuals and policies. A document has one or more pages (PDF, JPEG, PNG, HEIC,
+WebP or TIFF, told by their bytes) and links to the loads, stops, trips,
+drivers, trucks, trailers and customers it is about. Files are stored once by
+their SHA-256, on local disk or in an S3-compatible bucket. A document with
+an audience is a driver resource: shown to every driver, one driver, a
+terminal's drivers, whoever is seated in a truck now, or whoever has a trailer
+hitched now, so access follows the roster. Every page served is logged.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver or truck device |
+|---|---|---|---|---|---|---|
+| Read and download | all | all | all | all | all but money documents | own trips and resources |
+| Upload and change | yes | yes | yes | yes | yes, but no money documents | receipts, BOLs, PODs on own trips |
+| Archive | any | any | own upload, within a day | own upload, within a day | own upload, within a day | own upload, within a day |
+
+Money documents (rate confirmations, accessorials, invoice backup) also need
+`rates:read`. A customer's `requiredDocuments` (with a fleet default at
+`/v1/settings/required-documents`) must be on a delivered freight load before
+it can be invoiced; a waiver with a reason issues anyway. Documents are
+archived, not deleted, through the API; `olliefms document purge
+--archived-before YYYY-MM-DD [--dry-run]` deletes old archived ones for good.
+Settings, with their defaults:
+
+| Variable | Default | |
+|---|---|---|
+| `DOCUMENT_STORE` | `fs` | `fs` (local disk) or `s3` (an S3-compatible bucket, with `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`) |
+| `DOCUMENT_STORE_PATH` | `./data/documents` (image: `/var/lib/olliefms/documents`) | `fs` only. Mount a volume here and back it up with the database |
+| `DOCUMENT_MAX_MB` | `25` | One upload, every page together (1 to 200). A proxy in front must allow it, and the server holds up to about twice this in memory per upload |
+| `DOCUMENT_LINK_TTL_SECONDS` | `300` | How long a signed page link works (30 to 3600) |
+| `DOCUMENT_ACCESS_LOG_RETENTION_DAYS` | `365` | Older access log rows are deleted daily; `0` keeps them |
+
+With `fs`, every instance must share the directory; use `s3` across hosts.
+docker-compose.yml mounts a `documents` volume. Migration 0042 adds the
+tables and requires no documents of existing customers. The admin guide,
+with S3 permissions, backups and purging:
+[docs/operations/documents.md](docs/operations/documents.md).
+
+## Built-in authorization server
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /
 OpenID Connect authorization server at `IDP_ISSUER`. Its discovery document is
@@ -1282,8 +1326,8 @@ geocoding off; facilities without coordinates then stay `pending`.
 Settings, egress, several instances, the upgrade to migration 0032, and how to
 look at jobs and fix a facility that did not geocode:
 [docs/operations/jobs-and-geocoding.md](docs/operations/jobs-and-geocoding.md).
-The geofence (`trip.geofence`) and position pruning (`positions.prune`) are
-jobs too: [docs/operations/positions-and-check-calls.md](docs/operations/positions-and-check-calls.md).
+The geofence (`trip.geofence`), position pruning (`positions.prune`) and
+document access log pruning (`documents.access-prune`) are jobs too: [docs/operations/positions-and-check-calls.md](docs/operations/positions-and-check-calls.md).
 
 ### Per-network limits
 

@@ -316,20 +316,17 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.blobsRead]: {
     description: "Read, list, search and download any document",
     reach: "all",
-    reserved: "R24",
   },
   [SCOPE.blobsWrite]: {
-    description: "Upload, update and re-summarise any document",
+    description: "Upload and change any document",
     reach: "all",
-    reserved: "R24",
   },
-  [SCOPE.blobsDelete]: { description: "Delete a document", reach: "all", reserved: "R24" },
+  [SCOPE.blobsDelete]: { description: "Archive any document", reach: "all" },
   [SCOPE.blobsReadSelf]: {
     description: "Read documents on own records and driver resources shared with the caller",
     reach: "own",
-    reserved: "R24",
   },
-  [SCOPE.blobsWriteSelf]: { description: "Upload documents to own records", reach: "own", reserved: "R24" },
+  [SCOPE.blobsWriteSelf]: { description: "Upload documents to own records", reach: "own" },
 
   // Expenses, maintenance and compliance
   [SCOPE.expensesRead]: { description: "Read any expense", reach: "all", reserved: "R25" },

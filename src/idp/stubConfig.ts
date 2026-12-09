@@ -26,5 +26,13 @@ export function stubBuiltinConfig(scopePrefix: string): Config {
     },
     trustedProxies: [],
     rateLimit: "off",
+    documents: {
+      store: "fs",
+      path: "./data/documents",
+      s3: null,
+      maxBytes: 25 * 1024 * 1024,
+      linkTtlSeconds: 300,
+      accessLogRetentionDays: 365,
+    },
   } as Partial<Config> as Config;
 }

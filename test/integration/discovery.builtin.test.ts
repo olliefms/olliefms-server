@@ -127,6 +127,8 @@ describe("the error contract in built-in mode", () => {
       ["GET", `/v1/users/${driverId}/credentials`, driver, "users:read"],
       ["DELETE", `/v1/users/${driverId}/credentials/${randomUUID()}`, driver, "users:write"],
       ["GET", `/v1/users/${driverId}/credentials`, narrowed, "users:read"],
+      // #26: a narrowed token reads no passkey count on the admin record either.
+      ["GET", `/v1/idp/users/${ownerId}`, narrowed, "users:read"],
     ] as const;
     for (const [method, path, headers, scope] of probes) {
       const res = await t.app.request(path, { method, headers });

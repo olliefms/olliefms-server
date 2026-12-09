@@ -20,6 +20,10 @@ services:
     # as loopback: one shared bucket per class for every such client.
     ports:
       - "127.0.0.1:13000:3000"
+    # Document files (DOCUMENT_STORE=fs, the default). Back this volume up with
+    # the database: a page's row names its file here. Not needed with
+    # DOCUMENT_STORE=s3.
+    volumes: ["documents:/var/lib/olliefms/documents"]
     depends_on:
       postgres: { condition: service_healthy }
   proxy:
@@ -49,4 +53,4 @@ networks:
       config:
         - subnet: ${OLLIEFMS_NETWORK_SUBNET:-10.247.13.0/24}
           gateway: ${OLLIEFMS_NETWORK_GATEWAY:-10.247.13.1}
-volumes: { pgdata: {} }
+volumes: { pgdata: {}, documents: {} }

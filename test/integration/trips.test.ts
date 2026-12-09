@@ -647,7 +647,7 @@ describe("trips", () => {
     const l = await newLoad({
       stops: [
         { type: "pickup", facilityId: fortWorth, appointmentStart: minutesAgo(305) },
-        { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-07T09:00" },
+        { type: "delivery", facilityId: fairburn, appointmentStart: "2099-12-07T09:00" },
       ],
     });
     const { truck } = await rig([dan.id as string]);
@@ -704,7 +704,7 @@ describe("trips", () => {
     const early = await newLoad({
       stops: [
         { type: "pickup", facilityId: fortWorth, appointmentStart: minutesAgo(200) },
-        { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-07T09:00" },
+        { type: "delivery", facilityId: fairburn, appointmentStart: "2099-12-07T09:00" },
       ],
     });
     let trip = await ok(
@@ -750,7 +750,7 @@ describe("trips", () => {
     const l = await newLoad({
       stops: [
         { type: "pickup", facilityId: fortWorth, appointmentStart: minutesAgo(105) },
-        { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-07T09:00" },
+        { type: "delivery", facilityId: fairburn, appointmentStart: "2099-12-07T09:00" },
       ],
     });
     let tonu = await ok(
@@ -780,7 +780,7 @@ describe("trips", () => {
     const lateLoad = await newLoad({
       stops: [
         { type: "pickup", facilityId: fortWorth, appointmentStart: minutesAgo(160) },
-        { type: "delivery", facilityId: fairburn, appointmentStart: "2026-12-07T09:00" },
+        { type: "delivery", facilityId: fairburn, appointmentStart: "2099-12-07T09:00" },
       ],
     });
     let late = await ok(

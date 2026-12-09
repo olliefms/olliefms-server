@@ -72,6 +72,7 @@ const BILLING: Scope[] = [
   "facilities:read",
   "terminals:read",
   "blobs:read",
+  "blobs:write",
 ];
 
 const SAFETY: Scope[] = [

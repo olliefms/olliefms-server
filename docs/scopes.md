@@ -72,7 +72,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `terminals:read` | `olliefms:terminals:read` | all | O F D B S | in use | Read terminal records |
 | `terminals:write` | `olliefms:terminals:write` | all | O F | in use | Create and update terminals |
 | `blobs:read` | `olliefms:blobs:read` | all | O F D B S | in use | Read, list, search and download any document |
-| `blobs:write` | `olliefms:blobs:write` | all | O F D S | in use | Upload and change any document |
+| `blobs:write` | `olliefms:blobs:write` | all | O F D B S | in use | Upload and change any document |
 | `blobs:delete` | `olliefms:blobs:delete` | all | O F | in use | Archive any document |
 | `blobs:read:self` | `olliefms:blobs:read:self` | own | O F V T | in use | Read documents on own records and driver resources shared with the caller |
 | `blobs:write:self` | `olliefms:blobs:write:self` | own | O F V T | in use | Upload documents to own records |

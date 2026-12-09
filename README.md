@@ -651,8 +651,8 @@ hitched now, so access follows the roster. Every page served is logged.
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver or truck device |
 |---|---|---|---|---|---|---|
 | Read and download | all | all | all | all | all but money documents | own trips and resources |
-| Upload and change | yes | yes | yes | no | yes, but no money documents | receipts, BOLs, PODs on own trips |
-| Archive | any | any | own upload, within a day | no | own upload, within a day | own upload, within a day |
+| Upload and change | yes | yes | yes | yes | yes, but no money documents | receipts, BOLs, PODs on own trips |
+| Archive | any | any | own upload, within a day | own upload, within a day | own upload, within a day | own upload, within a day |
 
 Money documents (rate confirmations, accessorials, invoice backup) also need
 `rates:read`. A customer's `requiredDocuments` (with a fleet default at

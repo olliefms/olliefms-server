@@ -232,6 +232,13 @@ describe("documents", () => {
     await refused(upload(dispatcher, { type: "bol" }, [big]), 413, "payload-too-large");
   });
 
+  it("lets billing attach invoice backup", async () => {
+    await createUser(t, { username: "doc-billing", password: PASSWORD, roles: ["billing"] });
+    const billing = (await accessTokenFor(t, "doc-billing")).headers;
+    const backup = await ok(upload(billing, { type: "invoice_backup", title: "Lumper detail" }, [PDF]), 201);
+    expect((await send(billing, "GET", `/v1/documents/${backup.id}`)).status).toBe(200);
+  });
+
   it("keeps money documents from callers without rates:read", async () => {
     const rc = await ok(upload(dispatcher, { type: "rate_confirmation", title: "RC 9" }, [PDF]), 201);
     expect((await send(safety, "GET", `/v1/documents/${rc.id}`)).status).toBe(404);

@@ -41,8 +41,8 @@ live, and how to look into one.
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver or truck device |
 |---|---|---|---|---|---|---|
 | Read and download | every document | every document | every document | every document | all but money documents | own (below) |
-| Upload and change | yes | yes | yes | no | yes, but no money documents | paper types, own trips |
-| Archive | any | any | own upload, within a day | no | own upload, within a day | own upload, within a day |
+| Upload and change | yes | yes | yes | yes | yes, but no money documents | paper types, own trips |
+| Archive | any | any | own upload, within a day | own upload, within a day | own upload, within a day | own upload, within a day |
 
 - **Money documents** (`rate_confirmation`, `accessorial`,
   `invoice_backup`) need `rates:read` as well as the document scope: without

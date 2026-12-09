@@ -13,18 +13,43 @@ import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
 import { uuidv7 } from "./ids.js";
 import { createJobRunner, type JobHandler } from "./jobs/runner.js";
+import { fanoutHandler } from "./notifications/fanout.js";
+import {
+  complianceScanHandler,
+  notificationsPruneHandler,
+  queueComplianceScan,
+  queueNotificationsPrune,
+} from "./notifications/jobs.js";
 import { geofenceHandler } from "./positions/geofence.js";
 import { pruneHandler, queuePrune } from "./positions/prune.js";
+import { pushHandler } from "./push/deliver.js";
+import { webhookHandler } from "./webhooks/deliver.js";
 
 // Every kind of background job this server runs. A kind left out (geocoding
 // off) is not claimed: its jobs wait in the table until it is on again.
-export function jobHandlers(db: Db, config: Config, version: string): JobHandler[] {
+export function jobHandlers(
+  db: Db,
+  config: Config,
+  version: string,
+  opts: { builtin?: BuiltinAccounts; wake?: () => void } = {},
+): JobHandler[] {
   const handlers: JobHandler[] = [];
   if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
+  const n = config.notifications;
+  const builtin = opts.builtin;
   handlers.push(
     geofenceHandler(db, config.positions),
     pruneHandler(db, config.positions),
     accessPruneHandler(db, config.documents),
+    fanoutHandler(db, {
+      config: n,
+      ...(builtin ? { entitlement: (tx, id) => builtin.entitlement(tx, id) } : {}),
+      ...(opts.wake ? { wake: opts.wake } : {}),
+    }),
+    complianceScanHandler(db, n, opts.wake),
+    notificationsPruneHandler(db, n),
+    pushHandler(db, n),
+    webhookHandler(db, { config: n }),
   );
   return handlers;
 }
@@ -71,11 +96,16 @@ export async function boot(config: Config, version: string) {
   if (config.positions.retentionDays > 0) await queuePrune(db);
   // Document access log rows older than DOCUMENT_ACCESS_LOG_RETENTION_DAYS, likewise.
   if (config.documents.accessLogRetentionDays > 0) await queueAccessPrune(db);
+  // Hourly, and daily: compliance notices and the notifications prune.
+  await queueComplianceScan(db);
+  await queueNotificationsPrune(db);
+  let wake = () => {};
   const jobs = createJobRunner({
     db,
-    handlers: jobHandlers(db, config, version),
+    handlers: jobHandlers(db, config, version, { ...(builtin ? { builtin } : {}), wake: () => wake() }),
     lanes: { delivery: config.jobDeliveryConcurrency },
   });
+  wake = () => jobs.wake();
   if (config.jobs) jobs.start();
   const app = buildApp({
     db,

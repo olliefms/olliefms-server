@@ -13,6 +13,8 @@ const DISPATCHER: Scope[] = [
   "me:write",
   "notifications:read",
   "notifications:write",
+  "webhooks:read",
+  "webhooks:write",
   "devices:read",
   "events:read",
   "loads:read",
@@ -58,6 +60,8 @@ const BILLING: Scope[] = [
   "me:write",
   "notifications:read",
   "notifications:write",
+  "webhooks:read",
+  "webhooks:write",
   "events:read",
   "loads:read",
   "loads:invoice",
@@ -80,6 +84,8 @@ const SAFETY: Scope[] = [
   "me:write",
   "notifications:read",
   "notifications:write",
+  "webhooks:read",
+  "webhooks:write",
   "events:read",
   "devices:read",
   "drivers:read",
@@ -101,6 +107,8 @@ const DRIVER: Scope[] = [
   "me:write",
   "notifications:read",
   "notifications:write",
+  "webhooks:read",
+  "webhooks:write",
   "loads:read:self",
   "driver-settlements:read:self",
   "trips:read:self",
@@ -194,14 +202,14 @@ describe("role bundles", () => {
   );
 
   it("driver bundle is fixed", () => {
-    expect(roleScopes("driver")).toHaveLength(22);
+    expect(roleScopes("driver")).toHaveLength(24);
     expect(sorted(roleScopes("driver"))).toEqual(sorted(DRIVER));
   });
 
-  // Only me and notifications, which are always the caller's own, lack the :self suffix.
+  // Only me, notifications and webhooks, which are always the caller's own, lack the :self suffix.
   it("driver holds no plain domain scope", () => {
     const plain = roleScopes("driver").filter((s) => !s.endsWith(":self"));
-    expect(plain.filter((s) => !/^(me|notifications):/.test(s))).toEqual([]);
+    expect(plain.filter((s) => !/^(me|notifications|webhooks):/.test(s))).toEqual([]);
   });
 
   it.each(["admin", "Driver", "toString", "__proto__", ""])("gives the unknown role %j nothing", (role) => {

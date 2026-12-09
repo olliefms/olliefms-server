@@ -140,10 +140,19 @@ a heartbeat. A device holds only `:self` scopes and `me:read`, so other routes a
 
 ## Notifications
 
-A notification is addressed to one principal: a person (driver, dispatcher, owner, fleet manager) or a service,
-never a truck device. The write that causes it creates it in that write's own transaction, so a write that fails
-leaves none. Which events raise notifications, and for whom, is not defined yet: `type` is free text and no scope
-exists for any particular notification. Every path shows the caller's own notifications only.
+A notification is addressed to one principal: a person (driver, dispatcher, owner, fleet manager, billing, safety) or
+a service, never a truck device. The server raises these types, each naming the event that caused it (`causeEventId`):
+`stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES), `check_call.delayed` and
+`check_call.issue` (to whoever reads every trip); `trip.dispatched` and `trip.changed` (`change`: undispatched,
+cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLeft`; to
+`compliance:read` holders and the driver for their own licence and medical card); `webhook.disabled` (to the
+webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
+principal's scopes as last seen on these routes or GET /v1/me, so a client should call one of them at sign-in.
+Every path shows the caller's own notifications only.
+
+GET /v1/me/notification-settings (`notifications:read`) lists, for every type the caller gets, `inApp`, `push` and
+`webhook` (each on unless turned off); PUT with `{items: [{type, inApp?, push?, webhook?}]}`
+(`notifications:write`) changes them. With `inApp` off a notification still arrives, already read.
 
 GET /v1/notifications (`notifications:read`) lists them oldest first, in cursor pages; `unread=true` keeps those
 not yet read. POST /v1/notifications/{id}/read (`notifications:write`) sets `readAt` once and answers with the
@@ -154,6 +163,35 @@ each as `event: notification` with the notification as its data and its id as th
 stream's rules: it ends when the token or device bearer expires and within a heartbeat of the principal being
 disabled, a token at or past its `exp` is 401 `invalid_token`, and a reconnect with `Last-Event-ID` replays what
 was missed. A truck device holds no `notifications:*` scope, so these routes answer it 403.
+
+## Web Push
+
+GET /v1/push/key (`notifications:read`) answers the server's VAPID `publicKey` (404 `push-off` while the server has
+no VAPID_SUBJECT). POST /v1/push/subscriptions (`notifications:write`) registers a browser's PushSubscription
+(`{endpoint, keys: {p256dh, auth}}`; the endpoint must be https on a known push service, else 400); the same endpoint
+again replaces its keys; at most 10 a caller, the oldest dropped. GET lists the caller's, DELETE
+/v1/push/subscriptions/{id} removes one. Messages are JSON `{id, type, title, body, path, entityKind, entityId,
+urgency}`; `path` is the app route to open.
+
+## Webhooks
+
+POST /v1/webhooks (`webhooks:write`) `{url, description?, types?}` registers an https URL that receives the caller's
+own notifications (types that go by webhook, among those the caller gets; `types` null for all); 201 answers the
+`secret` (`whsec_…`) once. URLs on private, loopback, link-local or reserved addresses are refused (400). At most 10
+a caller. GET /v1/webhooks and GET, PATCH (`url`, `description`, `types`, `enabled`), DELETE /v1/webhooks/{id}
+manage them; POST /v1/webhooks/{id}/rotate-secret answers a new secret (the old one signs too for 24 hours); POST
+/v1/webhooks/{id}/ping sends a `webhook.ping`; GET /v1/webhooks/{id}/deliveries is the delivery log (`status`
+pending|succeeded|failed|skipped, attempts, last status code, error, first 1 KB of the answer) and POST
+…/deliveries/{deliveryId}/retry sends one again. Create and rotate refuse Idempotency-Key.
+
+Each call is a POST of JSON `{id, type, timestamp, data}` (`data` is the notification as GET /v1/notifications
+shows it) with Standard Webhooks headers: `webhook-id` (`ntf_<notification id>`, the same on every retry: drop
+repeats by it), `webhook-timestamp` (seconds) and `webhook-signature` (`v1,<base64 HMAC-SHA256 of
+"<id>.<timestamp>.<body>" keyed with the secret's bytes after `whsec_`>`, space separated while a rotated secret
+still signs). Answer 2xx within 10 seconds; anything else is retried for about a day (honouring Retry-After); 410
+turns the webhook off; so do 10 deliveries in a row given up on with no success for three days. Turning it back on
+(`enabled: true`) sends again what it missed in the last three days. GET /v1/admin/webhooks and PUT
+/v1/admin/webhooks/{id}/disabled (`system:admin`) list and turn off anyone's.
 
 ## Terminals
 
@@ -370,7 +408,9 @@ to be scheduled. A trip answers `unscheduledStops`; dispatch is refused while it
 
 `status` is generated: `assigned` with a truck and a driver; PUT /v1/trips/{id}/dispatch (409 `trip-state` without
 stops or assignment; 409 `on-another-trip` when its truck, drivers or trailers are on another dispatched or in-transit
-trip; asset-unavailable, driver-unavailable, load-cancelled); DELETE /v1/trips/{id}/dispatch undoes it until a stop
+trip; asset-unavailable, driver-unavailable, load-cancelled; 409 `compliance-expired`, with `expired`, when a
+driver's licence or medical card or the truck's or a trailer's inspection or registration ran out before today; a
+date that runs out before the last stop dispatches with a `warnings` list); DELETE /v1/trips/{id}/dispatch undoes it until a stop
 is reached. Departing the first pickup makes it `in_transit` (`startedAt`); departing or skipping every stop, the
 last not a waypoint, makes it `delivered` (`deliveredAt`), and then the one assigned trip naming it as
 `previousTripId` with the same truck or driver is dispatched if it can be. PUT /v1/trips/{id}/completion closes a

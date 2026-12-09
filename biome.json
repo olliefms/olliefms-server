@@ -2,7 +2,7 @@
   "$schema": "https://biomejs.dev/schemas/2.5.14/schema.json",
   "formatter": { "indentStyle": "space", "lineWidth": 110 },
   "linter": { "enabled": true, "rules": { "recommended": true } },
-  "files": { "includes": ["**", "!dist", "!src/drizzle"] },
+  "files": { "includes": ["**", "!dist", "!src/drizzle"], "maxSize": 4194304 },
   "overrides": [
     {
       "includes": ["src/**", "!src/idp/**"],

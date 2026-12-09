@@ -43,9 +43,10 @@ Those numbers are the old repository's issues. Slotted with them:
   setting (review D2 and D3), with settlements. Needs R24's documents.
 - **Facility details.** Hours of operation and an appointment-required flag
   (review D7). Polygon geofences for sites a circle fits badly (R23 has a radius).
-- **Running-late and check-call notifications.** R25 delivery for
-  `runningLateMinutes` and delayed or issue check calls, and broker tracking
-  updates by webhook.
+- **Broker tracking updates.** R25 notifies the office of running-late stops
+  and delayed or issue check calls (in-app, push, the office's own webhooks).
+  Sending tracking updates to a broker or customer (their webhook, email or
+  EDI 214) is still open.
 - **Computed miles.** Suggested practical miles from a routing service, with
   the hand-entered value kept as an override (trips review).
 
@@ -82,7 +83,10 @@ they landed with R22 rather than waiting for a release.
 - **#5, driver resources.** Needs the blob store (R24); the "documents for
   whoever drives this truck" rule reads the R20 seat history.
 - **#4, webhooks.** Jim (2026-12-04): R25 delivery must include registering
-  and calling webhooks. Start from the design questions on the issue.
+  and calling webhooks. Built in R25's delivery PR as decided in N1 to N12:
+  each person's own webhooks, Standard Webhooks signatures, retries as jobs,
+  a delivery log, auto-disable and an SSRF guard
+  (docs/operations/notifications-and-webhooks.md).
 - **#12 and #26, streams.** Heartbeat overlap, a cap on hidden-row paging per
   request, and a bound on queued live writes for a slow reader. R25 adds
   notification delivery on top of the same streams, so they are fixed there.

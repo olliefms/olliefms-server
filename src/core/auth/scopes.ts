@@ -145,7 +145,7 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
     reach: "own",
   },
   [SCOPE.notificationsWrite]: {
-    description: "Mark own notifications read",
+    description: "Mark own notifications read, choose which types notify, register Web Push subscriptions",
     reach: "own",
   },
   [SCOPE.devicesRead]: {
@@ -161,14 +161,12 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
     reach: "per-event",
   },
   [SCOPE.webhooksRead]: {
-    description: "List webhook subscriptions and delivery logs",
-    reach: "all",
-    reserved: "post-parity",
+    description: "List own webhooks and their delivery logs",
+    reach: "own",
   },
   [SCOPE.webhooksWrite]: {
-    description: "Create, change and delete webhook subscriptions",
-    reach: "all",
-    reserved: "post-parity",
+    description: "Register, change, test and delete own webhooks, which receive own notifications",
+    reach: "own",
   },
 
   // Loads, customers and money fields

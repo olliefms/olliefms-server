@@ -246,6 +246,10 @@ export const tripStop = pgTable(
     // Set when a person clears an actual time: the geofence then leaves this
     // stop alone until someone turns it back on.
     geofencePaused: boolean("geofence_paused").notNull().default(false),
+    // When a running-late notification was raised for this stop (R25). Cleared
+    // when the ETA falls back under the threshold or the appointment changes,
+    // so the stop can notify again.
+    lateNotifiedAt: timestamp("late_notified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()

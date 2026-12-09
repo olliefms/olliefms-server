@@ -554,9 +554,11 @@ const dispatchRoute = action(
   "trips.dispatch",
   "Dispatch a trip",
   "An assigned trip with stops goes to its driver. Its truck, drivers and trailers must be active and in " +
-    "service and on no other dispatched or moving trip, and its loads not cancelled. A dispatched trip is left as it is.",
+    "service and on no other dispatched or moving trip, and its loads not cancelled. A dispatched trip is left as it is. " +
+    "A driver's licence or medical card, or the truck's or a trailer's annual inspection or registration, that has " +
+    "run out refuses it; one that runs out before the last appointment is named in `warnings` on the answer.",
   "Not assigned (trip-state), asset-unavailable, driver-unavailable, on-another-trip, load-cancelled, the first " +
-    "stop not yet scheduled (stop-unscheduled)",
+    "stop not yet scheduled (stop-unscheduled), a compliance date run out (compliance-expired, with `expired`)",
 );
 const undispatchRoute = action(
   "delete",
@@ -625,7 +627,9 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       async (tx, current) => {
         const row = await run(tx, current);
         if (!row) throw noSuchTrip();
-        return { status: 200, body: presentTrip(current, row) };
+        // Dispatch alone may add warnings (compliance dates before the last appointment).
+        const warnings = (row as TripRecord & { warnings?: string[] }).warnings;
+        return { status: 200, body: { ...presentTrip(current, row), ...(warnings ? { warnings } : {}) } };
       },
       authority.config,
       authority.current,

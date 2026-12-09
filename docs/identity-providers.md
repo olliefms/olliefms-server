@@ -91,36 +91,36 @@ The owner's bundle without `system:admin`.
 olliefms:users:read olliefms:users:write olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:devices:write olliefms:events:read olliefms:webhooks:read olliefms:webhooks:write olliefms:loads:read olliefms:loads:read:self olliefms:loads:write olliefms:loads:delete olliefms:loads:invoice olliefms:loads:cancel olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:pay:read olliefms:pay:write olliefms:revenue-settlements:read olliefms:revenue-settlements:write olliefms:driver-settlements:read olliefms:driver-settlements:write olliefms:driver-settlements:read:self olliefms:trips:read olliefms:trips:read:self olliefms:trips:write olliefms:trips:delete olliefms:stops:read olliefms:stops:read:self olliefms:stops:write olliefms:stops:write:self olliefms:check-calls:read olliefms:check-calls:read:self olliefms:check-calls:write olliefms:check-calls:write:self olliefms:drivers:read olliefms:drivers:write olliefms:drivers:delete olliefms:assets:read olliefms:assets:write olliefms:assets:delete olliefms:positions:read olliefms:positions:write:self olliefms:facilities:read olliefms:facilities:write olliefms:facilities:delete olliefms:terminals:read olliefms:terminals:write olliefms:blobs:read olliefms:blobs:write olliefms:blobs:delete olliefms:blobs:read:self olliefms:blobs:write:self olliefms:expenses:read olliefms:expenses:write olliefms:expenses:review olliefms:expenses:delete olliefms:expenses:read:self olliefms:expenses:write:self olliefms:maintenance:read olliefms:maintenance:write olliefms:maintenance:delete olliefms:compliance:read olliefms:compliance:write olliefms:fuel:read olliefms:fuel:write olliefms:fuel:read:self olliefms:fuel:write:self olliefms:tolls:read olliefms:tolls:write olliefms:tolls:read:self olliefms:tolls:write:self olliefms:scale-tickets:read olliefms:scale-tickets:write olliefms:scale-tickets:read:self olliefms:scale-tickets:write:self
 ```
 
-#### dispatcher (42 scopes)
+#### dispatcher (44 scopes)
 
 Operational read and write; no delete, pay, settlement, webhook, user or `system:admin` scope, and no `:self` scope.
 
 ```text
-olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:events:read olliefms:loads:read olliefms:loads:write olliefms:loads:invoice olliefms:loads:cancel olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:trips:read olliefms:trips:write olliefms:stops:read olliefms:stops:write olliefms:check-calls:read olliefms:check-calls:write olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:positions:read olliefms:facilities:read olliefms:facilities:write olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:expenses:read olliefms:expenses:write olliefms:expenses:review olliefms:maintenance:read olliefms:maintenance:write olliefms:compliance:read olliefms:fuel:read olliefms:fuel:write olliefms:tolls:read olliefms:tolls:write olliefms:scale-tickets:read olliefms:scale-tickets:write
+olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:events:read olliefms:webhooks:read olliefms:webhooks:write olliefms:loads:read olliefms:loads:write olliefms:loads:invoice olliefms:loads:cancel olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:trips:read olliefms:trips:write olliefms:stops:read olliefms:stops:write olliefms:check-calls:read olliefms:check-calls:write olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:positions:read olliefms:facilities:read olliefms:facilities:write olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:expenses:read olliefms:expenses:write olliefms:expenses:review olliefms:maintenance:read olliefms:maintenance:write olliefms:compliance:read olliefms:fuel:read olliefms:fuel:write olliefms:tolls:read olliefms:tolls:write olliefms:scale-tickets:read olliefms:scale-tickets:write
 ```
 
-#### billing (19 scopes)
+#### billing (21 scopes)
 
 Loads read, invoicing, revenue lines and customers, with trips and stops read to see deliveries; no load write or cancel, pay, driver, asset, user or `system:admin` scope.
 
 ```text
-olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:events:read olliefms:loads:read olliefms:loads:invoice olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:revenue-settlements:read olliefms:revenue-settlements:write olliefms:trips:read olliefms:stops:read olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write
+olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:events:read olliefms:webhooks:read olliefms:webhooks:write olliefms:loads:read olliefms:loads:invoice olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:revenue-settlements:read olliefms:revenue-settlements:write olliefms:trips:read olliefms:stops:read olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write
 ```
 
-#### safety (18 scopes)
+#### safety (20 scopes)
 
 Drivers, trucks and trailers (read and write), compliance and maintenance; no load, rate, pay, settlement, user or `system:admin` scope.
 
 ```text
-olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:events:read olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:maintenance:read olliefms:maintenance:write olliefms:compliance:read olliefms:compliance:write
+olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:events:read olliefms:webhooks:read olliefms:webhooks:write olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:maintenance:read olliefms:maintenance:write olliefms:compliance:read olliefms:compliance:write
 ```
 
-#### driver (22 scopes)
+#### driver (24 scopes)
 
 The driver's own (`:self`) scopes, notifications and `me`; no plain domain scope.
 
 ```text
-olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:loads:read:self olliefms:driver-settlements:read:self olliefms:trips:read:self olliefms:stops:read:self olliefms:stops:write:self olliefms:check-calls:read:self olliefms:check-calls:write:self olliefms:positions:write:self olliefms:blobs:read:self olliefms:blobs:write:self olliefms:expenses:read:self olliefms:expenses:write:self olliefms:fuel:read:self olliefms:fuel:write:self olliefms:tolls:read:self olliefms:tolls:write:self olliefms:scale-tickets:read:self olliefms:scale-tickets:write:self
+olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:webhooks:read olliefms:webhooks:write olliefms:loads:read:self olliefms:driver-settlements:read:self olliefms:trips:read:self olliefms:stops:read:self olliefms:stops:write:self olliefms:check-calls:read:self olliefms:check-calls:write:self olliefms:positions:write:self olliefms:blobs:read:self olliefms:blobs:write:self olliefms:expenses:read:self olliefms:expenses:write:self olliefms:fuel:read:self olliefms:fuel:write:self olliefms:tolls:read:self olliefms:tolls:write:self olliefms:scale-tickets:read:self olliefms:scale-tickets:write:self
 ```
 
 <!-- bundles:end -->

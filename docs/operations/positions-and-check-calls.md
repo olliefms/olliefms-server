@@ -35,8 +35,10 @@ For whoever sets up and administers an olliefms server. The rules are in
   never move its stops.
 - **Running late**: a stop not yet reached whose ETA is past the end of its
   appointment window (or its set time) shows `runningLateMinutes`. It is
-  worked out on every read; nothing is stored or sent. Notifications come
-  with R25.
+  worked out on every read. Once it passes `RUNNING_LATE_NOTIFY_MINUTES`,
+  the office gets a `stop.running_late` notification, once until the stop is
+  back under, reached or rebooked; a delayed or issue check call notifies
+  the office too ([notifications-and-webhooks.md](notifications-and-webhooks.md)).
 - **Provisional time zones**: a new facility without coordinates or a zone
   typed by hand takes its state's zone at once (`timezoneSource: state`), so
   it can go on a load before geocoding answers. Geocoding then replaces it

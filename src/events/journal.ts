@@ -70,6 +70,12 @@ export function writeInIdOrder(tx: Tx, insert: OrderedInsert): void {
   list.push(insert);
 }
 
+// The id of the event a transaction inserted last, for an insert queued after
+// it (a raised notification names the event that caused it,
+// src/notifications/raise.ts). Set only while the queued inserts run at commit.
+const lastEvent = new WeakMap<object, number>();
+export const lastEventIdOf = (tx: Tx): number | null => lastEvent.get(tx) ?? null;
+
 // In a transaction, the event is queued and written at its commit, so nothing
 // is returned: the row does not exist yet, and a rollback leaves none. Given
 // the pool, it is written at once in a transaction of its own and returned.
@@ -77,7 +83,11 @@ export function writeEvent(tx: Tx, e: NewEvent): void;
 export function writeEvent(db: Db, e: NewEvent): Promise<EventRow>;
 export function writeEvent(db: Db | Tx, e: NewEvent): void | Promise<EventRow> {
   if (db instanceof PgTransaction) {
-    writeInIdOrder(db as Tx, (tx) => insertEvent(tx, e));
+    writeInIdOrder(db as Tx, async (tx) => {
+      const row = await insertEvent(tx, e);
+      lastEvent.set(db, row.id);
+      return row;
+    });
     return;
   }
   return db.transaction(async (tx) => {

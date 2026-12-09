@@ -1,0 +1,221 @@
+import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import type { NotificationsConfig } from "../config.js";
+import type { Db } from "../db/client.js";
+import {
+  driver,
+  getSetting,
+  notification,
+  setSetting,
+  terminal,
+  trailer,
+  truck,
+} from "../db/schema/index.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import { enqueue } from "../jobs/queue.js";
+import type { JobHandler } from "../jobs/runner.js";
+import { pruneDeliveryLog } from "../webhooks/store.js";
+import { raiseFromJob } from "./raise.js";
+
+// The notifications' timed jobs: the compliance scan (decision N6) and the
+// prune of old notifications and webhook delivery logs. Boot queues both, one
+// per install by its dedupe key; each queues itself again.
+
+export const COMPLIANCE_JOB = "compliance.scan";
+export const NOTIFICATIONS_PRUNE_JOB = "notifications.prune";
+const HOUR_MS = 3600_000;
+const DAY_MS = 24 * HOUR_MS;
+// Notices go out from this local hour on, once a local day per time zone.
+export const SCAN_HOUR = 6;
+
+export const queueComplianceScan = (db: Db, runAfter = new Date()) =>
+  enqueue(db, { kind: COMPLIANCE_JOB, dedupeKey: COMPLIANCE_JOB, maxAttempts: 5, runAfter });
+export const queueNotificationsPrune = (db: Db, runAfter = new Date()) =>
+  enqueue(db, {
+    kind: NOTIFICATIONS_PRUNE_JOB,
+    dedupeKey: NOTIFICATIONS_PRUNE_JOB,
+    maxAttempts: 5,
+    runAfter,
+  });
+
+const nextHour = (now: Date) => new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS + HOUR_MS + 60_000);
+
+const localParts = (now: Date, zone: string) => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return { date: `${get("year")}-${get("month")}-${get("day")}`, hour: Number(get("hour")) };
+};
+
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+
+type Item = {
+  kind: typeof DRIVER_KIND | "truck" | "trailer";
+  id: string;
+  subject: string;
+  field: string;
+  itemLabel: string;
+  expiresOn: string | null;
+  zone: string | null;
+  driverId: string | null;
+};
+
+// Every compliance date there is, with the time zone it is judged in: its
+// terminal's, else the default terminal's, else UTC.
+async function items(db: Db): Promise<Item[]> {
+  const [home] = await db
+    .select({ tz: terminal.timezone })
+    .from(terminal)
+    .where(eq(terminal.isDefault, true));
+  const fallback = home?.tz ?? "UTC";
+  const out: Item[] = [];
+  const drivers = await db
+    .select({
+      id: driver.id,
+      name: driver.name,
+      license: driver.licenseExpiresOn,
+      medical: driver.medicalCardExpiresOn,
+      tz: terminal.timezone,
+    })
+    .from(driver)
+    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
+    .where(
+      and(
+        isNull(driver.archivedAt),
+        or(isNull(driver.terminatedOn), sql`${driver.terminatedOn} > current_date`),
+      ),
+    );
+  for (const d of drivers) {
+    const base = {
+      kind: DRIVER_KIND,
+      id: d.id,
+      subject: d.name,
+      zone: d.tz ?? fallback,
+      driverId: d.id,
+    };
+    out.push({ ...base, field: "licenseExpiresOn", itemLabel: "Driver's licence", expiresOn: d.license });
+    out.push({ ...base, field: "medicalCardExpiresOn", itemLabel: "Medical card", expiresOn: d.medical });
+  }
+  for (const [kind, table] of [
+    ["truck", truck],
+    ["trailer", trailer],
+  ] as const) {
+    const rows = await db
+      .select({
+        id: table.id,
+        unit: table.unitNumber,
+        inspection: table.inspectionDueOn,
+        registration: table.registrationExpiresOn,
+        tz: terminal.timezone,
+      })
+      .from(table)
+      .leftJoin(terminal, eq(terminal.id, table.terminalId))
+      .where(isNull(table.archivedAt));
+    for (const r of rows) {
+      const name = `${kind === "truck" ? "Truck" : "Trailer"} ${r.unit}`;
+      const base = { kind, id: r.id, subject: name, zone: r.tz ?? fallback, driverId: null };
+      out.push({
+        ...base,
+        field: "inspectionDueOn",
+        itemLabel: "Annual inspection",
+        expiresOn: r.inspection,
+      });
+      out.push({
+        ...base,
+        field: "registrationExpiresOn",
+        itemLabel: "Registration",
+        expiresOn: r.registration,
+      });
+    }
+  }
+  return out;
+}
+
+// Raises compliance.expiring for each date that is exactly one of the notice
+// days away, once a local day per time zone, from SCAN_HOUR local time on.
+export async function scanCompliance(db: Db, config: NotificationsConfig, now = new Date()): Promise<number> {
+  const all = (await items(db)).filter((i) => i.expiresOn !== null);
+  const zones = [...new Set(all.map((i) => i.zone as string))];
+  let raised = 0;
+  for (const zone of zones) {
+    const local = localParts(now, zone);
+    if (local.hour < SCAN_HOUR) continue;
+    const key = `compliance_scan:${zone}`;
+    if ((await getSetting<string>(db, key)) === local.date) continue;
+    for (const i of all.filter((x) => x.zone === zone)) {
+      const daysLeft = daysBetween(local.date, i.expiresOn as string);
+      if (!config.complianceNoticeDays.includes(daysLeft)) continue;
+      await raiseFromJob(db, {
+        type: "compliance.expiring",
+        entity: { kind: i.kind, id: i.id },
+        data: {
+          subject: i.subject,
+          item: i.field,
+          itemLabel: i.itemLabel,
+          expiresOn: i.expiresOn,
+          daysLeft,
+          path: `/${i.kind}s/${i.id}`,
+        },
+        // Licence and medical card go to the driver too.
+        target: { kind: "compliance", driverId: i.driverId },
+        key: `compliance:${i.kind}:${i.id}:${i.field}:${i.expiresOn}:${daysLeft}`,
+      });
+      raised++;
+    }
+    await setSetting(db, key, local.date);
+  }
+  return raised;
+}
+
+export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?: () => void): JobHandler {
+  return {
+    kind: COMPLIANCE_JOB,
+    lane: "default",
+    maxAttempts: 5,
+    backoff: { baseMs: 60_000, capMs: HOUR_MS },
+    async run() {
+      const now = new Date();
+      if (await scanCompliance(db, config, now)) wake?.();
+      await queueComplianceScan(db, nextHour(now));
+    },
+  };
+}
+
+const BATCH = 10_000;
+
+// Notifications older than NOTIFICATION_RETENTION_DAYS (0 keeps them) and
+// delivery log rows older than WEBHOOK_LOG_RETENTION_DAYS.
+export async function pruneNotifications(db: Db, config: NotificationsConfig, now = new Date()) {
+  let notifications = 0;
+  if (config.retentionDays > 0) {
+    const cutoff = new Date(now.getTime() - config.retentionDays * DAY_MS);
+    const r = await db.execute(sql`
+      delete from ${notification} where id in (
+        select id from ${notification} where ${lt(notification.createdAt, cutoff)} limit ${BATCH})`);
+    notifications = r.rowCount ?? 0;
+  }
+  const deliveries = await pruneDeliveryLog(
+    db,
+    new Date(now.getTime() - config.webhookLogRetentionDays * DAY_MS),
+  );
+  return { notifications, deliveries };
+}
+
+export function notificationsPruneHandler(db: Db, config: NotificationsConfig): JobHandler {
+  return {
+    kind: NOTIFICATIONS_PRUNE_JOB,
+    lane: "default",
+    maxAttempts: 5,
+    backoff: { baseMs: 60_000, capMs: HOUR_MS },
+    async run() {
+      const { notifications } = await pruneNotifications(db, config);
+      await queueNotificationsPrune(db, notifications >= BATCH ? new Date() : new Date(Date.now() + DAY_MS));
+    },
+  };
+}

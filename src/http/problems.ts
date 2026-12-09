@@ -191,6 +191,10 @@ export const assetInUse = (detail: string) => new Problem(409, "asset-in-use", "
 export const driverUnavailable = (detail: string) =>
   new Problem(409, "driver-unavailable", "Conflict", detail);
 export const assetUnavailable = (detail: string) => new Problem(409, "asset-unavailable", "Conflict", detail);
+// Dispatch with a driver licence or medical card, or a truck or trailer
+// inspection or registration, already run out (R25, decision N7).
+export const complianceExpired = (detail: string, expired: unknown[]) =>
+  new Problem(409, "compliance-expired", "Conflict", detail, { expired });
 // A backdated seat or hitch change whose effective time is before a change
 // already recorded for the truck, a driver or a trailer it names.
 export const rosterHistoryConflict = (detail: string) =>

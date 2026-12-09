@@ -871,13 +871,17 @@ Explicit: `account_link` rows (`src/db/schema/auth.ts`, migration `0027`; `src/i
 
 ## 17. Notification
 
-Since B1 (migration 0030). One `notification` row per recipient (`recipient_principal_id`, a foreign key to `principal.id`, never `user.id`). `type` is free text with no CHECK: which events notify whom (the catalog, recipients and delivery preferences) is open (plan §10 question 18) and is not defined here. Production has no producer yet. An AFTER INSERT trigger sends `pg_notify('olliefms_notifications', id)`, delivered at commit.
+Since B1 (migration 0030); raised and delivered since R25 (migration 0043). One `notification` row per recipient (`recipient_principal_id`, a foreign key to `principal.id`, never `user.id`). Production code raises only the types in the catalog (`src/notifications/catalog.ts`: each type's scopes, whether it goes by webhook, its urgency, title, body and app path); `createNotification` remains for tests and writes free-text types. A raise (`raiseNotification`, in the causing write's transaction, after that write's event) queues one `notifications.fanout` job at commit, after the transaction's events, carrying the last event's id (`cause_event_id`). The job picks the recipients from `notification_audience` (each principal's scopes and truck as last seen, fresh for `NOTIFICATION_AUDIENCE_TTL_DAYS`, cut to the built-in entitlement in built-in mode, active principals holding `notifications:read` only, so never a truck device) with the type's rule (`reaches`), and inserts one row each, unique per `(recipient, dedupe_key)`, so a repeated fanout or a cause raised twice adds nothing. Each recipient's `notification_setting` for the type decides in-app (off: the row is inserted already read), push and webhook. In the same transaction the job queues one `push.deliver` per push subscription and one `webhook_delivery` row and `webhook.deliver` job per webhook (section 32). An AFTER INSERT trigger sends `pg_notify('olliefms_notifications', id)`, delivered at commit. `notifications.prune` deletes rows older than `NOTIFICATION_RETENTION_DAYS` (not 0).
+
+Raised by: a trip write (`tripNotices`, after the trip's event: `trip.dispatched` to the crew; `trip.changed` to the crew that held it when a dispatched or in-transit trip is undispatched, cancelled, TONU'd or its stops' plan changes; `stop.running_late` to the office when an unreached stop's ETA passes its appointment by `RUNNING_LATE_NOTIFY_MINUTES`, once until `trip_stop.late_notified_at` is cleared by the stop being back under, reached, skipped or rebooked), a delayed or issue check call (`check_call.delayed`, `check_call.issue`, to the office), the `compliance.scan` job (`compliance.expiring`, `COMPLIANCE_NOTICE_DAYS` before each date, once a day per fleet time zone from 06:00 local), and a webhook turned off by the server (`webhook.disabled`, to its owner, never by webhook).
 
 Per row: Uncommitted → Unread (committed, `read_at` null) → Read (`read_at` set; *terminal*), or Uncommitted → rolled back (the id becomes a permanent gap, and nothing is delivered).
 
 | From | Event | To |
 | --- | --- | --- |
-| (none) | `createNotification(tx, …)` in the causing write's transaction | Queued (inserted, Uncommitted, at that transaction's commit) |
+| (none) | `raiseNotification(tx, …)` in the causing write's transaction | Fanout queued (at that transaction's commit) |
+| Fanout queued | the `notifications.fanout` job runs | Unread, or Read when the recipient turned in-app off (inserted and committed by the job; nothing for a recipient who already has the dedupe key) |
+| (none) | `createNotification(tx, …)` in the causing write's transaction (tests) | Queued (inserted, Uncommitted, at that transaction's commit) |
 | Uncommitted | that transaction commits | Unread (delivered on the recipient's streams) |
 | Uncommitted | that transaction rolls back | (none) |
 | Unread | `POST /v1/notifications/{id}/read` by the recipient | Read |
@@ -888,8 +892,10 @@ Invariants:
 - **O1.** A notification exists only if its causing write committed. `createNotification` refuses to run outside a transaction.
 - **O2.** Ids become visible in increasing order, as events do (E2): `createNotification` queues its row like `writeEvent`, and the transaction inserts it at commit under `EVENTS_WRITE_LOCK` (since #19; before, it took the lock at the call and had to come last). It returns nothing: the row does not exist until commit.
 - **O3.** A principal reaches only its own notifications, on every path: the list, mark-read (another's is 404), the stream's live frames and its `Last-Event-ID` replay (`src/policy/notifications.ts`). There is no scope for any particular notification, and the truck-device bundle holds no `notifications:*`, so a device is refused by the routes' scope gate.
-- **O4.** Marking read writes no event and is the only change a row sees. Rows are not deleted. Mark-read refuses `Idempotency-Key` (400): it is idempotent by itself and records nothing for a replay.
+- **O4.** Marking read writes no event and is the only change a row sees. Rows are deleted only by `notifications.prune`, past the retention. Mark-read refuses `Idempotency-Key` (400): it is idempotent by itself and records nothing for a replay.
 - **O5.** Ids come from one sequence shared by every recipient, as event ids do. A recipient can count other principals' notifications from the gaps between its own ids; the ids reveal nothing else about them.
+- **O6.** A raise reaches a principal only if their audience record is fresh, they are active and hold `notifications:read`, and the type's rule admits their scopes: office types need `trips:read` with reach over every trip; crew types need `:self` reach that names the trip's driver or truck; `compliance.expiring` needs `compliance:read`, or `me:read` and the driver's own licence or medical card; `webhook.disabled` goes only to the webhook's owner. A rolled-back causing write raises nothing (the fanout job is queued at its commit).
+- **O7.** A notification's `cause_event_id` is the id of the last event its causing transaction wrote before the raise (null for one raised by a job).
 
 ## 18. Terminal
 
@@ -1287,3 +1293,30 @@ Invariants:
 - **DOC5.** Every page served writes one `document_access` row; the `documents.access-prune` job deletes rows older than `DOCUMENT_ACCESS_LOG_RETENTION_DAYS` (not 0).
 - **DOC6.** Issuing an invoice for an open freight load (section 28) checks the customer's `required_documents` against the live documents linked to the load, its stops, trip stops serving them (not skipped, trip not cancelled), or a trip not cancelled that carries this load and no other; missing types are 409 `documents-missing` unless `waiveDocuments.reason` is given, which is stored as `invoice.documents_waived_reason`.
 
+## 32. Webhook and delivery
+
+Since R25 (migration 0043, `src/webhooks/`). A `webhook` belongs to one principal (`principal_id`, at most 10 not deleted) and keeps the scopes of the token that registered it; it carries a notification type only if one of the type's scopes is among them (`webhookCarries`), the type is in its `types` (null: all), and the type goes by webhook. Its URL is `https` (or `http` with `WEBHOOK_ALLOW_HTTP=on`), with no credentials or fragment, and every address its host resolves to is public or inside `WEBHOOK_ALLOWED_CIDRS` (`src/webhooks/ssrf.ts`), checked when it is registered or changed and again on every delivery, which connects to the address checked. The secret (`whsec_…`) is shown once, at create and rotate; the previous one also signs for 24 hours after a rotation.
+
+Webhook: Active → Disabled (by its owner, an administrator, a `410 Gone`, or `AUTO_DISABLE_FAILURES` (10) deliveries given up on in a row with no success for three days) → Active (its owner, `enabled: true`: failed deliveries of the last three days are sent again). Active or Disabled → Deleted (`deleted_at`; *terminal*; its queued deliveries are skipped).
+
+Delivery (`webhook_delivery`, one per webhook and notification, or one per ping): Pending → Succeeded (a 2xx; *terminal*); Pending → Pending (any other answer or none: `webhook.deliver` retries after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h and 10 h, or after the receiver's `Retry-After` if longer); Pending → Failed (eight tries, a 410, or the webhook turned off); Pending → Skipped (the webhook was deleted, `WEBHOOKS=off`, the notification is gone, or the owner or the webhook no longer holds the type's scope; *terminal*); Failed → Pending (its owner's retry, or turning the webhook back on within three days). A notification raised while its owner's webhook is off is logged as Failed at once and not sent. `notifications.prune` removes finished deliveries older than `WEBHOOK_LOG_RETENTION_DAYS`.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | fanout, webhook active | Pending (job queued) |
+| (none) | fanout, webhook off | Failed (not sent) |
+| (none) | `POST /v1/webhooks/{id}/ping` | Pending |
+| Pending | receiver answers 2xx | Succeeded; webhook `last_success_at` set, `failed_in_row` 0 |
+| Pending | other answer, timeout or refused target | Pending (retry); after the last try Failed, `failed_in_row` + 1 |
+| Pending | receiver answers 410 | Failed; webhook Disabled; `webhook.disabled` raised to the owner |
+| Pending | webhook deleted, scope lost, notification gone | Skipped |
+| Failed | `POST …/deliveries/{id}/retry`, or the webhook turned back on within three days | Pending |
+
+Invariants:
+
+- **W1.** A webhook never receives more than its owner gets now: the notification is the owner's, the owner is active with a fresh audience record holding one of the type's scopes, and the webhook's stored scopes hold one too, checked at each delivery.
+- **W2.** Every request carries `webhook-id` (`ntf_<notification id>`, or `ping_<delivery id>`, the same on every retry), `webhook-timestamp` and `webhook-signature` (Standard Webhooks, HMAC-SHA256 over `id.timestamp.body`). The body is the notification as its owner's list shows it, with `causeEventId`.
+- **W3.** No request goes to a private, loopback, link-local, multicast or reserved address unless an operator listed it; no redirect is followed; no proxy is used; no request runs inside a transaction.
+- **W4.** The secret is never returned except by create and rotate, never logged, and never shown to an administrator.
+
+Push subscriptions (`push_subscription`) are one per browser endpoint, at most 10 a principal (the oldest goes), on a host in `PUSH_ALLOWED_HOSTS`, only while `VAPID_SUBJECT` is set. `push.deliver` sends one notification to one subscription (5 tries; a 404 or 410 deletes the subscription; another 4xx gives up). The VAPID key pair is made once and kept in `settings` (`vapid_keys`); `olliefms push rotate-key` replaces it and deletes every subscription.

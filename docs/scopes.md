@@ -22,12 +22,12 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `me:read` | `olliefms:me:read` | own | O F D B S V T | in use | Own principal details and driver profile, or a truck device's truck and roster |
 | `me:write` | `olliefms:me:write` | own | O F D B S V | in use | Edit own preferences and profile fields |
 | `notifications:read` | `olliefms:notifications:read` | own | O F D B S V | in use | List own notifications and read the own notifications stream |
-| `notifications:write` | `olliefms:notifications:write` | own | O F D B S V | in use | Mark own notifications read |
+| `notifications:write` | `olliefms:notifications:write` | own | O F D B S V | in use | Mark own notifications read, choose which types notify, register Web Push subscriptions |
 | `devices:read` | `olliefms:devices:read` | all | O F D S | in use | List enrolled truck devices, their truck and status |
 | `devices:write` | `olliefms:devices:write` | all | O F | in use | Enrol a device for a truck, rotate its secret, revoke it |
 | `events:read` | `olliefms:events:read` | per-event | O F D B S | in use | The event list and stream, each event still filtered by policy |
-| `webhooks:read` | `olliefms:webhooks:read` | all | O F | reserved: post-parity | List webhook subscriptions and delivery logs |
-| `webhooks:write` | `olliefms:webhooks:write` | all | O F | reserved: post-parity | Create, change and delete webhook subscriptions |
+| `webhooks:read` | `olliefms:webhooks:read` | own | O F D B S V | in use | List own webhooks and their delivery logs |
+| `webhooks:write` | `olliefms:webhooks:write` | own | O F D B S V | in use | Register, change, test and delete own webhooks, which receive own notifications |
 | `loads:read` | `olliefms:loads:read` | all | O F D B | in use | List and read loads with their planned stops and customer; rate fields masked |
 | `loads:read:self` | `olliefms:loads:read:self` | own | O F V T | in use | Read the load number and special instructions of loads on the caller's own trips |
 | `loads:write` | `olliefms:loads:write` | all | O F D | in use | Create and update loads, including their planned pickup and delivery stops |

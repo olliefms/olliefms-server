@@ -667,6 +667,75 @@ export type DocumentsConfig = ReturnType<typeof documentsConfig>;
 
 export type Config = ReturnType<typeof loadConfig>;
 
+// The browser push services a subscription's endpoint may name when
+// PUSH_ALLOWED_HOSTS is not set: Google (FCM), Mozilla, Apple and Microsoft.
+export const DEFAULT_PUSH_HOSTS = [
+  "fcm.googleapis.com",
+  "updates.push.services.mozilla.com",
+  "*.push.apple.com",
+  "*.notify.windows.com",
+] as const;
+
+const HOST_PATTERN = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+
+function listOf(value: string | undefined): string[] {
+  if (!isSet(value)) return [];
+  return value
+    .split(",")
+    .map((v) => v.trim())
+    .filter((v) => v !== "");
+}
+
+// An IPv4 or IPv6 network in CIDR form, as written.
+const CIDR = /^([0-9.]+\/\d{1,2}|[0-9a-f:]+\/\d{1,3})$/i;
+
+// Notifications and their delivery (src/notifications/, src/push/,
+// src/webhooks/; docs/operations/notifications-and-webhooks.md).
+function notificationsConfig(env: NodeJS.ProcessEnv) {
+  const days = listOf(env.COMPLIANCE_NOTICE_DAYS);
+  const noticeDays = days.length ? days.map((d) => Number(d)) : [30, 7, 0];
+  if (noticeDays.some((d) => !Number.isInteger(d) || d < 0 || d > 365) || noticeDays.length > 10)
+    fail("COMPLIANCE_NOTICE_DAYS", "must be up to 10 whole numbers from 0 to 365, comma separated");
+  const hosts = isSet(env.PUSH_ALLOWED_HOSTS)
+    ? listOf(env.PUSH_ALLOWED_HOSTS).map((h) => h.toLowerCase())
+    : [...DEFAULT_PUSH_HOSTS];
+  for (const h of hosts) if (!HOST_PATTERN.test(h)) fail("PUSH_ALLOWED_HOSTS", `${h} is not a host name`);
+  const subject = isSet(env.VAPID_SUBJECT) ? env.VAPID_SUBJECT : null;
+  if (subject !== null && !/^(mailto:[^\s@]+@[^\s@]+|https:\/\/[^\s]+)$/.test(subject))
+    fail("VAPID_SUBJECT", "must be a mailto: address or an https: URL");
+  const cidrs = listOf(env.WEBHOOK_ALLOWED_CIDRS);
+  for (const c of cidrs)
+    if (!CIDR.test(c)) fail("WEBHOOK_ALLOWED_CIDRS", `${c} is not a network in CIDR form`);
+  return {
+    audienceTtlDays: wholeIn(
+      "NOTIFICATION_AUDIENCE_TTL_DAYS",
+      env.NOTIFICATION_AUDIENCE_TTL_DAYS,
+      1,
+      365,
+      30,
+    ),
+    retentionDays: wholeIn("NOTIFICATION_RETENTION_DAYS", env.NOTIFICATION_RETENTION_DAYS, 0, 36500, 90),
+    runningLateMinutes: wholeIn("RUNNING_LATE_NOTIFY_MINUTES", env.RUNNING_LATE_NOTIFY_MINUTES, 1, 1440, 30),
+    complianceNoticeDays: [...new Set(noticeDays)].sort((a, b) => b - a),
+    // Web Push is on exactly when a subject is set.
+    vapidSubject: subject,
+    pushAllowedHosts: hosts,
+    webhooks: onOff("WEBHOOKS", env.WEBHOOKS),
+    webhookAllowHttp: isSet(env.WEBHOOK_ALLOW_HTTP)
+      ? onOff("WEBHOOK_ALLOW_HTTP", env.WEBHOOK_ALLOW_HTTP)
+      : false,
+    webhookAllowedCidrs: cidrs,
+    webhookLogRetentionDays: wholeIn(
+      "WEBHOOK_LOG_RETENTION_DAYS",
+      env.WEBHOOK_LOG_RETENTION_DAYS,
+      1,
+      3650,
+      30,
+    ),
+  };
+}
+export type NotificationsConfig = ReturnType<typeof notificationsConfig>;
+
 export function loadConfig(env: NodeJS.ProcessEnv) {
   const parsed = schema.safeParse(env);
   if (!parsed.success) {
@@ -720,5 +789,6 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     geocoding: geocodingConfig(env),
     positions: positionsConfig(env),
     documents: documentsConfig(env),
+    notifications: notificationsConfig(env),
   };
 }

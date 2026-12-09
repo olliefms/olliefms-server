@@ -1,7 +1,8 @@
-import { and, asc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { PositionsConfig } from "../config.js";
 import type { Db, Tx } from "../db/client.js";
-import { facility, loadStop, position, trip, tripStop } from "../db/schema/index.js";
+import { facility, loadStop, type PositionSource, position, trip, tripStop } from "../db/schema/index.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { applyGeofenceTimes } from "../trips/store.js";
@@ -87,10 +88,30 @@ export function judgeStop(
   return out;
 }
 
+// Whose points may judge a trip: the truck's device, a telematics
+// integration, and the trip's own driver and co-driver. A driver's app point
+// names the truck from the seat history, so without this anyone who once sat
+// in the truck could set the stop times of a trip they are not on.
+const tripDriverIds = (c: Pick<Current, "driverId" | "coDriverId">) =>
+  [c.driverId, c.coDriverId].filter((v): v is string => v !== null);
+
+function trustedSource(c: Pick<Current, "driverId" | "coDriverId">) {
+  const drivers = tripDriverIds(c);
+  return drivers.length
+    ? or(ne(position.source, DRIVER_KIND), inArray(position.driverId, drivers))
+    : ne(position.source, DRIVER_KIND);
+}
+
+const trusts = (
+  c: Pick<Current, "driverId" | "coDriverId">,
+  p: { source: PositionSource; driverId: string | null },
+) => p.source !== DRIVER_KIND || (p.driverId !== null && tripDriverIds(c).includes(p.driverId));
+
 type Current = {
   tripId: string;
   truckId: string | null;
   driverId: string | null;
+  coDriverId: string | null;
   stopId: string;
   arrival: Date | null;
   since: Date;
@@ -171,6 +192,7 @@ async function currentStops(
       tripId: t.id,
       truckId: t.truckId,
       driverId: t.driverId,
+      coDriverId: t.coDriverId,
       stopId: s.id,
       arrival: s.arrival,
       since,
@@ -202,8 +224,10 @@ export async function queueGeofenceChecks(
   const current = await currentStops(tx, config, { truckIds, driverIds });
   let queued = false;
   for (const c of current) {
-    const mine = recorded.points.filter((p) =>
-      c.truckId ? p.truckId === c.truckId : p.truckId === null && p.driverId === c.driverId,
+    const mine = recorded.points.filter(
+      (p) =>
+        trusts(c, p) &&
+        (c.truckId ? p.truckId === c.truckId : p.truckId === null && p.driverId === c.driverId),
     );
     const interesting = mine.some((p) => {
       if (p.recordedAt < c.since) return false;
@@ -237,6 +261,7 @@ export async function judgeTrip(db: Db, config: PositionsConfig, tripId: string,
       .where(
         and(
           c.truckId ? eq(position.truckId, c.truckId) : eq(position.driverId, c.driverId as string),
+          trustedSource(c),
           gte(position.recordedAt, from),
         ),
       )
@@ -250,7 +275,9 @@ export async function judgeTrip(db: Db, config: PositionsConfig, tripId: string,
       config.geofence === "on",
     );
     if (!times.arrival && !times.departure) return;
-    const wrote = await db.transaction((tx) => applyGeofenceTimes(tx, c.tripId, c.stopId, times, now));
+    const crew = { truckId: c.truckId, driverId: c.driverId, coDriverId: c.coDriverId };
+    const wrote = await db.transaction((tx) => applyGeofenceTimes(tx, c.tripId, c.stopId, times, crew, now));
+    if (wrote === "crew-changed") continue;
     if (!wrote || !times.departure) return;
   }
 }

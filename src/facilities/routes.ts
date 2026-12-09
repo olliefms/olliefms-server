@@ -483,6 +483,7 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(geocodeRoute, async (c) => {
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);
+    const authority = authorityFor(deps, c, p, SCOPE.facilitiesWrite);
     const { status, body } = await replayOrRun(
       deps.db,
       c.req.header("idempotency-key"),
@@ -494,6 +495,8 @@ export function mountFacilityRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         if (!row) throw noSuchFacility();
         return { status: 202, body: presentFacility(current, row) };
       },
+      authority.config,
+      authority.current,
     );
     deps.jobs?.wake();
     return c.json(body as FacilityBody, status as 202);

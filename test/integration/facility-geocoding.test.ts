@@ -364,6 +364,35 @@ describe("facility geocoding", () => {
       expect(await read(f.id)).toMatchObject({ lat: 35.1495, timezone: "America/New_York" });
     });
 
+    it("hands the state's time zone on to the terminals when the old coordinates go (#43)", async () => {
+      // Placed by hand in Memphis, though the address is in Georgia.
+      const f = await create({
+        address: { line1: "1 Peachtree St", city: "Atlanta", state: "GA" },
+        lat: 35.1495,
+        lng: -90.049,
+      });
+      expect(f).toMatchObject({ timezone: "America/Chicago", timezoneSource: "coordinates" });
+      const res = await send("POST", "/v1/terminals", { name: "Atlanta yard", facilityId: f.id }, owner);
+      expect(res.status, await res.clone().text()).toBe(201);
+      const terminal = (await res.json()) as { id: string; timezone: string };
+      expect(terminal.timezone).toBe("America/Chicago");
+      const again = await send("POST", `/v1/facilities/${f.id}/geocode`);
+      expect(await again.json()).toMatchObject({ timezone: "America/New_York", timezoneSource: "state" });
+      const after = (await (await send("GET", `/v1/terminals/${terminal.id}`, undefined, owner)).json()) as {
+        timezone: string;
+      };
+      expect(after.timezone).toBe("America/New_York");
+      const [e] = await t.db
+        .select()
+        .from(events)
+        .where(and(eq(events.entityId, terminal.id), eq(events.type, "terminal.updated")));
+      expect(e?.payload).toMatchObject({
+        changed: ["timezone"],
+        before: { timezone: "America/Chicago" },
+        after: { timezone: "America/New_York" },
+      });
+    });
+
     it("runs a job waiting on backoff now", async () => {
       const f = await create();
       answers = [new GeocoderUnavailable("census", "down")];

@@ -19,18 +19,19 @@ Last updated 2026-12-12.
 | R23 | Positions in their own table (batches, repeats ignored, retention), check calls (a log, ETA written to the stop), automatic arrival and departure at a facility geofence where a person's time always wins, running-late on stops; review D7's geofence radius and provisional time zone from the state; #19's positions outside the journal | #37 |
 | R24 | Documents and the blob store (local disk or S3-compatible), `document purge`; #5's driver resources library, access following the truck roster; review D3's documents a customer requires before an invoice is issued; the load list's pickup-date filter (a PR #32 follow-up); #26's passkey question (answered: no narrowed token or device can list passkeys) | #38 |
 | R25 | Notifications that are raised and delivered (in-app, Web Push, each person's own webhooks); job queue lanes; event stream hardening (#12, #26's slow reader); payloads on stream frames (review D11); compliance expiry notifications and dispatch warnings (review D6, trips review). #4's webhooks. The per-customer invoice delivery method moved to settlements | #46, #48 |
+| Expenses | One expense ledger for every cost (fuel, tolls, scales, lumpers, parking, repairs, parts, supplies, permits, washes), replacing the planned separate fuel and toll records (`fuel:*` and `tolls:*` scopes removed); who paid and who carries the cost, defaulting from driver classification; review with partial approval, rejection and resubmission, voids; reimbursements and deductions derived for settlements; receipts as R24 documents, required (or waived with a reason) before a review that changes pay; fuel detail for later IFTA and an import key for later fuel card feeds; totals by category, truck, trailer, trip, driver or load; `expense.reviewed` notification. Decisions E1 to E13 | #53 |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| Expenses | One expense ledger (fuel, repairs, parking and the rest) with receipts, review and pay effects; decisions E1 to E13, approved 2026-12-12 | |
 | R26 | Load tracking for brokers and customers, in two PRs. First, outbound email (SMTP) as a delivery channel and a per-load tracking link: a scoped, expiring, revocable token that opens a read-only live view of one load, with no sign-in. Then pushed tracking updates to the broker's or customer's own contacts (webhook or email) on dispatch, arrival, departure, check calls, ETA changes, delivery and an optional position interval, each carrying the link. See the notes below | #49 |
 | Maintenance and `me` | Truck and trailer maintenance; the rest of the `me` endpoints | |
 
 After those: the previous version's backlog items the scope catalog marks
-"Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance
-#400, scale tickets #402) and hours of service (#401, scopes still backlog).
+"Backfill" (settlements #396, permits #399, insurance #400, scale tickets
+#402), IFTA reports over fuel expenses (#397; tolls, #398, are an expense
+category since Expenses) and hours of service (#401, scopes still backlog).
 Those numbers are the old repository's issues. Slotted with them:
 
 - **With settlements (#396).** Percentage-of-linehaul, hourly and flat driver

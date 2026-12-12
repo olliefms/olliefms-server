@@ -145,7 +145,8 @@ a service, never a truck device. The server raises these types, each naming the 
 `stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES), `check_call.delayed` and
 `check_call.issue` (to whoever reads every trip); `trip.dispatched` and `trip.changed` (`change`: undispatched,
 cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLeft`; to
-`compliance:read` holders and the driver for their own licence and medical card); `webhook.disabled` (to the
+`compliance:read` holders and the driver for their own licence and medical card); `expense.reviewed`
+(`disposition`, `approvedAmount`, `note`; to whoever submitted it, when someone else reviewed); `webhook.disabled` (to the
 webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
 principal's scopes as last seen on these routes or GET /v1/me, so a client should call one of them at sign-in.
 Every path shows the caller's own notifications only.
@@ -517,6 +518,42 @@ notes?}` changes only what it names (a new date does not move the due date). POS
 corrected and invoiced anew; a paid invoice is refused (409 `invoice-paid`). A void invoice takes `notes` only (409
 `invoice-void`). PUT /v1/invoices/{id}/payment `{paidOn}` records payment in full (status `paid`); DELETE takes it
 off. `overdue` is true for an issued invoice whose `dueOn` is before today where the fleet is.
+
+## Expenses
+
+One ledger for every cost: `category` fuel|toll|scale|lumper|parking|repair|parts|supplies|permit|wash|other. GET
+/v1/expenses (cursor pages, oldest first; filters `status` submitted|approved|rejected|voided, `category`, `driverId`,
+`truckId`, `trailerId`, `tripId`, `loadId`, `paidBy`, `chargeTo`, `billable`, `from`/`to` on `incurredOn`;
+`status=submitted` is the review queue) and GET /v1/expenses/{id} need `expenses:read`, or `expenses:read:self` for
+the caller's own (its `driverId` is their driver profile). POST /v1/expenses `{category, amount, paidBy, incurredOn?,
+incurredAt?, vendor?, notes?, paymentRef?, chargeTo?, billable?, driverId?, truckId?, trailerId?, tripId?, loadId?,
+jurisdiction?, fuelType?, quantity?, unit?, unitPrice?, odometer?, externalRef?, documentIds?, approve?}` records one
+(`expenses:write`, or `expenses:write:self` as the caller's own driver; `driverId`, `chargeTo`, `billable`, `loadId`,
+`externalRef` need `expenses:write`, else 403). `amount` is US dollars, above zero, two decimals. `paidBy` company|driver;
+`chargeTo` fleet|driver, left out: driver for an owner_operator or lease_purchase driver except lumper and scale,
+else fleet. A driver's own expense fills `tripId` and `truckId` from the trip they were on and the truck they sat in
+at `incurredAt` (or now, dated today); a trip, truck or trailer they name must be theirs around that day (422
+`link-unavailable`). Fuel detail (`fuelType` diesel|def|reefer|gasoline, `quantity` with `unit` gal|l, `unitPrice`)
+only on fuel (400). `documentIds` are R24 documents the caller can read (the receipts); a document can also be
+linked with a link of kind `expense`, and drivers read documents linked to their own expenses. `approve:
+{approvedAmount?, note?, waiveDocuments?}` with `expenses:review` records it approved. PATCH /v1/expenses/{id}
+changes only what it names; changing anything but `notes` or `documentIds` on an approved or rejected expense sends
+it back to `submitted` (a rejected one is resubmitted that way; an approved one needs `expenses:review`). A voided
+expense is not changed (409 `expense-state`). POST /v1/expenses/{id}/review `{decision: approve|reject,
+approvedAmount?, note?, chargeTo?, billable?, waiveDocuments?: {reason}}` (`expenses:review`): approve all or part
+(less than the amount needs a note: `disposition` partial); reject needs a note. A review that reimburses or deducts
+needs a document linked (not archived) or `waiveDocuments`, else 409 `documents-missing`. POST
+/v1/expenses/{id}/void `{reason}` (`expenses:review`) keeps it, voided. DELETE /v1/expenses/{id} deletes a submitted
+expense (`expenses:delete`, or whoever submitted it; 409 `expense-state` once reviewed). `payEffect` `{kind:
+reimburse|deduct, amount}` or null, shown with `pay:read` or to the driver for their own: driver-paid and
+fleet-carried reimburses the approved part; company-paid and driver-carried deducts all of it once reviewed;
+company-paid and fleet-carried deducts the denied part; submitted and voided have none. GET
+/v1/expenses/totals?from&to&groupBy=category|truck|trailer|trip|driver|load totals approved and rejected expenses:
+`count`, `approved`, `byCategory`, and with `pay:read` (or a driver's own) `reimbursements` and `deductions`. GET
+/v1/trips/{id} and GET /v1/loads/{id} carry `expenses: {total, byCategory}` (approved) for `expenses:read`
+holders, and the load `billableExpenses: [{id, category, amount, billed}]`. Events `expense.created`,
+`expense.updated`, `expense.reviewed`, `expense.voided`, `expense.deleted`, shown to `expenses:read`. A review by
+someone else raises `expense.reviewed` to the submitter.
 
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,

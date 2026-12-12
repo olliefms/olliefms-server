@@ -18,6 +18,7 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | `trip.dispatched` | the trip's drivers (never a truck device) | the trip is dispatched |
   | `trip.changed` | those who had the trip | a held trip is undispatched, cancelled, TONU'd, or its stops change |
   | `compliance.expiring` | `compliance:read` holders, and the driver for their own licence and medical card | a licence, medical card, truck or trailer inspection or registration is `COMPLIANCE_NOTICE_DAYS` from running out |
+  | `expense.reviewed` | whoever submitted the expense (with `expenses:read:self` or `expenses:read`) | someone else approved, partly approved or rejected it ([expenses](expenses.md)) |
   | `webhook.disabled` | the webhook's owner (in-app and push only) | one of their webhooks was turned off for failing |
 
   A person reads theirs at `/v1/notifications` and its stream, and chooses

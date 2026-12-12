@@ -80,14 +80,6 @@ const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.maintenanceDelete,
   SCOPE.complianceRead,
   SCOPE.complianceWrite,
-  SCOPE.fuelRead,
-  SCOPE.fuelWrite,
-  SCOPE.fuelReadSelf,
-  SCOPE.fuelWriteSelf,
-  SCOPE.tollsRead,
-  SCOPE.tollsWrite,
-  SCOPE.tollsReadSelf,
-  SCOPE.tollsWriteSelf,
   SCOPE.scaleTicketsRead,
   SCOPE.scaleTicketsWrite,
   SCOPE.scaleTicketsReadSelf,
@@ -135,10 +127,6 @@ const DISPATCHER_SCOPES: readonly Scope[] = [
   SCOPE.maintenanceRead,
   SCOPE.maintenanceWrite,
   SCOPE.complianceRead,
-  SCOPE.fuelRead,
-  SCOPE.fuelWrite,
-  SCOPE.tollsRead,
-  SCOPE.tollsWrite,
   SCOPE.scaleTicketsRead,
   SCOPE.scaleTicketsWrite,
 ];
@@ -146,7 +134,8 @@ const DISPATCHER_SCOPES: readonly Scope[] = [
 // Accounts receivable: reads loads and the trips that delivered them, invoices
 // them, sets their revenue lines and keeps customers. Dispatchers keep
 // invoicing too, since in a small fleet one person does both. Uploads
-// documents (invoice backup, lumper receipts) as it bills.
+// documents (invoice backup, lumper receipts) as it bills, and reads expenses
+// so it can bill lumpers and other costs back to customers.
 const BILLING_SCOPES: readonly Scope[] = [
   SCOPE.meRead,
   SCOPE.meWrite,
@@ -169,6 +158,7 @@ const BILLING_SCOPES: readonly Scope[] = [
   SCOPE.terminalsRead,
   SCOPE.blobsRead,
   SCOPE.blobsWrite,
+  SCOPE.expensesRead,
 ];
 
 // Safety and compliance: driver qualification (licences, medical cards,
@@ -216,10 +206,6 @@ const DRIVER_SCOPES: readonly Scope[] = [
   SCOPE.blobsWriteSelf,
   SCOPE.expensesReadSelf,
   SCOPE.expensesWriteSelf,
-  SCOPE.fuelReadSelf,
-  SCOPE.fuelWriteSelf,
-  SCOPE.tollsReadSelf,
-  SCOPE.tollsWriteSelf,
   SCOPE.scaleTicketsReadSelf,
   SCOPE.scaleTicketsWriteSelf,
 ];

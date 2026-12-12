@@ -309,6 +309,13 @@
       "when": 1796849711058,
       "tag": "0043_notifications_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797038701680,
+      "tag": "0044_expenses",
+      "breakpoints": true
     }
   ]
 }

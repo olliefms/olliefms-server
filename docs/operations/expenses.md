@@ -1,0 +1,177 @@
+# Expenses
+
+The admin and deployer guide to expenses: fuel, tolls, repairs, parts,
+supplies, parking, lumpers, scales and anything else the fleet or its drivers
+pay for. What an expense is, who records and reviews it, what it does to a
+driver's pay, and how to look into one. The decisions behind it are E1 to E13
+in the expenses decisions doc (approved by Jim on 2026-12-12).
+
+This feature adds no setting and no environment variable. Upgrading runs
+migration 0044 (`0044_expenses`), which adds the `expense` table and an
+`expense_id` link kind to `document_link`; nothing else changes and nothing
+needs backfilling.
+
+## What there is
+
+- **One ledger.** Every cost is an `expense` with a `category`: `fuel`,
+  `toll`, `scale`, `lumper`, `parking`, `repair`, `parts`, `supplies`,
+  `permit`, `wash` or `other`. There are no separate fuel or toll records; the
+  `fuel:*` and `tolls:*` scopes the catalog once planned are gone.
+- **Amount** in US dollars, two decimals, above zero; **`incurredOn`** (the day,
+  where the fleet is) and optionally **`incurredAt`** (the moment); `vendor`,
+  `notes`, and `paymentRef` (card last four, comcheck or check number).
+- **Who paid** (`paidBy`): `company` (fleet card, comcheck, check, ACH, a bill
+  sent to the fleet) or `driver` (their own money).
+- **Who carries it** (`chargeTo`): `fleet` or `driver`. Left out, it comes from
+  the driver's classification: an `owner_operator` or `lease_purchase` driver
+  carries their own costs, except `lumper` and `scale` (load costs the fleet
+  usually bills back); a `company` driver's costs and costs with no driver
+  are the fleet's. The office can change it, at entry or at review.
+- **What it belongs to:** optional `driverId`, `truckId`, `trailerId`,
+  `tripId`, `loadId`, and `jurisdiction` (state or province code). A truck or
+  trailer cost with no driver (a shop invoice) is fine.
+- **`billable`**: to be billed back to the load's customer (a lumper, say). A
+  single load read lists its approved billable expenses with `billed`: whether
+  the load has a revenue line that bills it back (`lumper` for a lumper,
+  `accessorial` or `other` for the rest). Nothing adds the line for you.
+- **Fuel detail** (fuel only): `fuelType` (`diesel`, `def`, `reefer`,
+  `gasoline`), `quantity` with `unit` (`gal` or `l`), `unitPrice`, `odometer`.
+  Kept for IFTA reports, which are not built yet.
+- **`source`** is `manual` for everything today; `externalRef` is unique per
+  source, ready for a later fuel card or toll transponder import.
+- **Receipts** are [documents](documents.md) linked to the expense
+  (`documentIds` on the expense, or a link of kind `expense` on the document).
+  One expense can have several documents, and one truck stop ticket can back
+  several expenses.
+
+## Life of an expense
+
+```
+submitted ── review: approve (all or part) ──▶ approved
+    ▲    └── review: reject (note) ─────────▶ rejected
+    │                                            │
+    └──── edited (anything but notes/receipts) ◀─┘
+any state ── void (reason) ──▶ voided
+submitted ── delete ──▶ gone
+```
+
+- **Submitted** is the review queue: `GET /v1/expenses?status=submitted`,
+  oldest first.
+- **Approve** takes `approvedAmount` (all of it when left out). Less than the
+  amount is a partial approval (`disposition: "partial"`) and needs a note.
+- **Reject** needs a note. The driver fixes the expense and it is submitted
+  again by the edit itself.
+- An approved or rejected expense can be reviewed again. Editing an approved
+  one (anything but notes or receipts) sends it back to submitted and needs
+  `expenses:review`; a driver can still add notes and receipts to it.
+- **Void** keeps the expense, with a reason, and takes away its pay effect. Use
+  it for duplicates and mistakes once reviewed. A voided expense is not
+  changed again.
+- **Delete** only while submitted. Settlements will later lock the expenses
+  they count; nothing locks them yet.
+
+## What it does to pay
+
+`payEffect` on each expense, and `reimbursements` and `deductions` on the
+totals, come from the review and are never stored:
+
+| Paid by | Carried by | Approved part | Denied part |
+| --- | --- | --- | --- |
+| driver | fleet | reimbursed | nothing |
+| company | driver | deducted | deducted |
+| company | fleet | nothing | deducted |
+| driver | driver | nothing | nothing |
+
+A submitted or voided expense has no effect. There are no settlements yet: run
+`GET /v1/expenses/totals?from=…&to=…&groupBy=driver` for a pay period to see
+what each driver is owed and owes.
+
+**Paper behind every pay change.** A review that reimburses or deducts needs
+at least one live (not archived) document linked, or `waiveDocuments` with a
+reason, which is kept on the expense and in its event (409
+`documents-missing` otherwise). Truth in Leasing (49 CFR 376.12) expects
+chargebacks to leased owner-operators to be itemized with the documents behind
+them; this is that paper trail. A review with no pay effect needs no receipt.
+
+## Who may do what
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read every expense and the totals (`expenses:read`) | yes | yes | yes | yes | no | no |
+| Record and change any expense (`expenses:write`) | yes | yes | yes | no | no | no |
+| Approve, reject, void; edit an approved one (`expenses:review`) | yes | yes | yes | no | no | no |
+| Delete any submitted expense (`expenses:delete`) | yes | yes | no | no | no | no |
+| See pay effects (`pay:read`) | yes | yes | no | no | no | own only |
+| Record own, edit until approved, resubmit, withdraw (`expenses:write:self`) | yes | yes | no | no | no | yes |
+| Read own expenses and their pay effect (`expenses:read:self`) | yes | yes | no | no | no | yes |
+
+- A driver records their own: they are its driver, and when the moment is
+  known (`incurredAt`, or now for an expense dated today) the server fills in
+  the trip they were on and the truck they sat in. A trip, truck or trailer a
+  driver names must be theirs around that day (the day before to the day
+  after): their own trip, a truck they were seated in, a trailer such a truck
+  pulled (422 `link-unavailable` otherwise).
+- A driver cannot set `driverId`, `chargeTo`, `billable`, `loadId` or
+  `externalRef` (403 naming `expenses:write`), and cannot review.
+- Whoever submitted an expense may withdraw it while it is submitted.
+- Self-approval is allowed: in a small fleet one person does everything. The
+  event journal records who reviewed.
+- Truck devices hold no expense scope. A device can still upload a receipt
+  document to its trip; the driver files the expense.
+- A driver reads the documents linked to their own expenses with
+  `blobs:read:self`, and links their own uploads to their own expenses with
+  `blobs:write:self`.
+
+With an external identity provider, add the expense scopes to the roles there
+as `docs/identity-providers.md` lists them; remove any `fuel:*` or `tolls:*`
+scope you had mapped (they are no longer in the catalog and are ignored).
+
+## Reading expenses elsewhere
+
+- `GET /v1/trips/{id}` and `GET /v1/loads/{id}` carry `expenses` (approved
+  total and by category) for a caller with `expenses:read`. Lists do not.
+- `GET /v1/loads/{id}` also carries `billableExpenses`.
+- `GET /v1/expenses/totals` groups by `category`, `truck`, `trailer`, `trip`,
+  `driver` or `load`. Cost per mile is not computed yet (it waits for
+  reliable miles).
+
+## Events and notifications
+
+Each write queues one event: `expense.created`, `expense.updated` (with old and
+new values, masked like the expense), `expense.reviewed`, `expense.voided`,
+`expense.deleted`. They are shown to `expenses:read` holders; `payEffect`
+values only with `pay:read`.
+
+A review by someone other than the submitter raises `expense.reviewed` to the
+submitter (in-app, push and webhook; see
+[notifications](notifications-and-webhooks.md)): approved, partly approved or
+rejected, with the note.
+
+## Inspecting and fixing
+
+```sql
+-- The review queue, oldest first.
+select id, category, amount, incurred_on, driver_id, submitted_by
+  from expense where status = 'submitted' order by id;
+
+-- Pay-affecting reviews done without a receipt, and why.
+select id, category, amount, approved_amount, documents_waived_reason, reviewed_by
+  from expense where documents_waived_reason is not null order by reviewed_at desc;
+
+-- The receipts behind one expense.
+select d.id, d.type, d.archived_at
+  from document_link l join document d on d.id = l.document_id
+ where l.expense_id = '<expense id>';
+```
+
+- A wrong amount after approval: edit it as a reviewer (it goes back to
+  submitted) and review again, or void it and enter a new one.
+- A receipt archived after review stays counted as reviewed; the review is not
+  undone. Link a new receipt if the paper is needed.
+- Deleting a driver, truck, trailer, trip or load (rare: each is archived in
+  normal use) clears that link on its expenses; the expenses stay.
+
+Not built yet: fuel card and toll transponder imports, IFTA reports,
+maintenance records (a repair will link to its expense, which stays the money
+record), settlements and the lock they put on expenses, recurring deductions
+(insurance, ELD, escrow), fuel and cash advances, other currencies, OCR.

@@ -17,6 +17,7 @@ import { uuidv7 } from "../../ids.js";
 import { trailer, truck } from "./asset.js";
 import { customer } from "./customer.js";
 import { driver } from "./driver.js";
+import { expense } from "./expense.js";
 import { load, loadStop } from "./load.js";
 import { principal } from "./principal.js";
 import { terminal } from "./terminal.js";
@@ -188,6 +189,9 @@ export const documentLink = pgTable(
     truckId: uuid("truck_id").references(() => truck.id, { onDelete: "cascade" }),
     trailerId: uuid("trailer_id").references(() => trailer.id, { onDelete: "cascade" }),
     customerId: uuid("customer_id").references(() => customer.id, { onDelete: "cascade" }),
+    // A receipt behind an expense. Only an expense never reviewed is deleted,
+    // and its links go with it.
+    expenseId: uuid("expense_id").references(() => expense.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -200,13 +204,14 @@ export const documentLink = pgTable(
     index("document_link_truck_idx").on(table.truckId).where(sql`${table.truckId} is not null`),
     index("document_link_trailer_idx").on(table.trailerId).where(sql`${table.trailerId} is not null`),
     index("document_link_customer_idx").on(table.customerId).where(sql`${table.customerId} is not null`),
+    index("document_link_expense_idx").on(table.expenseId).where(sql`${table.expenseId} is not null`),
     uniqueIndex("document_link_once").on(
       table.documentId,
-      sql`coalesce(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId})`,
+      sql`coalesce(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId})`,
     ),
     check(
       "document_link_one_record",
-      sql`num_nonnulls(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}) = 1`,
+      sql`num_nonnulls(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}) = 1`,
     ),
   ],
 );
@@ -220,6 +225,7 @@ export const LINK_KINDS = [
   "truck",
   "trailer",
   "customer",
+  "expense",
 ] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 

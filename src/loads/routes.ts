@@ -16,6 +16,7 @@ import {
   STOP_TYPES,
   TRAILER_TYPES,
 } from "../db/schema/index.js";
+import { BillableExpense, ExpenseSummary, expensesOf } from "../expenses/summary.js";
 import {
   authorityFor,
   caller,
@@ -164,6 +165,10 @@ const Load = z
     createdBy: z.string().openapi({ description: "The principal that created it" }),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
+    expenses: ExpenseSummary.optional(),
+    billableExpenses: z.array(BillableExpense).optional().openapi({
+      description: "Approved expenses marked billable. Shown on a single read, with expenses:read",
+    }),
   })
   .openapi("Load", {
     description:
@@ -706,7 +711,8 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       id !== null && (loadReach(p).kind === "all" || canReadLoad(p, await loadOwners(deps.db, id)));
     const row = id && allowed ? await findLoad(deps.db, id) : undefined;
     if (!row) throw noSuchLoad();
-    return c.json(presentLoad(p, row) as LoadBody, 200);
+    const expenses = await expensesOf(deps.db, p, { loadId: row.id });
+    return c.json({ ...(presentLoad(p, row) as LoadBody), ...expenses }, 200);
   });
 
   app.openapi(createLoadRoute, async (c) => {

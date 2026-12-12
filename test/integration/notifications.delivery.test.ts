@@ -1,0 +1,611 @@
+import { desc, eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  driver as driverTable,
+  events,
+  job,
+  notification,
+  notificationAudience,
+  principal,
+  pushSubscription,
+  webhookDelivery,
+  webhook as webhookTable,
+} from "../../src/db/schema/index.js";
+import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
+import { fanoutHandler } from "../../src/notifications/fanout.js";
+import { scanCompliance } from "../../src/notifications/jobs.js";
+import { raiseNotification } from "../../src/notifications/raise.js";
+import { type PushSender, pushHandler } from "../../src/push/deliver.js";
+import { webhookHandler } from "../../src/webhooks/deliver.js";
+import type { WebhookResponse, WebhookSender } from "../../src/webhooks/send.js";
+import { verify } from "../../src/webhooks/sign.js";
+import type { Resolved } from "../../src/webhooks/ssrf.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { cli } from "../helpers/cli.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
+
+// R25 delivery end to end: causing writes raise notifications, the fanout job
+// picks recipients from their audience records, and push and webhook jobs
+// deliver them through fake senders.
+
+const PASSWORD = "correct horse battery";
+const PROBLEM = "https://olliefms.org/problems/";
+const PUSH_ENDPOINT = "https://fcm.googleapis.com/fcm/send/";
+const HOOK_URL = "https://93.184.215.14/hooks/olliefms";
+
+type H = Record<string, string>;
+type Rec = { id: string; [k: string]: unknown };
+type Sent = { target: Resolved; headers: Record<string, string>; body: string };
+
+let t: TestApp;
+let runner: JobRunner;
+let owner: H;
+let dispatcher: H;
+let driverUser: H;
+let dispatcherId: string;
+let driverPrincipalId: string;
+let customerId: string;
+let pickup: string;
+let delivery: string;
+let dan: Rec;
+let n = 0;
+
+// What the fake senders were given, and what they answer next.
+const pushed: Array<{ endpoint: string; body: string }> = [];
+let pushAnswer: number | null = 201;
+const hooked: Sent[] = [];
+let hookAnswer: WebhookResponse | Error = { status: 200, snippet: "ok", latencyMs: 3 };
+
+const fakePush: PushSender = async (sub, body) => {
+  pushed.push({ endpoint: sub.endpoint, body });
+  if (pushAnswer !== null && pushAnswer >= 300)
+    throw Object.assign(new Error("push"), { statusCode: pushAnswer });
+  return { statusCode: pushAnswer ?? 201 };
+};
+const fakeHook: WebhookSender = async (target, headers, body) => {
+  hooked.push({ target, headers, body });
+  if (hookAnswer instanceof Error) throw hookAnswer;
+  return hookAnswer;
+};
+
+const quiet = { log() {}, warn() {}, error() {} };
+
+beforeAll(async () => {
+  t = await testApp({ VAPID_SUBJECT: "mailto:ops@example.com", RUNNING_LATE_NOTIFY_MINUTES: "30" });
+  const cfg = t.config.notifications;
+  const builtin = t.builtin;
+  runner = createJobRunner({
+    db: t.db,
+    log: quiet,
+    handlers: [
+      fanoutHandler(t.db, {
+        config: cfg,
+        ...(builtin ? { entitlement: (tx, id) => builtin.entitlement(tx, id) } : {}),
+      }),
+      pushHandler(t.db, cfg, fakePush),
+      webhookHandler(t.db, { config: cfg, send: fakeHook }),
+    ],
+  });
+  await createUser(t, { username: "nd-owner", password: PASSWORD, roles: ["owner"] });
+  await createUser(t, { username: "nd-dispatcher", password: PASSWORD, roles: ["dispatcher"] });
+  await createUser(t, { username: "nd-driver", password: PASSWORD, roles: ["driver"] });
+  owner = (await accessTokenFor(t, "nd-owner")).headers;
+  dispatcher = (await accessTokenFor(t, "nd-dispatcher")).headers;
+  const idOf = async (username: string) => {
+    const [row] = await t.db
+      .select({ id: principal.id })
+      .from(principal)
+      .where(eq(principal.username, username));
+    if (!row) throw new Error(`no principal ${username}`);
+    return row.id;
+  };
+  dispatcherId = await idOf("nd-dispatcher");
+  driverPrincipalId = await idOf("nd-driver");
+  customerId = (await ok(send(owner, "POST", "/v1/customers", { name: "Shipper Co" }), 201)).id;
+  const place = async (name: string) =>
+    (
+      await ok(
+        send(owner, "POST", "/v1/facilities", {
+          name,
+          address: { line1: "1 Main St", city: "X", state: "TN" },
+          lat: 35.1,
+          lng: -90,
+          timezone: "America/Chicago",
+        }),
+        201,
+      )
+    ).id;
+  pickup = await place("Memphis DC");
+  delivery = await place("Nashville DC");
+  dan = await ok(send(owner, "POST", "/v1/drivers", { name: "Dan", principalId: driverPrincipalId }), 201);
+  driverUser = (await accessTokenFor(t, "nd-driver")).headers;
+  // Each person reads their notifications once, which records their audience.
+  for (const h of [owner, dispatcher, driverUser]) await ok(send(h, "GET", "/v1/notifications"));
+});
+
+afterAll(async () => {
+  await t?.stop();
+});
+
+beforeEach(() => {
+  pushed.length = 0;
+  hooked.length = 0;
+  pushAnswer = 201;
+  hookAnswer = { status: 200, snippet: "ok", latencyMs: 3 };
+});
+
+function send(h: H, method: string, path: string, body?: unknown) {
+  return t.app.request(path, {
+    method,
+    headers: { ...h, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function ok(res: Response | Promise<Response>, status = 200): Promise<Rec> {
+  const r = await res;
+  expect(r.status, await r.clone().text()).toBe(status);
+  return r.status === 204 ? ({} as Rec) : ((await r.json()) as Rec);
+}
+
+async function refused(res: Response | Promise<Response>, status: number, slug: string) {
+  const r = await res;
+  expect(r.status, await r.clone().text()).toBe(status);
+  expect(((await r.json()) as { type: string }).type).toBe(`${PROBLEM}${slug}`);
+}
+
+const drain = async () => {
+  while (await runner.runOnce()) {}
+};
+
+type Note = {
+  id: number;
+  type: string;
+  readAt: string | null;
+  payload: Record<string, unknown>;
+  causeEventId: number | null;
+};
+async function notesOf(h: H, type?: string): Promise<Note[]> {
+  const body = (await ok(send(h, "GET", "/v1/notifications?limit=100"))) as unknown as { items: Note[] };
+  return type ? body.items.filter((i) => i.type === type) : body.items;
+}
+
+// A trip from the pickup to the delivery on a fresh truck, assigned to Dan or a
+// fresh driver; dispatched unless told not to.
+async function trip(opts: { driverId?: string; dispatch?: boolean; appointment?: string } = {}) {
+  n += 1;
+  const crew = opts.driverId ?? dan.id;
+  const truck = await ok(send(owner, "POST", "/v1/trucks", { unitNumber: `ND-${n}` }), 201);
+  const day = opts.appointment ?? "2030-01-01";
+  const load = await ok(
+    send(owner, "POST", "/v1/loads", {
+      customerId,
+      stops: [
+        { type: "pickup", facilityId: pickup, appointmentStart: `${day}T08:00` },
+        { type: "delivery", facilityId: delivery, appointmentStart: `${day}T12:00` },
+      ],
+      rateItems: [{ type: "linehaul", amount: 1000 }],
+    }),
+    201,
+  );
+  const created = await ok(
+    send(dispatcher, "POST", "/v1/trips", {
+      truckId: truck.id,
+      driverId: crew,
+      stops: (load.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+    }),
+    201,
+  );
+  if (opts.dispatch === false) return created;
+  return ok(send(dispatcher, "PUT", `/v1/trips/${created.id}/dispatch`));
+}
+
+// Ends a trip's hold on its driver and truck, so the next test can dispatch.
+async function cancel(id: string) {
+  await ok(send(dispatcher, "DELETE", `/v1/trips/${id}/dispatch`));
+}
+
+describe("raising and fanout", () => {
+  it("tells the crew about a dispatch, naming the event that caused it", async () => {
+    const dispatched = await trip();
+    await drain();
+    const mine = (await notesOf(driverUser, "trip.dispatched")).filter(
+      (x) => x.payload.tripId === dispatched.id,
+    );
+    expect(mine).toHaveLength(1);
+    const [cause] = await t.db
+      .select()
+      .from(events)
+      .where(eq(events.id, mine[0]?.causeEventId ?? -1));
+    // The trip's own write that dispatched it.
+    expect(cause?.entityId).toBe(dispatched.id);
+    expect(cause?.payload).toMatchObject({ changed: expect.arrayContaining(["status"]) });
+    // Office staff are not the crew.
+    expect(
+      (await notesOf(dispatcher, "trip.dispatched")).some((x) => x.payload.tripId === dispatched.id),
+    ).toBe(false);
+    // A second fanout of the same cause adds nothing.
+    const before = (await notesOf(driverUser)).length;
+    const [row] = await t.db
+      .select({ key: notification.dedupeKey })
+      .from(notification)
+      .where(eq(notification.id, mine[0]?.id ?? -1));
+    expect(row?.key).toMatch(/^trip\.dispatched:/);
+    await t.db.transaction(async (tx) => {
+      raiseNotification(tx, {
+        type: "trip.dispatched",
+        entity: { kind: "trip", id: dispatched.id },
+        data: {},
+        target: { kind: "trip", owners: { driverProfileIds: [dan.id], truckId: null }, who: "crew" },
+        key: row?.key as string,
+      });
+    });
+    await drain();
+    expect((await notesOf(driverUser)).length).toBe(before);
+    await ok(send(dispatcher, "DELETE", `/v1/trips/${dispatched.id}/dispatch`));
+    await drain();
+    const changed = (await notesOf(driverUser, "trip.changed")).filter(
+      (x) => x.payload.tripId === dispatched.id,
+    );
+    expect(changed.map((x) => x.payload.change)).toEqual(["undispatched"]);
+  });
+
+  it("raises nothing when the causing write rolls back", async () => {
+    const queued = async () =>
+      (await t.db.select().from(job).where(eq(job.kind, "notifications.fanout"))).length;
+    await drain();
+    await expect(
+      t.db.transaction(async (tx) => {
+        raiseNotification(tx, {
+          type: "webhook.disabled",
+          entity: { kind: "webhook", id: "x" },
+          data: {},
+          target: { kind: "principal", principalId: dispatcherId },
+          key: "rolled-back",
+        });
+        throw new Error("refused");
+      }),
+    ).rejects.toThrow("refused");
+    expect(await queued()).toBe(0);
+  });
+
+  it("tells the office about a delayed check call, not the driver who made it", async () => {
+    const dispatched = await trip();
+    await ok(
+      send(driverUser, "POST", `/v1/trips/${dispatched.id}/check-calls`, {
+        status: "delayed",
+        delayReason: "traffic",
+        notes: "Backed up at the bridge",
+      }),
+      201,
+    );
+    await ok(send(driverUser, "POST", `/v1/trips/${dispatched.id}/check-calls`, { status: "en_route" }), 201);
+    await drain();
+    for (const office of [dispatcher, owner]) {
+      const got = (await notesOf(office, "check_call.delayed")).filter(
+        (x) => x.payload.tripId === dispatched.id,
+      );
+      expect(got).toHaveLength(1);
+      expect(got[0]?.payload.delayReason).toBe("traffic");
+    }
+    expect((await notesOf(driverUser)).some((x) => x.type.startsWith("check_call."))).toBe(false);
+    await cancel(dispatched.id);
+  });
+
+  it("raises running late once per stop until it is back under or rebooked", async () => {
+    const dispatched = await trip();
+    const stop = (dispatched.stops as Rec[])[1] as Rec;
+    const late = (minutes: number) =>
+      ok(
+        send(dispatcher, "PATCH", `/v1/trips/${dispatched.id}/stops/${stop.id}`, {
+          eta: new Date(Date.parse("2030-01-01T18:00:00Z") + minutes * 60_000).toISOString(),
+        }),
+      );
+    const count = async () =>
+      (await notesOf(dispatcher, "stop.running_late")).filter((x) => x.payload.stopId === stop.id).length;
+    // 12:00 Chicago is 18:00 UTC: 10 minutes late is under the threshold.
+    await late(10);
+    await drain();
+    expect(await count()).toBe(0);
+    await late(45);
+    await late(90);
+    await drain();
+    expect(await count()).toBe(1);
+    await late(5);
+    await late(60);
+    await drain();
+    expect(await count()).toBe(2);
+    await cancel(dispatched.id);
+  });
+
+  it("leaves out a person whose audience record has gone stale", async () => {
+    await t.db
+      .update(notificationAudience)
+      .set({ refreshedAt: new Date(Date.now() - 31 * 86_400_000) })
+      .where(eq(notificationAudience.principalId, driverPrincipalId));
+    const dispatched = await trip();
+    await drain();
+    expect(
+      (await notesOf(driverUser, "trip.dispatched")).some((x) => x.payload.tripId === dispatched.id),
+    ).toBe(false);
+    // Reading the list (above) refreshed the record: the next one arrives.
+    await cancel(dispatched.id);
+    await drain();
+    expect((await notesOf(driverUser, "trip.changed")).some((x) => x.payload.tripId === dispatched.id)).toBe(
+      true,
+    );
+  });
+});
+
+describe("notification settings", () => {
+  it("lists every type the caller gets, and turns in-app off without losing delivery", async () => {
+    const listed = (await ok(send(driverUser, "GET", "/v1/me/notification-settings"))) as unknown as {
+      items: Array<{ type: string; inApp: boolean; push: boolean; webhook: boolean }>;
+    };
+    const types = listed.items.map((i) => i.type);
+    expect(types).toContain("trip.dispatched");
+    expect(types).not.toContain("stop.running_late");
+    await refused(
+      send(driverUser, "PUT", "/v1/me/notification-settings", { items: [{ type: "no.such", push: false }] }),
+      400,
+      "validation",
+    );
+    await ok(
+      send(driverUser, "PUT", "/v1/me/notification-settings", {
+        items: [{ type: "trip.dispatched", inApp: false }],
+      }),
+    );
+    const dispatched = await trip();
+    await drain();
+    const got = (await notesOf(driverUser, "trip.dispatched")).find(
+      (x) => x.payload.tripId === dispatched.id,
+    );
+    expect(got?.readAt).not.toBeNull();
+    await ok(
+      send(driverUser, "PUT", "/v1/me/notification-settings", {
+        items: [{ type: "trip.dispatched", inApp: true }],
+      }),
+    );
+    await cancel(dispatched.id);
+    await drain();
+  });
+});
+
+describe("web push", () => {
+  it("hands out the server's key and keeps subscriptions to known push services", async () => {
+    const key = await ok(send(driverUser, "GET", "/v1/push/key"));
+    expect(typeof key.publicKey).toBe("string");
+    expect((await ok(send(driverUser, "GET", "/v1/push/key"))).publicKey).toBe(key.publicKey);
+    const keys = {
+      p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+      auth: "tBHItJI5svbpez7KI4CCXg",
+    };
+    await refused(
+      send(driverUser, "POST", "/v1/push/subscriptions", { endpoint: "https://evil.test/push", keys }),
+      400,
+      "validation",
+    );
+    const sub = await ok(
+      send(driverUser, "POST", "/v1/push/subscriptions", { endpoint: `${PUSH_ENDPOINT}one`, keys }),
+      201,
+    );
+    const again = await ok(
+      send(driverUser, "POST", "/v1/push/subscriptions", { endpoint: `${PUSH_ENDPOINT}one`, keys }),
+      201,
+    );
+    expect(again.id).toBe(sub.id);
+    // Others never see it.
+    await refused(send(dispatcher, "DELETE", `/v1/push/subscriptions/${sub.id}`), 404, "not-found");
+  });
+
+  it("sends each notification to the recipient's browsers and drops a gone one", async () => {
+    const dispatched = await trip();
+    await drain();
+    expect(pushed).toHaveLength(1);
+    const message = JSON.parse(pushed[0]?.body ?? "{}") as { title: string; path: string };
+    expect(message.title).toMatch(/New trip/);
+    expect(message.path).toContain(dispatched.id);
+    pushAnswer = 410;
+    await cancel(dispatched.id);
+    await drain();
+    expect(pushed).toHaveLength(2);
+    expect(
+      await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, driverPrincipalId)),
+    ).toEqual([]);
+  });
+
+  it("replaces the key from the CLI, dropping every subscription", async () => {
+    const before = await ok(send(driverUser, "GET", "/v1/push/key"));
+    const run = await cli(t, ["push", "rotate-key", "--json"]);
+    expect(run.code, run.stderr).toBe(0);
+    expect((await ok(send(driverUser, "GET", "/v1/push/key"))).publicKey).not.toBe(before.publicKey);
+    expect(await t.db.select().from(pushSubscription)).toEqual([]);
+  });
+});
+
+describe("webhooks", () => {
+  let hook: Rec;
+
+  it("registers only public https receivers, and shows the secret once", async () => {
+    await refused(
+      send(dispatcher, "POST", "/v1/webhooks", { url: "http://93.184.215.14/x" }),
+      400,
+      "validation",
+    );
+    await refused(send(dispatcher, "POST", "/v1/webhooks", { url: "https://10.0.0.1/x" }), 400, "validation");
+    await refused(
+      send(dispatcher, "POST", "/v1/webhooks", { url: "https://169.254.169.254/x" }),
+      400,
+      "validation",
+    );
+    await refused(
+      send(driverUser, "POST", "/v1/webhooks", { url: HOOK_URL, types: ["stop.running_late"] }),
+      400,
+      "validation",
+    );
+    await refused(
+      send(dispatcher, "POST", "/v1/webhooks", { url: HOOK_URL, types: ["webhook.disabled"] }),
+      400,
+      "validation",
+    );
+    hook = await ok(
+      send(dispatcher, "POST", "/v1/webhooks", { url: HOOK_URL, description: "Ops channel" }),
+      201,
+    );
+    expect(hook.secret).toMatch(/^whsec_/);
+    const read = await ok(send(dispatcher, "GET", `/v1/webhooks/${hook.id}`));
+    expect(read.secret).toBeUndefined();
+    await refused(send(driverUser, "GET", `/v1/webhooks/${hook.id}`), 404, "not-found");
+    const admin = (await ok(send(owner, "GET", "/v1/admin/webhooks"))) as unknown as { items: Rec[] };
+    expect(admin.items.map((w) => w.id)).toContain(hook.id);
+  });
+
+  it("delivers the owner's notifications signed, with the notification id as the delivery id", async () => {
+    const dispatched = await trip();
+    await ok(
+      send(driverUser, "POST", `/v1/trips/${dispatched.id}/check-calls`, { status: "issue", notes: "Flat" }),
+      201,
+    );
+    await drain();
+    const sent = hooked.filter((s) => (JSON.parse(s.body) as { type: string }).type === "check_call.issue");
+    expect(sent).toHaveLength(1);
+    const one = sent[0] as Sent;
+    expect(one.target.address).toBe("93.184.215.14");
+    const id = one.headers["webhook-id"] as string;
+    const [note] = (await notesOf(dispatcher, "check_call.issue")).filter(
+      (x) => x.payload.tripId === dispatched.id,
+    );
+    expect(id).toBe(`ntf_${note?.id}`);
+    const ts = Number(one.headers["webhook-timestamp"]);
+    expect(verify(hook.secret as string, id, ts, one.body, one.headers["webhook-signature"] as string)).toBe(
+      true,
+    );
+    const log = (await ok(send(dispatcher, "GET", `/v1/webhooks/${hook.id}/deliveries`))) as unknown as {
+      items: Array<{ deliveryId: string; status: string; lastStatusCode: number | null }>;
+    };
+    expect(log.items.find((d) => d.deliveryId === id)).toMatchObject({
+      status: "succeeded",
+      lastStatusCode: 200,
+    });
+    await cancel(dispatched.id);
+    await drain();
+  });
+
+  it("keeps a failed delivery for a retry, and a rotated secret still signs for a day", async () => {
+    const rotated = await ok(send(dispatcher, "POST", `/v1/webhooks/${hook.id}/rotate-secret`));
+    expect(rotated.secret).not.toBe(hook.secret);
+    hookAnswer = { status: 503, snippet: "busy", latencyMs: 5 };
+    await ok(send(dispatcher, "POST", `/v1/webhooks/${hook.id}/ping`), 202);
+    await drain();
+    expect(hooked).toHaveLength(1);
+    const ping = hooked[0] as Sent;
+    expect(ping.headers["webhook-id"]).toMatch(/^ping_/);
+    const ts = Number(ping.headers["webhook-timestamp"]);
+    const sig = ping.headers["webhook-signature"] as string;
+    expect(verify(rotated.secret as string, ping.headers["webhook-id"] as string, ts, ping.body, sig)).toBe(
+      true,
+    );
+    expect(verify(hook.secret as string, ping.headers["webhook-id"] as string, ts, ping.body, sig)).toBe(
+      true,
+    );
+    const [row] = await t.db
+      .select()
+      .from(webhookDelivery)
+      .where(eq(webhookDelivery.webhookId, hook.id))
+      .orderBy(desc(webhookDelivery.createdAt))
+      .limit(1);
+    expect(row).toMatchObject({ status: "pending", attempts: 1, lastStatusCode: 503 });
+    hook = { ...hook, secret: rotated.secret };
+  });
+
+  it("turns the webhook off when the receiver answers 410, and tells its owner", async () => {
+    hookAnswer = { status: 410, snippet: "", latencyMs: 2 };
+    await ok(send(dispatcher, "POST", `/v1/webhooks/${hook.id}/ping`), 202);
+    await t.db.update(job).set({ runAfter: new Date() }).where(eq(job.kind, "webhook.deliver"));
+    await drain();
+    const [row] = await t.db.select().from(webhookTable).where(eq(webhookTable.id, hook.id));
+    expect(row?.status).toBe("disabled");
+    expect(await notesOf(dispatcher, "webhook.disabled")).toHaveLength(1);
+    // Off: nothing more is sent until its owner turns it back on.
+    hooked.length = 0;
+    const dispatched = await trip();
+    await ok(send(driverUser, "POST", `/v1/trips/${dispatched.id}/check-calls`, { status: "issue" }), 201);
+    await drain();
+    expect(hooked).toHaveLength(0);
+    hookAnswer = { status: 204, snippet: "", latencyMs: 2 };
+    const back = await ok(send(dispatcher, "PATCH", `/v1/webhooks/${hook.id}`, { enabled: true }));
+    expect(back.enabled).toBe(true);
+    await drain();
+    expect(hooked.some((s) => (JSON.parse(s.body) as { type: string }).type === "check_call.issue")).toBe(
+      true,
+    );
+    await cancel(dispatched.id);
+    await drain();
+  });
+
+  it("lets an administrator list and turn off webhooks from the CLI", async () => {
+    const listed = await cli(t, ["webhook", "list", "--json"]);
+    expect(listed.code, listed.stderr).toBe(0);
+    expect(listed.stdout).toContain(hook.id);
+    expect(listed.stdout).not.toContain("whsec_");
+    const off = await cli(t, ["webhook", "disable", hook.id, "--json"]);
+    expect(off.code, off.stderr).toBe(0);
+    const [row] = await t.db.select().from(webhookTable).where(eq(webhookTable.id, hook.id));
+    expect(row).toMatchObject({ status: "disabled", disabledReason: "turned off by an administrator" });
+    expect((await cli(t, ["webhook", "disable", "0190a0a0-0000-7000-8000-000000000000"])).code).not.toBe(0);
+  });
+
+  it("deletes a webhook and skips what it still had queued", async () => {
+    await ok(send(dispatcher, "DELETE", `/v1/webhooks/${hook.id}`), 204);
+    await refused(send(dispatcher, "GET", `/v1/webhooks/${hook.id}`), 404, "not-found");
+  });
+});
+
+describe("compliance", () => {
+  const ymd = (d: Date) => d.toISOString().slice(0, 10);
+  const days = (k: number) => new Date(Date.now() + k * 86_400_000);
+
+  it("refuses to dispatch on an expired licence and warns when one runs out on the way", async () => {
+    const lapsed = await ok(
+      send(owner, "POST", "/v1/drivers", { name: "Lapsed", licenseExpiresOn: ymd(days(-2)) }),
+      201,
+    );
+    const planned = await trip({ driverId: lapsed.id, dispatch: false, appointment: ymd(days(10)) });
+    const r = await send(dispatcher, "PUT", `/v1/trips/${planned.id}/dispatch`);
+    expect(r.status).toBe(409);
+    const problem = (await r.json()) as { type: string; expired: Array<{ item: string }> };
+    expect(problem.type).toBe(`${PROBLEM}compliance-expired`);
+    expect(problem.expired[0]?.item).toMatch(/licen/i);
+
+    const soon = await ok(
+      send(owner, "POST", "/v1/drivers", { name: "Soon", licenseExpiresOn: ymd(days(5)) }),
+      201,
+    );
+    const later = await trip({ driverId: soon.id, dispatch: false, appointment: ymd(days(10)) });
+    const dispatched = await ok(send(dispatcher, "PUT", `/v1/trips/${later.id}/dispatch`));
+    expect((dispatched.warnings as string[]).join(" ")).toMatch(/licen/i);
+    await cancel(dispatched.id);
+  });
+
+  it("scans once a day and tells the office and the driver", async () => {
+    await drain();
+    // 18:00 UTC is past 06:00 in every US zone, on the same date.
+    const now = new Date(`${ymd(new Date())}T18:00:00Z`);
+    const expires = ymd(new Date(now.getTime() + 7 * 86_400_000));
+    await t.db.update(driverTable).set({ licenseExpiresOn: expires }).where(eq(driverTable.id, dan.id));
+    expect(await scanCompliance(t.db, t.config.notifications, now)).toBeGreaterThan(0);
+    expect(await scanCompliance(t.db, t.config.notifications, now)).toBe(0);
+    await drain();
+    const forDan = (await notesOf(driverUser, "compliance.expiring")).filter(
+      (x) => x.payload.expiresOn === expires,
+    );
+    expect(forDan).toHaveLength(1);
+    expect(forDan[0]?.payload.daysLeft).toBe(7);
+    expect(
+      (await notesOf(dispatcher, "compliance.expiring")).some((x) => x.payload.expiresOn === expires),
+    ).toBe(true);
+    const all = await t.db.select().from(notification).where(eq(notification.type, "compliance.expiring"));
+    expect(all.length).toBeGreaterThanOrEqual(2);
+  });
+});

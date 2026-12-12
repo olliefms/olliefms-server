@@ -34,5 +34,17 @@ export function stubBuiltinConfig(scopePrefix: string): Config {
       linkTtlSeconds: 300,
       accessLogRetentionDays: 365,
     },
+    notifications: {
+      audienceTtlDays: 30,
+      retentionDays: 90,
+      runningLateMinutes: 30,
+      complianceNoticeDays: [30, 7, 0],
+      vapidSubject: null,
+      pushAllowedHosts: [],
+      webhooks: true,
+      webhookAllowHttp: false,
+      webhookAllowedCidrs: [],
+      webhookLogRetentionDays: 30,
+    },
   } as Partial<Config> as Config;
 }

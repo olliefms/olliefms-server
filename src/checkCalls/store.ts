@@ -6,6 +6,7 @@ import { type CheckCallStatus, checkCall, type DelayReason, trip, tripStop } fro
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
 import { Problem, tripState } from "../http/problems.js";
+import { raiseNotification } from "../notifications/raise.js";
 import { type TripRow, updateTripStop } from "../trips/store.js";
 
 // Every write to the check_call table, and its reads. A check call is a log
@@ -120,6 +121,23 @@ export async function recordCheckCall(
       owners: { driverIds: crew, truckId: row.truckId },
     },
   });
+  // A delayed or issue call tells the office (R25), naming the event above.
+  if (created.status === "delayed" || created.status === "issue") {
+    raiseNotification(tx, {
+      type: created.status === "delayed" ? "check_call.delayed" : "check_call.issue",
+      entity: { kind: CHECK_CALL_KIND, id: created.id },
+      data: {
+        tripId,
+        tripNumber: row.tripNumber,
+        delayReason: created.delayReason,
+        eta: created.eta?.toISOString() ?? null,
+        location: created.location,
+        notes: created.notes ? created.notes.slice(0, 200) : null,
+      },
+      target: { kind: "trip", owners: { driverProfileIds: crew, truckId: row.truckId }, who: "office" },
+      key: `${CHECK_CALL_KIND}:${created.id}`,
+    });
+  }
   return created;
 }
 

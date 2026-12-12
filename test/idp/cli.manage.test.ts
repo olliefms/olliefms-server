@@ -361,20 +361,20 @@ describe("user scope", () => {
   it("lists role-derived and extra scopes", async () => {
     await t.db
       .update(userTable)
-      .set({ extraScopes: ["webhooks:read", "*"] })
+      .set({ extraScopes: ["users:read", "*"] })
       .where(eq(userTable.id, bobId));
     const { result, rows } = await auditDuring(t, () => scope("list"));
     expect(result.code).toBe(0);
     const body = result.json();
     expect(body.roles).toEqual(["dispatcher"]);
     expect(body.roleScopes).toContain("loads:write");
-    expect(body.roleScopes).not.toContain("webhooks:read");
-    expect(body.extraScopes).toEqual(["webhooks:read", "*"]);
-    expect(body.effectiveScopes).toContain("webhooks:read");
+    expect(body.roleScopes).not.toContain("users:read");
+    expect(body.extraScopes).toEqual(["users:read", "*"]);
+    expect(body.effectiveScopes).toContain("users:read");
     expect(body.effectiveScopes).not.toContain("*");
     expect(rows).toEqual([]);
     const human = await cli(t, ["user", "scope", "list", "bob"]);
-    expect(human.stdout).toContain("webhooks:read");
+    expect(human.stdout).toContain("users:read");
     expect(human.stdout).toContain("loads:write");
   });
 });

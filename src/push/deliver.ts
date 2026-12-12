@@ -1,0 +1,118 @@
+import { and, eq } from "drizzle-orm";
+import * as webpush from "web-push";
+import type { NotificationsConfig } from "../config.js";
+import type { Db } from "../db/client.js";
+import { notification, principal, pushSubscription } from "../db/schema/index.js";
+import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
+import { isNotificationType, NOTIFICATION_TYPES, type NotificationType } from "../notifications/catalog.js";
+import { PUSH_JOB, PUSH_MAX_ATTEMPTS } from "../notifications/fanout.js";
+import { pushEndpointAllowed, vapidKeys } from "./keys.js";
+
+// One notification to one Web Push subscription (RFC 8030, encrypted per RFC
+// 8291, signed with the install's VAPID key per RFC 8292).
+
+// What a push message carries: enough to show it and open the app. Anything
+// more is fetched with the app's own token.
+export function pushMessage(row: typeof notification.$inferSelect) {
+  const def: NotificationType | null = isNotificationType(row.type) ? NOTIFICATION_TYPES[row.type] : null;
+  const entity = { kind: row.entityKind ?? "", id: row.entityId ?? "" };
+  return {
+    id: row.id,
+    type: row.type,
+    title: def ? def.title(row.payload) : row.type,
+    body: def ? def.body(row.payload) : "",
+    path: def ? def.path(entity, row.payload) : "/",
+    entityKind: row.entityKind,
+    entityId: row.entityId,
+    urgency: def?.urgency ?? "normal",
+  };
+}
+
+export type PushSender = (
+  sub: { endpoint: string; keys: { p256dh: string; auth: string } },
+  body: string,
+  options: webpush.RequestOptions,
+) => Promise<{ statusCode: number }>;
+
+const defaultSender: PushSender = (sub, body, options) => webpush.sendNotification(sub, body, options);
+
+const retryAfterMs = (headers: Record<string, string | string[] | undefined> | undefined) => {
+  const v = headers?.["retry-after"];
+  const s = Array.isArray(v) ? v[0] : v;
+  const n = s === undefined ? Number.NaN : Number(s);
+  return Number.isFinite(n) && n >= 0 ? n * 1000 : undefined;
+};
+
+export async function deliverPush(
+  db: Db,
+  config: NotificationsConfig,
+  payload: { notificationId: number; subscriptionId: string },
+  send: PushSender = defaultSender,
+): Promise<"sent" | "gone" | "skipped"> {
+  if (!config.vapidSubject) return "skipped";
+  const [found] = await db
+    .select({ n: notification, sub: pushSubscription })
+    .from(notification)
+    .innerJoin(pushSubscription, eq(pushSubscription.principalId, notification.recipientPrincipalId))
+    .innerJoin(principal, eq(principal.id, notification.recipientPrincipalId))
+    .where(
+      and(
+        eq(notification.id, payload.notificationId),
+        eq(pushSubscription.id, payload.subscriptionId),
+        eq(principal.status, "active"),
+      ),
+    );
+  // The subscription was removed, or the recipient disabled: nothing to send.
+  if (!found) return "skipped";
+  if (!pushEndpointAllowed(found.sub.endpoint, config.pushAllowedHosts)) return "skipped";
+  const keys = await vapidKeys(db);
+  const message = pushMessage(found.n);
+  const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
+  try {
+    await send(
+      { endpoint: found.sub.endpoint, keys: { p256dh: found.sub.p256dh, auth: found.sub.auth } },
+      JSON.stringify(message),
+      {
+        vapidDetails: {
+          subject: config.vapidSubject,
+          publicKey: keys.publicKey,
+          privateKey: keys.privateKey,
+        },
+        TTL: 24 * 3600,
+        urgency: message.urgency,
+        timeout: 10_000,
+        ...(proxy ? { proxy } : {}),
+      },
+    );
+  } catch (err) {
+    const e = err as { statusCode?: number; headers?: Record<string, string> };
+    const status = e.statusCode;
+    if (status === 404 || status === 410) {
+      // The browser unsubscribed, or the subscription expired.
+      await db.delete(pushSubscription).where(eq(pushSubscription.id, found.sub.id));
+      return "gone";
+    }
+    if (status === undefined || status === 429 || status >= 500) {
+      throw new RetryableJobError(`push service answered ${status ?? "nothing"}`, retryAfterMs(e.headers));
+    }
+    throw new Error(`push service refused the message: ${status}`);
+  }
+  await db
+    .update(pushSubscription)
+    .set({ lastSuccessAt: new Date() })
+    .where(eq(pushSubscription.id, found.sub.id));
+  return "sent";
+}
+
+export function pushHandler(db: Db, config: NotificationsConfig, send?: PushSender): JobHandler {
+  return {
+    kind: PUSH_JOB,
+    lane: "delivery",
+    maxAttempts: PUSH_MAX_ATTEMPTS,
+    // 5 tries over about an hour.
+    backoff: { baseMs: 60_000, capMs: 30 * 60_000 },
+    async run(p) {
+      await deliverPush(db, config, p as { notificationId: number; subscriptionId: string }, send);
+    },
+  };
+}

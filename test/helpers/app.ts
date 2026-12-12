@@ -12,6 +12,8 @@ export type TestApp = TestDb & {
   app: ReturnType<typeof buildApp>;
   // Built-in mode only: the authorization server at /idp.
   authServer: AuthServer | null;
+  // Built-in mode only: the built-in accounts the app was built with.
+  builtin: ReturnType<typeof createBuiltinAccounts> | undefined;
   config: ReturnType<typeof loadConfig>;
   eventBus: Awaited<ReturnType<typeof createEventBus>>;
   notificationBus: Awaited<ReturnType<typeof createEventBus>>["notifications"];
@@ -66,6 +68,7 @@ export async function testApp(
     ...t,
     app,
     authServer,
+    builtin,
     config,
     eventBus,
     notificationBus: eventBus.notifications,

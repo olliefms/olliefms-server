@@ -638,6 +638,36 @@ should keep recording departures themselves. The admin guide, with how to
 look into a stop that did not arrive by itself:
 [docs/operations/positions-and-check-calls.md](docs/operations/positions-and-check-calls.md).
 
+## Notifications, push and webhooks
+
+The server tells people what they need to know: the office when a stop is
+running late or a check call reports a delay or an issue, a driver when a
+trip is dispatched to them or changes, and safety staff (and each driver, for
+their own licence and medical card) when a compliance date is coming up.
+Each person reads theirs in the app (`/v1/notifications`), chooses per type
+whether it also comes by push or webhook (`/v1/me/notification-settings`),
+can register browsers and phones for Web Push (`/v1/push/subscriptions`), and
+can register their own HTTPS webhooks (`/v1/webhooks`), which get the same
+notifications as signed JSON ([Standard Webhooks](https://www.standardwebhooks.com)).
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Running late, check call delayed or issue | yes | yes | yes | yes | no | no |
+| Trip dispatched or changed | no | no | no | no | no | own trips |
+| Compliance expiring | yes | yes | yes | no | yes | own licence and medical card |
+| Own webhooks | yes | yes | yes | yes | yes | yes |
+| Every webhook (list, turn off) | yes (`system:admin`) | no | no | no | no | no |
+
+Truck devices get no notifications; the driver seated in the truck does.
+
+Push needs `VAPID_SUBJECT` set; webhooks are on unless `WEBHOOKS=off`, and
+never reach private addresses. Dispatch now refuses a trip whose driver,
+truck or trailer has an expired compliance date (409 `compliance-expired`).
+Settings, egress, upgrade notes and how to look into a notification or a
+webhook that did not arrive, with the `olliefms webhook` and
+`olliefms push rotate-key` commands:
+[docs/operations/notifications-and-webhooks.md](docs/operations/notifications-and-webhooks.md).
+
 ## Documents and driver resources
 
 Documents (`/v1/documents`) are the papers of the business: rate
@@ -1334,6 +1364,9 @@ look at jobs and fix a facility that did not geocode:
 [docs/operations/jobs-and-geocoding.md](docs/operations/jobs-and-geocoding.md).
 The geofence (`trip.geofence`), position pruning (`positions.prune`) and
 document access log pruning (`documents.access-prune`) are jobs too: [docs/operations/positions-and-check-calls.md](docs/operations/positions-and-check-calls.md).
+So are notifications and their delivery (`notifications.fanout`, `push.deliver`,
+`webhook.deliver`, `compliance.scan`, `notifications.prune`):
+[docs/operations/notifications-and-webhooks.md](docs/operations/notifications-and-webhooks.md).
 
 ### Per-network limits
 

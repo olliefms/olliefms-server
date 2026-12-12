@@ -1,0 +1,169 @@
+# Notifications, Web Push and webhooks: deploying and running
+
+For whoever deploys and administers an olliefms server. The rules are in
+`docs/STATE_MACHINES.md` (section 17, Notification, and section 32, Webhook
+and delivery); the API is in `src/llms.txt` and `openapi.json`; the decisions
+behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
+
+## What there is
+
+- **Notifications**: short messages to a person about something that happened,
+  each naming the event that caused it (`causeEventId`). The server raises a
+  fixed set of types:
+
+  | Type | Who gets it | When |
+  | --- | --- | --- |
+  | `stop.running_late` | the office (`trips:read` on every trip) | a stop's ETA goes `RUNNING_LATE_NOTIFY_MINUTES` past its appointment; once, until it is back under, reached or rebooked |
+  | `check_call.delayed`, `check_call.issue` | the office | a check call says delayed or issue |
+  | `trip.dispatched` | the trip's drivers (never a truck device) | the trip is dispatched |
+  | `trip.changed` | those who had the trip | a held trip is undispatched, cancelled, TONU'd, or its stops change |
+  | `compliance.expiring` | `compliance:read` holders, and the driver for their own licence and medical card | a licence, medical card, truck or trailer inspection or registration is `COMPLIANCE_NOTICE_DAYS` from running out |
+  | `webhook.disabled` | the webhook's owner (in-app and push only) | one of their webhooks was turned off for failing |
+
+  A person reads theirs at `/v1/notifications` and its stream, and chooses
+  per type, at `/v1/me/notification-settings`, whether it shows in-app, by
+  push and by webhook. With in-app off it still arrives, already read.
+- **Web Push**: browser and phone notifications through the browser's own
+  push service (Google, Mozilla, Apple, Microsoft). A client gets the
+  server's public key at `GET /v1/push/key` and registers the browser's
+  subscription at `POST /v1/push/subscriptions` (at most 10 a person; the
+  oldest goes). Messages carry the title, a short body and a path in the app.
+- **Webhooks**: a person registers an HTTPS URL (`/v1/webhooks`) and gets
+  their own notifications posted to it as JSON, signed with
+  [Standard Webhooks](https://www.standardwebhooks.com) headers
+  (`webhook-id`, `webhook-timestamp`, `webhook-signature`). The id is
+  `ntf_<notification id>`, the same on every retry, so a receiver drops
+  repeats by it. Each webhook carries only the types its registering token
+  could see and the owner still gets; it is checked again on every delivery.
+  At most 10 a person. Each delivery is logged with its answer
+  (`/v1/webhooks/{id}/deliveries`).
+
+### Who gets what
+
+Recipients are found from each person's **audience record**: the scopes (and
+truck, for a device) they last used. It is written when they read their
+notifications, open the notifications stream, call `/v1/me`, or register a
+webhook, and is good for `NOTIFICATION_AUDIENCE_TTL_DAYS`. Someone who has
+not opened the app in that time gets nothing until they do. In built-in mode
+the record's scopes are cut to what the account is entitled to now, so a
+role taken away stops notifications at once; with an external identity
+provider a role change shows from their next sign-in. A disabled principal
+gets nothing, and so does anyone without `notifications:read` (truck
+devices).
+
+## Settings
+
+All are optional. A value that is not valid fails boot, naming the setting.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `NOTIFICATION_AUDIENCE_TTL_DAYS` | `30` | How long a person's audience record counts (1 to 365). |
+| `NOTIFICATION_RETENTION_DAYS` | `90` | Notifications older than this are deleted daily (up to 36500); `0` keeps them. |
+| `RUNNING_LATE_NOTIFY_MINUTES` | `30` | How far past its appointment a stop's ETA must be to notify (1 to 1440). |
+| `COMPLIANCE_NOTICE_DAYS` | `30,7,0` | Days before an expiry to notify, comma separated, up to 10 values from 0 to 365. `0` is the day it runs out. |
+| `VAPID_SUBJECT` | none | A `mailto:` or `https:` contact sent to push services with each message. **Push is off until it is set.** |
+| `PUSH_ALLOWED_HOSTS` | `fcm.googleapis.com,updates.push.services.mozilla.com,*.push.apple.com,*.notify.windows.com` | Push service hosts a subscription may name; `*.` matches subdomains. |
+| `WEBHOOKS` | `on` | `off` stops webhook registration and delivery; queued deliveries are skipped. |
+| `WEBHOOK_ALLOW_HTTP` | `off` | `on` lets a webhook use plain `http`. For tests only. |
+| `WEBHOOK_ALLOWED_CIDRS` | none | Private ranges webhooks may reach (comma separated CIDRs), such as an internal automation host. Everything private is refused otherwise. |
+| `WEBHOOK_LOG_RETENTION_DAYS` | `30` | Finished deliveries older than this leave the log (1 to 3650). |
+
+`JOBS_DELIVERY_CONCURRENCY` (default 8) sets how many pushes and webhook
+calls an instance makes at once (see
+[jobs-and-geocoding.md](jobs-and-geocoding.md)).
+
+The Web Push key pair (VAPID) is made by the server on first use and kept in
+the `settings` table (`vapid_keys`), so every instance signs with the same
+key. Back it up with the database. Nothing to configure.
+
+## Network
+
+- **Push**: outbound HTTPS to the push services in `PUSH_ALLOWED_HOSTS`.
+  Behind an outbound proxy, set `HTTPS_PROXY`; push uses it.
+- **Webhooks**: outbound HTTP(S) to whatever URLs people register, on any
+  port. Webhooks never use `HTTPS_PROXY`: the server resolves the name
+  itself, refuses any private, loopback, link-local, multicast or reserved
+  address (IPv4 and IPv6, `169.254.169.254` included), and connects to the
+  address it checked, so a DNS answer that changes in between cannot point a
+  webhook inside your network. Redirects are not followed; each call times
+  out after 10 seconds. If your egress firewall only allows listed hosts,
+  webhooks will fail to reach anything not listed, and that shows in their
+  delivery log.
+
+What is sent: a push message holds the notification's title, a one-line
+body and an app path. A webhook body holds the notification as its owner's
+own list shows it (ids, numbers, names; never whole records).
+
+## Jobs
+
+All delivery is jobs (`docs/operations/jobs-and-geocoding.md`), so some
+instance needs `JOBS=on`:
+
+| Kind | Lane | What it does |
+| --- | --- | --- |
+| `notifications.fanout` | default | Finds who gets a raised notification, writes one row each, queues their pushes and webhook calls. Queued in the causing write's transaction. |
+| `push.deliver` | delivery | One message to one browser. 5 tries; a subscription the push service calls gone (404, 410) is deleted. |
+| `webhook.deliver` | delivery | One call to one webhook. 8 tries over about a day (5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 10 h), longer if the receiver sends `Retry-After`. |
+| `compliance.scan` | default | Hourly; in each fleet time zone, once a day from 06:00 local, raises `compliance.expiring`. |
+| `notifications.prune` | default | Daily; enforces `NOTIFICATION_RETENTION_DAYS` and `WEBHOOK_LOG_RETENTION_DAYS`. |
+
+A webhook is turned off when its receiver answers `410 Gone`, or after 10
+deliveries in a row were given up on with no success for three days. Its
+owner gets `webhook.disabled` and can turn it back on
+(`PATCH /v1/webhooks/{id}` with `enabled: true`), which sends again what it
+missed in the last three days.
+
+## Several instances
+
+Every instance may run the runner; a job runs on one at a time. The VAPID
+key is shared through the database. Rate limits at a receiver are per
+webhook URL, not per instance, so with several instances the calls per
+second to one receiver can reach the sum of their delivery lanes.
+
+## Upgrading to migration 0043
+
+Migration 0043 adds the audience, settings, push and webhook tables, a
+`cause_event_id` and dedupe key on `notification`, and a running-late marker
+on trip stops. It changes no existing rows. After upgrading:
+
+1. Set `VAPID_SUBJECT` if you want push.
+2. People start getting notifications once their app has read the
+   notification list or called `/v1/me` once (their audience record).
+3. Dispatch now **refuses** a trip whose driver, truck or trailer has an
+   expired licence, medical card, inspection or registration (409
+   `compliance-expired`, naming each). Fix the date on the record (or renew
+   it) and dispatch again. One that runs out before the trip's last stop is
+   allowed, with a `warnings` list in the answer.
+4. The `webhooks:read` and `webhooks:write` scopes are now held by every role
+   (each person's own webhooks). External identity providers that map scopes
+   by hand need them added (`docs/identity-providers.md`).
+
+## Looking into it
+
+- **Someone gets no notifications**: check their audience record
+  (`select * from notification_audience where principal_id = '…'`). None, or
+  `refreshed_at` older than the TTL: they need to open the app. Check their
+  settings (`notification_setting`) and that the type is theirs (table
+  above).
+- **Push not arriving**: `VAPID_SUBJECT` set? `select kind, status,
+  last_error from job where kind = 'push.deliver'`. A subscription with no
+  `last_success_at` was never delivered to.
+- **A webhook failing**: its owner sees the log at
+  `/v1/webhooks/{id}/deliveries` (status, attempts, last status code, error,
+  the first 1 KB of the answer) and can retry one
+  (`POST …/deliveries/{deliveryId}/retry`) or send a test (`POST …/ping`).
+  An administrator (`system:admin`) lists every webhook at
+  `GET /v1/admin/webhooks` and can turn one off with
+  `PUT /v1/admin/webhooks/{id}/disabled`.
+
+From the admin CLI (audited):
+
+```sh
+olliefms webhook list [--disabled]     # every webhook, never its secret
+olliefms webhook disable <webhook>     # turn one off; its owner can turn it on again
+olliefms push rotate-key               # new VAPID key; every browser must subscribe again
+```
+
+Rotate the push key only if the private key leaked: every push
+subscription is dropped, and each browser has to subscribe again with the
+new public key.

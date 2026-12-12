@@ -66,7 +66,7 @@ describe("scope catalog", () => {
       [/^notifications:/, undefined],
       [/^devices:/, undefined],
       [/^events:read$/, undefined],
-      [/^webhooks:/, "post-parity"],
+      [/^webhooks:/, undefined],
       [/^(loads:|rates:|customers:)/, undefined],
       [/^pay:/, undefined],
       [/^(revenue-settlements|driver-settlements):/, "BACKFILL #396"],

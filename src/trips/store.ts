@@ -44,6 +44,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   assetUnavailable,
+  complianceExpired,
   driverUnavailable,
   facilityUnavailable,
   loadCancelled,
@@ -61,6 +62,7 @@ import {
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { loadDeliveredAt } from "./coverage.js";
+import { tripNotices } from "./notices.js";
 
 // Every write to a trip, its trailers and its stops. Each takes the fleet
 // write lock first (assignments and dispatch are decided one writer at a time,
@@ -201,6 +203,8 @@ async function tripUpdated(
   const now = await findTrip(tx, was.id);
   if (!now) throw new Error("trip update: the trip is gone");
   tripEvent(tx, actor, "updated", now, { ...changePayload(TRIP_KIND, was, now, changed), ...extra });
+  // After the event, so each notification names it as its cause.
+  await tripNotices(tx, was, now, new Date());
   return now;
 }
 
@@ -574,6 +578,108 @@ async function assertDispatchable(tx: Tx, row: TripRow) {
   await activeDrivers(tx, ownersOf(row).driverIds);
   await activeTrailers(tx, trailerIds, true);
   await assertFree(tx, row, trailerIds);
+  const today = await fleetToday(tx, new Date());
+  const expired = (await complianceDates(tx, ownersOf(row).driverIds, row.truckId, trailerIds)).filter(
+    (c) => c.expiresOn < today,
+  );
+  if (expired.length) {
+    throw complianceExpired(
+      expired.map((c) => `${c.subject}: ${c.item} ran out on ${c.expiresOn}`).join("; "),
+      expired,
+    );
+  }
+}
+
+export type ComplianceDate = { kind: string; id: string; subject: string; item: string; expiresOn: string };
+
+// Every compliance date of a trip's drivers, truck and trailers that is set.
+async function complianceDates(
+  tx: Tx,
+  driverIds: string[],
+  truckId: string | null,
+  trailerIds: string[],
+): Promise<ComplianceDate[]> {
+  const out: ComplianceDate[] = [];
+  if (driverIds.length) {
+    const rows = await tx
+      .select({
+        id: driver.id,
+        name: driver.name,
+        license: driver.licenseExpiresOn,
+        medical: driver.medicalCardExpiresOn,
+      })
+      .from(driver)
+      .where(inArray(driver.id, driverIds));
+    for (const r of rows) {
+      if (r.license)
+        out.push({
+          kind: DRIVER_KIND,
+          id: r.id,
+          subject: r.name,
+          item: "driver's licence",
+          expiresOn: r.license,
+        });
+      if (r.medical)
+        out.push({
+          kind: DRIVER_KIND,
+          id: r.id,
+          subject: r.name,
+          item: "medical card",
+          expiresOn: r.medical,
+        });
+    }
+  }
+  const assets = [
+    ...(truckId
+      ? await tx
+          .select({
+            id: truck.id,
+            unit: truck.unitNumber,
+            inspection: truck.inspectionDueOn,
+            registration: truck.registrationExpiresOn,
+          })
+          .from(truck)
+          .where(eq(truck.id, truckId))
+          .then((r) => r.map((x) => ({ ...x, kind: "truck" })))
+      : []),
+    ...(trailerIds.length
+      ? await tx
+          .select({
+            id: trailer.id,
+            unit: trailer.unitNumber,
+            inspection: trailer.inspectionDueOn,
+            registration: trailer.registrationExpiresOn,
+          })
+          .from(trailer)
+          .where(inArray(trailer.id, trailerIds))
+          .then((r) => r.map((x) => ({ ...x, kind: "trailer" })))
+      : []),
+  ];
+  for (const a of assets) {
+    const subject = `${a.kind === "truck" ? "Truck" : "Trailer"} ${a.unit}`;
+    if (a.inspection)
+      out.push({ kind: a.kind, id: a.id, subject, item: "annual inspection", expiresOn: a.inspection });
+    if (a.registration)
+      out.push({ kind: a.kind, id: a.id, subject, item: "registration", expiresOn: a.registration });
+  }
+  return out;
+}
+
+// What runs out before the trip's last appointment, for dispatch to warn of.
+async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
+  const last = [...row.stops].reverse().find((s) => s.skippedAt === null && (s.plannedEnd ?? s.plannedStart));
+  if (!last) return [];
+  const due = (last.plannedEnd ?? last.plannedStart) as Date;
+  const lastDay = new Intl.DateTimeFormat("en-CA", { timeZone: last.zone }).format(due);
+  const dates = await complianceDates(
+    tx,
+    ownersOf(row).driverIds,
+    row.truckId,
+    row.trailers.map((t) => t.id),
+  );
+  return dates
+    .filter((c) => c.expiresOn <= lastDay)
+    .map((c) => `${c.subject}: ${c.item} runs out on ${c.expiresOn}, before the last appointment`);
 }
 
 // Refuses a previous trip that is this trip, a cancelled one, or one whose
@@ -1439,7 +1545,9 @@ export async function dispatchTrip(tx: Tx, actor: SignedIn, id: string, now = ne
     .where(eq(trip.id, id))
     .returning()) as TripRow[];
   await snapshotPay(tx, row as TripRow);
-  return tripUpdated(tx, actor, was, ["status", "dispatch"]);
+  const after = await tripUpdated(tx, actor, was, ["status", "dispatch"]);
+  const warnings = await complianceWarnings(tx, after);
+  return warnings.length ? { ...after, warnings } : after;
 }
 
 // Back to assigned, while nothing has happened on it yet.

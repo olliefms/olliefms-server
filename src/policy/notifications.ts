@@ -18,6 +18,7 @@ export type NotificationView = {
   payload: Record<string, unknown>;
   createdAt: string;
   readAt: string | null;
+  causeEventId: number | null;
 };
 
 const SHOWN = fields<NotificationView>()(
@@ -28,6 +29,7 @@ const SHOWN = fields<NotificationView>()(
   "payload",
   "createdAt",
   "readAt",
+  "causeEventId",
 );
 
 // The rows a caller reaches, as a filter for every query that reads them.
@@ -46,6 +48,7 @@ export function presentNotification(row: NotificationRow) {
     payload: row.payload,
     createdAt: row.createdAt.toISOString(),
     readAt: row.readAt?.toISOString() ?? null,
+    causeEventId: row.causeEventId,
   };
   return present(internal(view), SHOWN);
 }

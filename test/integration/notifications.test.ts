@@ -395,6 +395,7 @@ describe("own notifications only", () => {
       payload: { note: "from the test producer" },
       createdAt: expect.any(String),
       readAt: null,
+      causeEventId: null,
     });
     const x = await json<List>(await list(dispatcher.headers));
     expect(x.items.map((n) => n.id)).toEqual([theirs]);

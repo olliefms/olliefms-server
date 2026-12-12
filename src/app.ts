@@ -51,7 +51,9 @@ import {
 } from "./http/problems.js";
 import { mountInvoiceRoutes } from "./invoices/routes.js";
 import { mountLoadRoutes } from "./loads/routes.js";
+import { refreshAudience } from "./notifications/audience.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
+import { notificationTunables } from "./notifications/tunables.js";
 import {
   assertRoutesClassified,
   classifyRoute,
@@ -60,9 +62,11 @@ import {
   routeAuthOf,
 } from "./policy/credentials.js";
 import { mountPositionRoutes } from "./positions/routes.js";
+import { mountPushRoutes } from "./push/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
 import { mountTripRoutes } from "./trips/routes.js";
+import { mountWebhookRoutes } from "./webhooks/routes.js";
 
 export type { AppDeps };
 
@@ -231,6 +235,7 @@ function issuerModeFor(deps: AppDeps): IssuerMode | null {
 }
 
 export function buildApp(deps: AppDeps) {
+  notificationTunables.runningLateMinutes = deps.config.notifications.runningLateMinutes;
   const bound = deps;
   const issuerMode = issuerModeFor(deps);
   // External mode: only the issuer's tokens and device bearers authenticate,
@@ -297,6 +302,9 @@ export function buildApp(deps: AppDeps) {
     const p = c.get("principal");
     const caller = c.get("caller");
     if (p.kind === "anonymous" || !caller) throw unauthenticated();
+    // Apps read /v1/me on start: it keeps the caller's notification audience
+    // record current (src/notifications/audience.ts).
+    await refreshAudience(bound.db, p);
     const { scopePrefix } = bound.config;
     return c.json({
       id: p.principalId,
@@ -322,6 +330,8 @@ export function buildApp(deps: AppDeps) {
   mountActions(app, bound);
   mountEventRoutes(app, bound);
   mountNotificationRoutes(app, bound);
+  mountPushRoutes(app, bound);
+  mountWebhookRoutes(app, bound);
   mountPrincipalAdmin(app, bound);
   mountTerminalRoutes(app, bound);
   mountFacilityRoutes(app, bound);

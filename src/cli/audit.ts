@@ -62,6 +62,8 @@ const DETAIL_FIELDS = {
   "principal enable": ["principalId", "previousStatus", "revoked"],
   "device revoke": ["deviceId", "truckId", "changed", "credentialsDeleted"],
   "document purge": ["archivedBefore", "documents", "kept", "files"],
+  "webhook disable": ["webhookId", "principalId", "url", "changed"],
+  "push rotate-key": ["dropped"],
   "idp key rotate": ["kid", "alg", "retired"],
   "idp client add": [
     "clientId",

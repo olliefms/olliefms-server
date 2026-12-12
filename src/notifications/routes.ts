@@ -8,13 +8,13 @@ import {
   type SignedIn,
   signInRequired,
 } from "../core/auth/principal.js";
-import { SCOPE } from "../core/auth/scopes.js";
+import { hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import { notification } from "../db/schema/index.js";
+import { notification, notificationSetting } from "../db/schema/index.js";
 import { type StreamSource, serveStream } from "../events/sse.js";
 import { refuseIdempotencyKey } from "../http/idempotency.js";
 import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
   type NotificationView,
@@ -22,6 +22,13 @@ import {
   notificationVisibleTo,
   presentNotification,
 } from "../policy/notifications.js";
+import { refreshAudience } from "./audience.js";
+import {
+  NOTIFICATION_TYPE_NAMES,
+  NOTIFICATION_TYPES,
+  type NotificationType,
+  type NotificationTypeName,
+} from "./catalog.js";
 import type { NotificationRow } from "./create.js";
 
 // The caller's own notifications: list, mark read, and their own stream.
@@ -30,12 +37,20 @@ import type { NotificationRow } from "./create.js";
 const Notification = z
   .object({
     id: z.number().int().openapi({ description: "Also the stream's event id, and the list's order" }),
-    type: z.string().openapi({ description: "Free text set by the write that caused it" }),
+    type: z.string().openapi({
+      description:
+        "One of the notification types (GET /v1/me/notification-settings lists them); rows from before R25 may hold other text",
+    }),
     entityKind: z.string().nullable(),
     entityId: z.string().nullable(),
     payload: z.record(z.string(), z.unknown()),
     createdAt: z.string().datetime(),
     readAt: z.string().datetime().nullable(),
+    causeEventId: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: "The event that caused it, if one did" }),
   })
   .openapi("Notification");
 
@@ -136,6 +151,71 @@ const streamRoute = classifyRoute(
   read,
 );
 
+const Setting = z
+  .object({
+    type: z.string(),
+    inApp: z.boolean().openapi({ description: "Off: it still arrives, already read, for push and webhooks" }),
+    push: z.boolean(),
+    webhook: z.boolean(),
+    webhookOffered: z.boolean().openapi({ description: "false: this type is never sent by webhook" }),
+  })
+  .openapi("NotificationSetting");
+
+const SettingsBody = z.object({
+  items: z
+    .array(
+      z
+        .object({
+          type: z.string(),
+          inApp: z.boolean().optional(),
+          push: z.boolean().optional(),
+          webhook: z.boolean().optional(),
+        })
+        .strict(),
+    )
+    .max(50),
+});
+
+const settingsRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/me/notification-settings",
+    tags: ["notifications"],
+    operationId: "notifications.settings",
+    summary: "The notification types the caller receives, and which channels each uses",
+    description: "Every type is on for every channel until turned off.",
+    middleware: [requireScope(SCOPE.notificationsRead)],
+    responses: {
+      200: {
+        description: "One entry per type the caller's scopes receive",
+        content: { "application/json": { schema: z.object({ items: z.array(Setting) }) } },
+      },
+    },
+  }),
+  read,
+);
+
+const putSettingsRoute = classifyRoute(
+  createRoute({
+    method: "put",
+    path: "/v1/me/notification-settings",
+    tags: ["notifications"],
+    operationId: "notifications.updateSettings",
+    summary: "Turn notification types on or off per channel",
+    description: "Changes only the types and channels named. A retry is safe as it is.",
+    middleware: [requireScope(SCOPE.notificationsWrite)],
+    request: { body: { content: { "application/json": { schema: SettingsBody } }, required: true } },
+    responses: {
+      200: {
+        description: "Every setting as it is now",
+        content: { "application/json": { schema: z.object({ items: z.array(Setting) }) } },
+      },
+      400: problemResponse("A type the caller does not receive (validation)"),
+    },
+  }),
+  write,
+);
+
 const caller = (c: Context<PrincipalEnv>): SignedIn => {
   const p = c.get("principal");
   if (!isSignedIn(p)) throw signInRequired(c);
@@ -189,6 +269,7 @@ export function notificationSource(
 export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
+    await refreshAudience(deps.db, p);
     const { limit, cursor, unread } = c.req.valid("query");
     const conds: SQL[] = [notificationReach(p)];
     if (cursor) conds.push(gt(notification.id, decodeEventCursor(cursor).id));
@@ -205,6 +286,7 @@ export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: Ap
 
   app.openapi(markReadRoute, async (c) => {
     const p = caller(c);
+    await refreshAudience(deps.db, p);
     const id = idOf(c.req.valid("param").id);
     if (id === null) throw noSuchNotification();
     // Only an unread row is written; a read one is answered as it is.
@@ -225,7 +307,72 @@ export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: Ap
     return c.json(view(row), 200);
   });
 
-  app.openapi(streamRoute, async (c) =>
-    serveStream(c, deps, (principal) => notificationSource(deps, principal)),
+  app.openapi(streamRoute, async (c) => {
+    const p = c.get("principal");
+    if (isSignedIn(p) && c.req.method !== "HEAD") await refreshAudience(deps.db, p);
+    return serveStream(c, deps, (principal) => notificationSource(deps, principal));
+  });
+
+  app.openapi(settingsRoute, async (c) => {
+    const p = caller(c);
+    await refreshAudience(deps.db, p);
+    return c.json({ items: await settingsOf(deps.db, p) }, 200);
+  });
+
+  app.openapi(putSettingsRoute, async (c) => {
+    const p = caller(c);
+    await refreshAudience(deps.db, p);
+    const { items } = c.req.valid("json");
+    const offered = new Set(typesFor(p));
+    for (const s of items) {
+      if (!offered.has(s.type as NotificationTypeName))
+        throw new Problem(
+          400,
+          "validation",
+          "Bad Request",
+          `items: ${s.type} is not a type this caller receives`,
+        );
+    }
+    await deps.db.transaction(async (tx) => {
+      for (const s of items) {
+        const set = {
+          ...(s.inApp !== undefined ? { inApp: s.inApp } : {}),
+          ...(s.push !== undefined ? { push: s.push } : {}),
+          ...(s.webhook !== undefined ? { webhook: s.webhook } : {}),
+        };
+        await tx
+          .insert(notificationSetting)
+          .values({ principalId: p.principalId, type: s.type, ...set })
+          .onConflictDoUpdate({
+            target: [notificationSetting.principalId, notificationSetting.type],
+            set: Object.keys(set).length ? set : { type: s.type },
+          });
+      }
+    });
+    return c.json({ items: await settingsOf(deps.db, p) }, 200);
+  });
+}
+
+// The types a caller can receive: those whose scope they hold.
+const typesFor = (p: SignedIn): NotificationTypeName[] =>
+  NOTIFICATION_TYPE_NAMES.filter((t) =>
+    (NOTIFICATION_TYPES[t] as NotificationType).scopes.some((s) => hasScope(p.scopes, s)),
   );
+
+async function settingsOf(db: AppDeps["db"], p: SignedIn) {
+  const rows = await db
+    .select()
+    .from(notificationSetting)
+    .where(eq(notificationSetting.principalId, p.principalId));
+  return typesFor(p).map((type) => {
+    const r = rows.find((x) => x.type === type);
+    const def: NotificationType = NOTIFICATION_TYPES[type];
+    return {
+      type,
+      inApp: r?.inApp ?? true,
+      push: r?.push ?? true,
+      webhook: def.webhook ? (r?.webhook ?? true) : false,
+      webhookOffered: def.webhook,
+    };
+  });
 }

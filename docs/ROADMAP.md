@@ -17,7 +17,7 @@ Last updated 2026-12-09.
 | R21 | Customers, loads, planned stops and revenue lines; #20's partial-update rule | #30 |
 | R22 | Trips and trip stops (actuals, ETA, skips, labels), dispatch, TONU, completion, chained auto-dispatch and trip pay; freight loads invoiceable once every delivery stop is completed; `loads:read:self`; #20's stop editing; review D1 (pay frozen at dispatch) and D4 (stops before the appointment is booked); the trips review's detention, cancelled-trip and TONU pay rules | #32 |
 | R23 | Positions in their own table (batches, repeats ignored, retention), check calls (a log, ETA written to the stop), automatic arrival and departure at a facility geofence where a person's time always wins, running-late on stops; review D7's geofence radius and provisional time zone from the state; #19's positions outside the journal | #37 |
-| R24 | Documents and the blob store; driver resources (#5); review D3's documents required before an invoice is released; the load list's pickup-date filter | #38 |
+| R24 | Documents and the blob store (local disk or S3-compatible), `document purge`; #5's driver resources library, access following the truck roster; review D3's documents a customer requires before an invoice is issued; the load list's pickup-date filter (a PR #32 follow-up); #26's passkey question (answered: no narrowed token or device can list passkeys) | #38 |
 
 ## Next
 
@@ -79,8 +79,8 @@ they landed with R22 rather than waiting for a release.
   stops, and in-place editing (add, remove, reorder, skip) of a trip's stops
   that keeps stops already reached as a fixed prefix and never breaks the
   trip's chain link.
-- **#5, driver resources.** Needs the blob store (R24); the "documents for
-  whoever drives this truck" rule reads the R20 seat history.
+- **#5, driver resources.** Built in R24 (#38) on the blob store; the
+  "documents for whoever drives this truck" rule reads the R20 seat history.
 - **#4, webhooks.** Jim (2026-12-04): R25 delivery must include registering
   and calling webhooks. Start from the design questions on the issue.
 - **#12 and #26, streams.** Heartbeat overlap, a cap on hidden-row paging per

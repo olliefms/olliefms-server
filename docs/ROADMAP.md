@@ -5,7 +5,7 @@ catalog in `docs/adr/0001-auth.md` (section 4.2) names these items in its
 "First enforced" column; this file is the plan, the ADR is the authority on
 scopes. Update this file when an item merges or an issue is slotted.
 
-Last updated 2026-12-09.
+Last updated 2026-12-12.
 
 ## Done
 
@@ -18,14 +18,17 @@ Last updated 2026-12-09.
 | R22 | Trips and trip stops (actuals, ETA, skips, labels), dispatch, TONU, completion, chained auto-dispatch and trip pay; freight loads invoiceable once every delivery stop is completed; `loads:read:self`; #20's stop editing; review D1 (pay frozen at dispatch) and D4 (stops before the appointment is booked); the trips review's detention, cancelled-trip and TONU pay rules | #32 |
 | R23 | Positions in their own table (batches, repeats ignored, retention), check calls (a log, ETA written to the stop), automatic arrival and departure at a facility geofence where a person's time always wins, running-late on stops; review D7's geofence radius and provisional time zone from the state; #19's positions outside the journal | #37 |
 | R24 | Documents and the blob store (local disk or S3-compatible), `document purge`; #5's driver resources library, access following the truck roster; review D3's documents a customer requires before an invoice is issued; the load list's pickup-date filter (a PR #32 follow-up); #26's passkey question (answered: no narrowed token or device can list passkeys) | #38 |
+| R25 | Notifications that are raised and delivered (in-app, Web Push, each person's own webhooks); job queue lanes; event stream hardening (#12, #26's slow reader); payloads on stream frames (review D11); compliance expiry notifications and dispatch warnings (review D6, trips review). #4's webhooks. The per-customer invoice delivery method moved to settlements | #46, #48 |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R25 | Notifications that are actually raised and delivered (in-app, Web Push, webhooks), in two PRs: groundwork (job lanes, stream fixes, payloads on stream frames), then delivery. Expenses, maintenance and `me` follow as their own step | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6 and the trips review). Delivery method per customer (email, portal, EDI) for invoices. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
+| Expenses | One expense ledger (fuel, repairs, parking and the rest) with receipts, review and pay effects; decisions E1 to E13, approved 2026-12-12 | |
+| R26 | Load tracking for brokers and customers, in two PRs. First, outbound email (SMTP) as a delivery channel and a per-load tracking link: a scoped, expiring, revocable token that opens a read-only live view of one load, with no sign-in. Then pushed tracking updates to the broker's or customer's own contacts (webhook or email) on dispatch, arrival, departure, check calls, ETA changes, delivery and an optional position interval, each carrying the link. See the notes below | #49 |
+| Maintenance and `me` | Truck and trailer maintenance; the rest of the `me` endpoints | |
 
-After R25: the previous version's backlog items the scope catalog marks
+After those: the previous version's backlog items the scope catalog marks
 "Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance
 #400, scale tickets #402) and hours of service (#401, scopes still backlog).
 Those numbers are the old repository's issues. Slotted with them:
@@ -37,16 +40,20 @@ Those numbers are the old repository's issues. Slotted with them:
   stable revenue line ids; partial payments and short pays. Summary invoices
   (one invoice for several released or TONU loads, payments applied to the
   invoice), through an invoice-to-load link table in place of
-  `invoice.load_id` (review D2).
+  `invoice.load_id` (review D2). How each customer wants invoices delivered
+  (#50): email to the customer's invoice addresses with the invoice and
+  the documents the customer requires attached (R24 and review D3), a portal
+  upload recorded by hand with its date and confirmation number, or later EDI
+  210; each send is recorded on the invoice. Moved here from R25 on
+  2026-12-12; its email path uses R26's outbound email.
 - **Factoring.** Notice of assignment and the factoring company's remit-to on
   an invoice, chosen per invoice, and a customer's send-to-factor or no-buy
   setting (review D2 and D3), with settlements. Needs R24's documents.
 - **Facility details.** Hours of operation and an appointment-required flag
   (review D7). Polygon geofences for sites a circle fits badly (R23 has a radius).
-- **Broker tracking updates.** R25 notifies the office of running-late stops
-  and delayed or issue check calls (in-app, push, the office's own webhooks).
-  Sending tracking updates to a broker or customer (their webhook, email or
-  EDI 214) is still open.
+- **EDI.** 204 load tenders in, 214 status and 210 invoices out, once a
+  trading partner needs them. R26's tracking updates and the invoice delivery
+  method are built so EDI can be one more channel.
 - **Computed miles.** Suggested practical miles from a routing service, with
   the hand-entered value kept as an override (trips review).
 
@@ -91,3 +98,29 @@ they landed with R22 rather than waiting for a release.
   request, and a bound on queued live writes for a slow reader. R25 adds
   notification delivery on top of the same streams, so they are fixed there.
   #26 also holds container-image nits that can go in any time.
+- **Broker tracking (R26).** Jim (2026-12-12) wants both pushed updates and a
+  link a broker or agent can open for live tracking. Slotted right after
+  expenses because everything it needs has merged (customers and loads R21,
+  trips and stop actuals R22, positions, check calls and ETAs R23, the
+  delivery engine R25) and it is the most outward-facing gap a carrier has
+  left. Rules for the build:
+  - *The link.* One token per recipient, so one can be revoked alone. At
+    least 128 bits of randomness, stored only as a hash, in the URL path
+    (never a query string). Read-only and scoped to one load. It expires a
+    set time after the load's last delivery (and has a hard cap), can be
+    revoked at any time, and dies with the load's cancellation. Responses
+    carry no-store, noindex and no-referrer; opens are rate-limited per
+    token and counted (last opened, count) so the office sees use. The view
+    shows the load's reference numbers, stops (city, state, appointment,
+    arrived, departed), status, ETA and the last position, coarsened, only
+    while the trip is under way. Never the driver's name or phone, rates,
+    pay, documents or other loads. The server renders a small page so a
+    broker needs no app, plus the same data as JSON.
+  - *Pushed updates.* Tracking contacts on the customer, with a per-load
+    override (the broker's agent or a different tracking desk). Webhooks
+    reuse R25's sender (signing, retries as jobs, SSRF guard, delivery log,
+    auto-disable); email goes through the new outbound email. Payload is a
+    stable, versioned shape built from the journal, with the same exclusions
+    as the link. EDI 214 is a later channel (see EDI above).
+  - *Outbound email* also lets R25's notifications add email as a channel,
+    and is what settlements' invoice delivery sends with.

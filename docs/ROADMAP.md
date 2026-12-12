@@ -23,7 +23,7 @@ Last updated 2026-12-09.
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| R25 | Expenses, maintenance, `me`; notifications that are actually raised and delivered | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6 and the trips review). Delivery method per customer (email, portal, EDI) for invoices. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
+| R25 | Notifications that are actually raised and delivered (in-app, Web Push, webhooks), in two PRs: groundwork (job lanes, stream fixes, payloads on stream frames), then delivery. Expenses, maintenance and `me` follow as their own step | #4: webhooks as a required delivery channel next to Web Push. #12 and #26: event stream hardening. Job queue lanes per kind, so a slow geocode never holds up a delivery (before webhooks go live). Compliance expiry notifications and dispatch warnings (licence, medical card, termination date, truck and trailer inspection and registration; review D6 and the trips review). Delivery method per customer (email, portal, EDI) for invoices. Event payloads on the stream frames, masked like `GET /v1/events` (review D11) |
 
 After R25: the previous version's backlog items the scope catalog marks
 "Backfill" (settlements #396, fuel #397, tolls #398, permits #399, insurance

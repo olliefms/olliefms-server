@@ -40,6 +40,9 @@ export async function testApp(
     // socket, so they would all share one bucket per class. A test can still
     // set either value.
     RATE_LIMIT: options.limiter ? "on" : "off",
+    // Suites open many streams as one user, some left to the garbage
+    // collector; the per-caller cap has its own test.
+    STREAMS_PER_PRINCIPAL: "100",
     ...env,
   });
   const authServer = config.oidc ? null : createAuthServer(t.db, config);

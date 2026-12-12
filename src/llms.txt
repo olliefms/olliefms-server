@@ -110,7 +110,11 @@ fetching one per call. An event stream opened with an access token ends when the
 at or past its `exp` is 401 `invalid_token`, with no clock leeway; reconnect with a new token and
 `Last-Event-ID`. A stream opened with no `since` and no `Last-Event-ID` first sends an id-only frame (`id: N`, no
 data) carrying where it starts, so even a stream that ends before its first event can be resumed without loss;
-an EventSource does this for you. `since=0` replays from the start.
+an EventSource does this for you. `since=0` replays from the start. A replay that reads 5,000 rows the caller cannot
+see ends with an id-only frame at the last row read; reconnect with it (an EventSource does) and the replay goes on
+from there. A stream also ends when the client falls 100 frames behind; reconnect the same way. One caller may hold
+`STREAMS_PER_PRINCIPAL` streams (default 5) on an instance; one more is 429 problem+json `too-many-streams`, so
+close a stream before opening another.
 
 ## Truck devices
 
@@ -485,7 +489,7 @@ value the caller could not see on the record itself, so pay rates need `pay:read
 lines and totals `rates:read`, while `changed` still names them; cancelling and invoicing are `load.updated` naming
 `status` and `cancellation` or `invoice`, and a correction or payment of its invoice is `load.updated` naming
 `invoice`; a roster or trailer change is `truck.updated` with `changed: ["driverIds"]` or `["trailerIds"]`, the lists
-before and after, and the new list again as `driverIds` or `trailerIds`; the event stream's frames carry no payload).
+before and after, and the new list again as `driverIds` or `trailerIds`; the event stream's frames carry the payload too, masked the same way).
 Terminal and facility events are shown to callers holding that kind's `:read` scope, driver events to
 `drivers:read`, truck and trailer events to `assets:read`, customer events to `customers:read`, load events
 and invoice events to `loads:read`. All of these routes

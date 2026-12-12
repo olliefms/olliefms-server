@@ -70,7 +70,10 @@ committed `openapi.json` uses the default prefix. The scopes are listed in
 
 Authorization reads scopes. A client narrows what an access token carries by
 the `scope` it asks the authorization server for, and `GET /v1/events` and
-`/v1/events/stream` need `events:read`.
+`/v1/events/stream` need `events:read`. A stream's frames carry the event's
+payload, masked per field as `GET /v1/events` masks it. One caller may hold
+`STREAMS_PER_PRINCIPAL` open streams (events and notifications together,
+default 5) on each instance; one more is refused with 429.
 
 Removing all of a user's roles no longer signs them out or blocks credential
 management. They keep only their extra scopes, and a credential they create can
@@ -1310,7 +1313,10 @@ of proxies used to put every client on one shared key. That setting is gone.
 Work that must survive a restart or wait on another service runs as a job: a
 row in the `job` table, claimed by a runner with a lease and `SKIP LOCKED`, so
 every instance can run one side by side. `JOBS=off` stops an instance's runner;
-the jobs wait for one that runs. A job a service refused (down, busy) is
+the jobs wait for one that runs. Each runner has three lanes (geocoding,
+delivery, everything else), so a slow geocode never holds up the rest;
+`JOBS_DELIVERY_CONCURRENCY` (default 8) sets how many delivery jobs it runs at
+once. A job a service refused (down, busy) is
 retried with exponential backoff; one given up on stays in the table as
 `failed`, with its last error.
 

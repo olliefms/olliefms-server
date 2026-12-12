@@ -9,8 +9,15 @@ import { backoffMs, claim, complete, fail, type JobRow, retryLater, superseded }
 // is taken again after leaseMs. A job may therefore run more than once, so a
 // handler must be safe to repeat.
 //
-// Jobs run one at a time per runner. That keeps a handler that calls a rate
-// limited service (Nominatim allows one request a second) under its limit.
+// Each handler names its lane, and each lane has its own claim loops: one per
+// job it may run at once on this instance. `geocode` runs one at a time, which
+// keeps Nominatim's one request a second; `delivery` runs several, so a slow
+// receiver never holds up the rest; `default` runs one. A slow job in one lane
+// never waits on, or holds up, another lane.
+export const JOB_LANES = ["default", "geocode", "delivery"] as const;
+export type JobLane = (typeof JOB_LANES)[number];
+export type LaneConcurrency = Record<JobLane, number>;
+export const DEFAULT_LANE_CONCURRENCY: LaneConcurrency = { default: 1, geocode: 1, delivery: 8 };
 
 // A failure worth trying again later: a service that was down, slow or busy.
 // retryAfterMs, when the service said how long to wait, sets the least wait.
@@ -25,6 +32,8 @@ export class RetryableJobError extends Error {
 
 export type JobHandler = {
   kind: string;
+  // Declared by every handler, so a new kind never lands in a lane by default.
+  lane: JobLane;
   maxAttempts: number;
   backoff: { baseMs: number; capMs: number };
   // Runs the job. Throwing RetryableJobError queues it again with backoff until
@@ -41,9 +50,9 @@ export type JobRunner = {
   // Look for work now instead of at the next poll. A write that queued a job
   // calls it after its transaction commits.
   wake(): void;
-  // Claims and runs one due job. True when there was one. Tests drive the
-  // runner with this instead of start().
-  runOnce(): Promise<boolean>;
+  // Claims and runs one due job, of one lane's kinds when a lane is named. True
+  // when there was one. Tests drive the runner with this instead of start().
+  runOnce(lane?: JobLane): Promise<boolean>;
   // Stops claiming and waits for the job in hand to finish.
   stop(): Promise<void>;
 };
@@ -53,6 +62,7 @@ type Log = Pick<Console, "log" | "warn" | "error">;
 export function createJobRunner(opts: {
   db: Db;
   handlers: JobHandler[];
+  lanes?: Partial<LaneConcurrency>;
   pollMs?: number;
   leaseMs?: number;
   now?: () => Date;
@@ -65,22 +75,29 @@ export function createJobRunner(opts: {
   const log = opts.log ?? console;
   const handlers = new Map(opts.handlers.map((h) => [h.kind, h]));
   const kinds = [...handlers.keys()];
+  const kindsOf = (lane: JobLane) => opts.handlers.filter((h) => h.lane === lane).map((h) => h.kind);
+  const concurrency = { ...DEFAULT_LANE_CONCURRENCY, ...opts.lanes };
   const name = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
 
   let running = false;
-  let loop: Promise<void> | undefined;
-  let sleeper: { timer: NodeJS.Timeout; resolve: () => void } | undefined;
+  let loops: Promise<void>[] = [];
+  type Sleeper = { timer: NodeJS.Timeout; resolve: () => void };
+  const sleepers = new Set<Sleeper>();
 
+  const rouse = (s: Sleeper) => {
+    clearTimeout(s.timer);
+    sleepers.delete(s);
+    s.resolve();
+  };
+  // Every idle loop looks again: a write does not know which lane its job is in.
   const wake = () => {
-    if (!sleeper) return;
-    clearTimeout(sleeper.timer);
-    sleeper.resolve();
-    sleeper = undefined;
+    for (const s of [...sleepers]) rouse(s);
   };
 
   const sleep = (ms: number) =>
     new Promise<void>((resolve) => {
-      sleeper = { timer: setTimeout(() => wake(), ms), resolve };
+      const s: Sleeper = { timer: setTimeout(() => rouse(s), ms), resolve };
+      sleepers.add(s);
     });
 
   async function settle(job: JobRow, handler: JobHandler, error: unknown) {
@@ -115,8 +132,8 @@ export function createJobRunner(opts: {
     log.warn(`job ${job.kind} ${job.id} given up after ${job.attempts} attempt(s)`);
   }
 
-  async function runOnce(): Promise<boolean> {
-    const job = await claim(db, kinds, name, leaseMs);
+  async function runOnce(lane?: JobLane): Promise<boolean> {
+    const job = await claim(db, lane ? kindsOf(lane) : kinds, name, leaseMs);
     if (!job) return false;
     const handler = handlers.get(job.kind);
     if (!handler) throw new Error(`job ${job.id}: no handler for ${job.kind}`);
@@ -137,11 +154,11 @@ export function createJobRunner(opts: {
     return true;
   }
 
-  async function run() {
+  async function run(lane: JobLane) {
     while (running) {
       let worked = false;
       try {
-        worked = await runOnce();
+        worked = await runOnce(lane);
       } catch (err) {
         // The database was unreachable, or a bug: wait a poll and try again.
         log.error("job runner:", err);
@@ -154,14 +171,18 @@ export function createJobRunner(opts: {
     start() {
       if (running || !kinds.length) return;
       running = true;
-      loop = run();
+      for (const lane of JOB_LANES) {
+        if (!kindsOf(lane).length) continue;
+        for (let i = 0; i < Math.max(1, concurrency[lane]); i++) loops.push(run(lane));
+      }
     },
     wake,
     runOnce,
     async stop() {
       running = false;
       wake();
-      await loop;
+      await Promise.all(loops);
+      loops = [];
     },
   };
 }

@@ -20,6 +20,7 @@ export const queuePrune = (db: Db, runAfter = new Date()) =>
 export function pruneHandler(db: Db, config: PositionsConfig): JobHandler {
   return {
     kind: PRUNE_JOB,
+    lane: "default",
     maxAttempts: 5,
     backoff: { baseMs: 60_000, capMs: 60 * 60_000 },
     async run() {

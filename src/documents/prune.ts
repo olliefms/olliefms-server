@@ -30,6 +30,7 @@ export async function pruneAccessLog(db: Db, cutoff: Date, batch: number): Promi
 export function accessPruneHandler(db: Db, config: DocumentsConfig): JobHandler {
   return {
     kind: ACCESS_PRUNE_JOB,
+    lane: "default",
     maxAttempts: 5,
     backoff: { baseMs: 60_000, capMs: 60 * 60_000 },
     async run() {

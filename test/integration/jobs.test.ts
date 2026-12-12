@@ -23,7 +23,14 @@ const due = () =>
   t.db.execute(sql`update job set run_after = now() - interval '1 second' where status = 'queued'`);
 
 function handler(run: JobHandler["run"], extra: Partial<JobHandler> = {}): JobHandler {
-  return { kind: "test.job", maxAttempts: 3, backoff: { baseMs: 60_000, capMs: 600_000 }, run, ...extra };
+  return {
+    kind: "test.job",
+    lane: "default",
+    maxAttempts: 3,
+    backoff: { baseMs: 60_000, capMs: 600_000 },
+    run,
+    ...extra,
+  };
 }
 
 describe("the job queue", () => {
@@ -246,5 +253,46 @@ describe("the job runner", () => {
     for (let i = 0; i < 100 && !seen.length; i++) await new Promise((r) => setTimeout(r, 20));
     await runner.stop();
     expect(seen).toEqual([1]);
+  });
+
+  it("runs each lane on its own, so a stuck job in one never holds up another", async () => {
+    let release = () => {};
+    const stuck = new Promise<void>((r) => {
+      release = r;
+    });
+    const delivered: number[] = [];
+    const runner = createJobRunner({
+      db: t.db,
+      handlers: [
+        handler(() => stuck, { kind: "slow.geocode", lane: "geocode" }),
+        handler(async (p) => void delivered.push(p.n as number), { kind: "fast.deliver", lane: "delivery" }),
+      ],
+      lanes: { delivery: 2 },
+      pollMs: 60_000,
+      log: quiet,
+    });
+    await enqueue(t.db, { kind: "slow.geocode", maxAttempts: 1 });
+    runner.start();
+    await new Promise((r) => setTimeout(r, 50));
+    for (let n = 1; n <= 3; n++)
+      await enqueue(t.db, { kind: "fast.deliver", payload: { n }, maxAttempts: 1 });
+    runner.wake();
+    for (let i = 0; i < 100 && delivered.length < 3; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(delivered.sort()).toEqual([1, 2, 3]);
+    expect((await rows()).map((r) => r.kind)).toEqual(["slow.geocode"]);
+    release();
+    await runner.stop();
+    expect(await rows()).toEqual([]);
+  });
+
+  it("claims only the named lane's kinds", async () => {
+    const runner = createJobRunner({
+      db: t.db,
+      handlers: [handler(async () => {}, { kind: "a.job", lane: "delivery" })],
+      log: quiet,
+    });
+    await enqueue(t.db, { kind: "a.job", maxAttempts: 1 });
+    expect(await runner.runOnce("default")).toBe(false);
+    expect(await runner.runOnce("delivery")).toBe(true);
   });
 });

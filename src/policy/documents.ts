@@ -1,9 +1,9 @@
-import type { SQL } from "drizzle-orm";
+import { eq, type SQL } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachFilter, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { Tx } from "../db/client.js";
-import { type DocumentType, DRIVER_UPLOAD_TYPES, MONEY_DOCUMENT_TYPES } from "../db/schema/index.js";
+import { type DocumentType, DRIVER_UPLOAD_TYPES, expense, MONEY_DOCUMENT_TYPES } from "../db/schema/index.js";
 import {
   type AudienceRef,
   DOCUMENT_KIND,
@@ -18,12 +18,12 @@ import { fields, internal, present } from "./present.js";
 
 // Who may see and change documents.
 // - blobs:read reads every document; blobs:read:self (drivers, truck devices)
-//   the caller's own: ones it uploaded, and ones linked to a trip of its own
-//   or a load such a trip carries.
+//   the caller's own: ones it uploaded, and ones linked to a trip of its own,
+//   a load such a trip carries, or an expense of its own.
 // - Money documents (rate confirmation, accessorial, invoice backup) need
 //   rates:read as well, whatever the reach: without it they are not there.
 // - blobs:write uploads and changes any document; blobs:write:self uploads a
-//   driver's paper types to its own trips, and changes its own upload for a
+//   driver's paper types to its own trips and expenses, and changes its own upload for a
 //   day after.
 // - blobs:delete archives any document; an uploader archives its own for a
 //   day after (src/documents/store.ts refuses one that backs a live invoice).
@@ -68,6 +68,15 @@ async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]
   if (links.length === 0) return false;
   const reach = documentWriteReach(p);
   for (const link of links) {
+    // A receipt for an expense of the caller's own (a driver, not a device).
+    if (link.kind === "expense") {
+      const [row] = await db
+        .select({ driverId: expense.driverId })
+        .from(expense)
+        .where(eq(expense.id, link.id));
+      if (!row || !inReach(reach, { driverProfileIds: [row.driverId], truckId: null })) return false;
+      continue;
+    }
     if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;
     const crews = await tripsOfLinks(db, [link]);
     const mine = crews.some((t) =>

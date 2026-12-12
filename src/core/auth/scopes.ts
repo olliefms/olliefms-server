@@ -73,14 +73,6 @@ export const SCOPE = {
   maintenanceDelete: "maintenance:delete",
   complianceRead: "compliance:read",
   complianceWrite: "compliance:write",
-  fuelRead: "fuel:read",
-  fuelWrite: "fuel:write",
-  fuelReadSelf: "fuel:read:self",
-  fuelWriteSelf: "fuel:write:self",
-  tollsRead: "tolls:read",
-  tollsWrite: "tolls:write",
-  tollsReadSelf: "tolls:read:self",
-  tollsWriteSelf: "tolls:write:self",
   hosRead: "hos:read",
   hosWrite: "hos:write",
   hosReadSelf: "hos:read:self",
@@ -102,10 +94,9 @@ export type ReservedRef =
   | "R23"
   | "R24"
   | "R25"
+  | "Maintenance"
   | "post-parity"
   | "BACKFILL #396"
-  | "BACKFILL #397"
-  | "BACKFILL #398"
   | "BACKFILL #399"
   | "BACKFILL #402";
 
@@ -228,7 +219,8 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
     reserved: "BACKFILL #396",
   },
   [SCOPE.driverSettlementsWrite]: {
-    description: "Create, adjust and close driver settlements; pay an approved driver-paid toll",
+    description:
+      "Create, adjust and close driver settlements; pay approved reimbursements and take deductions",
     reach: "all",
     reserved: "BACKFILL #396",
   },
@@ -327,31 +319,38 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   [SCOPE.blobsWriteSelf]: { description: "Upload documents to own records", reach: "own" },
 
   // Expenses, maintenance and compliance
-  [SCOPE.expensesRead]: { description: "Read any expense", reach: "all", reserved: "R25" },
-  [SCOPE.expensesWrite]: { description: "Create and update any expense", reach: "all", reserved: "R25" },
-  [SCOPE.expensesReview]: {
-    description: "Approve or reject expenses not tied to a trip",
+  [SCOPE.expensesRead]: {
+    description: "Read any expense, and total expenses by category, truck, trailer, trip, driver or load",
     reach: "all",
-    reserved: "R25",
+  },
+  [SCOPE.expensesWrite]: {
+    description: "Record and change any expense (fuel, tolls, repairs, parts, parking and the rest)",
+    reach: "all",
+  },
+  [SCOPE.expensesReview]: {
+    description: "Approve, partly approve, reject or void expenses",
+    reach: "all",
   },
   [SCOPE.expensesDelete]: {
     description: "Delete an expense that has not been reviewed",
     reach: "all",
-    reserved: "R25",
   },
-  [SCOPE.expensesReadSelf]: { description: "Read own expenses", reach: "own", reserved: "R25" },
+  [SCOPE.expensesReadSelf]: { description: "Read own expenses and what they do to own pay", reach: "own" },
   [SCOPE.expensesWriteSelf]: {
-    description: "Submit and edit own unreviewed expenses",
+    description: "Record own expenses, edit them until approved, resubmit a rejected one",
     reach: "own",
-    reserved: "R25",
   },
-  [SCOPE.maintenanceRead]: { description: "Read maintenance records", reach: "all", reserved: "R25" },
+  [SCOPE.maintenanceRead]: { description: "Read maintenance records", reach: "all", reserved: "Maintenance" },
   [SCOPE.maintenanceWrite]: {
     description: "Create and update maintenance records",
     reach: "all",
-    reserved: "R25",
+    reserved: "Maintenance",
   },
-  [SCOPE.maintenanceDelete]: { description: "Delete a maintenance record", reach: "all", reserved: "R25" },
+  [SCOPE.maintenanceDelete]: {
+    description: "Delete a maintenance record",
+    reach: "all",
+    reserved: "Maintenance",
+  },
   [SCOPE.complianceRead]: {
     description: "Unmask a driver's date of birth and licence number; read permits and insurance records",
     reach: "all",
@@ -363,42 +362,6 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
   },
 
   // Backfill domains
-  [SCOPE.fuelRead]: {
-    description: "Read fuel purchases and IFTA reports",
-    reach: "all",
-    reserved: "BACKFILL #397",
-  },
-  [SCOPE.fuelWrite]: {
-    description: "Create and update fuel purchases",
-    reach: "all",
-    reserved: "BACKFILL #397",
-  },
-  [SCOPE.fuelReadSelf]: { description: "Read own fuel purchases", reach: "own", reserved: "BACKFILL #397" },
-  [SCOPE.fuelWriteSelf]: {
-    description: "Submit own fuel purchases",
-    reach: "own",
-    reserved: "BACKFILL #397",
-  },
-  [SCOPE.tollsRead]: {
-    description: "Read toll records on any trip",
-    reach: "all",
-    reserved: "BACKFILL #398",
-  },
-  [SCOPE.tollsWrite]: {
-    description: "Create and update toll records; approve or reject a driver-paid toll",
-    reach: "all",
-    reserved: "BACKFILL #398",
-  },
-  [SCOPE.tollsReadSelf]: {
-    description: "Read toll records on own trips",
-    reach: "own",
-    reserved: "BACKFILL #398",
-  },
-  [SCOPE.tollsWriteSelf]: {
-    description: "Log, edit and resubmit driver-paid tolls on own trips until approved",
-    reach: "own",
-    reserved: "BACKFILL #398",
-  },
   [SCOPE.hosRead]: { description: "Deferred: read hours-of-service records", reach: "all", backlog: true },
   [SCOPE.hosWrite]: { description: "Deferred: write hours-of-service records", reach: "all", backlog: true },
   [SCOPE.hosReadSelf]: {

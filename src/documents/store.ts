@@ -29,6 +29,7 @@ import {
   documentLink,
   documentPage,
   driver,
+  expense,
   LINK_KINDS,
   type LinkKind,
   load,
@@ -147,6 +148,7 @@ const COLUMN: Record<LinkKind, keyof typeof documentLink.$inferInsert> = {
   truck: "truckId",
   trailer: "trailerId",
   customer: "customerId",
+  expense: "expenseId",
 };
 
 const badLink = (detail: string) =>
@@ -184,6 +186,7 @@ async function checkLinks(tx: Tx, links: LinkRef[]) {
     truck: [truck, truck.id],
     trailer: [trailer, trailer.id],
     customer: [customer, customer.id],
+    expense: [expense, expense.id],
   } as const;
   for (const kind of LINK_KINDS) {
     const ids = links.filter((l) => l.kind === kind).map((l) => l.id);
@@ -623,6 +626,18 @@ export function ownDocuments(
         inArray(documentAudience.trailerId, trailers),
       ),
     );
+  // A driver sees the receipts behind their own expenses.
+  const viaExpense =
+    "driverId" in who
+      ? inArray(
+          document.id,
+          db
+            .select({ id: documentLink.documentId })
+            .from(documentLink)
+            .innerJoin(expense, eq(expense.id, documentLink.expenseId))
+            .where(eq(expense.driverId, who.driverId)),
+        )
+      : undefined;
   // A device also sees what is linked to its own truck (its registration,
   // permits).
   const viaOwnTruck =
@@ -640,6 +655,7 @@ export function ownDocuments(
     inArray(document.id, viaTrip),
     inArray(document.id, viaLoad),
     inArray(document.id, viaAudience),
+    viaExpense,
     viaOwnTruck,
   ) as SQL;
 }

@@ -186,8 +186,8 @@ in `docs/scopes.md`.
 |---|---|---|
 | `owner` | The account that owns the instance | Everything a person can hold, including `system:admin` |
 | `fleet_manager` | Running the fleet | The owner's bundle without `system:admin` |
-| `dispatcher` | Planning and running loads and trips | Loads, invoicing, customers, trips, drivers and equipment; no delete, pay, user or settlement scope |
-| `billing` | Accounts receivable | Reading loads (and trips, to see deliveries), invoicing, revenue lines and customers; nothing about drivers, equipment or pay |
+| `dispatcher` | Planning and running loads and trips | Loads, invoicing, customers, trips, drivers and equipment, expenses and their review; no delete, pay, user or settlement scope |
+| `billing` | Accounts receivable | Reading loads (and trips, to see deliveries), invoicing, revenue lines and customers, reading expenses to bill them back; nothing about drivers, equipment or pay |
 | `safety` | Safety and compliance | Drivers, trucks and trailers (read and write, including rosters), compliance and maintenance; no loads, rates or pay |
 | `driver` | A driver's own app | Only the driver's own records (`:self` scopes) |
 
@@ -708,6 +708,39 @@ docker-compose.yml mounts a `documents` volume. Migration 0042 adds the
 tables and requires no documents of existing customers. The admin guide,
 with S3 permissions, backups and purging:
 [docs/operations/documents.md](docs/operations/documents.md).
+
+## Expenses
+
+Expenses (`/v1/expenses`) are one ledger for everything the fleet and its
+drivers pay for: fuel, tolls, scales, lumpers, parking, repairs, parts,
+supplies, permits, washes. Each records who paid (the company or the driver),
+who carries the cost (the fleet or the driver: an owner-operator's own fuel on
+the fleet card is theirs, from their classification), and what it belongs to
+(driver, truck, trailer, trip, load). Receipts are linked
+[documents](#documents-and-driver-resources). A driver records their own from
+the road, and the server fills in the trip and truck they were on; the office
+approves, partly approves or rejects each one, and a rejected one is fixed and
+resubmitted. What an expense does to the driver's pay (a reimbursement or a
+deduction) follows from that and is never typed in; a review that changes pay
+needs a receipt or a waiver with a reason. `/v1/expenses/totals` adds up a
+period by category, truck, trailer, trip, driver or load; until settlements
+exist, the driver totals are what to pay or take. Trips and loads show their
+approved expenses, and a load lists the billable ones (a lumper to bill back)
+with whether a revenue line bills each.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read expenses and totals | yes | yes | yes | yes | no | own |
+| Record and change | yes | yes | yes | no | no | own, until approved |
+| Approve, reject, void | yes | yes | yes | no | no | no |
+| See reimbursements and deductions (`pay:read`) | yes | yes | no | no | no | own |
+| Delete a submitted expense | yes | yes | no | no | no | own |
+
+This feature adds no setting. Migration 0044 adds the `expense` table and a
+document link to it. The `fuel:*` and `tolls:*` scopes are gone from the
+catalog (fuel and tolls are expense categories); remove them from an external
+identity provider's role mappings. The admin guide:
+[docs/operations/expenses.md](docs/operations/expenses.md).
 
 ## Built-in authorization server
 

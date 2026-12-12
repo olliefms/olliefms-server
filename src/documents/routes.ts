@@ -589,19 +589,22 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       { accessMode: "read only" },
     );
     // Bytes next, outside any transaction; the rows follow, checked again.
-    for (const { page, bytes } of read) {
-      try {
-        await store.put(page.sha256, bytes);
-      } catch (err) {
-        console.warn(`document store write failed: ${(err as Error).message}`);
-        throw new Problem(
-          503,
-          "store-unavailable",
-          "Service Unavailable",
-          "The document store did not answer",
-        );
+    const storeAll = async (onlyMissing: boolean) => {
+      for (const { page, bytes } of read) {
+        try {
+          if (!onlyMissing || !(await store.has(page.sha256))) await store.put(page.sha256, bytes);
+        } catch (err) {
+          console.warn(`document store write failed: ${(err as Error).message}`);
+          throw new Problem(
+            503,
+            "store-unavailable",
+            "Service Unavailable",
+            "The document store did not answer",
+          );
+        }
       }
-    }
+    };
+    await storeAll(false);
     const pages = read.map((r) => r.page);
     const authority = authorityFor(deps, c, p, SCOPE.blobsWriteSelf);
     const { body } = await replayOrRun(
@@ -619,6 +622,10 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       authority.config,
       authority.current,
     );
+    // A `document purge` may have deleted bytes that were already stored, after
+    // they were written above and before the rows committed: write them again.
+    // Once the rows are committed no purge deletes them (lockBlob).
+    await storeAll(true);
     return c.json(body as DocumentBody, 201);
   });
 

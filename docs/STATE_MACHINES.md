@@ -975,6 +975,7 @@ Invariants:
 - **G4.** No match is `not_found` only when every covering provider answered; a provider that was down makes the attempt retryable instead. `not_found` and `failed` are not retried by themselves: a new address, cleared coordinates or `POST …/geocode` queues again.
 - **G5.** `timezone_source` is `manual` (set by hand, kept through any coordinate change), `coordinates` (the zone at `lat`/`lng`, looked up again whenever they change) or, since migration 0041, `state` (no coordinates: the one zone of the address's state, for US states, DC and territories lying in a single zone; `src/geocoding/stateZones.ts`), and null exactly when `timezone` is (CHECK `facility_timezone_source`). Precedence on every write: manual, else coordinates, else state, else none; so coordinates cleared or not found fall back to the state's zone, and a new address recomputes it. `timezone: null` in a PATCH hands the zone back. A load stop copies the zone when written and keeps it (section 26), which is why a split state gets no provisional zone.
 - **G6.** A geocode result writes one `facility.updated` with `payload.changed` naming `coordinates`, `geocode` and `timezone` as they changed.
+- **G7.** Terminals follow their facility's time zone: any facility write that changes a non-null `timezone` (a PATCH, a geocode result, or `POST …/geocode` falling back to the state's zone) takes `TERMINAL_WRITE_LOCK` before the facility row and sets the zone of each terminal at the facility, one `terminal.updated` each. A zone cleared to null leaves theirs (#43).
 
 Migration `0032` marks existing coordinates and time zones `manual`, and queues a geocode for each facility without coordinates.
 
@@ -1287,6 +1288,7 @@ Since R24 (migration 0042). One `document` row per paper, its pages in `document
 Invariants:
 
 - **DOC1.** A file is written to the store before its blob row, and only after the upload passed its checks (a crash leaves only a file no row names, which `document purge` deletes once a day old). A file's bytes never change: its name is its SHA-256.
+- **DOC7.** A committed blob row's file is in the store. An upload takes each file's advisory lock (`lockBlob`, two-key form, key `0x6f6c6c62` and `hashtext(sha256)`) shared in its row transaction; `document purge` checks that no blob row names a file and deletes it under the same lock taken exclusive, in a transaction per file (the one store call made inside a transaction). An upload whose bytes were already stored can therefore lose them only to a purge that finished before its rows committed, and it checks the store after commit and writes them again.
 - **DOC2.** Each link and audience entry names exactly one record (CHECKs), by foreign key, once per document (unique indexes). `allDrivers` is a boolean entry.
 - **DOC3.** Money types (rate_confirmation, accessorial, invoice_backup) are never answered to a caller without `rates:read`, and never have an audience.
 - **DOC4.** `:self` reach is computed at read time from the trips, roster (`truck_seat` not unseated, `trailer_hitch` not dropped) and terminal as they are now.

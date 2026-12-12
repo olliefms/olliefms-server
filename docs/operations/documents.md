@@ -174,6 +174,13 @@ names and that are more than a day old, left by an upload that crashed
 between storing its bytes and writing its rows. Uploads are checked before
 any byte is stored, so a refused upload leaves nothing behind.
 
+A purge never deletes a file that a document committed meanwhile names. If
+someone uploads the same bytes as an old orphan while a purge runs, either the
+purge sees the new record and keeps the file, or it deletes the file first and
+the upload, checking the store once its records commit, writes it again. That
+check is one extra look at the store per page (a `stat` on disk, a `HEAD` on
+S3).
+
 `--dry-run` counts and changes nothing. A document that backs a live invoice
 is kept and counted as `kept`. The run is in the audit log
 (`document purge`). Files are removed from the store after the database

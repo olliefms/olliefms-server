@@ -99,6 +99,12 @@ docs/operations/positions-and-check-calls.md). Near a time zone border the
 lookup can be wrong by a few kilometres; set it by hand there. `PATCH` with
 `timezone: null` hands it back to the coordinates (or the state).
 
+Terminals at a facility take on its time zone whenever it changes to a zone,
+including when `POST /v1/facilities/{id}/geocode` drops coordinates and the
+facility falls back to its state's zone; each terminal changed gets a
+`terminal.updated` event. A facility left with no zone leaves its terminals'
+as they were.
+
 ## Looking at jobs
 
 There is no API for jobs yet. In `psql`:

@@ -286,6 +286,19 @@ export async function checkNewDocument(
   return { links, audience };
 }
 
+// One advisory lock per file, keyed by its SHA-256 (the two-key form, so it
+// never meets the single-key locks named elsewhere). A write that names a file
+// takes it shared, until commit; `document purge` takes it exclusive while it
+// checks that no row names the file and deletes it. So a purge deletes a file
+// either before an upload's rows commit, and the upload then finds it gone and
+// writes it again, or not at all.
+export const BLOB_LOCK = 0x6f6c6c62;
+export async function lockBlob(tx: Pick<Tx, "execute">, sha256: string, shared: boolean) {
+  await (shared
+    ? tx.execute(sql`select pg_advisory_xact_lock_shared(${BLOB_LOCK}::int, hashtext(${sha256}))`)
+    : tx.execute(sql`select pg_advisory_xact_lock(${BLOB_LOCK}::int, hashtext(${sha256}))`));
+}
+
 export async function createDocument(
   tx: Tx,
   actor: SignedIn,
@@ -296,6 +309,7 @@ export async function createDocument(
 ): Promise<DocumentRecord> {
   if (pages.length === 0) throw new Error("createDocument: no pages");
   const { links, audience } = await checkNewDocument(tx, input, may);
+  for (const sha of [...new Set(pages.map((p) => p.sha256))].sort()) await lockBlob(tx, sha, true);
   await tx
     .insert(blob)
     .values(pages.map((p) => ({ sha256: p.sha256, size: p.size, mediaType: p.mediaType })))

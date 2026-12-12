@@ -7,6 +7,107 @@
   },
   "components": {
     "schemas": {
+      "DocumentCreate": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "rate_confirmation",
+              "bol",
+              "pod",
+              "lumper_receipt",
+              "scale_ticket",
+              "fuel_receipt",
+              "toll_receipt",
+              "parking_receipt",
+              "receipt",
+              "accessorial",
+              "invoice_backup",
+              "permit",
+              "registration",
+              "insurance",
+              "inspection",
+              "ifta",
+              "license",
+              "medical_card",
+              "manual",
+              "policy",
+              "other"
+            ]
+          },
+          "title": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 4000
+          },
+          "expiresOn": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "maxItems": 50
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentLink"
+            },
+            "maxItems": 50
+          },
+          "audience": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentAudience"
+            },
+            "maxItems": 50,
+            "description": "blobs:write only"
+          }
+        },
+        "required": ["type"],
+        "additionalProperties": false
+      },
+      "DocumentLink": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["load", "loadStop", "trip", "tripStop", "driver", "truck", "trailer", "customer"]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          }
+        },
+        "required": ["kind", "id"],
+        "additionalProperties": false,
+        "description": "A record the document is about"
+      },
+      "DocumentAudience": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["allDrivers", "driver", "terminal", "truck", "trailer"]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          }
+        },
+        "required": ["kind"],
+        "additionalProperties": false,
+        "description": "Drivers who may read it as a resource: allDrivers, one driver, a terminal's drivers, whoever is seated in a truck now, or whoever's truck pulls a trailer now"
+      },
       "IdpUser": {
         "type": "object",
         "properties": {
@@ -677,7 +778,7 @@
           },
           "facilityId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active facility's id (409 facility-unavailable otherwise)"
           },
           "timezone": {
@@ -768,7 +869,7 @@
           },
           "facilityId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active facility's id (409 facility-unavailable otherwise)"
           },
           "timezone": {
@@ -1345,12 +1446,12 @@
           },
           "principalId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "A user's principal id (409 principal-unavailable for a missing one, a device or service account, or one linked to another driver)"
           },
           "terminalId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
           },
           "phone": {
@@ -1442,12 +1543,12 @@
           },
           "principalId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "A user's principal id (409 principal-unavailable for a missing one, a device or service account, or one linked to another driver)"
           },
           "terminalId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
           },
           "phone": {
@@ -1680,7 +1781,7 @@
           },
           "terminalId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
           },
           "year": {
@@ -1758,7 +1859,7 @@
           },
           "terminalId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
           },
           "year": {
@@ -1822,7 +1923,7 @@
             "type": "array",
             "items": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "maxItems": 2,
             "description": "Every driver to be seated, none to 2. A driver seated in another truck moves to this one; a driver left out is unseated."
@@ -1843,7 +1944,7 @@
             "type": "array",
             "items": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "maxItems": 3,
             "description": "Every trailer to be hooked, front to back, none to 3. A trailer hooked to another truck moves to this one; a trailer left out is dropped."
@@ -1855,7 +1956,7 @@
           },
           "dropFacilityId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "Where the trailers this change drops (left out, not moved to another truck) were left: an active facility (409 facility-unavailable otherwise). Shown on each as droppedFacilityId until it is hooked again."
           }
         },
@@ -2046,7 +2147,7 @@
           },
           "terminalId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
           },
           "year": {
@@ -2142,7 +2243,7 @@
           },
           "terminalId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active terminal's id (409 terminal-unavailable otherwise)"
           },
           "year": {
@@ -2992,7 +3093,7 @@
           },
           "customerId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active customer (409 customer-unavailable otherwise)"
           },
           "kind": {
@@ -3092,7 +3193,7 @@
           },
           "facilityId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "A facility; a newly named one must be active (409 facility-unavailable)"
           },
           "timezone": {
@@ -3174,7 +3275,7 @@
           },
           "customerId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active customer (409 customer-unavailable otherwise)"
           },
           "kind": {
@@ -3265,7 +3366,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An existing stop of this load: only the fields given change. Left out: a new stop."
           },
           "type": {
@@ -3279,7 +3380,7 @@
           },
           "facilityId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "A facility; a newly named one must be active (409 facility-unavailable)"
           },
           "timezone": {
@@ -3323,7 +3424,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An existing line of this load: only the fields given change, and the line keeps its id. Left out: a new line, which needs type and amount."
           },
           "type": {
@@ -3367,7 +3468,7 @@
           },
           "facilityId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "A facility; a newly named one must be active (409 facility-unavailable)"
           },
           "timezone": {
@@ -3637,7 +3738,7 @@
         "properties": {
           "loadId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           },
           "invoiceNumber": {
             "type": "string",
@@ -4286,30 +4387,30 @@
           },
           "truckId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An active truck. Newly named on a trip with no driver (or no trailers), it brings the drivers seated in it (and the trailers hooked to it) unless those are given too."
           },
           "driverId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           },
           "coDriverId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "A team's second driver"
           },
           "trailerIds": {
             "type": "array",
             "items": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "maxItems": 3,
             "description": "Front to back; the whole list"
           },
           "previousTripId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "The trip this one follows; its delivery dispatches this one when the truck or driver match"
           },
           "loadedMiles": {
@@ -4356,12 +4457,12 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "An existing stop of this trip: only the fields given change. Left out: a new stop."
           },
           "loadStopId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "A load's planned stop: its facility, appointment and type come from the load. Not on a cancelled or invoiced load (409), nor one another trip not cancelled carries (409 load-stop-on-trip)."
           },
           "kind": {
@@ -4371,7 +4472,7 @@
           },
           "facilityId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "For a stop of the trip's own; a newly named one must be active"
           },
           "timezone": {
@@ -4432,7 +4533,7 @@
           },
           "facilityId": {
             "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "For a stop of the trip's own; a newly named one must be active"
           },
           "timezone": {
@@ -4661,12 +4762,12 @@
           },
           "driverId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "One of the trip's drivers. A driver's own call is theirs when left out"
           },
           "tripStopId": {
             "type": ["string", "null"],
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "description": "The stop it is about; the first stop not yet departed or skipped when left out"
           },
           "lat": {
@@ -4743,12 +4844,12 @@
                 },
                 "truckId": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
                   "description": "positions:write only: the truck the point is for"
                 },
                 "driverId": {
                   "type": "string",
-                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+                  "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
                   "description": "positions:write only: the driver the point is for"
                 }
               },
@@ -4959,38 +5060,6 @@
           }
         },
         "required": ["number", "filename", "mediaType", "size", "sha256"]
-      },
-      "DocumentLink": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": ["load", "loadStop", "trip", "tripStop", "driver", "truck", "trailer", "customer"]
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
-          }
-        },
-        "required": ["kind", "id"],
-        "additionalProperties": false,
-        "description": "A record the document is about"
-      },
-      "DocumentAudience": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": ["allDrivers", "driver", "terminal", "truck", "trailer"]
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
-          }
-        },
-        "required": ["kind"],
-        "additionalProperties": false,
-        "description": "Drivers who may read it as a resource: allDrivers, one driver, a terminal's drivers, whoever is seated in a truck now, or whoever's truck pulls a trailer now"
       },
       "DocumentPatch": {
         "type": "object",
@@ -6029,7 +6098,20 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"]
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/idp/users/{id}": {
@@ -6184,6 +6266,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -6404,7 +6496,8 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"]
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true
       }
     },
     "/v1/idp/users/{id}/enable": {
@@ -6421,6 +6514,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -6624,7 +6727,8 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"]
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true
       }
     },
     "/v1/idp/users/{id}/roles": {
@@ -6641,6 +6745,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -6846,7 +6960,8 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"]
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true
       }
     },
     "/v1/idp/users/{id}/scopes": {
@@ -6863,6 +6978,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -7070,7 +7195,8 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"]
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true
       }
     },
     "/v1/idp/users/{id}/password": {
@@ -7087,6 +7213,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -7308,7 +7444,8 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"]
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true
       }
     },
     "/v1/idp/users/{id}/links": {
@@ -8120,6 +8257,16 @@
             "required": true,
             "name": "clientId",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -8268,7 +8415,8 @@
             "oidc": ["olliefms:system:admin"]
           }
         ],
-        "x-required-scopes": ["olliefms:system:admin"]
+        "x-required-scopes": ["olliefms:system:admin"],
+        "x-idempotent": true
       }
     },
     "/v1/idp/clients/{clientId}/disable": {
@@ -8285,6 +8433,16 @@
             "required": true,
             "name": "clientId",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -8475,7 +8633,8 @@
             "oidc": ["olliefms:system:admin"]
           }
         ],
-        "x-required-scopes": ["olliefms:system:admin"]
+        "x-required-scopes": ["olliefms:system:admin"],
+        "x-idempotent": true
       }
     },
     "/v1/idp/clients/{clientId}/enable": {
@@ -8492,6 +8651,16 @@
             "required": true,
             "name": "clientId",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -8682,7 +8851,8 @@
             "oidc": ["olliefms:system:admin"]
           }
         ],
-        "x-required-scopes": ["olliefms:system:admin"]
+        "x-required-scopes": ["olliefms:system:admin"],
+        "x-idempotent": true
       }
     },
     "/v1/idp/clients/{clientId}/rotate-secret": {
@@ -8881,14 +9051,14 @@
                 "properties": {
                   "truckId": {
                     "type": "string",
-                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+                    "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
                     "description": "The truck the device belongs to"
                   },
                   "name": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 80,
-                    "pattern": "^[^\\p{Cc}]+$/u"
+                    "pattern": "^[^\\p{Cc}]+$"
                   }
                 },
                 "required": ["truckId", "name"],
@@ -9091,7 +9261,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "truckId",
@@ -9594,6 +9764,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -9776,7 +9956,8 @@
             "oidc": ["olliefms:devices:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:devices:write"]
+        "x-required-scopes": ["olliefms:devices:write"],
+        "x-idempotent": true
       }
     },
     "/v1/devices/{id}/unlock": {
@@ -12177,6 +12358,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -12334,7 +12525,8 @@
             "oidc": ["olliefms:webhooks:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:webhooks:write"]
+        "x-required-scopes": ["olliefms:webhooks:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["webhooks"],
@@ -12349,6 +12541,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -12464,7 +12666,8 @@
             "oidc": ["olliefms:webhooks:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:webhooks:write"]
+        "x-required-scopes": ["olliefms:webhooks:write"],
+        "x-idempotent": true
       }
     },
     "/v1/webhooks/{id}/rotate-secret": {
@@ -12620,6 +12823,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -12742,7 +12955,8 @@
             "oidc": ["olliefms:webhooks:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:webhooks:write"]
+        "x-required-scopes": ["olliefms:webhooks:write"],
+        "x-idempotent": true
       }
     },
     "/v1/webhooks/{id}/deliveries": {
@@ -12945,6 +13159,16 @@
             "required": true,
             "name": "deliveryId",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -13067,7 +13291,8 @@
             "oidc": ["olliefms:webhooks:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:webhooks:write"]
+        "x-required-scopes": ["olliefms:webhooks:write"],
+        "x-idempotent": true
       }
     },
     "/v1/admin/webhooks": {
@@ -13233,6 +13458,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -13368,7 +13603,8 @@
             "oidc": ["olliefms:system:admin"]
           }
         ],
-        "x-required-scopes": ["olliefms:system:admin"]
+        "x-required-scopes": ["olliefms:system:admin"],
+        "x-idempotent": true
       }
     },
     "/v1/principals": {
@@ -13849,6 +14085,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -14111,7 +14357,8 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"]
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true
       }
     },
     "/v1/principals/{id}/enable": {
@@ -14128,6 +14375,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -14390,7 +14647,8 @@
             "oidc": ["olliefms:users:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:users:write"]
+        "x-required-scopes": ["olliefms:users:write"],
+        "x-idempotent": true
       }
     },
     "/v1/terminals": {
@@ -14777,7 +15035,20 @@
             "oidc": ["olliefms:terminals:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:terminals:write"]
+        "x-required-scopes": ["olliefms:terminals:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/terminals/{id}": {
@@ -14930,6 +15201,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -15164,7 +15445,8 @@
             "oidc": ["olliefms:terminals:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:terminals:write"]
+        "x-required-scopes": ["olliefms:terminals:write"],
+        "x-idempotent": true
       }
     },
     "/v1/facilities": {
@@ -15587,7 +15869,20 @@
             "oidc": ["olliefms:facilities:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:facilities:write"]
+        "x-required-scopes": ["olliefms:facilities:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/facilities/{id}": {
@@ -15740,6 +16035,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -15974,7 +16279,8 @@
             "oidc": ["olliefms:facilities:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:facilities:write"]
+        "x-required-scopes": ["olliefms:facilities:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["facilities"],
@@ -15989,6 +16295,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -16181,7 +16497,8 @@
             "oidc": ["olliefms:facilities:delete"]
           }
         ],
-        "x-required-scopes": ["olliefms:facilities:delete"]
+        "x-required-scopes": ["olliefms:facilities:delete"],
+        "x-idempotent": true
       }
     },
     "/v1/facilities/{id}/geocode": {
@@ -16198,6 +16515,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -16397,7 +16724,8 @@
             "oidc": ["olliefms:facilities:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:facilities:write"]
+        "x-required-scopes": ["olliefms:facilities:write"],
+        "x-idempotent": true
       }
     },
     "/v1/me/driver": {
@@ -16765,7 +17093,20 @@
             "oidc": ["olliefms:me:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:me:write"]
+        "x-required-scopes": ["olliefms:me:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/drivers": {
@@ -16820,7 +17161,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
               "description": "Only drivers based at this terminal"
             },
             "required": false,
@@ -17169,7 +17510,20 @@
             "oidc": ["olliefms:drivers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:drivers:write"]
+        "x-required-scopes": ["olliefms:drivers:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/drivers/{id}": {
@@ -17322,6 +17676,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -17539,7 +17903,8 @@
             "oidc": ["olliefms:drivers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:drivers:write"]
+        "x-required-scopes": ["olliefms:drivers:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["drivers"],
@@ -17554,6 +17919,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -17746,7 +18121,8 @@
             "oidc": ["olliefms:drivers:delete"]
           }
         ],
-        "x-required-scopes": ["olliefms:drivers:delete"]
+        "x-required-scopes": ["olliefms:drivers:delete"],
+        "x-idempotent": true
       }
     },
     "/v1/trucks": {
@@ -17801,7 +18177,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
               "description": "Only assets based at this terminal"
             },
             "required": false,
@@ -18189,7 +18565,20 @@
             "oidc": ["olliefms:assets:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:assets:write"]
+        "x-required-scopes": ["olliefms:assets:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/trucks/{id}": {
@@ -18342,6 +18731,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -18576,7 +18975,8 @@
             "oidc": ["olliefms:assets:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:assets:write"]
+        "x-required-scopes": ["olliefms:assets:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["trucks"],
@@ -18591,6 +18991,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -18783,7 +19193,8 @@
             "oidc": ["olliefms:assets:delete"]
           }
         ],
-        "x-required-scopes": ["olliefms:assets:delete"]
+        "x-required-scopes": ["olliefms:assets:delete"],
+        "x-idempotent": true
       }
     },
     "/v1/trucks/{id}/roster": {
@@ -18800,6 +19211,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -19034,7 +19455,8 @@
             "oidc": ["olliefms:assets:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:assets:write"]
+        "x-required-scopes": ["olliefms:assets:write"],
+        "x-idempotent": true
       }
     },
     "/v1/trucks/{id}/trailers": {
@@ -19051,6 +19473,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -19285,7 +19717,8 @@
             "oidc": ["olliefms:assets:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:assets:write"]
+        "x-required-scopes": ["olliefms:assets:write"],
+        "x-idempotent": true
       }
     },
     "/v1/trailers": {
@@ -19340,7 +19773,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
               "description": "Only assets based at this terminal"
             },
             "required": false,
@@ -19395,7 +19828,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
               "description": "Only trailers dropped at this facility and not hooked since"
             },
             "required": false,
@@ -19750,7 +20183,20 @@
             "oidc": ["olliefms:assets:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:assets:write"]
+        "x-required-scopes": ["olliefms:assets:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/trailers/{id}": {
@@ -19903,6 +20349,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -20137,7 +20593,8 @@
             "oidc": ["olliefms:assets:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:assets:write"]
+        "x-required-scopes": ["olliefms:assets:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["trailers"],
@@ -20152,6 +20609,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -20344,7 +20811,8 @@
             "oidc": ["olliefms:assets:delete"]
           }
         ],
-        "x-required-scopes": ["olliefms:assets:delete"]
+        "x-required-scopes": ["olliefms:assets:delete"],
+        "x-idempotent": true
       }
     },
     "/v1/settings/required-documents": {
@@ -20636,7 +21104,20 @@
             "oidc": ["olliefms:customers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:write"]
+        "x-required-scopes": ["olliefms:customers:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/customers": {
@@ -21035,7 +21516,20 @@
             "oidc": ["olliefms:customers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:write"]
+        "x-required-scopes": ["olliefms:customers:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/customers/{id}": {
@@ -21188,6 +21682,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -21422,7 +21926,8 @@
             "oidc": ["olliefms:customers:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:customers:write"]
+        "x-required-scopes": ["olliefms:customers:write"],
+        "x-idempotent": true
       }
     },
     "/v1/loads": {
@@ -21463,7 +21968,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "customerId",
@@ -21472,7 +21977,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
               "description": "Only loads with a stop at this facility"
             },
             "required": false,
@@ -21842,7 +22347,20 @@
             "oidc": ["olliefms:loads:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:write"]
+        "x-required-scopes": ["olliefms:loads:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/loads/{id}": {
@@ -21999,6 +22517,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -22216,7 +22744,8 @@
             "oidc": ["olliefms:loads:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:write"]
+        "x-required-scopes": ["olliefms:loads:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["loads"],
@@ -22231,6 +22760,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -22423,7 +22962,8 @@
             "oidc": ["olliefms:loads:delete"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:delete"]
+        "x-required-scopes": ["olliefms:loads:delete"],
+        "x-idempotent": true
       }
     },
     "/v1/loads/{id}/stops/{stopId}": {
@@ -22448,6 +22988,16 @@
             "required": true,
             "name": "stopId",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -22682,7 +23232,8 @@
             "oidc": ["olliefms:loads:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:write"]
+        "x-required-scopes": ["olliefms:loads:write"],
+        "x-idempotent": true
       }
     },
     "/v1/loads/{id}/cancellation": {
@@ -22699,6 +23250,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -22933,7 +23494,8 @@
             "oidc": ["olliefms:loads:cancel"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:cancel"]
+        "x-required-scopes": ["olliefms:loads:cancel"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["loads"],
@@ -22948,6 +23510,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -23130,7 +23702,8 @@
             "oidc": ["olliefms:loads:cancel"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:cancel"]
+        "x-required-scopes": ["olliefms:loads:cancel"],
+        "x-idempotent": true
       }
     },
     "/v1/invoices": {
@@ -23181,7 +23754,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "customerId",
@@ -23190,7 +23763,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "loadId",
@@ -23580,7 +24153,20 @@
             "oidc": ["olliefms:loads:invoice"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:invoice"]
+        "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/invoices/{id}": {
@@ -23733,6 +24319,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -23967,7 +24563,8 @@
             "oidc": ["olliefms:loads:invoice"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:invoice"]
+        "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-idempotent": true
       }
     },
     "/v1/invoices/{id}/void": {
@@ -23984,6 +24581,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -24218,7 +24825,8 @@
             "oidc": ["olliefms:loads:invoice"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:invoice"]
+        "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-idempotent": true
       }
     },
     "/v1/invoices/{id}/payment": {
@@ -24235,6 +24843,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -24469,7 +25087,8 @@
             "oidc": ["olliefms:loads:invoice"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:invoice"]
+        "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["invoices"],
@@ -24484,6 +25103,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -24683,7 +25312,8 @@
             "oidc": ["olliefms:loads:invoice"]
           }
         ],
-        "x-required-scopes": ["olliefms:loads:invoice"]
+        "x-required-scopes": ["olliefms:loads:invoice"],
+        "x-idempotent": true
       }
     },
     "/v1/trips": {
@@ -24732,7 +25362,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "driverId",
@@ -24741,7 +25371,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "truckId",
@@ -24750,7 +25380,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
               "description": "Only trips with a stop on this load"
             },
             "required": false,
@@ -25091,7 +25721,20 @@
             "oidc": ["olliefms:trips:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:write"]
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ]
       }
     },
     "/v1/trips/{id}": {
@@ -25247,6 +25890,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -25464,7 +26117,8 @@
             "oidc": ["olliefms:trips:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:write"]
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["trips"],
@@ -25479,6 +26133,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -25671,7 +26335,8 @@
             "oidc": ["olliefms:trips:delete"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:delete"]
+        "x-required-scopes": ["olliefms:trips:delete"],
+        "x-idempotent": true
       }
     },
     "/v1/trips/{id}/stops": {
@@ -25847,6 +26512,16 @@
             "required": true,
             "name": "stopId",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -26067,7 +26742,8 @@
             "oidc": ["olliefms:stops:write:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:stops:write", "olliefms:stops:write:self"]
+        "x-required-scopes": ["olliefms:stops:write", "olliefms:stops:write:self"],
+        "x-idempotent": true
       }
     },
     "/v1/trips/{id}/dispatch": {
@@ -26084,6 +26760,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -26283,7 +26969,8 @@
             "oidc": ["olliefms:trips:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:write"]
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["trips"],
@@ -26298,6 +26985,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -26497,7 +27194,8 @@
             "oidc": ["olliefms:trips:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:write"]
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true
       }
     },
     "/v1/trips/{id}/cancellation": {
@@ -26514,6 +27212,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -26713,7 +27421,8 @@
             "oidc": ["olliefms:trips:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:write"]
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true
       },
       "put": {
         "tags": ["trips"],
@@ -26728,6 +27437,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -26962,7 +27681,8 @@
             "oidc": ["olliefms:trips:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:write"]
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true
       }
     },
     "/v1/trips/{id}/completion": {
@@ -26979,6 +27699,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -27178,7 +27908,8 @@
             "oidc": ["olliefms:trips:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:write"]
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["trips"],
@@ -27193,6 +27924,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -27392,7 +28133,8 @@
             "oidc": ["olliefms:trips:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:trips:write"]
+        "x-required-scopes": ["olliefms:trips:write"],
+        "x-idempotent": true
       }
     },
     "/v1/trips/{id}/check-calls": {
@@ -27409,6 +28151,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -27646,7 +28398,8 @@
             "oidc": ["olliefms:check-calls:write:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:check-calls:write", "olliefms:check-calls:write:self"]
+        "x-required-scopes": ["olliefms:check-calls:write", "olliefms:check-calls:write:self"],
+        "x-idempotent": true
       }
     },
     "/v1/check-calls": {
@@ -27678,7 +28431,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "tripId",
@@ -28193,7 +28946,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "truckId",
@@ -28202,7 +28955,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "driverId",
@@ -28391,7 +29144,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
               "description": "Only this truck"
             },
             "required": false,
@@ -28737,7 +29490,51 @@
             "oidc": ["olliefms:blobs:write:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:blobs:write", "olliefms:blobs:write:self"]
+        "x-required-scopes": ["olliefms:blobs:write", "olliefms:blobs:write:self"],
+        "x-idempotent": true,
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "metadata": {
+                    "$ref": "#/components/schemas/DocumentCreate"
+                  },
+                  "page": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "One part per page, in order"
+                  }
+                },
+                "required": ["metadata", "page"]
+              },
+              "encoding": {
+                "metadata": {
+                  "contentType": "application/json"
+                }
+              }
+            }
+          }
+        }
       },
       "get": {
         "tags": ["documents"],
@@ -28798,7 +29595,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "loadId",
@@ -28807,7 +29604,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "loadStopId",
@@ -28816,7 +29613,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "tripId",
@@ -28825,7 +29622,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "tripStopId",
@@ -28834,7 +29631,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "driverId",
@@ -28843,7 +29640,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "truckId",
@@ -28852,7 +29649,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "trailerId",
@@ -28861,7 +29658,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
             },
             "required": false,
             "name": "customerId",
@@ -29192,6 +29989,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -29402,7 +30209,8 @@
             "oidc": ["olliefms:blobs:write:self"]
           }
         ],
-        "x-required-scopes": ["olliefms:blobs:write", "olliefms:blobs:write:self"]
+        "x-required-scopes": ["olliefms:blobs:write", "olliefms:blobs:write:self"],
+        "x-idempotent": true
       },
       "delete": {
         "tags": ["documents"],

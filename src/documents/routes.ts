@@ -476,7 +476,33 @@ export function contentDisposition(filename: string): string {
   return `inline; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
+// The upload's parts, for the OpenAPI document only (src/http/openapiContract.ts):
+// declared on the route, the framework would validate the form itself.
+export const DOCUMENT_UPLOAD_BODY = {
+  required: true,
+  content: {
+    "multipart/form-data": {
+      schema: {
+        type: "object",
+        properties: {
+          metadata: { $ref: "#/components/schemas/DocumentCreate" },
+          page: {
+            type: "array",
+            items: { type: "string", format: "binary" },
+            minItems: 1,
+            maxItems: MAX_PAGES,
+            description: "One part per page, in order",
+          },
+        },
+        required: ["metadata", "page"],
+      },
+      encoding: { metadata: { contentType: "application/json" } },
+    },
+  },
+} as const;
+
 export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, store: BlobStore) {
+  app.openAPIRegistry.register("DocumentCreate", Metadata);
   const cfg = deps.config.documents;
   // Derived on first use: a stub app (openapi.json) has no secret.
   let derived: Buffer | undefined;

@@ -34,11 +34,17 @@ import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountCustomerRoutes } from "./customers/routes.js";
 import { blobStoreFor } from "./documents/blobStore.js";
-import { DOCUMENT_UPLOAD_PATH, mountDocumentRoutes, UPLOAD_OVERHEAD_BYTES } from "./documents/routes.js";
+import {
+  DOCUMENT_UPLOAD_BODY,
+  DOCUMENT_UPLOAD_PATH,
+  mountDocumentRoutes,
+  UPLOAD_OVERHEAD_BYTES,
+} from "./documents/routes.js";
 import { mountDriverRoutes } from "./drivers/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
+import { annotateContract } from "./http/openapiContract.js";
 import { annotateScopes } from "./http/openapiScopes.js";
 import {
   forbidden,
@@ -345,11 +351,14 @@ export function buildApp(deps: AppDeps) {
   mountPositionRoutes(app, bound);
   mountDocumentRoutes(app, bound, deps.blobStore ?? blobStoreFor(deps.config.documents));
   // After every app.openapi call: the document is built once, from what is mounted.
-  const openApiDocument = annotateScopes(
-    app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
-    routeAuthOf,
-    bound.config.scopePrefix,
-    discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
+  const openApiDocument = annotateContract(
+    annotateScopes(
+      app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),
+      routeAuthOf,
+      bound.config.scopePrefix,
+      discoveryUrl(bound.config.oidc?.issuer ?? builtinIssuerOf(bound)),
+    ),
+    { "documents.create": DOCUMENT_UPLOAD_BODY },
   );
   declareRoute("GET", "/openapi.json", { kind: "public" });
   app.get("/openapi.json", (c) => c.json(openApiDocument));

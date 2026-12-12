@@ -106,6 +106,10 @@ device, the same truck. Any other
 caller sharing the key gets 422 `idempotency-mismatch`. The full rule is in
 section 6 of `docs/STATE_MACHINES.md`.
 
+In `/openapi.json`, every operation that takes an `Idempotency-Key` carries
+`x-idempotent: true` and declares the header, so client generators (such as
+[olliefms-sdk](https://github.com/olliefms/olliefms-sdk)) can send one on each write.
+
 Upgrading: idempotency keys recorded before keys were scoped to the principal
 (whatever credential it presents) are not matched, so a retry of such a request
 within its 24 hours runs again.

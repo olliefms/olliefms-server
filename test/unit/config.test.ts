@@ -102,6 +102,16 @@ describe("loadConfig", () => {
       );
     }
   });
+  it("reads TRUSTED_PROXY_SECRET, refusing a short or spaced value", () => {
+    expect(loadConfig(base).trustedProxySecret).toBeNull();
+    const secret = "placeholder-proxy-secret-".padEnd(40, "x");
+    expect(loadConfig({ ...base, TRUSTED_PROXY_SECRET: secret }).trustedProxySecret).toBe(secret);
+    for (const bad of ["short", `${"x".repeat(32)} y`]) {
+      expect(() => loadConfig({ ...base, TRUSTED_PROXY_SECRET: bad })).toThrow(
+        /^Invalid configuration: TRUSTED_PROXY_SECRET: /,
+      );
+    }
+  });
   it("strips a trailing slash from PUBLIC_BASE_URL", () => {
     expect(
       loadConfig({ ...base, RP_ID: "x.example", PUBLIC_BASE_URL: "https://x.example/" }).publicBaseUrl,

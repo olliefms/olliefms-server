@@ -25,11 +25,15 @@ server {
 		proxy_pass http://127.0.0.1:13000;
 		proxy_set_header Host $host;
 		proxy_set_header X-Forwarded-For $remote_addr;
+		# TRUSTED_PROXY_SECRET from the API's .env; without it the API ignores X-Forwarded-For.
+		proxy_set_header X-OllieFMS-Proxy-Secret "<TRUSTED_PROXY_SECRET>";
 	}
 
 	location / {
 		proxy_pass http://127.0.0.1:13000;
 		proxy_set_header Host $host;
 		proxy_set_header X-Forwarded-For $remote_addr;
+		# TRUSTED_PROXY_SECRET from the API's .env; without it the API ignores X-Forwarded-For.
+		proxy_set_header X-OllieFMS-Proxy-Secret "<TRUSTED_PROXY_SECRET>";
 	}
 }

@@ -17,6 +17,7 @@ const base = {
   RP_ID: "fleet.example.com",
 };
 const external = { ...base, OIDC_ISSUER: "https://issuer.example.com" };
+const SECRET = "placeholder-proxy-secret-".padEnd(40, "x");
 const said = (env: Record<string, string>) => limitWarnings(loadConfig(env));
 const warnings = (env: Record<string, string>) =>
   said(env)
@@ -62,16 +63,28 @@ describe("limitWarnings", () => {
     expect(info(env)).toHaveLength(1);
   });
 
-  it("says nothing about trust once TRUSTED_PROXIES is set", () => {
-    expect(warnings({ ...base, TRUSTED_PROXIES: "127.0.0.1/32,::1/128" })).toEqual([]);
-    expect(warnings({ ...external, TRUSTED_PROXIES: "10.0.0.0/8" })).toEqual([]);
+  it("says nothing about trust once TRUSTED_PROXIES and TRUSTED_PROXY_SECRET are set", () => {
+    expect(
+      warnings({ ...base, TRUSTED_PROXIES: "127.0.0.1/32,::1/128", TRUSTED_PROXY_SECRET: SECRET }),
+    ).toEqual([]);
+    expect(warnings({ ...external, TRUSTED_PROXIES: "10.0.0.0/8", TRUSTED_PROXY_SECRET: SECRET })).toEqual(
+      [],
+    );
+  });
+
+  it("warns that TRUSTED_PROXIES without TRUSTED_PROXY_SECRET reads no X-Forwarded-For", () => {
+    for (const env of [base, external]) {
+      const lines = warnings({ ...env, TRUSTED_PROXIES: "10.0.0.0/8" });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/TRUSTED_PROXY_SECRET is not/);
+    }
   });
 
   it.each(["0.0.0.0/0", "::/0", "127.0.0.1/32,0.0.0.0/0"])(
     "warns that %s lets every peer name any client",
     (proxies) => {
       for (const env of [base, external, { ...base, RATE_LIMIT: "off" }]) {
-        const lines = warnings({ ...env, TRUSTED_PROXIES: proxies });
+        const lines = warnings({ ...env, TRUSTED_PROXIES: proxies, TRUSTED_PROXY_SECRET: SECRET });
         expect(lines).toHaveLength(1);
         expect(lines[0]).toMatch(/prefix 0/);
         expect(lines[0]).toMatch(/any client/);

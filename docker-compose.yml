@@ -13,7 +13,12 @@ services:
       # gateway and loopback are trusted: no other container or host on a
       # private range can name a client. This line wins over TRUSTED_PROXIES in
       # .env; change the gateway with OLLIEFMS_NETWORK_GATEWAY instead.
+      # Any process on the host that opens the published port also arrives as
+      # the gateway or loopback, so X-Forwarded-For counts only with
+      # TRUSTED_PROXY_SECRET in the x-olliefms-proxy-secret header, which only
+      # Caddy sends (Caddyfile).
       TRUSTED_PROXIES: 127.0.0.1/32,::1/128,${OLLIEFMS_NETWORK_GATEWAY:-10.247.13.1}/32
+      TRUSTED_PROXY_SECRET: ${TRUSTED_PROXY_SECRET:?set TRUSTED_PROXY_SECRET in .env (openssl rand -hex 32)}
     # Loopback only. Never bind 0.0.0.0 or any other non-loopback address:
     # anything that reaches this port through the gateway could name any
     # client address. A client that reached this port directly would be keyed
@@ -32,6 +37,8 @@ services:
     # A published port is served by docker-proxy, and the client becomes the
     # bridge gateway. Host network lets Caddy accept the connection itself.
     network_mode: host
+    environment:
+      OLLIEFMS_PROXY_SECRET: ${TRUSTED_PROXY_SECRET:?set TRUSTED_PROXY_SECRET in .env (openssl rand -hex 32)}
     volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
     depends_on: [server]
   postgres:

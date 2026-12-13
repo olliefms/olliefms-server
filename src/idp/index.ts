@@ -36,7 +36,7 @@ export function createBuiltinAccounts(options: {
   const idp = config.idp;
   if (!idp) throw new Error("the built-in identity provider needs built-in mode (OIDC_ISSUER unset)");
   const authServer = options.authServer ?? createAuthServer(db, config);
-  const proxies = trustedProxySet(config.trustedProxies);
+  const proxies = trustedProxySet(config.trustedProxies, config.trustedProxySecret);
   const deps = { db, config, proxies };
   // Read now, so a bad logo fails boot.
   const logo = loadLogo(idp);

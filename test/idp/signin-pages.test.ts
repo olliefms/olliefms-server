@@ -761,13 +761,37 @@ describe("the sign-in limiter", () => {
     expect((await attempt(NET_B, SECRETS.first)).status).toBe(303);
   });
 
-  it("believes X-Forwarded-For only from TRUSTED_PROXIES", async () => {
-    const proxied = appFor({ TRUSTED_PROXIES: "10.0.0.0/8" });
+  it("believes X-Forwarded-For only from TRUSTED_PROXIES with TRUSTED_PROXY_SECRET", async () => {
+    const secret = "placeholder-proxy-secret-".padEnd(40, "x");
+    const proxied = appFor({ TRUSTED_PROXIES: "10.0.0.0/8", TRUSTED_PROXY_SECRET: secret });
+    // A trusted address alone names no client: any local process can connect from it.
     expect(
-      (await attempt("10.0.0.1", SECRETS.second, { "x-forwarded-for": NET_B }, proxied.app)).status,
+      (await attempt("10.0.0.1", SECRETS.second, { "x-forwarded-for": NET_A }, proxied.app)).status,
+    ).toBe(401);
+    advanceLimiter(2);
+    expect(
+      (
+        await attempt(
+          "10.0.0.1",
+          SECRETS.second,
+          { "x-forwarded-for": NET_A, "x-olliefms-proxy-secret": "placeholder-wrong-secret".padEnd(40, "x") },
+          proxied.app,
+        )
+      ).status,
+    ).toBe(401);
+    advanceLimiter(2);
+    expect(
+      (
+        await attempt(
+          "10.0.0.1",
+          SECRETS.second,
+          { "x-forwarded-for": NET_B, "x-olliefms-proxy-secret": secret },
+          proxied.app,
+        )
+      ).status,
     ).toBe(401);
     const keys = (await t.db.select({ key: authFailure.key }).from(authFailure)).map((r) => r.key).sort();
-    expect(keys).toEqual(["name:dana net:198.51.100.0/24", "pace:name:dana"]);
+    expect(keys).toEqual(["name:dana net:10.0.0.0/24", "name:dana net:198.51.100.0/24", "pace:name:dana"]);
   });
 
   it("keys on the identifier alone when there is no usable client address, as before", async () => {

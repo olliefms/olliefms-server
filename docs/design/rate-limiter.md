@@ -36,6 +36,10 @@ exactly as it matches the handler, HEAD through GET.
   `X-Forwarded-For` right to left, skipping trusted entries; the first untrusted entry is
   the client. A malformed entry stops the walk at the last trusted hop.
 - `X-Forwarded-For` from an untrusted peer is ignored.
+- `TRUSTED_PROXY_SECRET`: `X-Forwarded-For` from a trusted peer counts only when the request
+  carries this value in `X-OllieFMS-Proxy-Secret` (compared in constant time). Unset, it never
+  counts. Every local process that opens a published or loopback port arrives from the same
+  address as the proxy, so the address alone cannot vouch for the header.
 - Key: the client network, the IPv4 /24 or the IPv6 /56, the same unit as the sign-in
   limiter's. One key function serves every limiter.
 - No usable address (no socket, so an in-process request, or a loopback client): every

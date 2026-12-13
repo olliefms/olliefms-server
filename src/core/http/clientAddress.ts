@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { BlockList, isIP } from "node:net";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
@@ -8,8 +9,10 @@ import type { Config } from "../../config.js";
 // (src/idp/LIMITER.md) by (identifier, client network), and the per-network
 // limiter (src/core/http/limiter.ts) by client network.
 //
-// The socket peer is the client unless it is one of TRUSTED_PROXIES. Then
-// X-Forwarded-For is walked right to left, each entry a hop the proxy before
+// The socket peer is the client unless it is one of TRUSTED_PROXIES and the
+// request carries TRUSTED_PROXY_SECRET in PROXY_SECRET_HEADER (checked by
+// requestClientNetwork; with no secret set, X-Forwarded-For is never read).
+// Then X-Forwarded-For is walked right to left, each entry a hop the proxy before
 // it saw: trusted entries are skipped, and the first untrusted one is the
 // client. A malformed entry stops the walk at the last trusted hop. A request
 // whose peer is not trusted has its X-Forwarded-For ignored, whatever it says.
@@ -39,21 +42,36 @@ export function parseCidr(entry: string): Cidr | null {
   return { family, address, prefix };
 }
 
-export type TrustedProxies = { contains(address: string): boolean };
+// The header a trusted proxy sends TRUSTED_PROXY_SECRET in. A trusted peer
+// address alone is not enough: behind a published port (docker-proxy) or a
+// proxy on loopback, every local process connects from the same address as
+// the proxy, and could name any client in X-Forwarded-For.
+export const PROXY_SECRET_HEADER = "x-olliefms-proxy-secret";
 
-export function trustedProxySet(entries: readonly string[]): TrustedProxies {
+export type TrustedProxies = {
+  contains(address: string): boolean;
+  // Whether a request's PROXY_SECRET_HEADER value is the configured secret.
+  // Always false when no secret is configured.
+  vouches(value: string | null): boolean;
+};
+
+const digest = (value: string) => createHash("sha256").update(value, "utf8").digest();
+
+export function trustedProxySet(entries: readonly string[], secret: string | null = null): TrustedProxies {
   const list = new BlockList();
   for (const entry of entries) {
     const cidr = parseCidr(entry);
     if (!cidr) throw new Error("TRUSTED_PROXIES holds an entry that is not an address or CIDR block");
     list.addSubnet(cidr.address, cidr.prefix, cidr.family);
   }
+  const expected = secret ? digest(secret) : null;
   return {
     contains: (address) => {
       const normal = normalizeAddress(address);
       if (!normal) return false;
       return list.check(normal, isIP(normal) === 4 ? "ipv4" : "ipv6");
     },
+    vouches: (value) => expected !== null && value !== null && timingSafeEqual(digest(value), expected),
   };
 }
 
@@ -219,7 +237,21 @@ export function requestClientNetwork(c: Context, trusted: TrustedProxies): strin
     return null;
   }
   // Repeated headers arrive joined with commas, in order.
-  const forwarded = c.req.raw.headers.get("x-forwarded-for");
+  let forwarded = c.req.raw.headers.get("x-forwarded-for");
+  if (
+    forwarded &&
+    peer !== undefined &&
+    trusted.contains(peer) &&
+    !trusted.vouches(c.req.raw.headers.get(PROXY_SECRET_HEADER))
+  ) {
+    warnOnce(
+      "unvouched-trusted-proxy",
+      "A peer in TRUSTED_PROXIES sent X-Forwarded-For without the TRUSTED_PROXY_SECRET header, which is " +
+        "ignored: the limiters key such requests on the peer itself. Set TRUSTED_PROXY_SECRET and have " +
+        `the proxy send it in ${PROXY_SECRET_HEADER}.`,
+    );
+    forwarded = null;
+  }
   const address = resolveClientAddress(peer, forwarded ? [forwarded] : [], trusted);
   return address ? clientNetwork(address) : null;
 }
@@ -228,7 +260,9 @@ export type LimitWarning = { level: "warn" | "info"; message: string };
 
 // What boot says about proxy trust and RATE_LIMIT (src/boot.ts), before the
 // app serves. A log line, not a boot step: nothing here fails boot.
-export function limitWarnings(config: Pick<Config, "oidc" | "rateLimit" | "trustedProxies">): LimitWarning[] {
+export function limitWarnings(
+  config: Pick<Config, "oidc" | "rateLimit" | "trustedProxies" | "trustedProxySecret">,
+): LimitWarning[] {
   const lines: LimitWarning[] = [];
   const builtin = config.oidc === null;
   const on = config.rateLimit === "on";
@@ -252,6 +286,15 @@ export function limitWarnings(config: Pick<Config, "oidc" | "rateLimit" | "trust
       "Behind any other proxy every client shares the proxy's network. List the proxy's address in TRUSTED_PROXIES.",
     );
     lines.push({ level: "warn", message: parts.join(" ") });
+  }
+  if (config.trustedProxies.length > 0 && config.trustedProxySecret === null) {
+    lines.push({
+      level: "warn",
+      message:
+        "TRUSTED_PROXIES is set but TRUSTED_PROXY_SECRET is not: X-Forwarded-For is ignored and each " +
+        "connection's own address is the client, so every client behind the proxy shares its network. Set " +
+        `TRUSTED_PROXY_SECRET and have the proxy send it in ${PROXY_SECRET_HEADER}.`,
+    });
   }
   if (!on) {
     lines.push({

@@ -365,7 +365,7 @@ export function buildApp(deps: AppDeps) {
 function mountRateLimits(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, routes: readonly LimitedRoute[]) {
   if (deps.config.rateLimit === "off" || !routes.length) return;
   const limiter = deps.limiter ?? new RateLimiter();
-  const proxies = trustedProxySet(deps.config.trustedProxies);
+  const proxies = trustedProxySet(deps.config.trustedProxies, deps.config.trustedProxySecret);
   for (const route of routes) {
     const refuse = (retryAfterSeconds: number) => {
       noteRefusal(route.limitClass);

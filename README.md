@@ -1311,8 +1311,14 @@ served by docker-proxy, and every client then looks like the bridge gateway.
 The API is bound to `127.0.0.1:13000` for that proxy. That port is not the
 public one, and it must stay on loopback. The API reads `X-Forwarded-For` only
 from a peer listed in `TRUSTED_PROXIES` (addresses and CIDR blocks; empty by
-default, and boot warns), walking it right to left to the first untrusted
-address. The compose file pins its network's subnet and gateway
+default, and boot warns), and only when the request carries
+`TRUSTED_PROXY_SECRET` in the `X-OllieFMS-Proxy-Secret` header, walking it
+right to left to the first untrusted address. The address alone is not
+enough: every process on the host that opens `127.0.0.1:13000` arrives as
+loopback or the gateway, the same as Caddy. Set `TRUSTED_PROXY_SECRET` in
+`.env` (`openssl rand -hex 32`); the compose file refuses to start without
+it, and hands it to Caddy, whose Caddyfile sends it. Unset, the API never
+reads `X-Forwarded-For`, and boot warns when `TRUSTED_PROXIES` is set. The compose file pins its network's subnet and gateway
 (`10.247.13.0/24`, `10.247.13.1`; set `OLLIEFMS_NETWORK_SUBNET` and
 `OLLIEFMS_NETWORK_GATEWAY` in `.env` if that range is taken on the host) and
 trusts loopback and that gateway only, because the API sees Caddy through
@@ -1401,8 +1407,13 @@ The limits are only as good as `TRUSTED_PROXIES`:
   unlock: a burst of 30 then 60 a minute), for everyone, passkeys included. Boot warns when `TRUSTED_PROXIES` is empty, and
   the server warns once when an untrusted loopback or private peer sends
   `X-Forwarded-For`.
-- Never trust a range untrusted clients connect from: a trusted peer can name
-  any client, which bypasses the limits and lets it spend another network's
+- `TRUSTED_PROXIES` needs `TRUSTED_PROXY_SECRET`: without it no peer's
+  `X-Forwarded-For` counts. Upgrading a deployment that set only
+  `TRUSTED_PROXIES` means setting the secret and having the proxy send it in
+  `X-OllieFMS-Proxy-Secret` (the shipped Caddyfile and `nginx.conf.example`
+  do); until then every client behind the proxy shares its network.
+- Never trust a range untrusted clients connect from: a trusted peer with the
+  secret can name any client, which bypasses the limits and lets it spend another network's
   budget (a yard NAT's unlocks, say). Boot warns about an entry with prefix 0.
 
 The buckets are per process: a restart empties them, and N instances allow N

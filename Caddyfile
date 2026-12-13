@@ -8,5 +8,9 @@
 		output stdout
 		format json
 	}
-	reverse_proxy 127.0.0.1:13000
+	# Replaces any copy the client sent. Without it the API reads no
+	# X-Forwarded-For from this proxy (TRUSTED_PROXY_SECRET, .env.example).
+	reverse_proxy 127.0.0.1:13000 {
+		header_up X-OllieFMS-Proxy-Secret {env.OLLIEFMS_PROXY_SECRET}
+	}
 }

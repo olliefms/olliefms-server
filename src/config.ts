@@ -512,6 +512,22 @@ function trustedProxies(value: string | undefined): string[] {
   return entries;
 }
 
+// TRUSTED_PROXY_SECRET: the value a trusted proxy sends in the
+// x-olliefms-proxy-secret header. X-Forwarded-For is read only from a request
+// that carries it, so a local process that connects from the proxy's address
+// cannot name a client. Unset means X-Forwarded-For is never read.
+const MIN_PROXY_SECRET_LENGTH = 32;
+function trustedProxySecret(value: string | undefined): string | null {
+  if (!isSet(value)) return null;
+  if (value.length < MIN_PROXY_SECRET_LENGTH || !/^[\x21-\x7e]+$/.test(value)) {
+    fail(
+      "TRUSTED_PROXY_SECRET",
+      `must be at least ${MIN_PROXY_SECRET_LENGTH} printable characters with no spaces, such as the output of openssl rand -hex 32`,
+    );
+  }
+  return value;
+}
+
 // RATE_LIMIT: the per-network limiter (src/core/http/limiter.ts), exactly on
 // or off; unset or empty is on. Off mounts no class at all. It never touches
 // the sign-in limiter, the dynamic registration database caps or the body
@@ -775,6 +791,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     // The proxies whose X-Forwarded-For is believed (src/core/http/clientAddress.ts).
     // Empty: the socket peer is the client.
     trustedProxies: trustedProxies(env.TRUSTED_PROXIES),
+    trustedProxySecret: trustedProxySecret(env.TRUSTED_PROXY_SECRET),
     // Both modes. In external mode it governs device unlock alone.
     rateLimit: rateLimit(env.RATE_LIMIT),
     // The background job runner (src/jobs/runner.ts). JOBS=off leaves this

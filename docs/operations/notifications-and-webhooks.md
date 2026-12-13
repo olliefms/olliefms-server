@@ -34,7 +34,11 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   (`webhook-id`, `webhook-timestamp`, `webhook-signature`). The id is
   `ntf_<notification id>`, the same on every retry, so a receiver drops
   repeats by it. Each webhook carries only the types its registering token
-  could see and the owner still gets; it is checked again on every delivery.
+  could see and the owner still gets; it is checked again on every delivery,
+  retries and resends included. In built-in mode that check cuts the owner's
+  scopes to what the account is entitled to now, as fan-out does, so a role
+  taken away stops queued and retried deliveries at once; the scopes stored
+  on the webhook only cap what it may carry.
   At most 10 a person. Each delivery is logged with its answer
   (`/v1/webhooks/{id}/deliveries`).
 

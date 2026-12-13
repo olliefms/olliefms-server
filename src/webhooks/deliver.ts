@@ -1,16 +1,25 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { NotificationsConfig } from "../config.js";
-import { hasScope } from "../core/auth/scopes.js";
-import type { Db } from "../db/client.js";
+import { BUILTIN_ISSUER } from "../core/auth/directory.js";
+import { hasScope, SCOPE } from "../core/auth/scopes.js";
+import type { Db, Tx } from "../db/client.js";
 import {
+  driver,
   notification,
   notificationAudience,
   principal,
   webhook,
   webhookDelivery,
 } from "../db/schema/index.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
-import { isNotificationType, NOTIFICATION_TYPES, type NotificationType } from "../notifications/catalog.js";
+import {
+  type Candidate,
+  isNotificationType,
+  NOTIFICATION_TYPES,
+  type NotificationType,
+  reaches,
+} from "../notifications/catalog.js";
 import { WEBHOOK_JOB, WEBHOOK_MAX_ATTEMPTS, webhookCarries } from "../notifications/fanout.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { presentNotification } from "../policy/notifications.js";
@@ -34,6 +43,9 @@ export type DeliverDeps = {
   send?: WebhookSender;
   resolve?: Resolver;
   now?: () => Date;
+  // What a built-in account is entitled to now (BuiltinAccounts.entitlement),
+  // in built-in mode: null when the account is not active or not built in.
+  entitlement?: (tx: Tx, principalId: string) => Promise<readonly string[] | null>;
 };
 
 type Loaded = { d: DeliveryRow; hook: WebhookRow };
@@ -73,6 +85,55 @@ async function disable(db: Db, hookId: string, reason: string, now: Date) {
   });
 }
 
+// The webhook's owner as fan-out would see it now, or null when it is not
+// active. The audience record is a copy of the owner's last token, so a
+// built-in account's scopes are cut to its entitlement now, as fan-out cuts
+// them; the webhook's own scopes are only a ceiling on what it subscribed to.
+async function ownerNow(db: Db, deps: DeliverDeps, principalId: string): Promise<Candidate | null> {
+  return db.transaction(async (tx) => {
+    const entitled = deps.entitlement ? await deps.entitlement(tx, principalId) : null;
+    const [owner] = await tx
+      .select({
+        scopes: notificationAudience.scopes,
+        truckId: notificationAudience.truckId,
+        issuer: principal.issuer,
+        kind: principal.kind,
+      })
+      .from(principal)
+      .innerJoin(notificationAudience, eq(notificationAudience.principalId, principal.id))
+      .where(and(eq(principal.id, principalId), eq(principal.status, "active")));
+    if (!owner) return null;
+    if (owner.kind === "device")
+      return owner.truckId
+        ? { kind: "device", principalId, scopes: owner.scopes, truckId: owner.truckId }
+        : null;
+    let scopes: readonly string[] = owner.scopes;
+    if (deps.entitlement) {
+      if (entitled === null && owner.issuer === BUILTIN_ISSUER) return null;
+      if (entitled !== null) scopes = owner.scopes.filter((s) => entitled.includes(s));
+    }
+    const [profile] = await tx
+      .select({ id: driver.id })
+      .from(driver)
+      .where(and(eq(driver.principalId, principalId), isNull(driver.archivedAt)));
+    return { kind: "token", principalId, scopes, ...(profile ? { driverProfileId: profile.id } : {}) };
+  });
+}
+
+// Whether the owner still gets this notification. A compliance notice reaches a
+// holder of compliance:read, or the driver it is about through me:read; its
+// row names that driver as its entity.
+function stillReaches(n: typeof notification.$inferSelect, def: NotificationType, owner: Candidate): boolean {
+  if (!hasScope(owner.scopes, SCOPE.notificationsRead)) return false;
+  if (n.type === "compliance.expiring")
+    return reaches(
+      n.type,
+      { kind: "compliance", driverId: n.entityKind === DRIVER_KIND ? n.entityId : null },
+      owner,
+    );
+  return def.scopes.some((s) => hasScope(owner.scopes, s));
+}
+
 export async function deliverWebhook(
   db: Db,
   deps: DeliverDeps,
@@ -105,17 +166,8 @@ export async function deliverWebhook(
     // Never more than the owner gets now: the owner active, and the type's
     // scope still in both the owner's record and the webhook's grant.
     const def: NotificationType | null = isNotificationType(row.type) ? NOTIFICATION_TYPES[row.type] : null;
-    const [owner] = await db
-      .select({ scopes: notificationAudience.scopes })
-      .from(principal)
-      .innerJoin(notificationAudience, eq(notificationAudience.principalId, principal.id))
-      .where(and(eq(principal.id, hook.principalId), eq(principal.status, "active")));
-    if (
-      !def ||
-      !owner ||
-      !webhookCarries(def, hook.scopes) ||
-      !def.scopes.some((s) => hasScope(owner.scopes, s))
-    )
+    const owner = def ? await ownerNow(db, deps, hook.principalId) : null;
+    if (!def || !owner || !webhookCarries(def, hook.scopes) || !stillReaches(row, def, owner))
       return skip("the owner or the webhook no longer holds this notification's scope");
   }
   const messageId = n ? `ntf_${n.id}` : `ping_${d.id}`;

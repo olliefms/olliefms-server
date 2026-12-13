@@ -49,7 +49,10 @@ export function jobHandlers(
     complianceScanHandler(db, n, opts.wake),
     notificationsPruneHandler(db, n),
     pushHandler(db, n),
-    webhookHandler(db, { config: n }),
+    webhookHandler(db, {
+      config: n,
+      ...(builtin ? { entitlement: (tx, id) => builtin.entitlement(tx, id) } : {}),
+    }),
   );
   return handlers;
 }

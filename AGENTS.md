@@ -2,7 +2,7 @@
 
 API contract: openapi.json (regenerate with `npm run openapi`). Agent-facing overview: src/llms.txt.
 
-Licensing: AGPL-3.0 with the OllieFMS Module Exception, owned by OG Holdings, Inc. (COPYRIGHT). Never merge a contribution from someone who has not signed docs/legal/CLA.md (CONTRIBUTING.md), and never copy in code under another licence without asking. Only docs/legal/MODULE-INTERFACE.md says what modules may rely on.
+Licensing: AGPL-3.0 with the OllieFMS Module Exception, owned by OG Holdings US, Inc. (COPYRIGHT). Never merge a contribution from someone who has not signed docs/legal/CLA.md (CONTRIBUTING.md), and never copy in code under another licence without asking. Only docs/legal/MODULE-INTERFACE.md says what modules may rely on.
 
 Rules that are structural, not advisory:
 - Access decisions live only in policies. Handlers return presented rows only.

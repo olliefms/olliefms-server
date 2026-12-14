@@ -1505,7 +1505,7 @@ agents at `/llms.txt`.
 
 ## Licence
 
-Copyright (C) 2026 OG Holdings, Inc. olliefms-server is licensed under the GNU Affero General
+Copyright (C) 2026 OG Holdings US, Inc. olliefms-server is licensed under the GNU Affero General
 Public License version 3 ([LICENSE](LICENSE)) with the OllieFMS Module Exception
 ([LICENSE-MODULE-EXCEPTION.md](LICENSE-MODULE-EXCEPTION.md)), which lets modules loaded through the
 designated module interface ([docs/legal/MODULE-INTERFACE.md](docs/legal/MODULE-INTERFACE.md)) carry

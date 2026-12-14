@@ -4,7 +4,7 @@ Thank you for helping. Before anything is merged, read this.
 
 ## Licensing and the CLA
 
-olliefms-server is owned by OG Holdings, Inc. and licensed under the GNU
+olliefms-server is owned by OG Holdings US, Inc. and licensed under the GNU
 Affero General Public License version 3 with the OllieFMS Module Exception
 (see `COPYRIGHT`, `LICENSE` and `LICENSE-MODULE-EXCEPTION.md`).
 

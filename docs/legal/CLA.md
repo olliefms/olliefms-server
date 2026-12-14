@@ -1,6 +1,6 @@
 # OllieFMS Contributor License Agreement, version 1.0
 
-This agreement is between OG Holdings, Inc. ("OG Holdings") and you, the
+This agreement is between OG Holdings US, Inc. ("OG Holdings") and you, the
 person or the legal entity named when you sign it ("You"). It covers every
 Contribution You submit to any OllieFMS project that OG Holdings owns or
 manages (the "Projects"), now or later. Read it before you sign: it gives

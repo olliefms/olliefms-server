@@ -1,10 +1,10 @@
 # OllieFMS Module Exception, version 1.0
 
-Copyright (C) 2026 OG Holdings, Inc.
+Copyright (C) 2026 OG Holdings US, Inc.
 
 This is an additional permission under section 7 of the GNU Affero General
 Public License, version 3 ("AGPL"). It applies to the OllieFMS server (the
-"Program"), whose copyright holder is OG Holdings, Inc., and is given in
+"Program"), whose copyright holder is OG Holdings US, Inc., and is given in
 addition to the AGPL. It takes away none of your rights under the AGPL.
 
 ## 0. Purpose
@@ -18,7 +18,7 @@ the Program itself, and every change to it, stays under the AGPL.
 ## 1. Definitions
 
 - **Module Interface**: the source files, packages and documented loading
-  mechanism that OG Holdings, Inc. designates as the module interface in
+  mechanism that OG Holdings US, Inc. designates as the module interface in
   `docs/legal/MODULE-INTERFACE.md` of the Program's official source
   repository, in the version of the Program the module is used with.
 - **Independent Module**: a work that
@@ -46,7 +46,7 @@ becoming subject to the AGPL, provided that:
    offering its Corresponding Source to users who interact with it over a
    network (AGPL section 13);
 2. you do not claim that an Independent Module is part of the Program, nor
-   that OG Holdings, Inc. wrote, endorses or supports it, unless it did; and
+   that OG Holdings US, Inc. wrote, endorses or supports it, unless it did; and
 3. where a Combined Work is offered to users over a network, users can learn
    which Independent Modules it runs (for example through the Program's
    system information endpoint, which the Module Interface keeps populated).
@@ -71,7 +71,7 @@ to your modified version only if you keep this exception in it.
 
 ## 5. Versions
 
-OG Holdings, Inc. may publish revised versions of this exception. A version
+OG Holdings US, Inc. may publish revised versions of this exception. A version
 of the Program says which version applies to it. An Independent Module that
 met the terms of the exception for a given version of the Program may go on
 being used with that version under those terms.

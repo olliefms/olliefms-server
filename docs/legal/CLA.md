@@ -97,7 +97,7 @@ not sign.
 
 ## 8. General
 
-This agreement is governed by the laws of the State of [State], excluding
+This agreement is governed by the laws of the State of Wyoming, excluding
 its conflict-of-law rules. If a part of it is unenforceable, the rest stays
 in force. OG Holdings may publish later versions; a later version applies to
 Your Contributions only if You sign it.

@@ -26,6 +26,11 @@ export const PUSH_JOB = "push.deliver";
 export const WEBHOOK_JOB = "webhook.deliver";
 export const PUSH_MAX_ATTEMPTS = 5;
 export const WEBHOOK_MAX_ATTEMPTS = 8;
+// Webhook calls one owner's receivers may hold open at once, across every
+// instance, so a slow receiver never takes every delivery slot from everyone
+// else's push and webhooks.
+export const WEBHOOK_OWNER_CONCURRENCY = 2;
+export const webhookConcurrencyKey = (ownerPrincipalId: string) => `webhook-owner:${ownerPrincipalId}`;
 
 type Payload = Raised & { eventId: number | null };
 
@@ -142,6 +147,7 @@ export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<numb
               kind: WEBHOOK_JOB,
               payload: { deliveryId: d.id },
               dedupeKey: `webhook.deliver:${d.id}`,
+              concurrencyKey: webhookConcurrencyKey(h.principalId),
               maxAttempts: WEBHOOK_MAX_ATTEMPTS,
             });
           }

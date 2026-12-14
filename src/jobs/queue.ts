@@ -17,10 +17,22 @@ export type NewJob = {
   dedupeKey?: string;
   maxAttempts: number;
   runAfter?: Date;
+  // Jobs that share a key run at most the handler's perKeyLimit at a time
+  // (claim). Kept in the payload as CONCURRENCY_KEY.
+  concurrencyKey?: string;
 };
+
+export const CONCURRENCY_KEY = "concurrencyKey";
+// Taken by every claim that applies a per-key limit, so two claimers never
+// both see a key below its limit.
+const KEYED_CLAIM_LOCK = "job.claim.keyed";
 
 export async function enqueue(tx: Tx | Db, j: NewJob): Promise<void> {
   const runAfter = j.runAfter ?? new Date();
+  const payload =
+    j.concurrencyKey === undefined
+      ? (j.payload ?? {})
+      : { ...j.payload, [CONCURRENCY_KEY]: j.concurrencyKey };
   if (j.dedupeKey !== undefined) {
     // A job given up on for this key is superseded by the new one.
     await tx.delete(job).where(and(eq(job.dedupeKey, j.dedupeKey), eq(job.status, "failed")));
@@ -29,7 +41,7 @@ export async function enqueue(tx: Tx | Db, j: NewJob): Promise<void> {
     .insert(job)
     .values({
       kind: j.kind,
-      payload: j.payload ?? {},
+      payload,
       dedupeKey: j.dedupeKey ?? null,
       maxAttempts: j.maxAttempts,
       runAfter,
@@ -39,7 +51,7 @@ export async function enqueue(tx: Tx | Db, j: NewJob): Promise<void> {
       targetWhere: sql`${job.status} = 'queued'`,
       set: {
         kind: j.kind,
-        payload: j.payload ?? {},
+        payload,
         maxAttempts: j.maxAttempts,
         attempts: 0,
         runAfter,
@@ -52,18 +64,31 @@ export async function enqueue(tx: Tx | Db, j: NewJob): Promise<void> {
 // run_after has passed, or a running one whose claim lapsed (its runner died or
 // stalled). The claim counts as an attempt. SKIP LOCKED lets runners on several
 // instances claim side by side without waiting on one another.
+//
+// With perKeyLimit, a job whose concurrency key already has that many live
+// claims is passed over until one finishes. Those claims take one advisory
+// lock in turn, so the count each one sees includes every claim before it.
 export async function claim(
   db: Db,
   kinds: readonly string[],
   runner: string,
   leaseMs: number,
+  perKeyLimit?: number,
 ): Promise<JobRow | undefined> {
   if (!kinds.length) return undefined;
   const kindList = sql.join(
     kinds.map((k) => sql`${k}`),
     sql`, `,
   );
-  const result = await db.execute(sql`
+  const keyed =
+    perKeyLimit === undefined
+      ? sql``
+      : sql`and (c.payload->>${CONCURRENCY_KEY} is null or (
+          select count(*) from job r
+          where r.payload->>${CONCURRENCY_KEY} = c.payload->>${CONCURRENCY_KEY}
+            and r.status = 'running' and r.locked_until >= now()
+        ) < ${Math.max(1, perKeyLimit)})`;
+  const statement = sql`
     update ${job} set
       status = 'running',
       attempts = ${job.attempts} + 1,
@@ -71,15 +96,23 @@ export async function claim(
       locked_until = now() + ${`${leaseMs} milliseconds`}::interval,
       updated_at = now()
     where ${job.id} = (
-      select id from ${job}
-      where kind in (${kindList})
-        and ((status = 'queued' and run_after <= now())
-          or (status = 'running' and locked_until < now()))
-      order by coalesce(case when status = 'running' then locked_until end, run_after), id
+      select c.id from job c
+      where c.kind in (${kindList})
+        and ((c.status = 'queued' and c.run_after <= now())
+          or (c.status = 'running' and c.locked_until < now()))
+        ${keyed}
+      order by coalesce(case when c.status = 'running' then c.locked_until end, c.run_after), c.id
       for update skip locked
       limit 1
     )
-    returning *`);
+    returning *`;
+  const result =
+    perKeyLimit === undefined
+      ? await db.execute(statement)
+      : await db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${KEYED_CLAIM_LOCK}))`);
+          return tx.execute(statement);
+        });
   const raw = result.rows[0] as Record<string, unknown> | undefined;
   return raw ? rowOf(raw) : undefined;
 }

@@ -4,7 +4,7 @@ import type { Db, Tx } from "../db/client.js";
 import { webhook, webhookDelivery } from "../db/schema/index.js";
 import { Problem } from "../http/problems.js";
 import { enqueue } from "../jobs/queue.js";
-import { WEBHOOK_JOB, WEBHOOK_MAX_ATTEMPTS } from "../notifications/fanout.js";
+import { WEBHOOK_JOB, WEBHOOK_MAX_ATTEMPTS, webhookConcurrencyKey } from "../notifications/fanout.js";
 import { newSecret } from "./sign.js";
 
 // Every write to webhook and webhook_delivery outside the delivery job
@@ -122,11 +122,12 @@ export async function updateWebhook(
     });
   if (!Object.keys(set).length) return before;
   const [row] = await tx.update(webhook).set(set).where(eq(webhook.id, id)).returning();
-  if (enabling) await resendMissed(tx, id, now);
+  if (enabling) await resendMissed(tx, before, now);
   return row;
 }
 
-async function resendMissed(tx: Tx, id: string, now: Date) {
+async function resendMissed(tx: Tx, hook: WebhookRow, now: Date) {
+  const id = hook.id;
   const missed = await tx
     .update(webhookDelivery)
     .set({ status: "pending", finishedAt: null })
@@ -138,14 +139,15 @@ async function resendMissed(tx: Tx, id: string, now: Date) {
       ),
     )
     .returning({ id: webhookDelivery.id });
-  for (const d of missed) await queueDelivery(tx, d.id);
+  for (const d of missed) await queueDelivery(tx, hook, d.id);
 }
 
-const queueDelivery = (tx: Tx, deliveryId: string) =>
+const queueDelivery = (tx: Tx, hook: WebhookRow, deliveryId: string) =>
   enqueue(tx, {
     kind: WEBHOOK_JOB,
     payload: { deliveryId },
     dedupeKey: `webhook.deliver:${deliveryId}`,
+    concurrencyKey: webhookConcurrencyKey(hook.principalId),
     maxAttempts: WEBHOOK_MAX_ATTEMPTS,
   });
 
@@ -173,13 +175,28 @@ export async function rotateSecret(tx: Tx, id: string, may: (row: WebhookRow) =>
   return row;
 }
 
-// A test delivery, with no notification behind it.
+// A test delivery, with no notification behind it. A webhook has at most one
+// ping pending: pinging again while one is answers that one, so pings never
+// pile up in the job queue or the delivery log.
 export async function pingWebhook(tx: Tx, id: string, may: (row: WebhookRow) => boolean) {
   const before = await lockWebhook(tx, id);
   if (!before || !may(before)) return undefined;
+  const [pending] = await tx
+    .select()
+    .from(webhookDelivery)
+    .where(
+      and(
+        eq(webhookDelivery.webhookId, id),
+        isNull(webhookDelivery.notificationId),
+        eq(webhookDelivery.status, "pending"),
+      ),
+    )
+    .orderBy(desc(webhookDelivery.id))
+    .limit(1);
+  if (pending) return pending;
   const [d] = await tx.insert(webhookDelivery).values({ webhookId: id, notificationId: null }).returning();
   if (!d) throw new Error("pingWebhook: insert returned no row");
-  await queueDelivery(tx, d.id);
+  await queueDelivery(tx, before, d.id);
   return d;
 }
 
@@ -217,7 +234,7 @@ export async function retryDelivery(
     .where(and(eq(webhookDelivery.id, deliveryId), eq(webhookDelivery.webhookId, webhookId)))
     .returning();
   if (!d) return undefined;
-  await queueDelivery(tx, d.id);
+  await queueDelivery(tx, hook, d.id);
   return d;
 }
 

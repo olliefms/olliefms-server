@@ -11,7 +11,12 @@ import {
 } from "../db/schema/index.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { isNotificationType, NOTIFICATION_TYPES, type NotificationType } from "../notifications/catalog.js";
-import { WEBHOOK_JOB, WEBHOOK_MAX_ATTEMPTS, webhookCarries } from "../notifications/fanout.js";
+import {
+  WEBHOOK_JOB,
+  WEBHOOK_MAX_ATTEMPTS,
+  WEBHOOK_OWNER_CONCURRENCY,
+  webhookCarries,
+} from "../notifications/fanout.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { presentNotification } from "../policy/notifications.js";
 import { sendWebhook, type WebhookSender } from "./send.js";
@@ -165,10 +170,9 @@ export async function deliverWebhook(
     return "gone";
   }
   const wait = RETRY_SCHEDULE_MS[Math.min(attempt, RETRY_SCHEDULE_MS.length) - 1] ?? 0;
-  throw new RetryableJobError(
-    error ?? `the receiver answered ${outcome?.status}`,
-    Math.max(wait, outcome?.retryAfterMs ?? 0),
-  );
+  // A receiver's Retry-After is honoured up to the schedule's longest wait.
+  const asked = Math.min(outcome?.retryAfterMs ?? 0, Math.max(...RETRY_SCHEDULE_MS));
+  throw new RetryableJobError(error ?? `the receiver answered ${outcome?.status}`, Math.max(wait, asked));
 }
 
 // Given up on: logged as failed, and the webhook switched off once it has
@@ -201,6 +205,7 @@ export function webhookHandler(db: Db, deps: DeliverDeps): JobHandler {
     kind: WEBHOOK_JOB,
     lane: "delivery",
     maxAttempts: WEBHOOK_MAX_ATTEMPTS,
+    perKeyLimit: WEBHOOK_OWNER_CONCURRENCY,
     // The schedule comes from each retry's Retry-After (RETRY_SCHEDULE_MS).
     backoff: { baseMs: 1_000, capMs: 1_000 },
     async run(payload, job) {

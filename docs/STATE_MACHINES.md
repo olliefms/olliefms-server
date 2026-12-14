@@ -991,7 +991,7 @@ Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only 
 | queued [`run_after` ≤ now] | `claim` (attempts + 1, lease `locked_until`) | running |
 | running [`locked_until` < now] | `claim` by any runner (attempts + 1) | running |
 | running | handler returns | deleted |
-| running | `RetryableJobError` [attempts < max_attempts] | queued (`run_after` = now + backoff, at least Retry-After) |
+| running | `RetryableJobError` [attempts < max_attempts] | queued (`run_after` = now + backoff, at least Retry-After up to `MAX_RETRY_AFTER_MS`, 12 hours) |
 | running | `RetryableJobError` at max_attempts, any other error, or a lapsed claim past max_attempts | failed (`giveUp` first) |
 | running [a queued job has its dedupe key] | `RetryableJobError`, any other error, or a lapsed claim past max_attempts | deleted (no retry, no `giveUp`) |
 
@@ -1002,6 +1002,7 @@ Invariants:
 - **J3.** At most one queued job per dedupe key (partial unique index `job_queued_dedupe`). A running job and a queued one may share a key: the queued one carries the newer request, so a running job that fails beside it is dropped rather than retried or given up on (`superseded` in `src/jobs/queue.ts`). A handler whose `giveUp` writes elsewhere checks `superseded` under the lock the enqueuing write takes (the facility geocode job locks the facility row), so a newer job queued meanwhile is never overruled.
 - **J4.** Backoff after attempt n is `base · 2^(n-1)` capped, with ±20% jitter. Jobs are never run inside the transaction that queued them, and handlers call no external service inside a transaction.
 - **J5.** A kind without a registered handler is never claimed; its jobs wait.
+- **J6.** A handler with `perKeyLimit` has at most that many jobs sharing a `concurrencyKey` (kept in the payload) running with a live lease, across every runner: those claims are serialized by one advisory lock and pass over a job whose key is at its limit. `webhook.deliver` is keyed by the webhook's owner, limit `WEBHOOK_OWNER_CONCURRENCY` (2), and caps a receiver's Retry-After at its longest scheduled wait (10 hours).
 
 ---
 
@@ -1307,7 +1308,7 @@ Delivery (`webhook_delivery`, one per webhook and notification, or one per ping)
 | --- | --- | --- |
 | (none) | fanout, webhook active | Pending (job queued) |
 | (none) | fanout, webhook off | Failed (not sent) |
-| (none) | `POST /v1/webhooks/{id}/ping` | Pending |
+| (none) | `POST /v1/webhooks/{id}/ping` [no ping of this webhook pending, else that one is answered] | Pending |
 | Pending | receiver answers 2xx | Succeeded; webhook `last_success_at` set, `failed_in_row` 0 |
 | Pending | other answer, timeout or refused target | Pending (retry); after the last try Failed, `failed_in_row` + 1 |
 | Pending | receiver answers 410 | Failed; webhook Disabled; `webhook.disabled` raised to the owner |

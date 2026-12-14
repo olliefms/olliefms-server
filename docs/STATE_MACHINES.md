@@ -1292,6 +1292,7 @@ Invariants:
 - **DOC2.** Each link and audience entry names exactly one record (CHECKs), by foreign key, once per document (unique indexes). `allDrivers` is a boolean entry.
 - **DOC3.** Money types (rate_confirmation, accessorial, invoice_backup) are never answered to a caller without `rates:read`, and never have an audience.
 - **DOC4.** `:self` reach is computed at read time from the trips, roster (`truck_seat` not unseated, `trailer_hitch` not dropped) and terminal as they are now.
+- **DOC8.** An archived document is never answered to a `:self` caller: not by id, page or page link, and not in a list (`?archived=true` lists nothing for one; `documentListFilter`, src/policy/documents.ts). Only `blobs:read` lists archived documents.
 - **DOC5.** Every page served writes one `document_access` row; the `documents.access-prune` job deletes rows older than `DOCUMENT_ACCESS_LOG_RETENTION_DAYS` (not 0).
 - **DOC6.** Issuing an invoice for an open freight load (section 28) checks the customer's `required_documents` against the live documents linked to the load, its stops, trip stops serving them (not skipped, trip not cancelled), or a trip not cancelled that carries this load and no other; missing types are 409 `documents-missing` unless `waiveDocuments.reason` is given, which is stored as `invoice.documents_waived_reason`.
 

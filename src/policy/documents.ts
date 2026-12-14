@@ -46,6 +46,18 @@ export function documentReadFilter(db: Pick<Tx, "select">, p: SignedIn): SQL | "
   });
 }
 
+// What the caller's list holds. Archived documents are the office's: a :self
+// caller asking for them gets none, as canReadDocument hides each one.
+export function documentListFilter(
+  db: Pick<Tx, "select">,
+  p: SignedIn,
+  archived: boolean,
+): { own: SQL | "none" | undefined; archived: boolean } {
+  const own = documentReadFilter(db, p);
+  if (archived && own !== undefined) return { own: "none", archived };
+  return { own, archived };
+}
+
 export async function canReadDocument(
   db: Pick<Tx, "select">,
   p: SignedIn,

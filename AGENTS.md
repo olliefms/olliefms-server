@@ -2,6 +2,8 @@
 
 API contract: openapi.json (regenerate with `npm run openapi`). Agent-facing overview: src/llms.txt.
 
+Licensing: AGPL-3.0 with the OllieFMS Module Exception, owned by OG Holdings, Inc. (COPYRIGHT). Never merge a contribution from someone who has not signed docs/legal/CLA.md (CONTRIBUTING.md), and never copy in code under another licence without asking. Only docs/legal/MODULE-INTERFACE.md says what modules may rely on.
+
 Rules that are structural, not advisory:
 - Access decisions live only in policies. Handlers return presented rows only.
 - Domain tables reference `principal.id`, never `user.id`: a user is identity-provider data, and only the built-in accounts have one. Use `principalId` from the resolved principal. A built-in principal has its user's id, but never assume that outside account creation and migration 0018; find an account's principal by `(issuer, subject)` (`src/core/auth/directory.ts`). Principals are never deleted.

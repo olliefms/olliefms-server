@@ -2819,6 +2819,16 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "expenses": {
+            "$ref": "#/components/schemas/ExpenseSummary"
+          },
+          "billableExpenses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillableExpense"
+            },
+            "description": "Approved expenses marked billable. Shown on a single read, with expenses:read"
           }
         },
         "required": [
@@ -2980,6 +2990,56 @@
           }
         },
         "required": ["id", "type", "description", "amount"]
+      },
+      "ExpenseSummary": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number",
+            "description": "Approved expenses, US dollars"
+          },
+          "byCategory": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          }
+        },
+        "required": ["total", "byCategory"],
+        "description": "Approved expenses on it. Shown on a single read, with expenses:read"
+      },
+      "BillableExpense": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "fuel",
+              "toll",
+              "scale",
+              "lumper",
+              "parking",
+              "repair",
+              "parts",
+              "supplies",
+              "permit",
+              "wash",
+              "other"
+            ]
+          },
+          "amount": {
+            "type": "number",
+            "description": "The approved amount"
+          },
+          "billed": {
+            "type": "boolean",
+            "description": "The load has a revenue line of the type that bills it back (lumper, accessorial)"
+          }
+        },
+        "required": ["id", "category", "amount", "billed"]
       },
       "LoadCreate": {
         "type": "object",
@@ -3725,6 +3785,627 @@
         "required": ["paidOn"],
         "additionalProperties": false
       },
+      "Expense": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "fuel",
+              "toll",
+              "scale",
+              "lumper",
+              "parking",
+              "repair",
+              "parts",
+              "supplies",
+              "permit",
+              "wash",
+              "other"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["submitted", "approved", "rejected", "voided"]
+          },
+          "disposition": {
+            "type": ["string", "null"],
+            "enum": ["approved", "partial", "rejected", null],
+            "description": "partial: approved for less than the amount. Null until reviewed, or voided"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "approvedAmount": {
+            "type": ["number", "null"]
+          },
+          "incurredOn": {
+            "type": "string"
+          },
+          "incurredAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "vendor": {
+            "type": ["string", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "paidBy": {
+            "type": "string",
+            "enum": ["company", "driver"]
+          },
+          "paymentRef": {
+            "type": ["string", "null"]
+          },
+          "chargeTo": {
+            "type": "string",
+            "enum": ["fleet", "driver"]
+          },
+          "billable": {
+            "type": "boolean"
+          },
+          "driverId": {
+            "type": ["string", "null"]
+          },
+          "truckId": {
+            "type": ["string", "null"]
+          },
+          "trailerId": {
+            "type": ["string", "null"]
+          },
+          "tripId": {
+            "type": ["string", "null"]
+          },
+          "loadId": {
+            "type": ["string", "null"]
+          },
+          "jurisdiction": {
+            "type": ["string", "null"]
+          },
+          "fuelType": {
+            "type": ["string", "null"],
+            "enum": ["diesel", "def", "reefer", "gasoline", null]
+          },
+          "quantity": {
+            "type": ["number", "null"]
+          },
+          "unit": {
+            "type": ["string", "null"],
+            "enum": ["gal", "l", null]
+          },
+          "unitPrice": {
+            "type": ["number", "null"]
+          },
+          "odometer": {
+            "type": ["integer", "null"]
+          },
+          "source": {
+            "type": "string",
+            "enum": ["manual", "import"]
+          },
+          "externalRef": {
+            "type": ["string", "null"]
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The receipts: documents linked to it"
+          },
+          "review": {
+            "type": ["object", "null"],
+            "properties": {
+              "reviewedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "reviewedBy": {
+                "type": "string"
+              },
+              "note": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["reviewedAt", "reviewedBy", "note"]
+          },
+          "documentsWaived": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": ["reason"],
+            "description": "Reviewed with a pay effect but no receipt, and why"
+          },
+          "voided": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "voidedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "voidedBy": {
+                "type": "string"
+              }
+            },
+            "required": ["reason", "voidedAt", "voidedBy"]
+          },
+          "payEffect": {
+            "$ref": "#/components/schemas/ExpensePayEffect"
+          },
+          "submittedBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "category",
+          "status",
+          "disposition",
+          "amount",
+          "approvedAmount",
+          "incurredOn",
+          "incurredAt",
+          "vendor",
+          "notes",
+          "paidBy",
+          "paymentRef",
+          "chargeTo",
+          "billable",
+          "driverId",
+          "truckId",
+          "trailerId",
+          "tripId",
+          "loadId",
+          "jurisdiction",
+          "fuelType",
+          "quantity",
+          "unit",
+          "unitPrice",
+          "odometer",
+          "source",
+          "externalRef",
+          "documentIds",
+          "review",
+          "documentsWaived",
+          "voided",
+          "submittedBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ExpensePayEffect": {
+        "type": ["object", "null"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["reimburse", "deduct"]
+          },
+          "amount": {
+            "type": "number"
+          }
+        },
+        "required": ["kind", "amount"],
+        "description": "What it does to the driver's pay: reimburse or deduct, and how much. With pay:read, or the driver's own"
+      },
+      "ExpenseTotals": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "groupBy": {
+            "type": "string",
+            "enum": ["category", "truck", "trailer", "trip", "driver", "load"]
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": ["string", "null"],
+                  "description": "The category, or the record's id; null: none named"
+                },
+                "count": {
+                  "type": "integer",
+                  "description": "Reviewed expenses (approved or rejected)"
+                },
+                "approved": {
+                  "type": "number",
+                  "description": "The approved amounts"
+                },
+                "byCategory": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "number"
+                  }
+                },
+                "reimbursements": {
+                  "type": "number",
+                  "description": "Owed to drivers. With pay:read"
+                },
+                "deductions": {
+                  "type": "number",
+                  "description": "Owed by drivers. With pay:read"
+                }
+              },
+              "required": ["key", "count", "approved", "byCategory"]
+            }
+          }
+        },
+        "required": ["from", "to", "groupBy", "groups"]
+      },
+      "ExpenseCreate": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "fuel",
+              "toll",
+              "scale",
+              "lumper",
+              "parking",
+              "repair",
+              "parts",
+              "supplies",
+              "permit",
+              "wash",
+              "other"
+            ]
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "description": "US dollars",
+            "example": 412.37
+          },
+          "paidBy": {
+            "type": "string",
+            "enum": ["company", "driver"],
+            "description": "company: fleet card, comcheck, check; driver: own money"
+          },
+          "incurredOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it was spent. Left out: the day of incurredAt, or today where the fleet is, YYYY-MM-DD"
+          },
+          "incurredAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When it was spent; picks the trip and truck when those are left out"
+          },
+          "vendor": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "paymentRef": {
+            "type": ["string", "null"],
+            "maxLength": 64,
+            "description": "Card last four, comcheck or check number"
+          },
+          "chargeTo": {
+            "type": "string",
+            "enum": ["fleet", "driver"],
+            "description": "Who carries the cost. Left out: the driver for an owner-operator or lease-purchase driver (not lumpers or scales), else the fleet. expenses:write only"
+          },
+          "billable": {
+            "type": "boolean",
+            "description": "To be billed back to the load's customer. expenses:write only"
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "expenses:write only; a driver writing their own is its driver"
+          },
+          "truckId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "trailerId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "tripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "loadId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "expenses:write only"
+          },
+          "jurisdiction": {
+            "type": ["string", "null"],
+            "pattern": "^[A-Za-z]{2,3}$",
+            "description": "A state or province code, such as TN; stored uppercase",
+            "example": "TN"
+          },
+          "fuelType": {
+            "type": ["string", "null"],
+            "enum": ["diesel", "def", "reefer", "gasoline", null]
+          },
+          "quantity": {
+            "type": ["number", "null"],
+            "exclusiveMinimum": 0,
+            "maximum": 100000
+          },
+          "unit": {
+            "type": ["string", "null"],
+            "enum": ["gal", "l", null]
+          },
+          "unitPrice": {
+            "type": ["number", "null"],
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          },
+          "odometer": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "externalRef": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "An import's transaction id. expenses:write only"
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 20,
+            "description": "The receipts (R24 documents the caller can read); replaces the list"
+          },
+          "approve": {
+            "type": "object",
+            "properties": {
+              "approvedAmount": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000000,
+                "description": "Approve: the part approved. Left out: all of it. Less than the amount needs a note",
+                "example": 412.37
+              },
+              "note": {
+                "type": ["string", "null"],
+                "maxLength": 1000
+              },
+              "waiveDocuments": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": ["reason"],
+                "additionalProperties": false,
+                "description": "Review with a pay effect but no receipt linked, saying why"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Record it approved at once (a shop invoice the office enters). expenses:review"
+          }
+        },
+        "required": ["category", "amount", "paidBy"],
+        "additionalProperties": false
+      },
+      "ExpensePatch": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "fuel",
+              "toll",
+              "scale",
+              "lumper",
+              "parking",
+              "repair",
+              "parts",
+              "supplies",
+              "permit",
+              "wash",
+              "other"
+            ]
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "description": "US dollars",
+            "example": 412.37
+          },
+          "incurredOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it was spent. Left out: the day of incurredAt, or today where the fleet is, YYYY-MM-DD"
+          },
+          "incurredAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When it was spent; picks the trip and truck when those are left out"
+          },
+          "vendor": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "paidBy": {
+            "type": "string",
+            "enum": ["company", "driver"],
+            "description": "company: fleet card, comcheck, check; driver: own money"
+          },
+          "paymentRef": {
+            "type": ["string", "null"],
+            "maxLength": 64,
+            "description": "Card last four, comcheck or check number"
+          },
+          "chargeTo": {
+            "type": "string",
+            "enum": ["fleet", "driver"],
+            "description": "Who carries the cost. Left out: the driver for an owner-operator or lease-purchase driver (not lumpers or scales), else the fleet. expenses:write only"
+          },
+          "billable": {
+            "type": "boolean",
+            "description": "To be billed back to the load's customer. expenses:write only"
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "expenses:write only; a driver writing their own is its driver"
+          },
+          "truckId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "trailerId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "tripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "loadId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "expenses:write only"
+          },
+          "jurisdiction": {
+            "type": ["string", "null"],
+            "pattern": "^[A-Za-z]{2,3}$",
+            "description": "A state or province code, such as TN; stored uppercase",
+            "example": "TN"
+          },
+          "fuelType": {
+            "type": ["string", "null"],
+            "enum": ["diesel", "def", "reefer", "gasoline", null]
+          },
+          "quantity": {
+            "type": ["number", "null"],
+            "exclusiveMinimum": 0,
+            "maximum": 100000
+          },
+          "unit": {
+            "type": ["string", "null"],
+            "enum": ["gal", "l", null]
+          },
+          "unitPrice": {
+            "type": ["number", "null"],
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          },
+          "odometer": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "externalRef": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "An import's transaction id. expenses:write only"
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 20,
+            "description": "The receipts (R24 documents the caller can read); replaces the list"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExpenseReview": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": ["approve", "reject"]
+          },
+          "approvedAmount": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000,
+            "description": "Approve: the part approved. Left out: all of it. Less than the amount needs a note",
+            "example": 412.37
+          },
+          "note": {
+            "type": ["string", "null"],
+            "maxLength": 1000
+          },
+          "chargeTo": {
+            "type": "string",
+            "enum": ["fleet", "driver"],
+            "description": "Who carries the cost. Left out: the driver for an owner-operator or lease-purchase driver (not lumpers or scales), else the fleet. expenses:write only"
+          },
+          "billable": {
+            "type": "boolean",
+            "description": "To be billed back to the load's customer. expenses:write only"
+          },
+          "waiveDocuments": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "required": ["reason"],
+            "additionalProperties": false,
+            "description": "Review with a pay effect but no receipt linked, saying why"
+          }
+        },
+        "required": ["decision"],
+        "additionalProperties": false
+      },
+      "ExpenseVoid": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": ["reason"],
+        "additionalProperties": false
+      },
       "Trip": {
         "type": "object",
         "properties": {
@@ -3902,6 +4583,9 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "expenses": {
+            "$ref": "#/components/schemas/ExpenseSummary"
           }
         },
         "required": [
@@ -4965,7 +5649,17 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["load", "loadStop", "trip", "tripStop", "driver", "truck", "trailer", "customer"]
+            "enum": [
+              "load",
+              "loadStop",
+              "trip",
+              "tripStop",
+              "driver",
+              "truck",
+              "trailer",
+              "customer",
+              "expense"
+            ]
           },
           "id": {
             "type": "string",
@@ -24684,6 +25378,1689 @@
           }
         ],
         "x-required-scopes": ["olliefms:loads:invoice"]
+      }
+    },
+    "/v1/expenses": {
+      "get": {
+        "tags": ["expenses"],
+        "operationId": "expenses.list",
+        "summary": "List expenses, oldest first",
+        "description": "With expenses:read:self, only the caller's own. status=submitted is the review queue.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["submitted", "approved", "rejected", "voided"],
+              "description": "submitted: the review queue"
+            },
+            "required": false,
+            "description": "submitted: the review queue",
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fuel",
+                "toll",
+                "scale",
+                "lumper",
+                "parking",
+                "repair",
+                "parts",
+                "supplies",
+                "permit",
+                "wash",
+                "other"
+              ]
+            },
+            "required": false,
+            "name": "category",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "driverId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "trailerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "tripId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "loadId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["company", "driver"]
+            },
+            "required": false,
+            "name": "paidBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["fleet", "driver"]
+            },
+            "required": false,
+            "name": "chargeTo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false,
+            "name": "billable",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Incurred on or after, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Incurred on or after, YYYY-MM-DD",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Incurred on or before, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Incurred on or before, YYYY-MM-DD",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Expenses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Expense"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:read"]
+          },
+          {
+            "oidc": ["olliefms:expenses:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"]
+      },
+      "post": {
+        "tags": ["expenses"],
+        "operationId": "expenses.create",
+        "summary": "Record an expense",
+        "description": "Submitted for review. A driver (expenses:write:self) records their own: they are its driver, and the trip they were on and the truck they sat in fill in when left out and the moment is known (incurredAt, or now for an expense dated today); a trip, truck or trailer they name must be theirs around that day. driverId, chargeTo, billable, loadId and externalRef need expenses:write. With `approve` and expenses:review it is recorded approved. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new expense",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Expense"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, a date ahead, or fuel detail on another category (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A field or approval the caller may not set (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "externalRef already used (expense-external-ref-taken), approved without a receipt (documents-missing), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A record or document that does not exist or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:write"]
+          },
+          {
+            "oidc": ["olliefms:expenses:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:expenses:write", "olliefms:expenses:write:self"]
+      }
+    },
+    "/v1/expenses/totals": {
+      "get": {
+        "tags": ["expenses"],
+        "operationId": "expenses.totals",
+        "summary": "Total reviewed expenses over a period, grouped",
+        "description": "Approved amounts by category for each group (category, truck, trailer, trip, driver or load), over expenses incurred from `from` to `to` inclusive that are approved or rejected. With pay:read, also what drivers are owed (reimbursements) and owe (deductions): until settlements exist, the driver grouping is what to pay or take. expenses:read:self totals the caller's own, with its pay effects.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Incurred on or after, YYYY-MM-DD"
+            },
+            "required": true,
+            "description": "Incurred on or after, YYYY-MM-DD",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Incurred on or before, YYYY-MM-DD"
+            },
+            "required": true,
+            "description": "Incurred on or before, YYYY-MM-DD",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["category", "truck", "trailer", "trip", "driver", "load"],
+              "default": "category"
+            },
+            "required": false,
+            "name": "groupBy",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseTotals"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad period or grouping (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:read"]
+          },
+          {
+            "oidc": ["olliefms:expenses:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"]
+      }
+    },
+    "/v1/expenses/{id}": {
+      "get": {
+        "tags": ["expenses"],
+        "operationId": "expenses.get",
+        "summary": "Read one expense",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The expense",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Expense"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such expense, or not one the caller may see (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:read"]
+          },
+          {
+            "oidc": ["olliefms:expenses:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:expenses:read", "olliefms:expenses:read:self"]
+      },
+      "patch": {
+        "tags": ["expenses"],
+        "operationId": "expenses.update",
+        "summary": "Change an expense",
+        "description": "Only the fields given change. Changing anything but notes or documentIds on an approved or rejected expense sends it back to submitted and clears the review: that is how a rejected expense is resubmitted. An approved one is changed that way only with expenses:review; a driver adds notes and receipts to it. A voided expense is not changed (409 expense-state). Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpensePatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The expense as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Expense"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A field the caller may not set (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such expense, or not one the caller may see (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "expense-state, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A record or document that does not exist or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:write"]
+          },
+          {
+            "oidc": ["olliefms:expenses:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:expenses:write", "olliefms:expenses:write:self"]
+      },
+      "delete": {
+        "tags": ["expenses"],
+        "operationId": "expenses.delete",
+        "summary": "Delete a submitted expense",
+        "description": "expenses:delete deletes any submitted expense; whoever submitted one may withdraw it while it is submitted. A reviewed expense is voided instead (409 expense-state). Its receipts stay as documents.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the caller's to delete (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such expense, or not one the caller may see (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "expense-state",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:delete"]
+          },
+          {
+            "oidc": ["olliefms:expenses:write"]
+          },
+          {
+            "oidc": ["olliefms:expenses:write:self"]
+          }
+        ],
+        "x-required-scopes": [
+          "olliefms:expenses:delete",
+          "olliefms:expenses:write",
+          "olliefms:expenses:write:self"
+        ]
+      }
+    },
+    "/v1/expenses/{id}/review": {
+      "post": {
+        "tags": ["expenses"],
+        "operationId": "expenses.review",
+        "summary": "Approve or reject an expense",
+        "description": "approve: all of it, or approvedAmount of it (a partial approval needs a note). reject: needs a note. A reviewed expense can be reviewed again. chargeTo and billable can be set at the same time. A review that changes the driver's pay (a reimbursement or a deduction) needs a receipt linked, or waiveDocuments with a reason (409 documents-missing). The submitter is notified (expense.reviewed) when someone else reviews. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseReview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The expense as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Expense"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No note where one is needed, or an approved amount above the amount (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such expense, or not one the caller may see (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "expense-state (voided), documents-missing, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:review"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:expenses:review"]
+      }
+    },
+    "/v1/expenses/{id}/void": {
+      "post": {
+        "tags": ["expenses"],
+        "operationId": "expenses.void",
+        "summary": "Void an expense",
+        "description": "It stays, voided, with no pay effect. A voided expense is left as it is. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseVoid"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The expense as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Expense"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No reason (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such expense, or not one the caller may see (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:expenses:review"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:expenses:review"]
       }
     },
     "/v1/trips": {

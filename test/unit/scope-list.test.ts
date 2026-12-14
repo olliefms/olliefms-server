@@ -18,7 +18,8 @@ describe("publishedScopes", () => {
       status: "active",
     });
     expect(entry(SCOPE.checkCallsRead)?.status).toBe("active");
-    expect(entry(SCOPE.expensesRead)?.status).toBe("reserved");
+    expect(entry(SCOPE.expensesRead)?.status).toBe("active");
+    expect(entry(SCOPE.maintenanceRead)?.status).toBe("reserved");
     expect(entry(SCOPE.hosRead)?.status).toBe("backlog");
     for (const item of list) expect(Object.keys(item)).toEqual(["name", "description", "status"]);
   });

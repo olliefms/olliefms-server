@@ -47,10 +47,6 @@ const DISPATCHER: Scope[] = [
   "maintenance:read",
   "maintenance:write",
   "compliance:read",
-  "fuel:read",
-  "fuel:write",
-  "tolls:read",
-  "tolls:write",
   "scale-tickets:read",
   "scale-tickets:write",
 ];
@@ -77,6 +73,7 @@ const BILLING: Scope[] = [
   "terminals:read",
   "blobs:read",
   "blobs:write",
+  "expenses:read",
 ];
 
 const SAFETY: Scope[] = [
@@ -121,10 +118,6 @@ const DRIVER: Scope[] = [
   "blobs:write:self",
   "expenses:read:self",
   "expenses:write:self",
-  "fuel:read:self",
-  "fuel:write:self",
-  "tolls:read:self",
-  "tolls:write:self",
   "scale-tickets:read:self",
   "scale-tickets:write:self",
 ];
@@ -155,12 +148,12 @@ describe("role bundles", () => {
   it("owner holds every scope a person can hold, :self forms included", () => {
     const withheld: Scope[] = ["positions:write", "hos:read", "hos:write", "hos:read:self"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
-    expect(roleScopes("owner")).toHaveLength(82);
+    expect(roleScopes("owner")).toHaveLength(74);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
 
   it("fleet_manager is owner without system:admin", () => {
-    expect(roleScopes("fleet_manager")).toHaveLength(81);
+    expect(roleScopes("fleet_manager")).toHaveLength(73);
     expect(sorted(roleScopes("fleet_manager"))).toEqual(
       sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin)),
     );
@@ -202,7 +195,7 @@ describe("role bundles", () => {
   );
 
   it("driver bundle is fixed", () => {
-    expect(roleScopes("driver")).toHaveLength(24);
+    expect(roleScopes("driver")).toHaveLength(20);
     expect(sorted(roleScopes("driver"))).toEqual(sorted(DRIVER));
   });
 

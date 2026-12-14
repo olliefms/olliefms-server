@@ -13,6 +13,7 @@ import {
   TRIP_STATUSES,
   TRIP_STOP_KINDS,
 } from "../db/schema/index.js";
+import { ExpenseSummary, expensesOf } from "../expenses/summary.js";
 import {
   authorityFor,
   caller,
@@ -202,6 +203,7 @@ const Trip = z
     createdBy: z.string(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
+    expenses: ExpenseSummary.optional(),
   })
   .openapi("Trip");
 
@@ -667,7 +669,8 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const id = idOf(c.req.valid("param").id);
     const row = id ? await findTrip(deps.db, id) : undefined;
     if (!row || !canReadTrip(p, row)) throw noSuchTrip();
-    return c.json(presentTrip(p, row) as TripBody, 200);
+    const expenses = await expensesOf(deps.db, p, { tripId: row.id });
+    return c.json({ ...(presentTrip(p, row) as TripBody), ...expenses }, 200);
   });
 
   app.openapi(stopsRoute, async (c) => {

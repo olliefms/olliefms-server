@@ -43,7 +43,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `revenue-settlements:read` | `olliefms:revenue-settlements:read` | all | O F B | reserved: BACKFILL #396 | List and read customer receivables and payments received |
 | `revenue-settlements:write` | `olliefms:revenue-settlements:write` | all | O F B | reserved: BACKFILL #396 | Create and adjust receivables; record and apply payments received |
 | `driver-settlements:read` | `olliefms:driver-settlements:read` | all | O F | reserved: BACKFILL #396 | List and read driver settlements and statements |
-| `driver-settlements:write` | `olliefms:driver-settlements:write` | all | O F | reserved: BACKFILL #396 | Create, adjust and close driver settlements; pay an approved driver-paid toll |
+| `driver-settlements:write` | `olliefms:driver-settlements:write` | all | O F | reserved: BACKFILL #396 | Create, adjust and close driver settlements; pay approved reimbursements and take deductions |
 | `driver-settlements:read:self` | `olliefms:driver-settlements:read:self` | own | O F V | reserved: BACKFILL #396 | Read own settlements and statements only, with no rate fields |
 | `trips:read` | `olliefms:trips:read` | all | O F D B | in use | List and read every trip |
 | `trips:read:self` | `olliefms:trips:read:self` | own | O F V T | in use | List and read own trips |
@@ -76,25 +76,17 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `blobs:delete` | `olliefms:blobs:delete` | all | O F | in use | Archive any document |
 | `blobs:read:self` | `olliefms:blobs:read:self` | own | O F V T | in use | Read documents on own records and driver resources shared with the caller |
 | `blobs:write:self` | `olliefms:blobs:write:self` | own | O F V T | in use | Upload documents to own records |
-| `expenses:read` | `olliefms:expenses:read` | all | O F D | reserved: R25 | Read any expense |
-| `expenses:write` | `olliefms:expenses:write` | all | O F D | reserved: R25 | Create and update any expense |
-| `expenses:review` | `olliefms:expenses:review` | all | O F D | reserved: R25 | Approve or reject expenses not tied to a trip |
-| `expenses:delete` | `olliefms:expenses:delete` | all | O F | reserved: R25 | Delete an expense that has not been reviewed |
-| `expenses:read:self` | `olliefms:expenses:read:self` | own | O F V | reserved: R25 | Read own expenses |
-| `expenses:write:self` | `olliefms:expenses:write:self` | own | O F V | reserved: R25 | Submit and edit own unreviewed expenses |
-| `maintenance:read` | `olliefms:maintenance:read` | all | O F D S | reserved: R25 | Read maintenance records |
-| `maintenance:write` | `olliefms:maintenance:write` | all | O F D S | reserved: R25 | Create and update maintenance records |
-| `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | reserved: R25 | Delete a maintenance record |
+| `expenses:read` | `olliefms:expenses:read` | all | O F D B | in use | Read any expense, and total expenses by category, truck, trailer, trip, driver or load |
+| `expenses:write` | `olliefms:expenses:write` | all | O F D | in use | Record and change any expense (fuel, tolls, repairs, parts, parking and the rest) |
+| `expenses:review` | `olliefms:expenses:review` | all | O F D | in use | Approve, partly approve, reject or void expenses |
+| `expenses:delete` | `olliefms:expenses:delete` | all | O F | in use | Delete an expense that has not been reviewed |
+| `expenses:read:self` | `olliefms:expenses:read:self` | own | O F V | in use | Read own expenses and what they do to own pay |
+| `expenses:write:self` | `olliefms:expenses:write:self` | own | O F V | in use | Record own expenses, edit them until approved, resubmit a rejected one |
+| `maintenance:read` | `olliefms:maintenance:read` | all | O F D S | reserved: Maintenance | Read maintenance records |
+| `maintenance:write` | `olliefms:maintenance:write` | all | O F D S | reserved: Maintenance | Create and update maintenance records |
+| `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | reserved: Maintenance | Delete a maintenance record |
 | `compliance:read` | `olliefms:compliance:read` | all | O F D S | in use | Unmask a driver's date of birth and licence number; read permits and insurance records |
 | `compliance:write` | `olliefms:compliance:write` | all | O F S | reserved: BACKFILL #399 | Create and update permits and insurance records |
-| `fuel:read` | `olliefms:fuel:read` | all | O F D | reserved: BACKFILL #397 | Read fuel purchases and IFTA reports |
-| `fuel:write` | `olliefms:fuel:write` | all | O F D | reserved: BACKFILL #397 | Create and update fuel purchases |
-| `fuel:read:self` | `olliefms:fuel:read:self` | own | O F V | reserved: BACKFILL #397 | Read own fuel purchases |
-| `fuel:write:self` | `olliefms:fuel:write:self` | own | O F V | reserved: BACKFILL #397 | Submit own fuel purchases |
-| `tolls:read` | `olliefms:tolls:read` | all | O F D | reserved: BACKFILL #398 | Read toll records on any trip |
-| `tolls:write` | `olliefms:tolls:write` | all | O F D | reserved: BACKFILL #398 | Create and update toll records; approve or reject a driver-paid toll |
-| `tolls:read:self` | `olliefms:tolls:read:self` | own | O F V | reserved: BACKFILL #398 | Read toll records on own trips |
-| `tolls:write:self` | `olliefms:tolls:write:self` | own | O F V | reserved: BACKFILL #398 | Log, edit and resubmit driver-paid tolls on own trips until approved |
 | `hos:read` | `olliefms:hos:read` | all | - | backlog | Deferred: read hours-of-service records |
 | `hos:write` | `olliefms:hos:write` | all | - | backlog | Deferred: write hours-of-service records |
 | `hos:read:self` | `olliefms:hos:read:self` | own | - | backlog | Deferred: read own hours-of-service records |

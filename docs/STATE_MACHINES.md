@@ -38,6 +38,9 @@ Baseline: `main` at c4cc30c (v3.0.0-alpha.2). Line references are to that commit
 28. [Invoice](#28-invoice)
 29. [Check call](#29-check-call)
 30. [Position and geofence](#30-position-and-geofence)
+31. [Document](#31-document)
+32. [Webhook and delivery](#32-webhook-and-delivery)
+33. [Expense](#33-expense)
 
 Notation: `→` is a transition, `[guard]` is a condition checked before it, and *terminal* means no transition leaves the state.
 
@@ -873,7 +876,7 @@ Explicit: `account_link` rows (`src/db/schema/auth.ts`, migration `0027`; `src/i
 
 Since B1 (migration 0030); raised and delivered since R25 (migration 0043). One `notification` row per recipient (`recipient_principal_id`, a foreign key to `principal.id`, never `user.id`). Production code raises only the types in the catalog (`src/notifications/catalog.ts`: each type's scopes, whether it goes by webhook, its urgency, title, body and app path); `createNotification` remains for tests and writes free-text types. A raise (`raiseNotification`, in the causing write's transaction, after that write's event) queues one `notifications.fanout` job at commit, after the transaction's events, carrying the last event's id (`cause_event_id`). The job picks the recipients from `notification_audience` (each principal's scopes and truck as last seen, fresh for `NOTIFICATION_AUDIENCE_TTL_DAYS`, cut to the built-in entitlement in built-in mode, active principals holding `notifications:read` only, so never a truck device) with the type's rule (`reaches`), and inserts one row each, unique per `(recipient, dedupe_key)`, so a repeated fanout or a cause raised twice adds nothing. Each recipient's `notification_setting` for the type decides in-app (off: the row is inserted already read), push and webhook. In the same transaction the job queues one `push.deliver` per push subscription and one `webhook_delivery` row and `webhook.deliver` job per webhook (section 32). An AFTER INSERT trigger sends `pg_notify('olliefms_notifications', id)`, delivered at commit. `notifications.prune` deletes rows older than `NOTIFICATION_RETENTION_DAYS` (not 0).
 
-Raised by: a trip write (`tripNotices`, after the trip's event: `trip.dispatched` to the crew; `trip.changed` to the crew that held it when a dispatched or in-transit trip is undispatched, cancelled, TONU'd or its stops' plan changes; `stop.running_late` to the office when an unreached stop's ETA passes its appointment by `RUNNING_LATE_NOTIFY_MINUTES`, once until `trip_stop.late_notified_at` is cleared by the stop being back under, reached, skipped or rebooked), a delayed or issue check call (`check_call.delayed`, `check_call.issue`, to the office), the `compliance.scan` job (`compliance.expiring`, `COMPLIANCE_NOTICE_DAYS` before each date, once a day per fleet time zone from 06:00 local), and a webhook turned off by the server (`webhook.disabled`, to its owner, never by webhook).
+Raised by: a trip write (`tripNotices`, after the trip's event: `trip.dispatched` to the crew; `trip.changed` to the crew that held it when a dispatched or in-transit trip is undispatched, cancelled, TONU'd or its stops' plan changes; `stop.running_late` to the office when an unreached stop's ETA passes its appointment by `RUNNING_LATE_NOTIFY_MINUTES`, once until `trip_stop.late_notified_at` is cleared by the stop being back under, reached, skipped or rebooked), a delayed or issue check call (`check_call.delayed`, `check_call.issue`, to the office), the `compliance.scan` job (`compliance.expiring`, `COMPLIANCE_NOTICE_DAYS` before each date, once a day per fleet time zone from 06:00 local), a review of an expense by someone other than its submitter (`expense.reviewed`, to the submitter), and a webhook turned off by the server (`webhook.disabled`, to its owner, never by webhook).
 
 Per row: Uncommitted → Unread (committed, `read_at` null) → Read (`read_at` set; *terminal*), or Uncommitted → rolled back (the id becomes a permanent gap, and nothing is delivered).
 
@@ -894,7 +897,7 @@ Invariants:
 - **O3.** A principal reaches only its own notifications, on every path: the list, mark-read (another's is 404), the stream's live frames and its `Last-Event-ID` replay (`src/policy/notifications.ts`). There is no scope for any particular notification, and the truck-device bundle holds no `notifications:*`, so a device is refused by the routes' scope gate.
 - **O4.** Marking read writes no event and is the only change a row sees. Rows are deleted only by `notifications.prune`, past the retention. Mark-read refuses `Idempotency-Key` (400): it is idempotent by itself and records nothing for a replay.
 - **O5.** Ids come from one sequence shared by every recipient, as event ids do. A recipient can count other principals' notifications from the gaps between its own ids; the ids reveal nothing else about them.
-- **O6.** A raise reaches a principal only if their audience record is fresh, they are active and hold `notifications:read`, and the type's rule admits their scopes: office types need `trips:read` with reach over every trip; crew types need `:self` reach that names the trip's driver or truck; `compliance.expiring` needs `compliance:read`, or `me:read` and the driver's own licence or medical card; `webhook.disabled` goes only to the webhook's owner. A rolled-back causing write raises nothing (the fanout job is queued at its commit).
+- **O6.** A raise reaches a principal only if their audience record is fresh, they are active and hold `notifications:read`, and the type's rule admits their scopes: office types need `trips:read` with reach over every trip; crew types need `:self` reach that names the trip's driver or truck; `compliance.expiring` needs `compliance:read`, or `me:read` and the driver's own licence or medical card; `expense.reviewed` and `webhook.disabled` go only to the one principal named (the expense's submitter, holding `expenses:read:self` or `expenses:read`; the webhook's owner). A rolled-back causing write raises nothing (the fanout job is queued at its commit).
 - **O7.** A notification's `cause_event_id` is the id of the last event its causing transaction wrote before the raise (null for one raised by a job).
 
 ## 18. Terminal
@@ -1322,3 +1325,36 @@ Invariants:
 - **W4.** The secret is never returned except by create and rotate, never logged, and never shown to an administrator.
 
 Push subscriptions (`push_subscription`) are one per browser endpoint, at most 10 a principal (the oldest goes), on a host in `PUSH_ALLOWED_HOSTS`, only while `VAPID_SUBJECT` is set. `push.deliver` sends one notification to one subscription (5 tries; a 404 or 410 deletes the subscription; another 4xx gives up). The VAPID key pair is made once and kept in `settings` (`vapid_keys`); `olliefms push rotate-key` replaces it and deletes every subscription.
+
+## 33. Expense
+
+Since migration 0044. One `expense` row per cost, any category (fuel and tolls included; there are no separate fuel or toll records). Receipts are documents linked through `document_link.expense_id` (section 31). `submitted_by`, `reviewed_by` and `voided_by` reference `principal.id`. Every write goes through `src/expenses/store.ts`, which locks the expense row for update and writes one event. Explicit: `expense.status`, a generated column (`voided` when `voided_at` is set, else `submitted` when `decision` is null, else `decision`: `approved` or `rejected`). `disposition` (approved, partial, rejected) and `payEffect` are worked out when read, never stored.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/expenses` (`expenses:write`, or `expenses:write:self` as the caller's own driver) | Submitted |
+| (none) | `POST /v1/expenses` with `approve` (`expenses:review` as well) | Approved |
+| Submitted | `PATCH /v1/expenses/{id}` | Submitted, the named fields changed |
+| Approved or Rejected | `PATCH` naming only `notes` or `documentIds` | the same state |
+| Rejected | `PATCH` naming anything else | Submitted, the review cleared (a resubmission) |
+| Approved | `PATCH` naming anything else, with `expenses:review` | Submitted, the review cleared |
+| Approved | the same without `expenses:review` | refused, 403 naming `expenses:review` |
+| Submitted, Approved or Rejected | `POST …/review` `{decision: approve, approvedAmount?, note?}` (`expenses:review`) | Approved |
+| Submitted, Approved or Rejected | `POST …/review` `{decision: reject, note}` | Rejected |
+| Submitted, Approved or Rejected | `POST …/void` `{reason}` (`expenses:review`) | Voided (*terminal*) |
+| Voided | `POST …/void` | Voided, unchanged (the first reason kept) |
+| Voided | `PATCH` or `POST …/review` | refused, 409 `expense-state` |
+| Submitted | `DELETE /v1/expenses/{id}` (`expenses:delete`, or its submitter) | gone; its document links go, the documents stay |
+| Approved, Rejected or Voided | `DELETE` | refused, 409 `expense-state` |
+
+Invariants:
+
+- **X1.** `amount` is above zero (CHECK `expense_amount_positive`). Approved: `0 < approved_amount <= amount`; otherwise `approved_amount` is null (CHECK `expense_approved_amount`). `decision`, `reviewed_at` and `reviewed_by` are set together (CHECK `expense_review_whole`); `voided_at`, `voided_by` and `void_reason` together (CHECK `expense_void_whole`). A quantity has its unit (CHECK `expense_quantity_unit`); fuel detail only on fuel (400 from the store).
+- **X2.** A partial approval and a rejection carry a note (400 otherwise). `incurred_on` is never after the fleet's today; `incurred_at` at most 15 minutes ahead.
+- **X3.** Pay effects (`payEffectOf`): driver-paid, fleet-carried: reimburse the approved part. Company-paid, driver-carried: deduct the whole amount once reviewed. Company-paid, fleet-carried: deduct the denied part. Driver-paid, driver-carried: none. Submitted and voided: none.
+- **X4.** A review whose result has a pay effect needs a live (not archived) document linked to the expense, or `waiveDocuments` with a reason, which is stored in `documents_waived_reason` and the event (409 `documents-missing` otherwise). A later edit that sends the expense back to submitted clears the review and the waiver.
+- **X5.** `charge_to` left out at creation comes from the driver's classification (`defaultChargeTo`): owner-operator and lease-purchase drivers carry their own costs except `lumper` and `scale`; company drivers' costs and costs with no driver are the fleet's. It never changes by itself afterwards.
+- **X6.** A `:self` writer's expense always has their driver profile as `driver_id`; `driver_id`, `charge_to`, `billable`, `load_id` and `external_ref` are set only with `expenses:write`. A trip, truck or trailer such a writer names is theirs around `incurred_on` (their trip; a seat in the truck, or a hitch of the trailer to a truck they sat in, overlapping the day before to the day after). When the moment is known and they are left out, `trip_id` and `truck_id` come from the trip the driver was on (dispatched, not yet completed or cancelled) and the seat they held.
+- **X7.** `(source, external_ref)` is unique when `external_ref` is set (409 `expense-external-ref-taken`), so an import can never add one transaction twice.
+- **X8.** Reads: `expenses:read` reaches all, `expenses:read:self` those whose `driver_id` is the caller's driver profile (a device reaches none). `payEffect` needs `pay:read`, except on a driver's own. Events `expense.created`, `expense.updated` (old and new values, masked like the expense), `expense.reviewed`, `expense.voided` and `expense.deleted` are shown to `expenses:read`.
+- **X9.** A review by someone other than the submitter raises `expense.reviewed` to the submitter (section 17).

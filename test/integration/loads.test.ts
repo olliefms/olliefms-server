@@ -205,7 +205,8 @@ describe("loads", () => {
     // Notes on the load.
     const a = await ok(send(owner, "PATCH", `/v1/loads/${l.id}`, { notes: "Called the broker." }));
     expect(a.notes).toBe("Called the broker.");
-    const { notes: _a, updatedAt: _b, ...rest } = before;
+    // The expense figures come only on a single read.
+    const { notes: _a, updatedAt: _b, expenses: _e, billableExpenses: _f, ...rest } = before;
     const { notes: _c, updatedAt: _d, ...restAfter } = a;
     expect(restAfter).toEqual(rest);
     // Notes on one stop, both ways: the stop list and the stop route.

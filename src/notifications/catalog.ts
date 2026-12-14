@@ -96,6 +96,23 @@ export const NOTIFICATION_TYPES = {
     body: (d) => `${str(d.subject)}: ${str(d.expiresOn)}`,
     path: (_e, d) => str(d.path, "/"),
   },
+  "expense.reviewed": {
+    scopes: [SCOPE.expensesReadSelf, SCOPE.expensesRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) =>
+      d.disposition === "rejected"
+        ? `Expense rejected: ${str(d.category, "expense")}`
+        : d.disposition === "partial"
+          ? `Expense partly approved: ${str(d.category, "expense")}`
+          : `Expense approved: ${str(d.category, "expense")}`,
+    body: (d) => {
+      const amount = Number(d.amount) || 0;
+      const part = d.disposition === "partial" ? `$${Number(d.approvedAmount).toFixed(2)} of ` : "";
+      return `${part}$${amount.toFixed(2)}${d.note ? `. ${str(d.note)}` : ""}`;
+    },
+    path: (e) => `/expenses/${e.id}`,
+  },
   "webhook.disabled": {
     scopes: [SCOPE.notificationsRead],
     webhook: false,

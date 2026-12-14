@@ -7,6 +7,7 @@ export * from "./device.js";
 export * from "./document.js";
 export * from "./driver.js";
 export * from "./events.js";
+export * from "./expense.js";
 export * from "./facility.js";
 export * from "./idempotency.js";
 export * from "./idp.js";

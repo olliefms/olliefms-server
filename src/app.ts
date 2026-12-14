@@ -37,6 +37,7 @@ import { blobStoreFor } from "./documents/blobStore.js";
 import { DOCUMENT_UPLOAD_PATH, mountDocumentRoutes, UPLOAD_OVERHEAD_BYTES } from "./documents/routes.js";
 import { mountDriverRoutes } from "./drivers/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
+import { mountExpenseRoutes } from "./expenses/routes.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
@@ -340,6 +341,7 @@ export function buildApp(deps: AppDeps) {
   mountCustomerRoutes(app, bound);
   mountLoadRoutes(app, bound);
   mountInvoiceRoutes(app, bound);
+  mountExpenseRoutes(app, bound);
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

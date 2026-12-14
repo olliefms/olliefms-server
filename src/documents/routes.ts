@@ -22,7 +22,7 @@ const validation = (issues: { path: (string | number | symbol)[]; message: strin
 import { classifyRoute } from "../policy/credentials.js";
 import {
   canReadDocument,
-  documentReadFilter,
+  documentListFilter,
   hiddenTypesFor,
   mayArchiveDocument,
   mayCreateDocument,
@@ -163,7 +163,10 @@ const ListQuery = listParamsSchema.extend({
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional()
-    .openapi({ description: "true lists archived documents instead" }),
+    .openapi({
+      description:
+        "true lists archived documents instead (blobs:read only; a blobs:read:self caller gets none)",
+    }),
 });
 
 const DocId = z.object({ id: z.string() });
@@ -632,15 +635,16 @@ export function mountDocumentRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     const q = c.req.valid("query");
+    const { own, archived } = documentListFilter(deps.db, p, q.archived ?? false);
     const rows = await listDocuments(deps.db, {
       limit: q.limit,
       type: q.type,
       link: linkFilter(q),
       tag: q.tag,
       q: q.q,
-      archived: q.archived,
+      archived,
       hiddenTypes: hiddenTypesFor(p),
-      own: documentReadFilter(deps.db, p),
+      own,
       ...(q.cursor ? { after: decodeIdCursor(q.cursor).id } : {}),
     });
     const { items, nextCursor } = page(rows, q.limit, (row) => ({ id: row.id }));

@@ -28893,10 +28893,10 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"],
-              "description": "true lists archived documents instead"
+              "description": "true lists archived documents instead (blobs:read only; a blobs:read:self caller gets none)"
             },
             "required": false,
-            "description": "true lists archived documents instead",
+            "description": "true lists archived documents instead (blobs:read only; a blobs:read:self caller gets none)",
             "name": "archived",
             "in": "query"
           }

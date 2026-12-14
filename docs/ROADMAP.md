@@ -5,7 +5,13 @@ catalog in `docs/adr/0001-auth.md` (section 4.2) names these items in its
 "First enforced" column; this file is the plan, the ADR is the authority on
 scopes. Update this file when an item merges or an issue is slotted.
 
-Last updated 2026-12-12.
+Last updated 2026-12-14.
+
+What is open core and what is a premium module is decided in
+`docs/adr/0002-modules-and-tenancy.md`: the open core is a complete carrier
+TMS with no integrations, and it owns every API route. Integrations with
+other systems and enhanced versions of core features are premium modules
+that swap the backend behind a route, never the route.
 
 ## Done
 
@@ -25,6 +31,8 @@ Last updated 2026-12-12.
 
 | Item | What | Issues slotted in |
 |---|---|---|
+| Module host | ADR 0002 phase 1: `@olliefms/module-api` and its lint boundary, `defineModule` manifests loaded from `OLLIE_MODULES`, per-tenant enabling, the generic `/v1/modules` routes (list, settings, connect), catalogs open to registration (scopes, roles, notification types, event kinds, jobs, CLI), per-module migrations, a sample module | |
+| Tenant-aware core | ADR 0002 phase 2: `TenantProvider` with a single-tenant default, `tenant_id` and row-level security on every table, instance settings split from tenant settings, per-tenant locks, numbering and job fairness, stream filtering, shared rate-limit state, a per-tenant issuer in the built-in identity provider. Self-hosted installs migrate to one default tenant with no visible change | |
 | R26 | Load tracking for brokers and customers, in two PRs. First, outbound email (SMTP) as a delivery channel and a per-load tracking link: a scoped, expiring, revocable token that opens a read-only live view of one load, with no sign-in. Then pushed tracking updates to the broker's or customer's own contacts (webhook or email) on dispatch, arrival, departure, check calls, ETA changes, delivery and an optional position interval, each carrying the link. See the notes below | #49 |
 | Maintenance and `me` | Truck and trailer maintenance; the rest of the `me` endpoints | |
 
@@ -44,17 +52,29 @@ Those numbers are the old repository's issues. Slotted with them:
   `invoice.load_id` (review D2). How each customer wants invoices delivered
   (#50): email to the customer's invoice addresses with the invoice and
   the documents the customer requires attached (R24 and review D3), a portal
-  upload recorded by hand with its date and confirmation number, or later EDI
-  210; each send is recorded on the invoice. Moved here from R25 on
+  upload recorded by hand with its date and confirmation number, or EDI 210
+  through the premium EDI module; each send is recorded on the invoice. Moved here from R25 on
   2026-12-12; its email path uses R26's outbound email.
+- **Built-in accounting (design first).** Accounts, payments, receivables and
+  payables behind a backend contract (ADR 0002 section 3), so QuickBooks
+  Online or Xero can later be a premium backend behind the same routes.
+  Approved expenses and issued invoices post to it.
+- **Hours of service, open core part (#401).** Hours available entered by the
+  driver or dispatcher (drive, duty window, cycle), and a trip planner for US
+  property-carrier rules: the breaks and 10-hour resets a trip needs and the
+  hours left on arrival, from trip miles and an average speed. A planning aid,
+  never the record of duty status. Live clocks from ELDs are premium modules
+  feeding the same planner.
 - **Factoring.** Notice of assignment and the factoring company's remit-to on
   an invoice, chosen per invoice, and a customer's send-to-factor or no-buy
   setting (review D2 and D3), with settlements. Needs R24's documents.
 - **Facility details.** Hours of operation and an appointment-required flag
   (review D7). Polygon geofences for sites a circle fits badly (R23 has a radius).
-- **EDI.** 204 load tenders in, 214 status and 210 invoices out, once a
-  trading partner needs them. R26's tracking updates and the invoice delivery
-  method are built so EDI can be one more channel.
+- **EDI (premium module, not open core).** 204 load tenders in with 990
+  replies, 214 status and 210 invoices out, built as a module on the backend
+  contracts once a trading partner needs them (ADR 0002). R26's tracking
+  updates and the invoice delivery method are built so EDI can be one more
+  channel. Custom partner mapping may be offered as a service.
 - **Computed miles.** Suggested practical miles from a routing service, with
   the hand-entered value kept as an override (trips review).
 

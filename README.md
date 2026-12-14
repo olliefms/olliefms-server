@@ -1535,3 +1535,17 @@ npm run db:generate
 
 `openapi.json` in the repo root is the API contract, and `src/llms.txt` is the short overview served to
 agents at `/llms.txt`.
+
+## Licence
+
+Copyright (C) 2026 OG Holdings US, Inc. olliefms-server is licensed under the GNU Affero General
+Public License version 3 ([LICENSE](LICENSE)) with the OllieFMS Module Exception
+([LICENSE-MODULE-EXCEPTION.md](LICENSE-MODULE-EXCEPTION.md)), which lets modules loaded through the
+designated module interface ([docs/legal/MODULE-INTERFACE.md](docs/legal/MODULE-INTERFACE.md)) carry
+licences of their own, open or proprietary. The server itself, and every change to it, stays under
+the AGPL: if you run a modified server for others over a network, offer them its source.
+
+The licences cover the code, not the OllieFMS name: see [TRADEMARKS.md](TRADEMARKS.md).
+
+Contributions need the Contributor License Agreement ([docs/legal/CLA.md](docs/legal/CLA.md)); see
+[CONTRIBUTING.md](CONTRIBUTING.md).

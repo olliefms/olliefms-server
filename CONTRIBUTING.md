@@ -13,7 +13,11 @@ Every contributor signs the OllieFMS Contributor License Agreement
 OG Holdings keep offering OllieFMS under this licence, change the module
 exception, and offer commercial terms, which an AGPL-only contribution would
 prevent. You keep the copyright in your work. To sign, post the comment that
-section 7 of the agreement gives on your pull request.
+section 7 of the agreement gives on your pull request. Until a CLA bot
+records signatures automatically, a maintainer checks the comment and lists
+the account, date and CLA version in `docs/legal/SIGNATORIES.md` before
+merging. Pull requests opened by AI agents or bots count as contributions of
+the person or entity that runs them, who must have signed.
 
 Maintainers: do not merge a pull request with code or documentation from
 anyone who has not signed, including code copied from elsewhere. Code under

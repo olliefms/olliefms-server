@@ -1512,5 +1512,7 @@ designated module interface ([docs/legal/MODULE-INTERFACE.md](docs/legal/MODULE-
 licences of their own, open or proprietary. The server itself, and every change to it, stays under
 the AGPL: if you run a modified server for others over a network, offer them its source.
 
+The licences cover the code, not the OllieFMS name: see [TRADEMARKS.md](TRADEMARKS.md).
+
 Contributions need the Contributor License Agreement ([docs/legal/CLA.md](docs/legal/CLA.md)); see
 [CONTRIBUTING.md](CONTRIBUTING.md).

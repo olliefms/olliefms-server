@@ -20,7 +20,10 @@ export type LaneConcurrency = Record<JobLane, number>;
 export const DEFAULT_LANE_CONCURRENCY: LaneConcurrency = { default: 1, geocode: 1, delivery: 8 };
 
 // A failure worth trying again later: a service that was down, slow or busy.
-// retryAfterMs, when the service said how long to wait, sets the least wait.
+// retryAfterMs, when the service said how long to wait, sets the least wait,
+// up to MAX_RETRY_AFTER_MS: a service never puts a job off further than that.
+export const MAX_RETRY_AFTER_MS = 12 * 3_600_000;
+
 export class RetryableJobError extends Error {
   constructor(
     message: string,
@@ -36,6 +39,9 @@ export type JobHandler = {
   lane: JobLane;
   maxAttempts: number;
   backoff: { baseMs: number; capMs: number };
+  // At most this many of its jobs that share a concurrency key (enqueue's
+  // concurrencyKey) run at once, across every runner.
+  perKeyLimit?: number;
   // Runs the job. Throwing RetryableJobError queues it again with backoff until
   // maxAttempts; any other error is a bug or bad data, and gives up at once.
   run(payload: Record<string, unknown>, job: JobRow): Promise<void>;
@@ -76,6 +82,13 @@ export function createJobRunner(opts: {
   const handlers = new Map(opts.handlers.map((h) => [h.kind, h]));
   const kinds = [...handlers.keys()];
   const kindsOf = (lane: JobLane) => opts.handlers.filter((h) => h.lane === lane).map((h) => h.kind);
+  // One limit per claim: the tightest any handler it may claim for declares.
+  const perKeyLimitOf = (lane?: JobLane) => {
+    const limits = opts.handlers
+      .filter((h) => lane === undefined || h.lane === lane)
+      .flatMap((h) => (h.perKeyLimit === undefined ? [] : [h.perKeyLimit]));
+    return limits.length ? Math.min(...limits) : undefined;
+  };
   const concurrency = { ...DEFAULT_LANE_CONCURRENCY, ...opts.lanes };
   const name = `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`;
 
@@ -111,7 +124,10 @@ export function createJobRunner(opts: {
       return;
     }
     if (retryable && job.attempts < job.maxAttempts) {
-      const wait = Math.max(backoffMs(job.attempts, handler.backoff), error.retryAfterMs ?? 0);
+      const wait = Math.max(
+        backoffMs(job.attempts, handler.backoff),
+        Math.min(error.retryAfterMs ?? 0, MAX_RETRY_AFTER_MS),
+      );
       await retryLater(db, job, new Date(now().getTime() + wait), message);
       log.warn(
         `job ${job.kind} ${job.id}: attempt ${job.attempts} failed, retrying in ${Math.round(wait / 1000)}s`,
@@ -133,7 +149,7 @@ export function createJobRunner(opts: {
   }
 
   async function runOnce(lane?: JobLane): Promise<boolean> {
-    const job = await claim(db, lane ? kindsOf(lane) : kinds, name, leaseMs);
+    const job = await claim(db, lane ? kindsOf(lane) : kinds, name, leaseMs, perKeyLimitOf(lane));
     if (!job) return false;
     const handler = handlers.get(job.kind);
     if (!handler) throw new Error(`job ${job.id}: no handler for ${job.kind}`);

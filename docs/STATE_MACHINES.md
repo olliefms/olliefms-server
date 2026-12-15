@@ -1255,7 +1255,8 @@ Since R23 (migration 0041). One `position` row per point a sender reports, for a
 
 | From | Event | To |
 | --- | --- | --- |
-| (none) | `POST /v1/positions` (`positions:write` or `:self`) | Stored, or ignored when its sender already sent one for that `recorded_at` (unique `position_reported_once`) |
+| (none) | `POST /v1/positions` (`positions:write` or `:self`) | Stored, or ignored when its sender already sent one for that `recorded_at` (unique `position_reported_once`) or holds one for the same subject within `POSITION_MIN_INTERVAL_SECONDS` (P6) |
+| (none) | the same, when the sender's points received in the last hour plus the batch's new ones pass `POSITION_HOURLY_LIMIT` | refused whole, 429 `too-many-requests` with `Retry-After` (P6) |
 | Stored | `positions.prune` [older than `POSITION_RETENTION_DAYS`, which is not 0] | Deleted |
 
 Geofence, per trip stop (implicit: the stop's actual times and `geofence_paused`):
@@ -1273,6 +1274,7 @@ Invariants:
 - **P2.** Points are in range, not (0, 0), and at most 15 minutes ahead of the server. Points older than ones held are stored; order is by `recorded_at`.
 - **P3.** A position write never takes `FLEET_WRITE_LOCK`. It queues `trip.geofence` (dedupe key `trip.geofence:<trip id>`) only for a trip whose current stop its new points could change: a point inside before an arrival, or outside after one. The job reads up to 48 hours of the truck's points (a trip with no truck: its driver's) from the previous stop's departure or the dispatch, and writes through `applyGeofenceTimes` (TR13), going on through at most 10 stops while a backlog covers them.
 - **P5.** Only the trip's own sources judge it: device and integration points, and `driver` points whose driver is the trip's driver or co-driver now. A point a driver's app sent for a truck they sat in, but who is not on the trip, neither queues the job nor counts in it. `applyGeofenceTimes` is given the truck, driver and co-driver the points were read for and writes nothing when the locked trip has another; the job then reads the points again for the trip as it is.
+- **P6.** Per sender (`reported_by`), under an advisory lock on `position:<principal id>` taken in the batch's transaction: a point is kept only when no point of the batch kept before it (earliest first) and no stored point has the same subject (`coalesce(driver_id, truck_id)`) within `POSITION_MIN_INTERVAL_SECONDS`; then the batch is refused whole when the sender's rows with `received_at` in the last hour plus the points left pass `POSITION_HOURLY_LIMIT` (index `position_received_idx`, migration 0045). So what a sender holds inside the retention is bounded by subjects times retention over the interval, and its growth by the hourly limit. A refusal logs a warning naming the principal.
 - **P4.** `positions.prune` is queued at boot (dedupe key `positions.prune`) when retention is not 0, deletes 10,000 oldest rows past retention per run, and queues itself again at once while there were that many, else a day later.
 
 ## 31. Document

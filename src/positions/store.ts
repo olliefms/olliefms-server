@@ -1,9 +1,10 @@
 import { and, asc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import type { PositionsConfig } from "../config.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { driver, type PositionSource, position, truck, truckSeat } from "../db/schema/index.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
-import { assetUnavailable, driverUnavailable } from "../http/problems.js";
+import { assetUnavailable, driverUnavailable, tooManyRequests } from "../http/problems.js";
 
 // Every write to the position table, and its reads. Positions never go in the
 // event journal (issue #19) and write no event: a write here is one insert,
@@ -49,15 +50,41 @@ async function seatsOf(db: Pick<Tx, "select">, driverId: string, times: Date[]):
   return times.map((t) => seats.find((s) => s.from <= t && (s.to === null || s.to > t))?.truckId ?? null);
 }
 
+export type PositionLimits = Pick<PositionsConfig, "minIntervalSeconds" | "hourlyLimit">;
+
+// What a point is about, for spacing: the driver when it names one, else the
+// truck. Matches coalesce(driver_id, truck_id) below.
+const subjectOf = (p: Pick<PositionPoint, "truckId" | "driverId">) => (p.driverId ?? p.truckId) as string;
+
+// The points of a batch at least gapMs after the previous one kept for the
+// same subject, earliest first.
+function spaced(points: PositionPoint[], gapMs: number): PositionPoint[] {
+  const sorted = [...points].sort((a, b) => a.recordedAt.getTime() - b.recordedAt.getTime());
+  const last = new Map<string, number>();
+  return sorted.filter((p) => {
+    const at = p.recordedAt.getTime();
+    const prev = last.get(subjectOf(p));
+    if (prev !== undefined && at - prev < gapMs) return false;
+    last.set(subjectOf(p), at);
+    return true;
+  });
+}
+
 // Stores the points. A point the same sender already sent for the same moment
 // is a duplicate and ignored, so a batch sent again adds nothing. Points older
 // than ones already held are stored too: a device that was offline sends its
 // backlog late. A driver's own points name the truck they sat in then.
+// A sender keeps at most one point per limits.minIntervalSeconds for each truck
+// or driver (a closer one counts as a duplicate), so what one sender can hold
+// inside the retention is bounded, and stores at most limits.hourlyLimit points
+// in any hour (a batch that would pass it is refused whole, 429). Both are
+// judged under a per-sender lock, so concurrent batches can't each slip under.
 export async function recordPositions(
   tx: Tx,
   actor: SignedIn,
   source: PositionSource,
   given: PositionPoint[],
+  limits: PositionLimits,
 ): Promise<RecordedPositions> {
   if (!given.length) return { accepted: 0, duplicates: 0, points: [] };
   let points = given;
@@ -84,10 +111,32 @@ export async function recordPositions(
         throw driverUnavailable("No driver has one of these driverId values");
     }
   }
+  const fresh = await unspacedFromHeld(
+    tx,
+    actor.principalId,
+    spaced(points, limits.minIntervalSeconds * 1000),
+    limits,
+  );
+  if (!fresh.length) return { accepted: 0, duplicates: given.length, points: [] };
+  const window = await tx.execute<{ n: number; wait: number | null }>(sql`
+    select count(*)::int as n,
+           ceil(extract(epoch from min(received_at) + interval '1 hour' - now()))::int as wait
+    from ${position}
+    where reported_by = ${actor.principalId}::uuid and received_at > now() - interval '1 hour'`);
+  const held = Number(window.rows[0]?.n ?? 0);
+  if (held + fresh.length > limits.hourlyLimit) {
+    console.warn(
+      `positions: sender ${actor.principalId} refused, ${held} stored in the last hour (POSITION_HOURLY_LIMIT ${limits.hourlyLimit})`,
+    );
+    throw tooManyRequests(
+      `At most ${limits.hourlyLimit} positions are stored per sender per hour`,
+      Math.max(1, Number(window.rows[0]?.wait ?? 60)),
+    );
+  }
   const rows = await tx
     .insert(position)
     .values(
-      points.map((p) => ({
+      fresh.map((p) => ({
         truckId: p.truckId,
         driverId: p.driverId,
         recordedAt: p.recordedAt,
@@ -110,7 +159,33 @@ export async function recordPositions(
       lat: position.lat,
       lng: position.lng,
     });
-  return { accepted: rows.length, duplicates: points.length - rows.length, points: rows };
+  return { accepted: rows.length, duplicates: given.length - rows.length, points: rows };
+}
+
+// Takes the sender's lock, then drops the points within the interval of one
+// the sender already holds for the same subject (the same moment included).
+async function unspacedFromHeld(
+  tx: Tx,
+  principalId: string,
+  points: PositionPoint[],
+  limits: PositionLimits,
+): Promise<PositionPoint[]> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`position:${principalId}`}))`);
+  const near = await tx.execute<{ i: number }>(sql`
+    select v.i from (values ${sql.join(
+      points.map(
+        (p, i) => sql`(${i}::int, ${p.recordedAt.toISOString()}::timestamptz, ${subjectOf(p)}::uuid)`,
+      ),
+      sql`, `,
+    )}) as v(i, at, subject)
+    where exists (
+      select 1 from ${position} p
+      where p.reported_by = ${principalId}::uuid
+        and p.recorded_at > v.at - ${limits.minIntervalSeconds}::int * interval '1 second'
+        and p.recorded_at < v.at + ${limits.minIntervalSeconds}::int * interval '1 second'
+        and coalesce(p.driver_id, p.truck_id) = v.subject)`);
+  const drop = new Set(near.rows.map((r) => Number(r.i)));
+  return points.filter((_, i) => !drop.has(i));
 }
 
 export type PositionQuery = {

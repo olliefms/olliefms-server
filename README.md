@@ -630,6 +630,8 @@ only. Settings, with their defaults:
 | `GEOFENCE_RADIUS_METERS` | `400` | For a facility that sets no `geofenceRadiusMeters` (50 to 5000) |
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long inside (or outside) before it counts |
 | `POSITION_RETENTION_DAYS` | `180` | Older positions are deleted daily; `0` keeps them |
+| `POSITION_MIN_INTERVAL_SECONDS` | `5` | Each sender keeps at most one point per this many seconds for each truck or driver (1 to 3600); a closer one counts as a duplicate |
+| `POSITION_HOURLY_LIMIT` | `20000` | The most points one sender stores in any hour (1000 to 1000000); a batch past it is refused 429 with `Retry-After` |
 
 The geofence and pruning are background jobs, so some instance needs
 `JOBS=on`. Migration 0041 marks every actual time already recorded as

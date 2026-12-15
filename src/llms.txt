@@ -440,7 +440,9 @@ the caller's own: a truck device's truck, or a driver's driver profile (the serv
 at each point); naming `truckId` or `driverId` then is 422 `position-subject`, as is a caller with no driver profile.
 `positions:write` (service accounts only) names `truckId` or `driverId` on every point (409 `asset-unavailable` or
 `driver-unavailable` for an unknown one). A point the same sender already sent for the same `recordedAt` is a duplicate
-and ignored; older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
+and ignored, as is one within `POSITION_MIN_INTERVAL_SECONDS` (default 5) of one the sender holds or sends earlier for the
+same truck or driver; a batch that would take the sender past `POSITION_HOURLY_LIMIT` (default 20000) points stored in
+the last hour is 429 `too-many-requests` with `Retry-After`, and nothing in it is stored; older points than ones held are kept; (0, 0) and points more than 15 minutes ahead are 400. Positions write
 no events. GET /v1/positions `{truckId | driverId, from?, to?, limit? (max 1000), cursor?}` (oldest first) and GET
 /v1/positions/latest `{truckId?}` (each active truck's newest point, as `{truck, position}`) need `positions:read`.
 

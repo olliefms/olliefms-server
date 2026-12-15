@@ -1,11 +1,11 @@
-import { and, asc, eq, gt, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gt, ne, or, type SQL, sql } from "drizzle-orm";
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { type CheckCallStatus, checkCall, type DelayReason, trip, tripStop } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
-import { Problem, tripState } from "../http/problems.js";
+import { Problem, tooManyRequests, tripState } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { type TripRow, updateTripStop } from "../trips/store.js";
 
@@ -16,6 +16,54 @@ import { type TripRow, updateTripStop } from "../trips/store.js";
 
 export const CHECK_CALL_KIND = "check_call" as const;
 const FUTURE_SLACK_MS = 15 * 60_000;
+
+// How often one caller may record (R26). Each call with an ETA holds the fleet
+// lock until commit, and a delayed or issue call wakes the office, so a caller
+// in a loop would otherwise stall every fleet write and bury real alerts.
+export const CHECK_CALL_LIMITS = {
+  sameReport: { calls: 1, seconds: 60 },
+  perPrincipalPerTrip: { calls: 3, seconds: 60 },
+  perPrincipal: { calls: 30, seconds: 60 },
+  perTrip: { calls: 6, seconds: 600 },
+  // One office alert of each kind per trip in this window; later calls are
+  // still recorded and still write their event.
+  alertCoalesceSeconds: 900,
+} as const;
+
+// Held, as a try lock, by the caller's own check call until commit: a second
+// one from the same principal while the first is open is refused, not queued.
+const CHECK_CALL_CALLER_LOCK = 0x63636c6c;
+
+const recentCount = async (tx: Tx, where: SQL | undefined, seconds: number) => {
+  const [r] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(checkCall)
+    .where(and(where, sql`${checkCall.createdAt} > now() - make_interval(secs => ${seconds})`));
+  return r?.n ?? 0;
+};
+
+async function claimCaller(tx: Tx, actor: SignedIn, tripId: string, status: CheckCallStatus): Promise<void> {
+  const held = await tx.execute<{ ok: boolean }>(
+    sql`select pg_try_advisory_xact_lock(${CHECK_CALL_CALLER_LOCK}::int, hashtext(${actor.principalId})) as ok`,
+  );
+  if (!held.rows[0]?.ok)
+    throw tooManyRequests("Another check call from this caller is still being recorded", 1);
+  const { sameReport: same, perPrincipalPerTrip: one, perPrincipal: all } = CHECK_CALL_LIMITS;
+  const mine = eq(checkCall.createdBy, actor.principalId);
+  const onTrip = and(mine, eq(checkCall.tripId, tripId));
+  if ((await recentCount(tx, and(onTrip, eq(checkCall.status, status)), same.seconds)) >= same.calls)
+    throw tooManyRequests(
+      "The same report on this trip was recorded moments ago; try again shortly",
+      same.seconds,
+    );
+  if ((await recentCount(tx, onTrip, one.seconds)) >= one.calls)
+    throw tooManyRequests(
+      "Too many check calls on this trip from this caller; try again shortly",
+      one.seconds,
+    );
+  if ((await recentCount(tx, mine, all.seconds)) >= all.calls)
+    throw tooManyRequests("Too many check calls from this caller; try again shortly", all.seconds);
+}
 
 export type CheckCallRow = typeof checkCall.$inferSelect;
 
@@ -50,6 +98,9 @@ export async function recordCheckCall(
   const recordedAt = input.recordedAt ?? now;
   if (recordedAt.getTime() > now.getTime() + FUTURE_SLACK_MS)
     throw badInput("recordedAt: must not be in the future");
+  // The caller's own limits come before the fleet lock, so a refused call
+  // never holds it.
+  await claimCaller(tx, actor, tripId, input.status);
   // A call with an ETA writes the stop, so it takes the fleet lock before any
   // trip row, as every trip write does. Then a share lock: the trip keeps its
   // status and drivers until this commits.
@@ -59,6 +110,9 @@ export async function recordCheckCall(
   if (row.status !== "dispatched" && row.status !== "in_transit") {
     throw tripState("Check calls are recorded on a dispatched or moving trip");
   }
+  const { perTrip } = CHECK_CALL_LIMITS;
+  if ((await recentCount(tx, eq(checkCall.tripId, tripId), perTrip.seconds)) >= perTrip.calls)
+    throw tooManyRequests("Too many check calls on this trip; try again later", perTrip.seconds);
   const crew = [row.driverId, row.coDriverId].filter((d): d is string => d !== null);
   // A driver's own call is theirs; anyone else may name one of the trip's drivers.
   const driverId =
@@ -121,8 +175,16 @@ export async function recordCheckCall(
       owners: { driverIds: crew, truckId: row.truckId },
     },
   });
-  // A delayed or issue call tells the office (R25), naming the event above.
-  if (created.status === "delayed" || created.status === "issue") {
+  // A delayed or issue call tells the office (R25), naming the event above,
+  // unless one of the same status on this trip already did so lately.
+  if (
+    (created.status === "delayed" || created.status === "issue") &&
+    (await recentCount(
+      tx,
+      and(eq(checkCall.tripId, tripId), eq(checkCall.status, created.status), ne(checkCall.id, created.id)),
+      CHECK_CALL_LIMITS.alertCoalesceSeconds,
+    )) === 0
+  ) {
     raiseNotification(tx, {
       type: created.status === "delayed" ? "check_call.delayed" : "check_call.issue",
       entity: { kind: CHECK_CALL_KIND, id: created.id },

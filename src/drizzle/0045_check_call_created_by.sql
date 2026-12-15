@@ -1,0 +1,1 @@
+CREATE INDEX "check_call_created_by_idx" ON "check_call" USING btree ("created_by","created_at");

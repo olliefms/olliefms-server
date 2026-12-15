@@ -15,6 +15,10 @@ For whoever sets up and administers an olliefms server. The rules are in
   backlog. A point the same sender already sent for the same moment is
   ignored, so a batch can be sent again after a timeout. Positions are kept in
   their own table, never in the event journal, and write no events.
+  Each sender keeps at most one point per `POSITION_MIN_INTERVAL_SECONDS` for
+  each truck or driver, and stores at most `POSITION_HOURLY_LIMIT` points in
+  any hour, so one account or device cannot fill the database (see
+  "Limits per sender" below).
 - **Check calls** (`/v1/trips/{id}/check-calls`, `/v1/check-calls`): status
   reports on a dispatched or moving trip: en route, at a stop, delayed (with a
   reason: traffic, weather, breakdown, shipper or receiver, driver, hours of
@@ -73,6 +77,8 @@ Create one with the admin CLI or `/v1/idp/clients` (see the README's
 | `GEOFENCE_RADIUS_METERS` | `400` | The radius, 50 to 5000 metres, for a facility that sets none. Set one per facility with `geofenceRadiusMeters` (50 to 5000; `null` goes back to this default). |
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long a truck must stay inside before it has arrived, and outside before it has left, 0 to 3600. |
 | `POSITION_RETENTION_DAYS` | `180` | Positions older than this are deleted, in batches, daily. `0` keeps them for ever. |
+| `POSITION_MIN_INTERVAL_SECONDS` | `5` | 1 to 3600. Each sender keeps at most one point per this many seconds for each truck or driver; a closer point (in the batch, or next to one already held) is ignored and counted in `duplicates`. |
+| `POSITION_HOURLY_LIMIT` | `20000` | 1000 to 1000000. The most points one sender (a device, a driver, a service account) stores in any hour, counted by when they arrived. A batch that would pass it is refused whole, 429 `too-many-requests` with `Retry-After`, and nothing in it is stored. |
 
 A truck leaving counts only once it is beyond 1.2 times the radius, so GPS
 jitter at the edge does not flap a stop. Big yards and distribution centres
@@ -101,6 +107,34 @@ bundled data.
   the next trip in its chain, credited to whoever dispatched the one delivered.
 - The trip's update event for a geofence time has the system as its actor and
   `source: "geofence"` in its payload.
+
+## Limits per sender
+
+Without a cap, any driver, truck device or telematics account could send
+batch after batch of new timestamps, and since pruning removes only points
+older than the retention, the table would grow until the disk filled.
+
+- **Spacing.** `POSITION_MIN_INTERVAL_SECONDS` bounds what one sender holds
+  inside the retention: one point per interval for each truck or driver (a
+  telematics account per subject it names). Set it at or below the fleet's
+  fastest reporting interval; points closer than that are thinned, not
+  refused, so a batch with them still succeeds.
+- **Rate.** `POSITION_HOURLY_LIMIT` bounds how fast a sender adds points. At
+  the defaults a device reporting every 5 seconds sends 720 an hour, and an
+  offline backlog of a day goes up within the hour. A telematics account
+  that reports a whole fleet sends for every truck at once: raise the limit
+  to cover the fleet (trucks times points per truck per hour), with headroom
+  for backlogs.
+- A refused batch logs `positions: sender <principal id> refused, ...` as a
+  warning; alert on it. The sender gets 429 with `Retry-After` and can retry
+  or split the batch. To see who sends most:
+  `select reported_by, count(*) from position where received_at > now() - interval '1 hour' group by 1 order by 2 desc;`
+  To take a device or account out, revoke the device or disable the principal.
+- Both are judged in the batch's transaction under a per-sender advisory
+  lock, so concurrent batches from one sender, on any instance, are counted
+  together. Migration `0045` adds the index `position_received_idx` the hourly
+  count uses; on a large `position` table it takes a while to build at
+  upgrade.
 
 ## Several instances
 

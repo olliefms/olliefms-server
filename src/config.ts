@@ -577,7 +577,9 @@ export type GeofenceMode = (typeof GEOFENCE_MODES)[number];
 
 // Positions and the facility geofence (src/positions/). GEOFENCE: on fills
 // arrivals and departures, arrival only arrivals, off neither.
-// POSITION_RETENTION_DAYS 0 keeps positions for ever.
+// POSITION_RETENTION_DAYS 0 keeps positions for ever. Each sender keeps at
+// most one point per POSITION_MIN_INTERVAL_SECONDS for each truck or driver,
+// and stores at most POSITION_HOURLY_LIMIT points in any hour.
 function positionsConfig(env: NodeJS.ProcessEnv) {
   const mode = isSet(env.GEOFENCE) ? (env.GEOFENCE as string) : "on";
   if (!(GEOFENCE_MODES as readonly string[]).includes(mode)) fail("GEOFENCE", "must be on, arrival or off");
@@ -586,6 +588,14 @@ function positionsConfig(env: NodeJS.ProcessEnv) {
     geofenceRadiusMeters: wholeIn("GEOFENCE_RADIUS_METERS", env.GEOFENCE_RADIUS_METERS, 50, 5000, 400),
     geofenceDwellSeconds: wholeIn("GEOFENCE_DWELL_SECONDS", env.GEOFENCE_DWELL_SECONDS, 0, 3600, 120),
     retentionDays: wholeIn("POSITION_RETENTION_DAYS", env.POSITION_RETENTION_DAYS, 0, 36500, 180),
+    minIntervalSeconds: wholeIn(
+      "POSITION_MIN_INTERVAL_SECONDS",
+      env.POSITION_MIN_INTERVAL_SECONDS,
+      1,
+      3600,
+      5,
+    ),
+    hourlyLimit: wholeIn("POSITION_HOURLY_LIMIT", env.POSITION_HOURLY_LIMIT, 1000, 1_000_000, 20_000),
   };
 }
 export type PositionsConfig = ReturnType<typeof positionsConfig>;

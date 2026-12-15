@@ -264,22 +264,32 @@ describe("positions", () => {
     } as unknown as SignedIn;
     const at = minutesAgo(2);
     const recorded = await t.db.transaction((tx) =>
-      recordPositions(tx, actor, "integration", [
-        { recordedAt: at, ...near(PICKUP, 9_000), truckId: truck.id, driverId: null },
-      ]),
+      recordPositions(
+        tx,
+        actor,
+        "integration",
+        [{ recordedAt: at, ...near(PICKUP, 9_000), truckId: truck.id, driverId: null }],
+        t.config.positions,
+      ),
     );
     expect(recorded.accepted).toBe(1);
     await expect(
       t.db.transaction((tx) =>
-        recordPositions(tx, actor, "integration", [
-          {
-            recordedAt: at,
-            lat: 35,
-            lng: -90,
-            truckId: "00000000-0000-7000-8000-000000000000",
-            driverId: null,
-          },
-        ]),
+        recordPositions(
+          tx,
+          actor,
+          "integration",
+          [
+            {
+              recordedAt: at,
+              lat: 35,
+              lng: -90,
+              truckId: "00000000-0000-7000-8000-000000000000",
+              driverId: null,
+            },
+          ],
+          t.config.positions,
+        ),
       ),
     ).rejects.toMatchObject({ status: 409 });
   });

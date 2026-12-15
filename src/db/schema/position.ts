@@ -57,6 +57,8 @@ export const position = pgTable(
     uniqueIndex("position_reported_once").on(table.reportedBy, table.recordedAt),
     index("position_truck_idx").on(table.truckId, table.recordedAt),
     index("position_driver_idx").on(table.driverId, table.recordedAt),
+    // For the per-sender hourly limit (POSITION_HOURLY_LIMIT).
+    index("position_received_idx").on(table.reportedBy, table.receivedAt),
     // For pruning by age.
     index("position_recorded_idx").on(table.recordedAt),
     check("position_subject", sql`${table.truckId} is not null or ${table.driverId} is not null`),

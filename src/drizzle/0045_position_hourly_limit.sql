@@ -1,0 +1,1 @@
+CREATE INDEX "position_received_idx" ON "position" USING btree ("reported_by","received_at");

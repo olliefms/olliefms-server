@@ -46,14 +46,21 @@ async function claimCaller(tx: Tx, actor: SignedIn, tripId: string, status: Chec
   const held = await tx.execute<{ ok: boolean }>(
     sql`select pg_try_advisory_xact_lock(${CHECK_CALL_CALLER_LOCK}::int, hashtext(${actor.principalId})) as ok`,
   );
-  if (!held.rows[0]?.ok) throw tooManyRequests("Another check call from this caller is still being recorded", 1);
+  if (!held.rows[0]?.ok)
+    throw tooManyRequests("Another check call from this caller is still being recorded", 1);
   const { sameReport: same, perPrincipalPerTrip: one, perPrincipal: all } = CHECK_CALL_LIMITS;
   const mine = eq(checkCall.createdBy, actor.principalId);
   const onTrip = and(mine, eq(checkCall.tripId, tripId));
   if ((await recentCount(tx, and(onTrip, eq(checkCall.status, status)), same.seconds)) >= same.calls)
-    throw tooManyRequests("The same report on this trip was recorded moments ago; try again shortly", same.seconds);
+    throw tooManyRequests(
+      "The same report on this trip was recorded moments ago; try again shortly",
+      same.seconds,
+    );
   if ((await recentCount(tx, onTrip, one.seconds)) >= one.calls)
-    throw tooManyRequests("Too many check calls on this trip from this caller; try again shortly", one.seconds);
+    throw tooManyRequests(
+      "Too many check calls on this trip from this caller; try again shortly",
+      one.seconds,
+    );
   if ((await recentCount(tx, mine, all.seconds)) >= all.calls)
     throw tooManyRequests("Too many check calls from this caller; try again shortly", all.seconds);
 }

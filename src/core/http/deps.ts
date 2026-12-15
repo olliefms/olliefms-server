@@ -3,6 +3,7 @@ import type { Db } from "../../db/client.js";
 import type { BlobStore } from "../../documents/blobStore.js";
 import type { NotificationBus } from "../../events/bus.js";
 import type { EventBus } from "../../events/stream.js";
+import type { ModuleHost } from "../../modules/host.js";
 import type { BuiltinAccounts } from "../auth/builtin.js";
 import type { IssuerVerifier } from "../auth/issuer.js";
 import type { UserinfoSource } from "../auth/userinfo.js";
@@ -36,6 +37,9 @@ export type AppDeps = {
   // not wait for its next poll. Absent: jobs are found at the next poll, by
   // whichever instance runs one.
   jobs?: { wake(): void };
+  // The loaded modules (OLLIE_MODULES), from a composition root. Absent: none,
+  // and /v1/modules lists nothing.
+  modules?: ModuleHost;
   // Where document bytes live. Defaults to the store DOCUMENT_STORE names.
   blobStore?: BlobStore;
 };

@@ -997,6 +997,7 @@ Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only 
 | running | `RetryableJobError` [attempts < max_attempts] | queued (`run_after` = now + backoff, at least Retry-After) |
 | running | `RetryableJobError` at max_attempts, any other error, or a lapsed claim past max_attempts | failed (`giveUp` first) |
 | running [a queued job has its dedupe key] | `RetryableJobError`, any other error, or a lapsed claim past max_attempts | deleted (no retry, no `giveUp`) |
+| running | `HeldJobError` (a module job while its module is disabled, section 34) | queued (`run_after` = now + hold, the claim's attempt given back) |
 
 Invariants:
 
@@ -1358,3 +1359,33 @@ Invariants:
 - **X7.** `(source, external_ref)` is unique when `external_ref` is set (409 `expense-external-ref-taken`), so an import can never add one transaction twice.
 - **X8.** Reads: `expenses:read` reaches all, `expenses:read:self` those whose `driver_id` is the caller's driver profile (a device reaches none). `payEffect` needs `pay:read`, except on a driver's own. Events `expense.created`, `expense.updated` (old and new values, masked like the expense), `expense.reviewed`, `expense.voided` and `expense.deleted` are shown to `expenses:read`.
 - **X9.** A review by someone other than the submitter raises `expense.reviewed` to the submitter (section 17).
+
+---
+
+## 34. Module
+
+Since migration 0045 (the module host, ADR 0002 phase 1). One `module_state` row per module this instance has ever loaded, keyed by name (tenant and name in phase 2), created disabled at boot or by a CLI command and never deleted. Written only by `src/modules/state.ts`; the administrator operations are `src/modules/ops.ts`, used by the API (`src/modules/routes.ts`) and the CLI (`src/modules/cli.ts`), each in one read-committed transaction with its `admin_audit` row and the row locked first. Explicit: `enabled`, `connection_status` (CHECK `module_state_connection`). Event delivery is one `module.events` job per module (dedupe key `module.events:<name>`, `delivery` lane) following `event_cursor`.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | module loaded (`ensureStates`) | disabled, cursor null, not connected |
+| disabled | enable | enabled, cursor = newest event id, delivery error cleared, delivery queued |
+| enabled [delivery error] | enable | enabled, delivery error cleared, delivery queued from the cursor |
+| enabled | disable | disabled (cursor kept; delivery job ends at its next run) |
+| enabled | delivery handles an event | cursor = that event's id |
+| enabled | delivery finds no more wanted events up to the journal head it read | cursor = that head; next run in 60 s or when a wanted event is written |
+| enabled | delivery gives up (non-retryable error, or 25 tries) | enabled, `delivery_error` set; no delivery job |
+| any | settings put | settings replaced, secrets set, kept or cleared |
+| not connected or error | connect callback with a live state | connected (credentials encrypted, account) |
+| connected | the module reports its credentials refused | error (credentials kept) |
+| connected or error | disconnect | not connected (credentials null) |
+
+Invariants:
+
+- **M1.** A module receives an event only while enabled, only events written after its last enable from disabled, and each wanted event at least once, in id order: the cursor moves only forward (`greatest`), and only past an event once its handler returned or past events it does not subscribe to. Event ids commit in id order (section 5, #19), so the cursor never passes an event that has yet to commit.
+- **M2.** A failing event holds that module's later events and no other module's.
+- **M3.** A module job (`<name>.<kind>`) runs only while its module is enabled; otherwise it is held (section 21), never failed for that.
+- **M4.** Secret settings and credentials are stored only as AES-256-GCM ciphertext bound to module and field (`src/modules/secrets.ts`), are never returned by the API or CLI, and are never written to `admin_audit` (only setting names).
+- **M5.** A connect state (`module_connect_state`) is stored as a SHA-256 hash, is single use (deleted when taken, whatever follows) and lives 10 minutes. The module's `start` and `finish` run outside any transaction.
+- **M6.** A module's tables live in schema `mod_<name>`, migrated at boot after the core under `MIGRATION_LOCK`; removing a module from `OLLIE_MODULES` deletes nothing.
+

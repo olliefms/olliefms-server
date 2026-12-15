@@ -11,6 +11,10 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 
+The module API in src/module-api/ (the @olliefms/module-api package, built
+from packages/module-api/) is also licensed under the Apache License, version
+2.0 (packages/module-api/LICENSE), so modules may use it under any licence.
+
 "OllieFMS" is a trademark of OG Holdings US, Inc. The licences above grant no
 right to use it; TRADEMARKS.md says how you may refer to it.
 

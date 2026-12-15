@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2026 OG Holdings US, Inc.
+//
+// @olliefms/module-api: everything an OllieFMS module may rely on. This
+// directory is the designated Module Interface (docs/legal/MODULE-INTERFACE.md)
+// and is also licensed under the Apache License, version 2.0, so a module may
+// compile against it under any licence. It imports nothing from the server and
+// nothing from npm: the server implements it, a module consumes it.
+//
+// A module is an npm package whose default export (or `module` export) is the
+// value defineModule returns. The server loads the packages named in
+// OLLIE_MODULES at boot (docs/operations/modules.md). A module never adds an
+// HTTP route: the core owns the API (docs/adr/0002-modules-and-tenancy.md).
+
+// The version of this interface. A module names the versions it supports in
+// `coreApi`; until 1.0.0 a minor version may break modules written for an
+// earlier one.
+export const MODULE_API_VERSION = "0.1.0";
+
+// --- Settings -------------------------------------------------------------
+
+type FieldBase = {
+  // Shown to administrators beside the field.
+  description?: string;
+  // Refused when missing (a secret field: when not set).
+  required?: boolean;
+  // Write-only: stored encrypted (MODULES_SECRET_KEY), never returned to any
+  // client, handed only to the module's own code.
+  secret?: boolean;
+};
+
+export type StringField = FieldBase & {
+  type: "string";
+  default?: string;
+  minLength?: number;
+  maxLength?: number;
+  // A JavaScript regular expression, without flags, the whole value must match.
+  pattern?: string;
+};
+export type IntegerField = FieldBase & {
+  type: "integer";
+  default?: number;
+  minimum?: number;
+  maximum?: number;
+};
+export type BooleanField = FieldBase & { type: "boolean"; default?: boolean };
+export type EnumField = FieldBase & { type: "enum"; values: readonly string[]; default?: string };
+
+export type SettingField = StringField | IntegerField | BooleanField | EnumField;
+
+// Builders, so a module writes `setting.string({ required: true })`.
+export const setting = {
+  string: (f: Omit<StringField, "type"> = {}): StringField => ({ ...f, type: "string" }),
+  integer: (f: Omit<IntegerField, "type"> = {}): IntegerField => ({ ...f, type: "integer" }),
+  boolean: (f: Omit<BooleanField, "type"> = {}): BooleanField => ({ ...f, type: "boolean" }),
+  enum: (values: readonly string[], f: Omit<EnumField, "type" | "values"> = {}): EnumField => ({
+    ...f,
+    type: "enum",
+    values,
+  }),
+};
+
+export type SettingValue = string | number | boolean;
+export type SettingValues = Record<string, SettingValue>;
+
+// --- What the server hands a module --------------------------------------
+
+// A query against the server's Postgres database, with search_path set to the
+// module's own schema (mod_<name>) and then public. By contract a module writes
+// only its own schema: core records change only through the core.
+export type QueryResult<R> = { rows: R[]; rowCount: number };
+
+export type ModuleTx = {
+  query<R = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<QueryResult<R>>;
+  // Queues one of this module's jobs, committed with the transaction.
+  enqueue(kind: string, payload?: Record<string, unknown>, options?: EnqueueOptions): Promise<void>;
+};
+
+export type ModuleDb = ModuleTx & {
+  // Runs fn in one transaction (read committed); a throw rolls it back.
+  transaction<T>(fn: (tx: ModuleTx) => Promise<T>): Promise<T>;
+};
+
+export type EnqueueOptions = {
+  // At most one waiting job per key; queueing again moves it to now (or
+  // runAfter) and takes the new payload. Scoped to the module.
+  dedupeKey?: string;
+  runAfter?: Date;
+};
+
+export type ModuleLog = {
+  info(message: string): void;
+  warn(message: string): void;
+  error(message: string): void;
+};
+
+export type ModuleContext = {
+  // The module's name.
+  readonly module: string;
+  // Its Postgres schema: mod_<name>.
+  readonly schema: string;
+  readonly db: ModuleDb;
+  // The module's settings as stored, secret fields included, defaults filled in.
+  settings(): Promise<SettingValues>;
+  // What the connect flow's finish returned, or null when not connected.
+  credentials(): Promise<Record<string, unknown> | null>;
+  // Records that the connection no longer works (for example the outside
+  // system refused the credentials); administrators see the reason.
+  connectionFailed(reason: string): Promise<void>;
+  log: ModuleLog;
+};
+
+// One row of the server's event journal, as a module receives it. Payloads are
+// the core's own and may gain fields; never rely on a field the event's
+// documentation (docs/STATE_MACHINES.md) does not name.
+export type ModuleEvent = {
+  // The journal's id: increasing, delivered in this order.
+  id: string;
+  type: string;
+  occurredAt: string;
+  entityKind: string;
+  entityId: string;
+  secondaryKind: string | null;
+  secondaryId: string | null;
+  actorKind: string;
+  actorId: string | null;
+  severity: string;
+  payload: Record<string, unknown>;
+};
+
+// Thrown by a job or an event handler for a failure worth trying again later
+// (a service that was down or busy). Anything else gives up at once. The
+// server recognises it by `retryable`, so a module's own copy of this package
+// works too.
+export class RetryLater extends Error {
+  readonly retryable = true;
+  constructor(
+    message: string,
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+    this.name = "RetryLater";
+  }
+}
+
+// --- What a module declares ----------------------------------------------
+
+export type ModuleJob = {
+  // Short name; the job's kind is `<module>.<kind>`.
+  kind: string;
+  // default: one at a time on each instance, shared with the core's own
+  // default jobs. delivery: several at once, for calls to outside systems.
+  lane: "default" | "delivery";
+  // Tries before giving up (default 5).
+  maxAttempts?: number;
+  // Wait before a retry: base doubled each time, up to cap (default 10 s, 1 h).
+  backoff?: { baseMs: number; capMs: number };
+  // May run more than once (a lapsed claim is taken again), so it must be safe
+  // to repeat.
+  run(payload: Record<string, unknown>, ctx: ModuleContext): Promise<void>;
+};
+
+export type EventSubscription = {
+  // Event types, exact ("trip.dispatched") or a prefix ending in ".*" ("trip.*").
+  types: readonly string[];
+  // Called once per event, at least once, in journal order. A throw holds this
+  // module's later events until it succeeds (RetryLater) or gives up.
+  handle(event: ModuleEvent, ctx: ModuleContext): Promise<void>;
+};
+
+export type ConnectFlow = {
+  // Where to send the administrator's browser: the outside system's authorize
+  // URL, carrying `state` and `redirectUri` unchanged.
+  start(input: { redirectUri: string; state: string; settings: SettingValues }): Promise<{ url: string }>;
+  // Called with the query the outside system sent back to redirectUri (state
+  // already checked). Returns what the module's code will need later, stored
+  // encrypted, and a label naming the connected account for administrators.
+  finish(input: {
+    redirectUri: string;
+    query: Record<string, string>;
+    settings: SettingValues;
+  }): Promise<{ credentials: Record<string, unknown>; account?: string }>;
+  // Optional: revoke at the outside system when an administrator disconnects.
+  // A failure is logged; the credentials are dropped either way.
+  disconnect?(input: { credentials: Record<string, unknown>; settings: SettingValues }): Promise<void>;
+};
+
+export type CommandResult = { data: Record<string, unknown>; text: string[] };
+
+export type ModuleCommand = {
+  // Words after the module's name: `olliefms <module> <name>`.
+  name: string;
+  synopsis?: string;
+  summary: string;
+  // The fewest and most positional arguments (default none).
+  args?: [number, number];
+  options?: Record<string, { type: "string" | "boolean"; multiple?: boolean }>;
+  // Every run is recorded in the admin audit log with the module and command.
+  run(
+    input: {
+      positionals: string[];
+      string(name: string): string | undefined;
+      strings(name: string): string[];
+      flag(name: string): boolean;
+    },
+    ctx: ModuleContext,
+  ): Promise<CommandResult>;
+};
+
+export type ModuleDefinition = {
+  // Lowercase letters, digits and underscores, starting with a letter, at most
+  // 32 characters. Also the schema name (mod_<name>) and the job kind prefix.
+  name: string;
+  title: string;
+  description?: string;
+  publisher: string;
+  // The module's own version (semver).
+  version: string;
+  // An SPDX licence expression.
+  license: string;
+  // The versions of this interface the module works with: "^0.1.0", "~0.1.2"
+  // or an exact version.
+  coreApi: string;
+  // Absolute path of a folder of SQL migrations in drizzle-kit's format
+  // (meta/_journal.json beside the .sql files), for example
+  // fileURLToPath(new URL("../migrations", import.meta.url)). They run at boot
+  // in schema mod_<name>, after the core's.
+  migrations?: string;
+  settings?: Record<string, SettingField>;
+  connect?: ConnectFlow;
+  events?: EventSubscription;
+  jobs?: readonly ModuleJob[];
+  commands?: readonly ModuleCommand[];
+};
+
+export type OllieModule = ModuleDefinition & { readonly moduleApi: typeof MODULE_API_VERSION };
+
+// Marks a definition as a module built against this version of the interface.
+export function defineModule(definition: ModuleDefinition): OllieModule {
+  return { ...definition, moduleApi: MODULE_API_VERSION };
+}

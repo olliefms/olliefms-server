@@ -167,3 +167,48 @@ describe("the module boundary", () => {
     expect(bad).toEqual([]);
   });
 });
+
+// The module interface (docs/adr/0002-modules-and-tenancy.md, section 4):
+// src/module-api imports nothing, and a module imports nothing of the server
+// but @olliefms/module-api. Only the composition roots load a module's code.
+describe("the module interface boundary", () => {
+  const apiFiles = all.filter((f) => f.rel.startsWith("src/module-api/"));
+  const examples = files(join(ROOT, "examples")).map((path) => ({
+    path,
+    rel: relative(ROOT, path),
+    text: readFileSync(path, "utf8"),
+  }));
+
+  it("keeps src/module-api free of every import", () => {
+    expect(apiFiles.length).toBeGreaterThan(0);
+    const bad = apiFiles.flatMap((f) =>
+      importsOf(f.text)
+        .filter((i) => !(i.spec.startsWith("./") && target(f.path, i.spec).startsWith("src/module-api/")))
+        .map((i) => `${f.rel}: ${i.spec}`),
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("lets a module import only @olliefms/module-api, node built-ins and its own files", () => {
+    expect(examples.length).toBeGreaterThan(0);
+    const bad = examples.flatMap((f) =>
+      importsOf(f.text)
+        .filter((i) => {
+          if (i.spec === "@olliefms/module-api" || i.spec.startsWith("node:")) return false;
+          if (!i.spec.startsWith(".")) return true;
+          return !resolve(dirname(f.path), i.spec).startsWith(dirname(f.path));
+        })
+        .map((i) => `${f.rel}: ${i.spec}`),
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("loads module code only from src/modules/load.ts, which only the composition roots use", () => {
+    const loaders = core.filter((f) =>
+      importsOf(f.text).some(
+        (i) => i.spec.startsWith(".") && target(f.path, i.spec) === "src/modules/load.ts",
+      ),
+    );
+    expect(loaders.map((f) => f.rel).sort()).toEqual(["src/boot.ts", "src/cli/run.ts"]);
+  });
+});

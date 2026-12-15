@@ -64,6 +64,14 @@ const DETAIL_FIELDS = {
   "document purge": ["archivedBefore", "documents", "kept", "files"],
   "webhook disable": ["webhookId", "principalId", "url", "changed"],
   "push rotate-key": ["dropped"],
+  "module enable": ["module", "changed", "resumed", "credentialKind"],
+  "module disable": ["module", "changed", "credentialKind"],
+  // Setting names only, never a value.
+  "module settings set": ["module", "fields", "secretsSet", "secretsCleared", "credentialKind"],
+  "module connect": ["module", "account", "credentialKind"],
+  "module disconnect": ["module", "changed", "credentialKind"],
+  // A module's own command (olliefms <module> <command>): which one, never its arguments.
+  "module command": ["module", "command"],
   "idp key rotate": ["kid", "alg", "retired"],
   "idp client add": [
     "clientId",

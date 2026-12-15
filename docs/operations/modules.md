@@ -1,0 +1,197 @@
+# Modules: installing and running
+
+For whoever deploys and administers an olliefms server. The design is in
+`docs/adr/0002-modules-and-tenancy.md`; the interface modules are written
+against is `src/module-api/` (published as `@olliefms/module-api`); the code
+rules are in `AGENTS.md`; the states are in `docs/STATE_MACHINES.md`, section 34.
+
+## What a module is
+
+A module is an npm package that the server loads at boot and runs in its own
+process. It can:
+
+- keep its own tables, in its own Postgres schema `mod_<name>`, created by its
+  own migrations;
+- receive the server's journal events it subscribes to, in order, at least once;
+- run background jobs (`<name>.<kind>`) in the server's job runner;
+- declare settings, some of them secret, that administrators edit through the
+  API or the CLI;
+- connect to an outside system through a browser sign-in (OAuth or similar),
+  keeping the credentials it gets back;
+- add CLI commands (`olliefms <name> <command>`).
+
+A module adds no HTTP routes. The core owns the whole API, so every client works
+the same against every server whatever modules it runs; modules are configured
+through the generic `/v1/modules` routes. Backends that replace what a core
+feature does behind its routes (accounting, positions, invoice delivery) come
+later, one feature area at a time.
+
+A module runs in the server process with the server's database access. It is
+trusted code: install only modules you trust as much as the server itself. The
+server does not yet check signatures on module packages.
+
+No module ships with the server. `examples/modules/hello` is a sample that shows
+every part of the interface.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `OLLIE_MODULES` | empty | Comma-separated modules to load, in order: npm package names, resolved from the server's own `node_modules`, or absolute paths to a package folder or its entry file. Empty loads none and changes nothing. An entry listed twice, or with spaces, fails boot. |
+| `MODULES_SECRET_KEY` | none | 32 random bytes in base64 (`openssl rand -base64 32`). Encrypts modules' secret settings and connect credentials in the database (AES-256-GCM). Required when any loaded module has a secret setting or a connect flow; boot fails naming the module otherwise. Every instance needs the same value. |
+
+A module that does not load, has an invalid definition, needs a module API
+version this server does not provide (its `coreApi` range), takes a reserved
+name, or shares a name with another module, fails boot with a message naming
+the `OLLIE_MODULES` entry. The CLI fails the same way, so check a new module
+with `olliefms module list` before restarting the server.
+
+Keep `MODULES_SECRET_KEY` with your other secrets and back it up: the database
+holds only ciphertext. There is no rotation yet. If the key is lost or changed,
+the stored secrets no longer decrypt: re-enter every secret setting, and
+disconnect and reconnect every connected module.
+
+## Installing a module
+
+Prepare the module's folder with its own dependencies installed (in it,
+`npm ci --omit=dev`, which brings its copy of `@olliefms/module-api`), then
+build your own image on top of the server's with that folder in it:
+
+```dockerfile
+FROM olliefms-server:latest
+COPY qbo/ /opt/modules/qbo/
+```
+
+and set `OLLIE_MODULES=/opt/modules/qbo`. Mounting the folder as a volume works
+the same way. A package name instead of a path is resolved from the server's own
+`/app/node_modules`, which suits a server built from source with the module
+added to its `package.json`.
+
+Restart every instance with the same `OLLIE_MODULES`. At boot the server applies
+the core's migrations, then each module's in its own schema, under the same
+lock, so instances booting together do not race. Each module gets a row in
+`module_state`, disabled.
+
+## Turning a module on and off
+
+A loaded module starts **disabled**: it gets no events, and its jobs wait. Look
+at its settings first, then enable it:
+
+```bash
+olliefms module list
+olliefms module enable qbo
+```
+
+or `PATCH /v1/modules/qbo` with `{"enabled": true}` (`system:admin`). Enabling
+starts event delivery at the newest event: nothing written before, or while it
+was off, is delivered. Disabling stops delivery and holds its jobs (they wait,
+looked at again every ten minutes, without using up their tries); enabling it
+again lets them run. Its settings, connection and data stay either way.
+
+Taking a module out of `OLLIE_MODULES` deletes nothing: its `module_state` row,
+its `mod_<name>` schema and its data stay, and its queued jobs wait unclaimed.
+Listing it again picks up where it was. To remove its data for good, drop the
+schema by hand once you are sure (`drop schema mod_qbo cascade`).
+
+## Settings and secrets
+
+`GET /v1/modules/{name}/settings` answers the module's settings as JSON Schema,
+the current values, and for each secret setting only whether it is set.
+`PUT` replaces them as a whole: a setting left out takes its default, a secret
+left out keeps its value, and `null` clears one. Secrets are never returned by
+the API or the CLI, never written to the audit log (only which settings
+changed), and are stored encrypted.
+
+## Connecting to an outside system
+
+A module with a connect flow is connected by an administrator in a browser:
+
+1. `POST /v1/modules/{name}/connect` (optionally with `returnTo`, a page on this
+   server's origin or one `CORS_ORIGINS` lists) answers a URL at the outside
+   system. It carries a single-use state, valid for 10 minutes.
+2. The administrator signs in there; the outside system sends the browser back
+   to `PUBLIC_BASE_URL/v1/modules/{name}/connect/callback`.
+3. The server checks the state, the module turns the answer into credentials,
+   and they are stored encrypted. The browser goes to `returnTo` with
+   `module=<name>&connect=connected` (or `connect=error`), or sees JSON.
+
+Register `PUBLIC_BASE_URL/v1/modules/{name}/connect/callback` as the redirect
+URI in the outside system's app settings. `DELETE /v1/modules/{name}/connect`
+drops the credentials and asks the module to revoke them there. When a module
+finds its credentials refused it marks the connection `error`, with a reason
+shown in `GET /v1/modules/{name}`; connect again to fix it.
+
+## Network
+
+The server itself makes no new outbound calls for modules. A module calls
+whatever its outside system needs; its documentation should say which hosts.
+The connect callback is a public route under `/v1`: a reverse proxy that only
+forwards some paths must forward `/v1/modules/*/connect/callback`.
+
+## Several instances
+
+Every instance must have the same `OLLIE_MODULES`, the same module versions and
+the same `MODULES_SECRET_KEY`. Module state is in the database, so enabling a
+module on one instance enables it everywhere. Event delivery runs as one
+`module.events` job per module in the `delivery` lane, on whichever instance
+claims it; when an event a module wants is written, the instance that sees it
+moves that job to now.
+
+## Upgrading
+
+Migration 0045 adds `module_state` and `module_connect_state`. It changes
+nothing for a server with no modules.
+
+A new version of a module may bring migrations; they run at the next boot. Roll
+back a module only to a version whose migrations match the database: a module's
+schema newer than the module makes `olliefms` commands stop with exit 5, as the
+core's does.
+
+## Events and failures
+
+A module's events are delivered one at a time in journal order. When its
+handler fails:
+
+- with a retryable error (the module says the outside system is busy), the
+  delivery waits and tries the same event again, with backoff, up to 25 times;
+- otherwise, or once retries run out, delivery stops at that event. Nothing
+  after it is delivered until an administrator resumes it. `GET /v1/modules`
+  and `olliefms module list` show `events.error`.
+
+To resume from the event that failed, enable the module again
+(`olliefms module enable <name>`, or `PATCH` with `{"enabled": true}`) once the
+cause is fixed. To skip what was missed instead, disable and then enable it:
+delivery starts again at the newest event.
+
+## Looking at modules
+
+```bash
+olliefms module list            # versions, on or off, event delivery, connection
+olliefms module list --json
+```
+
+In SQL:
+
+```sql
+-- Each module's state; credentials and secrets are ciphertext.
+select name, enabled, event_cursor, delivery_error, connection_status, connection_account
+from module_state;
+
+-- Its jobs: event delivery and its own.
+select kind, status, attempts, run_after, last_error
+from job where kind = 'module.events' or kind like 'qbo.%' order by run_after;
+
+-- Who changed what (never a secret value).
+select at, command, os_user, result, detail from admin_audit
+where command like 'module %' order by at desc limit 20;
+```
+
+## Writing a module
+
+Start from `examples/modules/hello`: a `package.json`, a default export made by
+`defineModule` from `@olliefms/module-api`, and a `migrations/` folder in
+drizzle-kit's format (SQL files and `meta/_journal.json`; unqualified table
+names land in `mod_<name>`). A module imports nothing from the server but
+`@olliefms/module-api`, and writes only its own schema. Under the OllieFMS Module
+Exception a module that does so may carry any licence
+(`docs/legal/MODULE-INTERFACE.md`).

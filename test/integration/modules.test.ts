@@ -1,0 +1,375 @@
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { jobHandlers } from "../../src/boot.js";
+import { adminAudit, job, moduleState } from "../../src/db/schema/index.js";
+import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
+import { defineModule, RetryLater } from "../../src/module-api/index.js";
+import { EVENTS_JOB } from "../../src/modules/host.js";
+import { loadModules } from "../../src/modules/load.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { cli, cliEnv } from "../helpers/cli.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
+
+const PASSWORD = "correct horse battery";
+const HELLO = fileURLToPath(new URL("../../examples/modules/hello/index.ts", import.meta.url));
+const KEY = randomBytes(32).toString("base64");
+
+type H = Record<string, string>;
+
+// A second module, defined in the test: its event handler fails on demand.
+const flaky = { failNext: 0, retryNext: 0, seen: [] as string[] };
+const flakyModule = defineModule({
+  name: "flaky",
+  title: "Flaky",
+  publisher: "test",
+  version: "1.0.0",
+  license: "Apache-2.0",
+  coreApi: "^0.1.0",
+  events: {
+    types: ["facility.created"],
+    async handle(event) {
+      if (flaky.retryNext > 0) {
+        flaky.retryNext--;
+        throw new RetryLater("busy", 1);
+      }
+      if (flaky.failNext > 0) {
+        flaky.failNext--;
+        throw new Error("broken");
+      }
+      flaky.seen.push(event.entityId);
+    },
+  },
+});
+
+let t: TestApp;
+let owner: H;
+let dispatcher: H;
+let runner: JobRunner;
+
+beforeAll(async () => {
+  const modules = await loadModules([HELLO, "flaky-in-test"], async (specifier) =>
+    specifier === "flaky-in-test" ? { default: flakyModule } : import(specifier),
+  );
+  t = await testApp({ MODULES_SECRET_KEY: KEY }, { modules });
+  await createUser(t, { username: "md-owner", password: PASSWORD, roles: ["owner"] });
+  await createUser(t, { username: "md-dispatcher", password: PASSWORD, roles: ["dispatcher"] });
+  owner = (await accessTokenFor(t, "md-owner")).headers;
+  dispatcher = (await accessTokenFor(t, "md-dispatcher")).headers;
+  runner = createJobRunner({
+    db: t.db,
+    handlers: jobHandlers(t.db, t.config, "test", t.modules ? { modules: t.modules } : {}),
+    log: { log() {}, warn() {}, error() {} },
+  });
+});
+afterAll(async () => {
+  await t?.stop();
+});
+
+const json = { "content-type": "application/json" };
+const call = (h: H, method: string, path: string, body?: unknown) =>
+  t.app.request(path, {
+    method,
+    headers: { ...h, ...(body === undefined ? {} : json) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+// Runs every job that is due now, lane by lane, until none is left.
+async function drain() {
+  for (let i = 0; i < 50; i++) {
+    const ran = (await runner.runOnce("delivery")) || (await runner.runOnce("default"));
+    if (!ran) return;
+  }
+  throw new Error("jobs did not settle");
+}
+
+// Delivery waits a minute when idle; tests move it to now.
+const nudgeDelivery = () =>
+  t.db
+    .update(job)
+    .set({ runAfter: new Date() })
+    .where(and(eq(job.kind, EVENTS_JOB), eq(job.status, "queued")));
+
+const counts = async () =>
+  (
+    await t.pool.query<{ type: string; count: number }>(
+      "select type, count from mod_hello.event_count order by type",
+    )
+  ).rows;
+const greetings = async () =>
+  (await t.pool.query<{ text: string }>("select text from mod_hello.greeting order by id")).rows.map(
+    (r) => r.text,
+  );
+
+async function newTerminal(name: string): Promise<string> {
+  const res = await call(owner, "POST", "/v1/terminals", { name, timezone: "America/Chicago" });
+  expect(res.status, await res.clone().text()).toBe(201);
+  return ((await res.json()) as { id: string }).id;
+}
+
+describe("module host", () => {
+  it("runs a module's migrations in its own schema", async () => {
+    const tables = await t.pool.query<{ table_name: string }>(
+      "select table_name from information_schema.tables where table_schema = 'mod_hello' order by table_name",
+    );
+    expect(tables.rows.map((r) => r.table_name)).toEqual(["__migrations", "event_count", "greeting"]);
+  });
+
+  it("names every loaded module publicly, as the module exception asks", async () => {
+    const res = await t.app.request("/v1/system/version");
+    expect(((await res.json()) as { modules: unknown }).modules).toEqual([
+      { name: "hello", publisher: "OG Holdings US, Inc.", version: "0.1.0" },
+      { name: "flaky", publisher: "test", version: "1.0.0" },
+    ]);
+  });
+
+  it("lists loaded modules, disabled, to system:admin only", async () => {
+    const res = await call(owner, "GET", "/v1/modules");
+    expect(res.status).toBe(200);
+    const { items } = (await res.json()) as { items: Array<Record<string, unknown>> };
+    expect(items.map((m) => m.name)).toEqual(["hello", "flaky"]);
+    expect(items[0]).toMatchObject({
+      enabled: false,
+      version: "0.1.0",
+      jobs: ["hello.greet"],
+      hasSettings: true,
+      events: { types: ["terminal.*"], cursor: null, error: null },
+      connection: { status: "not_connected", account: null },
+    });
+    expect(items[1]).toMatchObject({ connection: null, hasSettings: false, jobs: [] });
+    expect((await call(dispatcher, "GET", "/v1/modules")).status).toBe(403);
+    expect((await call(owner, "GET", "/v1/modules/nope")).status).toBe(404);
+  });
+
+  it("delivers only events written after it is enabled, then runs the jobs they queue", async () => {
+    await newTerminal("Before enable");
+    const res = await call(owner, "PATCH", "/v1/modules/hello", { enabled: true });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await res.json()).toMatchObject({ enabled: true });
+    const audit = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module enable"));
+    expect(audit.at(-1)).toMatchObject({
+      osUser: "(api)",
+      result: "ok",
+      detail: { module: "hello", changed: true },
+    });
+
+    const id = await newTerminal("After enable");
+    await drain();
+    expect(await counts()).toEqual([{ type: "terminal.created", count: 1 }]);
+    expect(await greetings()).toEqual([`Hello, terminal ${id}`]);
+
+    // Again: nothing new, nothing repeated.
+    await nudgeDelivery();
+    await drain();
+    expect(await counts()).toEqual([{ type: "terminal.created", count: 1 }]);
+  });
+
+  it("holds a disabled module's jobs without spending their attempts", async () => {
+    expect((await call(owner, "PATCH", "/v1/modules/hello", { enabled: false })).status).toBe(200);
+    const ctx = t.modules?.contextFor(t.modules.modules[0] as never);
+    await ctx?.db.enqueue("greet", { terminalId: "held" });
+    await drain();
+    const [held] = await t.db.select().from(job).where(eq(job.kind, "hello.greet"));
+    expect(held).toMatchObject({ status: "queued", attempts: 0, lastError: "module hello is disabled" });
+    expect(held?.runAfter.getTime()).toBeGreaterThan(Date.now() + 60_000);
+    expect(await greetings()).not.toContain("Hello, terminal held");
+    // Enabled again: the held job runs once it is due.
+    expect((await call(owner, "PATCH", "/v1/modules/hello", { enabled: true })).status).toBe(200);
+    await t.db.update(job).set({ runAfter: new Date() }).where(eq(job.kind, "hello.greet"));
+    await drain();
+    expect(await greetings()).toContain("Hello, terminal held");
+  });
+
+  it("keeps secret settings write-only and encrypted, and hands them to the module", async () => {
+    const before = await call(owner, "GET", "/v1/modules/hello/settings");
+    expect(before.status).toBe(200);
+    const body = (await before.json()) as Record<string, Record<string, unknown>>;
+    expect(body.values).toEqual({
+      greeting: "Hello",
+      loud: false,
+      authorizeUrl: "https://example.com/authorize",
+    });
+    expect(body.secrets).toEqual({ apiToken: false });
+    expect(body.schema).toMatchObject({
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        apiToken: { type: "string", writeOnly: true },
+        loud: { type: "boolean", default: false },
+      },
+    });
+
+    const put = await call(owner, "PUT", "/v1/modules/hello/settings", {
+      greeting: "Howdy",
+      loud: true,
+      apiToken: "tok-very-secret",
+    });
+    expect(put.status, await put.clone().text()).toBe(200);
+    const text = await put.text();
+    expect(text).not.toContain("tok-very-secret");
+    expect(JSON.parse(text)).toMatchObject({
+      values: { greeting: "Howdy", loud: true },
+      secrets: { apiToken: true },
+    });
+    const [row] = await t.db.select().from(moduleState).where(eq(moduleState.name, "hello"));
+    expect(JSON.stringify(row)).not.toContain("tok-very-secret");
+    const audit = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module settings set"));
+    expect(audit.at(-1)?.detail).toMatchObject({ module: "hello", secretsSet: ["apiToken"] });
+    expect(JSON.stringify(audit)).not.toContain("tok-very-secret");
+
+    const m = t.modules?.find("hello");
+    if (!m || !t.modules) throw new Error("hello not loaded");
+    expect(await t.modules.contextFor(m).settings()).toMatchObject({
+      greeting: "Howdy",
+      apiToken: "tok-very-secret",
+    });
+
+    // Left out: kept. Null: cleared. Wrong types and unknown names: refused.
+    await call(owner, "PUT", "/v1/modules/hello/settings", { greeting: "Hi" });
+    expect(await t.modules.contextFor(m).settings()).toMatchObject({
+      greeting: "Hi",
+      loud: false,
+      apiToken: "tok-very-secret",
+    });
+    const bad = await call(owner, "PUT", "/v1/modules/hello/settings", { greeting: 5, colour: "red" });
+    expect(bad.status).toBe(400);
+    expect(
+      ((await bad.json()) as { errors: Array<{ path: string }> }).errors.map((e) => e.path).sort(),
+    ).toEqual(["colour", "greeting"]);
+    await call(owner, "PUT", "/v1/modules/hello/settings", { apiToken: null });
+    expect(await t.modules.contextFor(m).settings()).not.toHaveProperty("apiToken");
+    expect((await call(dispatcher, "PUT", "/v1/modules/hello/settings", {})).status).toBe(403);
+  });
+
+  it("connects through a single-use state and stores the credentials encrypted", async () => {
+    const start = await call(owner, "POST", "/v1/modules/hello/connect", {
+      returnTo: "http://localhost:3000/settings/modules",
+    });
+    expect(start.status, await start.clone().text()).toBe(200);
+    const { url } = (await start.json()) as { url: string };
+    const authorize = new URL(url);
+    expect(authorize.origin).toBe("https://example.com");
+    const state = authorize.searchParams.get("state") ?? "";
+    expect(authorize.searchParams.get("redirect_uri")).toBe(
+      "http://localhost:3000/v1/modules/hello/connect/callback",
+    );
+
+    const back = await t.app.request(
+      `/v1/modules/hello/connect/callback?state=${state}&code=abc&account=Acme`,
+    );
+    expect(back.status).toBe(303);
+    expect(back.headers.get("location")).toBe(
+      "http://localhost:3000/settings/modules?module=hello&connect=connected",
+    );
+    const again = await t.app.request(`/v1/modules/hello/connect/callback?state=${state}&code=abc`);
+    expect(again.status).toBe(400);
+
+    const m = t.modules?.find("hello");
+    if (!m || !t.modules) throw new Error("hello not loaded");
+    expect(await t.modules.contextFor(m).credentials()).toEqual({ code: "abc" });
+    const [row] = await t.db.select().from(moduleState).where(eq(moduleState.name, "hello"));
+    expect(row).toMatchObject({ connectionStatus: "connected", connectionAccount: "Acme" });
+    expect(row?.credentials).not.toContain("abc");
+    const audit = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module connect"));
+    expect(audit.at(-1)).toMatchObject({ result: "ok", osUser: "(api)", detail: { account: "Acme" } });
+
+    const foreign = await call(owner, "POST", "/v1/modules/hello/connect", {
+      returnTo: "https://evil.example/x",
+    });
+    expect(foreign.status).toBe(400);
+    expect((await call(owner, "POST", "/v1/modules/flaky/connect", {})).status).toBe(409);
+
+    const drop = await call(owner, "DELETE", "/v1/modules/hello/connect");
+    expect(drop.status).toBe(200);
+    expect(await drop.json()).toMatchObject({ connection: { status: "not_connected", account: null } });
+    expect(await t.modules.contextFor(m).credentials()).toBeNull();
+  });
+
+  it("holds a module's later events while one fails, and resumes when enabled again", async () => {
+    expect((await call(owner, "PATCH", "/v1/modules/flaky", { enabled: true })).status).toBe(200);
+    const facility = async (name: string) => {
+      const res = await call(owner, "POST", "/v1/facilities", {
+        name,
+        address: { line1: "1 Main St", city: "Springfield", state: "IL", postalCode: "62701" },
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+      return ((await res.json()) as { id: string }).id;
+    };
+    // A retryable failure waits and tries again; the order holds.
+    flaky.retryNext = 1;
+    const a = await facility("Flaky A");
+    await drain();
+    expect(flaky.seen).toEqual([]);
+    await nudgeDelivery();
+    await drain();
+    expect(flaky.seen).toEqual([a]);
+
+    // Any other failure stops delivery and says why.
+    flaky.failNext = 1;
+    const b = await facility("Flaky B");
+    const c = await facility("Flaky C");
+    await nudgeDelivery();
+    await drain();
+    expect(flaky.seen).toEqual([a]);
+    const stopped = (await (await call(owner, "GET", "/v1/modules/flaky")).json()) as {
+      events: { error: string };
+    };
+    expect(stopped.events.error).toBe("broken");
+    expect(
+      (await t.db.select().from(job).where(eq(job.dedupeKey, "module.events:flaky"))).every(
+        (j) => j.status === "failed",
+      ),
+    ).toBe(true);
+
+    // Enabled again: resumed from the event that failed, nothing skipped.
+    const resumed = await call(owner, "PATCH", "/v1/modules/flaky", { enabled: true });
+    expect(await resumed.json()).toMatchObject({ enabled: true, events: { error: null } });
+    await drain();
+    expect(flaky.seen).toEqual([a, b, c]);
+  });
+});
+
+describe("module CLI", () => {
+  const env = () => cliEnv(t.url, { OLLIE_MODULES: HELLO, MODULES_SECRET_KEY: KEY });
+
+  it("lists, enables and disables, audited", async () => {
+    const list = await cli(t, ["module", "list", "--json"], { env: env() });
+    expect(list.code, list.stderr).toBe(0);
+    expect(JSON.parse(list.stdout).modules.map((m: { name: string }) => m.name)).toEqual(["hello"]);
+    const off = await cli(t, ["module", "disable", "hello"], { env: env() });
+    expect(off.code, off.stderr).toBe(0);
+    expect(off.stdout).toContain("module hello is off");
+    const rows = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module disable"));
+    expect(rows.at(-1)).toMatchObject({
+      result: "ok",
+      actorPrincipalId: null,
+      detail: { module: "hello", changed: true },
+    });
+    const missing = await cli(t, ["module", "enable", "nope"], { env: env() });
+    expect(missing.code).toBe(3);
+  });
+
+  it("runs a module's own command", async () => {
+    const res = await cli(t, ["hello", "counts", "--json"], { env: env() });
+    expect(res.code, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout).counts).toEqual([{ type: "terminal.created", count: 1 }]);
+    const rows = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module command"));
+    expect(rows.at(-1)?.detail).toEqual({ module: "hello", command: "counts" });
+  });
+
+  it("fails when a listed module does not load", async () => {
+    const res = await cli(t, ["module", "list"], {
+      env: cliEnv(t.url, { OLLIE_MODULES: "/nowhere/at/all" }),
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("Module /nowhere/at/all: no such file or directory");
+  });
+
+  it("needs MODULES_SECRET_KEY for a module with secrets", async () => {
+    const res = await cli(t, ["module", "list"], { env: cliEnv(t.url, { OLLIE_MODULES: HELLO }) });
+    expect(res.code).toBe(1);
+    expect(res.stderr + res.stdout).toContain("MODULES_SECRET_KEY must be set");
+  });
+});

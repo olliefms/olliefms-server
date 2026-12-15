@@ -42,6 +42,13 @@ const versionRoute = classifyRoute(
                     "The scope catalog. active: a route requires the scope. reserved: no route requires " +
                     "it yet. backlog: no feature is planned.",
                 }),
+              modules: z
+                .array(z.object({ name: z.string(), publisher: z.string(), version: z.string() }))
+                .openapi({
+                  description:
+                    "The modules this server loads (OLLIE_MODULES), enabled or not, in load order. Public, as " +
+                    "the OllieFMS Module Exception asks.",
+                }),
             }),
           },
         },
@@ -97,6 +104,11 @@ export function mountSystemRoutes(
 ) {
   const { scopePrefix } = deps.config;
   const scopes = publishedScopes(scopePrefix);
+  const modules = (deps.modules?.modules ?? []).map(({ def }) => ({
+    name: def.name,
+    publisher: def.publisher,
+    version: def.version,
+  }));
   app.openapi(versionRoute, (c) =>
     c.json({
       version: deps.version,
@@ -106,6 +118,7 @@ export function mountSystemRoutes(
       minSdkVersion: "3.0.0",
       scopePrefix,
       scopes,
+      modules,
     }),
   );
   app.openapi(healthRoute, async (c) => {

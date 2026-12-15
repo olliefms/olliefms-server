@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { type Config, loadConfig } from "../config.js";
 import type { OwnerGuard } from "../core/auth/builtin.js";
 import { createDb, type Db } from "../db/client.js";
-import { runMigrations } from "../db/migrate.js";
+import { type ModuleMigrations, runMigrations } from "../db/migrate.js";
 import { CliError, EXIT, failed, refused, sanitise, usage } from "./errors.js";
 import { schemaState } from "./migrations.js";
 import { type CommandResult, presenter, table } from "./output.js";
@@ -161,8 +161,12 @@ function config(env: NodeJS.ProcessEnv): Config {
   }
 }
 
-async function ensureSchema(pool: Parameters<typeof schemaState>[0], migrate: boolean) {
-  const state = await schemaState(pool);
+async function ensureSchema(
+  pool: Parameters<typeof schemaState>[0],
+  migrate: boolean,
+  modules: readonly ModuleMigrations[],
+) {
+  const state = await schemaState(pool, modules);
   if (state === "ahead") {
     throw new CliError(
       "migrations",
@@ -173,7 +177,7 @@ async function ensureSchema(pool: Parameters<typeof schemaState>[0], migrate: bo
   if (!migrate) {
     throw new CliError("migrations", "database migrations are pending; run again with --migrate");
   }
-  await runMigrations(pool);
+  await runMigrations(pool, modules);
 }
 
 // Runs one command and returns its exit code. It starts no listener, seeds
@@ -183,6 +187,8 @@ export async function runCli(
   io: CliIo,
   modules: readonly CommandModule[],
   owners?: OwnerGuard,
+  // The loaded modules' migrations, checked (and with --migrate applied) after the core's.
+  moduleMigrations: readonly ModuleMigrations[] = [],
 ): Promise<number> {
   const commands = modules.flatMap((m) => m.commands);
   const out = presenter(io, argv.includes("--json"));
@@ -223,7 +229,7 @@ export async function runCli(
     pool.on("error", () => {});
     pool.on("connect", (client) => client.on("error", () => {}));
     close = () => pool.end();
-    await ensureSchema(pool, input.flag("migrate"));
+    await ensureSchema(pool, input.flag("migrate"), moduleMigrations);
     const result = await execute({ db });
     out.result(result);
     return result.refused ? EXIT.refused : 0;

@@ -572,3 +572,10 @@ Terminal and facility events are shown to callers holding that kind's `:read` sc
 and invoice events to `loads:read`. All of these routes
 accept Idempotency-Key. A write is judged on the caller's account as it is now, not only on the token: an account
 demoted or disabled since its token was issued is refused at once.
+
+Modules: a server may load modules (OLLIE_MODULES) that work behind the API; they never add or change routes, so a
+client needs nothing module-specific. /v1/system/version lists the loaded modules (`modules`: name, publisher,
+version). An administrator (`system:admin`) manages them through GET /v1/modules, GET and PATCH
+/v1/modules/{name} (`{"enabled": true}`), GET and PUT /v1/modules/{name}/settings (JSON Schema plus values; secrets
+are write-only: left out keeps, null clears), POST /v1/modules/{name}/connect (answers the outside system's URL for
+the browser) and DELETE /v1/modules/{name}/connect.

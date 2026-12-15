@@ -2,10 +2,13 @@ import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import type { IssuerVerifier } from "../../src/core/auth/issuer.js";
 import type { RateLimiter } from "../../src/core/http/limiter.js";
+import { runMigrations } from "../../src/db/migrate.js";
 import { driverProfileIdFor } from "../../src/drivers/store.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { type AuthServer, createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { createModuleHost, type ModuleHost } from "../../src/modules/host.js";
+import { type LoadedModule, migrationsOf } from "../../src/modules/manifest.js";
 import { startTestDb, type TestDb } from "./db.js";
 
 export type TestApp = TestDb & {
@@ -17,6 +20,8 @@ export type TestApp = TestDb & {
   config: ReturnType<typeof loadConfig>;
   eventBus: Awaited<ReturnType<typeof createEventBus>>;
   notificationBus: Awaited<ReturnType<typeof createEventBus>>["notifications"];
+  // The module host, when the app was built with modules.
+  modules: ModuleHost | undefined;
 };
 
 // @hono/node-server hands the app each request's socket as env.incoming, which
@@ -30,6 +35,8 @@ export async function testApp(
     driverProfileIdFor?: (userId: string) => Promise<string | null>;
     issuerVerifier?: IssuerVerifier;
     limiter?: RateLimiter;
+    // Loaded modules: their migrations run and the app gets a module host.
+    modules?: readonly LoadedModule[];
   } = {},
 ): Promise<TestApp> {
   const t = await startTestDb();
@@ -49,6 +56,17 @@ export async function testApp(
   });
   const authServer = config.oidc ? null : createAuthServer(t.db, config);
   const eventBus = await createEventBus(t.db, t.pool);
+  let modules: ModuleHost | undefined;
+  if (options.modules) {
+    await runMigrations(t.pool, migrationsOf(options.modules));
+    modules = createModuleHost({
+      db: t.db,
+      pool: t.pool,
+      modules: options.modules,
+      secretKey: config.modules.secretKey,
+    });
+    await modules.prepare();
+  }
   // Built-in mode has the built-in identity provider; external mode never does.
   const builtin = authServer ? createBuiltinAccounts({ db: t.db, config, authServer }) : undefined;
   const app = buildApp({
@@ -63,6 +81,7 @@ export async function testApp(
     ...(options.sseHeartbeatMs !== undefined ? { sseHeartbeatMs: options.sseHeartbeatMs } : {}),
     ...(options.issuerVerifier ? { issuerVerifier: options.issuerVerifier } : {}),
     ...(options.limiter ? { limiter: options.limiter } : {}),
+    ...(modules ? { modules } : {}),
   });
   return {
     ...t,
@@ -72,6 +91,7 @@ export async function testApp(
     config,
     eventBus,
     notificationBus: eventBus.notifications,
+    modules,
     stop: async () => {
       await eventBus.stop();
       await t.stop();

@@ -18,6 +18,8 @@ const PUBLIC_OPERATIONS = [
   "GET /v1/system/version",
   "POST /v1/devices/{id}/unlock",
   "GET /v1/document-links/{id}/{page}",
+  // The single-use state is the credential (src/modules/routes.ts).
+  "GET /v1/modules/{name}/connect/callback",
 ];
 
 const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions"];
@@ -34,6 +36,13 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "POST /v1/notifications/{id}/read": any(SCOPE.notificationsWrite),
   "GET /v1/me/notification-settings": any(SCOPE.notificationsRead),
   "PUT /v1/me/notification-settings": any(SCOPE.notificationsWrite),
+  "GET /v1/modules": any(SCOPE.systemAdmin),
+  "GET /v1/modules/{name}": any(SCOPE.systemAdmin),
+  "PATCH /v1/modules/{name}": any(SCOPE.systemAdmin),
+  "GET /v1/modules/{name}/settings": any(SCOPE.systemAdmin),
+  "PUT /v1/modules/{name}/settings": any(SCOPE.systemAdmin),
+  "POST /v1/modules/{name}/connect": any(SCOPE.systemAdmin),
+  "DELETE /v1/modules/{name}/connect": any(SCOPE.systemAdmin),
   "GET /v1/push/key": any(SCOPE.notificationsRead),
   "GET /v1/push/subscriptions": any(SCOPE.notificationsRead),
   "POST /v1/push/subscriptions": any(SCOPE.notificationsWrite),

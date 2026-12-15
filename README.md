@@ -742,6 +742,29 @@ catalog (fuel and tolls are expense categories); remove them from an external
 identity provider's role mappings. The admin guide:
 [docs/operations/expenses.md](docs/operations/expenses.md).
 
+## Modules
+
+A module is an npm package the server loads at boot to add work behind the
+core's API: its own tables (schema `mod_<name>`), the journal events it
+subscribes to, background jobs, settings (some secret), a sign-in to an outside
+system, and CLI commands. A module adds no routes: every module is listed,
+switched on and off, configured and connected through `/v1/modules`
+(`system:admin`), or `olliefms module list|enable|disable`. Modules start
+disabled, and enabling one delivers events from then on. They run in the server
+process, so install only modules you trust. None ships with the server;
+`examples/modules/hello` shows how one is written, against
+`@olliefms/module-api` (`src/module-api/`, Apache-2.0).
+
+| Setting | Default | |
+|---|---|---|
+| `OLLIE_MODULES` | empty | Comma list of package names or absolute paths to load. A module that does not load fails boot. |
+| `MODULES_SECRET_KEY` | none | 32 random bytes in base64 (`openssl rand -base64 32`), the same on every instance. Encrypts secret settings and connect credentials; required when a loaded module has either. |
+
+Migration 0045 adds the `module_state` and `module_connect_state` tables and
+changes nothing without modules. Installing, connecting, event delivery and
+its failures, several instances and upgrades:
+[docs/operations/modules.md](docs/operations/modules.md).
+
 ## Built-in authorization server
 
 In built-in mode (`OIDC_ISSUER` unset) the server is also an OAuth 2.1 /

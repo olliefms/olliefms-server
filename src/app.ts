@@ -52,6 +52,7 @@ import {
 } from "./http/problems.js";
 import { mountInvoiceRoutes } from "./invoices/routes.js";
 import { mountLoadRoutes } from "./loads/routes.js";
+import { mountModuleRoutes } from "./modules/routes.js";
 import { refreshAudience } from "./notifications/audience.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
 import { notificationTunables } from "./notifications/tunables.js";
@@ -334,6 +335,7 @@ export function buildApp(deps: AppDeps) {
   mountPushRoutes(app, bound);
   mountWebhookRoutes(app, bound);
   mountPrincipalAdmin(app, bound);
+  mountModuleRoutes(app, bound);
   mountTerminalRoutes(app, bound);
   mountFacilityRoutes(app, bound);
   mountDriverRoutes(app, bound);

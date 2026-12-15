@@ -110,7 +110,9 @@ them; this is that paper trail. A review with no pay effect needs no receipt.
   the trip they were on and the truck they sat in. A trip, truck or trailer a
   driver names must be theirs around that day (the day before to the day
   after): their own trip, a truck they were seated in, a trailer such a truck
-  pulled (422 `link-unavailable` otherwise).
+  pulled (422 `link-unavailable` otherwise). A driver who changes the day of
+  their own expense has the truck and trailer it keeps checked against the
+  new day too.
 - A driver cannot set `driverId`, `chargeTo`, `billable`, `loadId` or
   `externalRef` (403 naming `expenses:write`), and cannot review.
 - Whoever submitted an expense may withdraw it while it is submitted.

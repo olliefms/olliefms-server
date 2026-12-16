@@ -4,7 +4,6 @@ import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { type CheckCallStatus, checkCall, type DelayReason, trip, tripStop } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
-import { lockFleet } from "../fleet/common.js";
 import { Problem, tripState } from "../http/problems.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { type TripRow, updateTripStop } from "../trips/store.js";
@@ -50,11 +49,15 @@ export async function recordCheckCall(
   const recordedAt = input.recordedAt ?? now;
   if (recordedAt.getTime() > now.getTime() + FUTURE_SLACK_MS)
     throw badInput("recordedAt: must not be in the future");
-  // A call with an ETA writes the stop, so it takes the fleet lock before any
-  // trip row, as every trip write does. Then a share lock: the trip keeps its
-  // status and drivers until this commits.
-  if (input.eta) await lockFleet(tx);
-  const [row] = await tx.select().from(trip).where(eq(trip.id, tripId)).for("share");
+  // The trip keeps its status and drivers until this commits. A call with an
+  // ETA writes the stop, which changes no assignment and so takes no fleet
+  // lock; it locks the row for update at once, so two such calls on one trip
+  // queue instead of both holding a share lock and deadlocking on the upgrade.
+  const [row] = await tx
+    .select()
+    .from(trip)
+    .where(eq(trip.id, tripId))
+    .for(input.eta ? "update" : "share");
   if (!row || !may(row)) return undefined;
   if (row.status !== "dispatched" && row.status !== "in_transit") {
     throw tripState("Check calls are recorded on a dispatched or moving trip");

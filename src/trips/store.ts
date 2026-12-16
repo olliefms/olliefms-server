@@ -39,12 +39,13 @@ import {
 import { isTerminated } from "../drivers/store.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
-import { fleetToday, lockFleet } from "../fleet/common.js";
+import { FLEET_WRITE_LOCK, fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
   assetUnavailable,
   complianceExpired,
+  conflict,
   driverUnavailable,
   facilityUnavailable,
   loadCancelled,
@@ -451,10 +452,47 @@ export async function listTrips(db: Pick<Tx, "select">, q: TripListQuery): Promi
 
 // ---- checks ----
 
-async function lockTrip(tx: Tx, id: string): Promise<TripRow | undefined> {
-  await lockFleet(tx);
+async function lockTrip(tx: Tx, id: string, fleet = true): Promise<TripRow | undefined> {
+  if (fleet) await lockFleet(tx);
   const [row] = await tx.select().from(trip).where(eq(trip.id, id)).for("update");
   return row;
+}
+
+// A stop time (ETA, arrival, departure) changes no assignment, so it is written
+// under the trip row lock alone: one caller looping on its own stop must not
+// hold up every fleet write (TR15). The fleet lock is still taken, before the
+// trip row, when the write can change what other trips may use: the stop plan,
+// skipping (a load stop freed or taken back), or a departure from the trip's
+// last stop not skipped that can deliver it (one given while it is not
+// delivered) or undeliver it (one cleared while it is): its crew freed or busy
+// again, and the next trip dispatched. Judged on unlocked rows;
+// settledUnlocked checks the outcome once the row is locked.
+async function stopWriteNeedsFleet(
+  tx: Tx,
+  tripId: string,
+  stopId: string,
+  edit: { departure: unknown; plan: boolean; delivered: boolean },
+): Promise<boolean> {
+  if (edit.plan) return true;
+  if (edit.departure === undefined || (edit.departure === null) !== edit.delivered) return false;
+  const stops = await tx
+    .select({ id: tripStop.id, skippedAt: tripStop.skippedAt })
+    .from(tripStop)
+    .where(eq(tripStop.tripId, tripId))
+    .orderBy(asc(tripStop.position));
+  return stops.filter((s) => s.skippedAt === null).at(-1)?.id === stopId;
+}
+
+// A stop write that took no fleet lock but turned out to deliver or undeliver
+// the trip (its stops changed between the unlocked read and the lock) takes
+// the lock now only if it is free, never waiting while it holds the trip row.
+async function settledUnlocked(tx: Tx, before: TripRow, after: TripRow) {
+  if ((before.status === "delivered") === (after.status === "delivered")) return;
+  const result = await tx.execute(
+    sql`select pg_try_advisory_xact_lock(${FLEET_WRITE_LOCK}::bigint) as locked`,
+  );
+  if ((result.rows[0] as { locked?: boolean } | undefined)?.locked !== true)
+    throw conflict("The trip changed while this was saved; try again");
 }
 
 const closed = (row: TripRow, doing: string) => {
@@ -1298,7 +1336,15 @@ export async function updateTripStop(
   // so a reassignment can't slip in between the check and the write.
   may: (row: TripRow) => boolean = () => true,
 ): Promise<TripRecord | undefined> {
-  const before = await lockTrip(tx, tripId);
+  // Refused without any lock; the locked row is judged again below.
+  const [seen] = await tx.select().from(trip).where(eq(trip.id, tripId));
+  if (!seen || !may(seen)) return undefined;
+  const fleet = await stopWriteNeedsFleet(tx, tripId, stopId, {
+    departure: edit.actualDeparture,
+    plan: edit.skipped !== undefined || STRUCTURAL.some((key) => edit[key] !== undefined),
+    delivered: seen.status === "delivered",
+  });
+  const before = await lockTrip(tx, tripId, fleet);
   if (!before || !may(before)) return undefined;
   const was = await lockedTrip(tx, tripId);
   const ids = (
@@ -1345,6 +1391,7 @@ export async function updateTripStop(
     .where(eq(trip.id, tripId))
     .returning()) as TripRow[];
   const progress = await settleProgress(tx, row as TripRow);
+  if (!fleet) await settledUnlocked(tx, before, progress.row);
   if (progress.row.status !== before.status) changed.push("status");
   await assertInvoicedStillDelivered(tx, loads);
   // A truck device acts for the drivers seated in it when it writes (ADR 0001).
@@ -1448,7 +1495,12 @@ export async function applyGeofenceTimes(
   crew: { truckId: string | null; driverId: string | null; coDriverId: string | null },
   now = new Date(),
 ): Promise<boolean | "crew-changed"> {
-  const before = await lockTrip(tx, tripId);
+  const fleet = await stopWriteNeedsFleet(tx, tripId, stopId, {
+    departure: times.departure,
+    plan: false,
+    delivered: false,
+  });
+  const before = await lockTrip(tx, tripId, fleet);
   if (!before || (before.status !== "dispatched" && before.status !== "in_transit")) return false;
   if (
     before.truckId !== crew.truckId ||
@@ -1482,6 +1534,7 @@ export async function applyGeofenceTimes(
     .where(eq(trip.id, tripId))
     .returning()) as TripRow[];
   const progress = await settleProgress(tx, row as TripRow);
+  if (!fleet) await settledUnlocked(tx, before, progress.row);
   const changed = ["stops"];
   if (progress.row.status !== before.status) changed.push("status");
   await tripUpdated(tx, { kind: "system" }, was, changed, { stopId, source: "geofence" });

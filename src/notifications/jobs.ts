@@ -14,6 +14,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
+import { tenantOverrides } from "../tenancy/settings.js";
 import { forEachTenant } from "../tenancy/store.js";
 import { pruneDeliveryLog } from "../webhooks/store.js";
 import { raiseFromJob } from "./raise.js";
@@ -146,6 +147,7 @@ async function items(db: Db): Promise<Item[]> {
 // days away, once a local day per time zone, from SCAN_HOUR local time on.
 export async function scanCompliance(db: Db, config: NotificationsConfig, now = new Date()): Promise<number> {
   const all = (await items(db)).filter((i) => i.expiresOn !== null);
+  const noticeDays = (await tenantOverrides(db)).complianceNoticeDays ?? config.complianceNoticeDays;
   const zones = [...new Set(all.map((i) => i.zone as string))];
   let raised = 0;
   for (const zone of zones) {
@@ -155,7 +157,7 @@ export async function scanCompliance(db: Db, config: NotificationsConfig, now = 
     if ((await getTenantSetting<string>(db, key)) === local.date) continue;
     for (const i of all.filter((x) => x.zone === zone)) {
       const daysLeft = daysBetween(local.date, i.expiresOn as string);
-      if (!config.complianceNoticeDays.includes(daysLeft)) continue;
+      if (!noticeDays.includes(daysLeft)) continue;
       await raiseFromJob(db, {
         type: "compliance.expiring",
         entity: { kind: i.kind, id: i.id },

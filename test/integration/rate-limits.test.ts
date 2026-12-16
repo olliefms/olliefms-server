@@ -3,10 +3,17 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
 import { clientNetwork } from "../../src/core/http/clientAddress.js";
-import { LIMITS, type LimitClass, RateLimiter, setRefusalWarner } from "../../src/core/http/limiter.js";
+import {
+  bucketKey,
+  LIMITS,
+  type LimitClass,
+  RateLimiter,
+  setRefusalWarner,
+} from "../../src/core/http/limiter.js";
 import { deviceCredential } from "../../src/db/schema/index.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { seedDevice, unlockRequest } from "../helpers/devices.js";
 import { externalApp } from "../helpers/external.js";
@@ -32,7 +39,7 @@ const freshPeer = () => `198.51.${peer++}.7`;
 const warnings: string[] = [];
 
 function drain(limitClass: LimitClass, address: string | null, l: RateLimiter = limiter) {
-  const key = address === null ? null : clientNetwork(address);
+  const key = bucketKey(DEFAULT_TENANT_ID, address === null ? null : clientNetwork(address));
   for (let i = 0; i < LIMITS[limitClass].burst; i++) expect(l.take(limitClass, key).ok).toBe(true);
 }
 
@@ -240,7 +247,9 @@ describe("dynamic registration", () => {
       );
       expect(res.status).not.toBe(429);
     }
-    expect(limiter.peek("register", clientNetwork(address))).toEqual({ ok: true });
+    expect(limiter.peek("register", bucketKey(DEFAULT_TENANT_ID, clientNetwork(address)))).toEqual({
+      ok: true,
+    });
     drain("register", address);
     const res = await register(t.app, from(address));
     expect(res.status).toBe(429);

@@ -5,6 +5,15 @@ import type { Command } from "../cli/runner.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { asSystem, DEFAULT_TENANT_ID } from "./context.js";
 import {
+  clearTunable,
+  describeTunables,
+  parseTunable,
+  setInstanceTunablesFrom,
+  storeTunable,
+  TUNABLE_NAMES,
+  type TunableName,
+} from "./settings.js";
+import {
   createTenant,
   findTenantBySlug,
   listTenants,
@@ -136,7 +145,78 @@ const statusCommand = (to: TenantRow["status"]): Command => ({
   },
 });
 
+// A tenant's own values for the fleet tunables (src/tenancy/settings.ts).
+// These act inside the tenant --tenant (or OLLIE_TENANT) names, the default
+// one otherwise, and their audit rows belong to it.
+const settingsList: Command = {
+  name: "tenant settings list",
+  synopsis: "",
+  summary: "Show the settings a tenant may set for itself: its own value, if any, and the instance's.",
+  prepare(_input, { config }) {
+    setInstanceTunablesFrom(config);
+    return async ({ db }) => {
+      const rows = await describeTunables(db);
+      return {
+        data: { settings: rows },
+        text: table([
+          ["SETTING", "TENANT", "INSTANCE"],
+          ...rows.map((r) => [r.name, r.value ?? "(instance)", r.instance]),
+        ]),
+      };
+    };
+  },
+};
+
+const settingsSet: Command = {
+  name: "tenant settings set",
+  synopsis: "<SETTING> <value>",
+  summary:
+    "Set a tenant's own value for a setting, over the instance's (environment) value. " +
+    `Settings: ${TUNABLE_NAMES.join(", ")}. Every instance uses it within ten seconds.`,
+  args: [2, 2],
+  prepare(input) {
+    const [name = "", raw = ""] = input.positionals;
+    const parsed = parseTunable(name, raw);
+    if (typeof parsed === "string") throw usage(`${name}: ${parsed}`);
+    return async ({ db }) => {
+      const draft: AuditDraft = {
+        target: parsed.name,
+        detail: { setting: parsed.name, value: parsed.stored },
+      };
+      await audited(db, "tenant settings set", draft, (tx) => storeTunable(tx, parsed.name, parsed.stored));
+      return {
+        data: { setting: parsed.name, value: parsed.stored },
+        text: [`${parsed.name} = ${parsed.stored}`],
+      };
+    };
+  },
+};
+
+const settingsUnset: Command = {
+  name: "tenant settings unset",
+  synopsis: "<SETTING>",
+  summary: "Remove a tenant's own value for a setting: the instance's value applies again.",
+  args: [1, 1],
+  prepare(input) {
+    const name = input.positionals[0] ?? "";
+    if (!(TUNABLE_NAMES as readonly string[]).includes(name))
+      throw usage(`unknown setting; one of ${TUNABLE_NAMES.join(", ")}`);
+    const setting = name as TunableName;
+    return async ({ db }) => {
+      const draft: AuditDraft = { target: setting, detail: { setting } };
+      const removed = await audited(db, "tenant settings unset", draft, (tx) => clearTunable(tx, setting));
+      return {
+        data: { setting, removed },
+        text: [removed ? `${setting} now follows the instance` : `${setting} had no tenant value`],
+      };
+    };
+  },
+};
+
 export const tenantCommands: readonly Command[] = [
+  settingsList,
+  settingsSet,
+  settingsUnset,
   list,
   create,
   statusCommand("suspended"),

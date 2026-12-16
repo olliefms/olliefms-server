@@ -8,7 +8,7 @@ import type { Tenancy } from "../../tenancy/provider.js";
 import type { BuiltinAccounts } from "../auth/builtin.js";
 import type { IssuerVerifier } from "../auth/issuer.js";
 import type { UserinfoSource } from "../auth/userinfo.js";
-import type { RateLimiter } from "./limiter.js";
+import type { Limiter } from "./limiter.js";
 
 // What the app is built from. Here rather than in src/app.ts, so the core's
 // route modules can name it without importing the composition root.
@@ -33,7 +33,7 @@ export type AppDeps = {
   userinfo?: UserinfoSource;
   // The per-network limiter (src/core/http/limiter.ts). Defaults to a new one
   // for the app. Tests pass their own.
-  limiter?: RateLimiter;
+  limiter?: Limiter;
   // The background job runner, told when a write has queued a job so it need
   // not wait for its next poll. Absent: jobs are found at the next poll, by
   // whichever instance runs one.

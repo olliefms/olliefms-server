@@ -67,6 +67,8 @@ const DETAIL_FIELDS = {
   "tenant create": ["slug", "name", "baseUrl", "tenantId"],
   "tenant suspend": ["slug", "tenantId", "previousStatus"],
   "tenant resume": ["slug", "tenantId", "previousStatus"],
+  "tenant settings set": ["setting", "value"],
+  "tenant settings unset": ["setting"],
   "module enable": ["module", "changed", "resumed", "credentialKind"],
   "module disable": ["module", "changed", "credentialKind"],
   // Setting names only, never a value.

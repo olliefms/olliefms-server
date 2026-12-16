@@ -5,6 +5,7 @@ import { facility, loadStop, type PositionSource, position, trip, tripStop } fro
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
+import { tenantOverrides } from "../tenancy/settings.js";
 import { applyGeofenceTimes } from "../trips/store.js";
 import type { RecordedPositions } from "./store.js";
 
@@ -24,6 +25,18 @@ import type { RecordedPositions } from "./store.js";
 // the edge does not flap.
 
 export const GEOFENCE_JOB = "trip.geofence";
+
+// The instance's geofence settings with the current tenant's own over them
+// (src/tenancy/settings.ts).
+async function withTenantTunables(db: Pick<Db, "select">, config: PositionsConfig): Promise<PositionsConfig> {
+  const own = await tenantOverrides(db);
+  return {
+    ...config,
+    ...(own.geofence !== undefined ? { geofence: own.geofence } : {}),
+    ...(own.geofenceRadiusMeters !== undefined ? { geofenceRadiusMeters: own.geofenceRadiusMeters } : {}),
+    ...(own.geofenceDwellSeconds !== undefined ? { geofenceDwellSeconds: own.geofenceDwellSeconds } : {}),
+  };
+}
 const EXIT_MARGIN = 1.2;
 // How far back the job reads points; a stop longer than this is not judged.
 const LOOKBACK_MS = 48 * 3600_000;
@@ -211,6 +224,7 @@ export async function queueGeofenceChecks(
   config: PositionsConfig,
   recorded: RecordedPositions,
 ): Promise<boolean> {
+  config = await withTenantTunables(tx, config);
   if (config.geofence === "off" || !recorded.points.length) return false;
   const truckIds = [...new Set(recorded.points.map((p) => p.truckId).filter((v): v is string => v !== null))];
   const driverIds = [
@@ -250,6 +264,7 @@ export async function queueGeofenceChecks(
 // truck: its driver's), writes what they show, and goes on to the next stop
 // while a backlog of points covers it too.
 export async function judgeTrip(db: Db, config: PositionsConfig, tripId: string, now = new Date()) {
+  config = await withTenantTunables(db, config);
   if (config.geofence === "off") return;
   for (let i = 0; i < MAX_STOPS_PER_RUN; i++) {
     const [c] = await currentStops(db, config, { tripId });

@@ -29,7 +29,7 @@ import type { BuiltinAccounts, LimitedRoute } from "./core/auth/builtin.js";
 import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
 import type { AppDeps } from "./core/http/deps.js";
 import { mountDevices } from "./core/http/devices.js";
-import { noteRefusal, RateLimiter } from "./core/http/limiter.js";
+import { bucketKey, noteRefusal, RateLimiter } from "./core/http/limiter.js";
 import { mountPrincipalAdmin } from "./core/http/principals.js";
 import { mountRetired } from "./core/http/retired.js";
 import { mountCustomerRoutes } from "./customers/routes.js";
@@ -55,7 +55,6 @@ import { mountLoadRoutes } from "./loads/routes.js";
 import { mountModuleRoutes } from "./modules/routes.js";
 import { refreshAudience } from "./notifications/audience.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
-import { notificationTunables } from "./notifications/tunables.js";
 import {
   assertRoutesClassified,
   classifyRoute,
@@ -66,7 +65,9 @@ import {
 import { mountPositionRoutes } from "./positions/routes.js";
 import { mountPushRoutes } from "./push/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
+import { currentTenantId } from "./tenancy/context.js";
 import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
+import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
 import { mountTripRoutes } from "./trips/routes.js";
 import { mountWebhookRoutes } from "./webhooks/routes.js";
@@ -240,7 +241,8 @@ function issuerModeFor(deps: AppDeps): IssuerMode | null {
 }
 
 export function buildApp(deps: AppDeps) {
-  notificationTunables.runningLateMinutes = deps.config.notifications.runningLateMinutes;
+  // The fleet tunables a tenant may override (src/tenancy/settings.ts).
+  setInstanceTunablesFrom(deps.config);
   const bound = deps;
   const issuerMode = issuerModeFor(deps);
   // External mode: only the issuer's tokens and device bearers authenticate,
@@ -386,23 +388,24 @@ function mountRateLimits(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps, routes: 
     };
     app.on(route.method, route.path, async (c, next) => {
       if (route.spends && !route.spends(c.req.raw)) return next();
-      const key = requestClientNetwork(c, proxies);
+      // Per tenant: one fleet's failures never refuse another's users.
+      const key = bucketKey(currentTenantId(), requestClientNetwork(c, proxies));
       // Checked, never spent: a network that has failed too often is refused
       // outright. Between this check and the charge below, concurrent failures
       // can slip past it; they are still bounded by the route's own class.
       if (route.failure) {
-        const failing = limiter.peek(route.failure.limitClass, key);
+        const failing = await limiter.peek(route.failure.limitClass, key);
         if (!failing.ok) {
           noteRefusal(route.failure.limitClass);
           return refusalResponse(route, failing.retryAfterSeconds);
         }
       }
-      const taken = limiter.take(route.limitClass, key);
+      const taken = await limiter.take(route.limitClass, key);
       if (!taken.ok) return refuse(taken.retryAfterSeconds);
       await next();
       // At most one token, and none below empty: the result is ignored.
       if (route.failure && (await route.failure.failed(c.res.clone()))) {
-        limiter.take(route.failure.limitClass, key);
+        await limiter.take(route.failure.limitClass, key);
       }
     });
   }

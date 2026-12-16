@@ -23,7 +23,8 @@ Migration 0046 (it runs at boot, like every migration):
 - turns row-level security on, and forces it, on every one of those tables.
 
 Instance-wide tables stay without a tenant: `tenant`, `settings` (the install
-id, signing keys) and `__drizzle_migrations`. `job` and `admin_audit` allow no
+id, signing keys), `rate_limit_bucket` (migration 0047; its keys start with the
+tenant) and `__drizzle_migrations`. `job` and `admin_audit` allow no
 tenant, for the server's own work (pruning, queueing the compliance scan) and
 for `olliefms tenant` commands.
 
@@ -107,6 +108,7 @@ Managing tenants themselves:
 | `tenant create <slug> --name N [--base-url https://...]` | Add a tenant. A slug is lower-case letters, digits and hyphens. |
 | `tenant suspend <slug>` | Its requests answer 403 (on every instance within ten seconds) and its jobs wait. Nothing is deleted. `default` can't be suspended. |
 | `tenant resume <slug>` | Undo `suspend`. |
+| `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
 Each writes one `admin_audit` row with no tenant. A tenant is never deleted by
 the server. Without a tenancy module the server serves only `default`, so
@@ -119,10 +121,31 @@ tenant's push subscriptions, whichever `--tenant` it runs in, and its
 
 ## Settings per tenant
 
-`tenant_setting` holds one tenant's values (`documents.required_default`, the
-compliance scan's thresholds); the routes and commands that set them write the
-current tenant's row. Environment variables stay per instance and apply to
-every tenant.
+Environment variables are the instance's settings. Five of them are fleet
+preferences, and a tenant may set its own value, which wins for that tenant:
+
+| Setting | What it is |
+| --- | --- |
+| `GEOFENCE` | `on`, `arrival` or `off` |
+| `GEOFENCE_RADIUS_METERS` | the radius for a facility that sets none |
+| `GEOFENCE_DWELL_SECONDS` | how long inside or outside before a time is written |
+| `RUNNING_LATE_NOTIFY_MINUTES` | how late an ETA must be to notify |
+| `COMPLIANCE_NOTICE_DAYS` | days before a compliance date to notify |
+
+```bash
+olliefms --tenant acme tenant settings list            # its value and the instance's
+olliefms --tenant acme tenant settings set GEOFENCE_RADIUS_METERS 800
+olliefms --tenant acme tenant settings unset GEOFENCE_RADIUS_METERS
+```
+
+Values are checked as the environment variable is. Each `set` and `unset`
+writes an `admin_audit` row in that tenant. Every instance uses a change within
+ten seconds. Everything else (database, storage, proxies, modules, jobs,
+retention, rate limits) is the instance's alone.
+
+The values live in `tenant_setting` (keys `tunable:<SETTING>`), beside the
+tenant's other stored settings (`documents.required_default`, the compliance
+scan's daily markers).
 
 ## Files
 
@@ -163,15 +186,17 @@ request to a tenant. Load at most one: two fail boot. A module's own tables
 must carry `tenant_id` and row-level security (`docs/operations/modules.md`,
 "Tenancy"); boot refuses a module whose tables don't.
 
-Per-tenant rate limits shared across instances and a per-tenant built-in
-identity provider come in later releases; until then the request limits are per
-instance and the built-in accounts serve the default tenant.
+Set `RATE_LIMIT_STORE=postgres` on a multi-instance server so the per-network
+limits hold across instances; buckets are per tenant either way. A per-tenant
+built-in identity provider comes in a later release; until then the built-in
+accounts serve the default tenant.
 
 ## Looking at it
 
 ```sql
 select id, slug, name, status, base_url from tenant;
--- Tables without row-level security (should list only tenant and settings).
+-- Tables without row-level security (should list only tenant, settings and
+-- rate_limit_bucket).
 select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
 where n.nspname = 'public' and c.relkind = 'r' and not c.relforcerowsecurity;
 ```

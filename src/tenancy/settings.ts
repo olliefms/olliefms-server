@@ -1,0 +1,211 @@
+import { eq, like } from "drizzle-orm";
+import { type Config, GEOFENCE_MODES, type GeofenceMode } from "../config.js";
+import type { Db } from "../db/client.js";
+import { tenantSetting } from "../db/schema/index.js";
+import { currentTenantId } from "./context.js";
+
+// Fleet-level tunables a tenant may set for itself (decision T15,
+// docs/operations/tenancy.md "Settings per tenant"). Each one is an
+// environment variable that sets the instance's value; a tenant's own value,
+// set with `olliefms tenant settings set`, wins for that tenant. Everything
+// else in the environment (database, storage, proxies, modules, jobs,
+// retention, rate limits) is the instance's alone.
+
+export type Tunables = {
+  geofence: GeofenceMode;
+  geofenceRadiusMeters: number;
+  geofenceDwellSeconds: number;
+  runningLateMinutes: number;
+  complianceNoticeDays: number[];
+};
+
+type Def = {
+  field: keyof Tunables;
+  // What it means, for `tenant settings list`.
+  summary: string;
+  // The value as typed, or a message saying what is allowed.
+  parse(raw: string): { value: unknown } | { error: string };
+  // Takes what parse gave.
+  show(value: never): string;
+};
+
+const whole =
+  (min: number, max: number) =>
+  (raw: string): { value: number } | { error: string } => {
+    const n = Number(raw);
+    return /^\d+$/.test(raw) && n >= min && n <= max
+      ? { value: n }
+      : { error: `must be a whole number from ${min} to ${max}` };
+  };
+
+// Keyed by the environment variable's name, which is the setting's name too.
+export const TENANT_TUNABLES = {
+  GEOFENCE: {
+    field: "geofence",
+    summary: "on fills arrival and departure times from positions, arrival only arrivals, off neither",
+    parse: (raw) =>
+      (GEOFENCE_MODES as readonly string[]).includes(raw)
+        ? { value: raw as GeofenceMode }
+        : { error: "must be on, arrival or off" },
+    show: (v: GeofenceMode) => v,
+  },
+  GEOFENCE_RADIUS_METERS: {
+    field: "geofenceRadiusMeters",
+    summary: "the geofence radius of a facility that sets none",
+    parse: whole(50, 5000),
+    show: String,
+  },
+  GEOFENCE_DWELL_SECONDS: {
+    field: "geofenceDwellSeconds",
+    summary: "how long a truck stays inside or outside before a time is written",
+    parse: whole(0, 3600),
+    show: String,
+  },
+  RUNNING_LATE_NOTIFY_MINUTES: {
+    field: "runningLateMinutes",
+    summary: "minutes late an ETA must put a stop before trip.running_late is raised",
+    parse: whole(1, 1440),
+    show: String,
+  },
+  COMPLIANCE_NOTICE_DAYS: {
+    field: "complianceNoticeDays",
+    summary: "days before a compliance date that compliance.expiring is raised, comma separated",
+    parse: (raw) => {
+      const days = raw
+        .split(",")
+        .map((d) => d.trim())
+        .filter((d) => d !== "");
+      if (!days.length || days.length > 10 || days.some((d) => !/^\d+$/.test(d) || Number(d) > 365))
+        return { error: "must be up to 10 whole numbers from 0 to 365, comma separated" };
+      return { value: [...new Set(days.map(Number))].sort((a, b) => b - a) };
+    },
+    show: (v: number[]) => v.join(","),
+  },
+} as const satisfies { [name: string]: Def };
+
+export type TunableName = keyof typeof TENANT_TUNABLES;
+export const TUNABLE_NAMES = Object.keys(TENANT_TUNABLES) as TunableName[];
+
+const PREFIX = "tunable:";
+const keyOf = (name: TunableName) => `${PREFIX}${name}`;
+
+// The instance's values, from the config, set when the app or the CLI is built.
+let instance: Tunables = {
+  geofence: "on",
+  geofenceRadiusMeters: 400,
+  geofenceDwellSeconds: 120,
+  runningLateMinutes: 30,
+  complianceNoticeDays: [30, 7, 0],
+};
+export function setInstanceTunables(values: Tunables): void {
+  instance = { ...values, complianceNoticeDays: [...values.complianceNoticeDays] };
+  cache.clear();
+}
+// Sections a partial config (unit tests) leaves out keep the values held.
+export function setInstanceTunablesFrom(config: {
+  positions?: Partial<Config["positions"]>;
+  notifications?: Partial<Config["notifications"]>;
+}): void {
+  const p = config.positions ?? {};
+  const n = config.notifications ?? {};
+  setInstanceTunables({
+    geofence: p.geofence ?? instance.geofence,
+    geofenceRadiusMeters: p.geofenceRadiusMeters ?? instance.geofenceRadiusMeters,
+    geofenceDwellSeconds: p.geofenceDwellSeconds ?? instance.geofenceDwellSeconds,
+    runningLateMinutes: n.runningLateMinutes ?? instance.runningLateMinutes,
+    complianceNoticeDays: n.complianceNoticeDays ?? instance.complianceNoticeDays,
+  });
+}
+export function instanceTunables(): Tunables {
+  return instance;
+}
+
+// Read on hot paths (every position write), so each process keeps a tenant's
+// overrides for ten seconds: a change reaches every instance within that.
+const TTL_MS = 10_000;
+const cache = new Map<string, { at: number; overrides: Partial<Tunables> }>();
+
+export function forgetTunables(): void {
+  cache.clear();
+}
+
+async function overridesOf(db: Pick<Db, "select">): Promise<Partial<Tunables>> {
+  const rows = await db
+    .select({ key: tenantSetting.key, value: tenantSetting.value })
+    .from(tenantSetting)
+    .where(like(tenantSetting.key, `${PREFIX}%`));
+  const out: Partial<Tunables> = {};
+  for (const row of rows) {
+    const name = row.key.slice(PREFIX.length) as TunableName;
+    const def: Def | undefined = TENANT_TUNABLES[name];
+    // Stored as a JSON string; the jsonb mapping may hand back "800" as 800.
+    const raw = typeof row.value === "number" ? String(row.value) : row.value;
+    if (!def || typeof raw !== "string") continue;
+    // A value stored by a newer or older build that this one no longer
+    // accepts is ignored, never fatal.
+    const parsed = def.parse(raw);
+    if ("value" in parsed) (out as Record<string, unknown>)[def.field] = parsed.value;
+  }
+  return out;
+}
+
+// The current tenant's own values, for a caller holding the instance's in a
+// config of its own.
+export async function tenantOverrides(db: Pick<Db, "select">, now = Date.now()): Promise<Partial<Tunables>> {
+  const tenant = currentTenantId();
+  if (tenant === undefined) return {};
+  const held = cache.get(tenant);
+  if (held && now - held.at < TTL_MS) return held.overrides;
+  const overrides = await overridesOf(db);
+  cache.set(tenant, { at: now, overrides });
+  return overrides;
+}
+
+// The current tenant's tunables: its own values over the instance's.
+export async function tenantTunables(db: Pick<Db, "select">, now = Date.now()): Promise<Tunables> {
+  return { ...instance, ...(await tenantOverrides(db, now)) };
+}
+
+// What `tenant settings list` shows: each setting, the tenant's value if it
+// has one, and the instance's.
+export async function describeTunables(db: Pick<Db, "select">) {
+  const own = await overridesOf(db);
+  return TUNABLE_NAMES.map((name) => {
+    const def = TENANT_TUNABLES[name] as Def;
+    const mine = own[def.field];
+    return {
+      name,
+      summary: def.summary,
+      value: mine === undefined ? null : def.show(mine as never),
+      instance: def.show(instance[def.field] as never),
+    };
+  });
+}
+
+export function parseTunable(name: string, raw: string): { name: TunableName; stored: string } | string {
+  if (!(name in TENANT_TUNABLES)) return `unknown setting; one of ${TUNABLE_NAMES.join(", ")}`;
+  const def = TENANT_TUNABLES[name as TunableName] as Def;
+  const parsed = def.parse(raw.trim());
+  if ("error" in parsed) return parsed.error;
+  return { name: name as TunableName, stored: def.show(parsed.value as never) };
+}
+
+export async function storeTunable(db: Pick<Db, "insert">, name: TunableName, stored: string): Promise<void> {
+  await db
+    .insert(tenantSetting)
+    .values({ key: keyOf(name), value: stored })
+    .onConflictDoUpdate({
+      target: [tenantSetting.tenantId, tenantSetting.key],
+      set: { value: stored, updatedAt: new Date() },
+    });
+  forgetTunables();
+}
+
+export async function clearTunable(db: Pick<Db, "delete">, name: TunableName): Promise<boolean> {
+  const gone = await db
+    .delete(tenantSetting)
+    .where(eq(tenantSetting.key, keyOf(name)))
+    .returning({ key: tenantSetting.key });
+  forgetTunables();
+  return gone.length > 0;
+}

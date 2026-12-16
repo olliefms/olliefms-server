@@ -65,8 +65,14 @@ No database write per request: the limiter must be cheaper than the work it prot
 restart empties every bucket, so a crash loop or deploy resets them. N instances behind a
 round-robin balancer allow up to N times every limit, and sticky balancing gives
 per-instance limits that vary: a multi-instance deployment must limit at its load
-balancer and can set `RATE_LIMIT=off`. A Postgres store is a later option behind the same
-`take`/`peek` interface. The sign-in limiter and the registration caps are in Postgres and
+balancer and can set `RATE_LIMIT=off`, or set `RATE_LIMIT_STORE=postgres`: the same token
+buckets behind the same `take`/`peek` interface (`Limiter`), kept in the unlogged
+`rate_limit_bucket` table (src/core/http/pgLimiter.ts). One statement per limited request
+locks the bucket's row, refills it on the database clock and spends a token; two requests
+that make a new bucket at the same instant may both pass. A row expires once its bucket
+would be full again, and every 500 takes a process deletes up to a thousand expired rows.
+Since the tenant-aware core every bucket key starts with the tenant
+(`bucketKey`), in either store. The sign-in limiter and the registration caps are in Postgres and
 stay cross-instance.
 
 ## Limits (per network; tokens per window, burst)

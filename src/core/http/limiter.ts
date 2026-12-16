@@ -6,7 +6,10 @@
 // callers share one bucket per class. Bounded: at most maxKeys buckets across
 // every class, the least recently used dropped first; an evicted bucket comes
 // back full, so eviction only ever helps its owner. A restart resets every
-// bucket, and N instances allow N times every limit; both are accepted.
+// bucket, and N instances allow N times every limit; both are accepted where
+// RATE_LIMIT_STORE=memory. RATE_LIMIT_STORE=postgres shares the buckets
+// (src/core/http/pgLimiter.ts). Either way a bucket's key starts with the
+// tenant, so one fleet's limits never refuse another's users.
 //
 // Applied only by mountRateLimits (src/app.ts), to the routes the core and the
 // built-in identity provider declare. src/idp never imports this file.
@@ -38,11 +41,33 @@ export type LimitClass = keyof typeof LIMITS;
 export const SHARED_KEY = "(no client network)";
 const DEFAULT_MAX_KEYS = 50_000;
 
+// A bucket's key: the tenant, then the client network (or SHARED_KEY).
+export function bucketKey(tenant: string | undefined, network: string | null): string {
+  return `${tenant ?? "-"} ${network ?? SHARED_KEY}`;
+}
+
 export type Taken = { ok: true } | { ok: false; retryAfterSeconds: number };
+
+// What mountRateLimits (src/app.ts) needs of a limiter: this file's, in
+// memory, or the shared one in Postgres (src/core/http/pgLimiter.ts).
+export type Limiter = {
+  take(limitClass: LimitClass, key: string | null): Taken | Promise<Taken>;
+  peek(limitClass: LimitClass, key: string | null): Taken | Promise<Taken>;
+};
+
+// A refusal for a bucket holding this many tokens: the whole seconds until it
+// holds one.
+export function refusalFor(limitClass: LimitClass, tokens: number): Taken {
+  const { tokens: rate, windowMs } = LIMITS[limitClass];
+  // Whole milliseconds first, less floating-point noise, so a wait of
+  // exactly 20 s is not reported as 21.
+  const ms = Math.ceil(((1 - tokens) * windowMs) / rate - 1e-6);
+  return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil(ms / 1000)) };
+}
 
 type Bucket = { tokens: number; at: number };
 
-export class RateLimiter {
+export class RateLimiter implements Limiter {
   private readonly buckets = new Map<string, Bucket>();
   private readonly now: () => number;
   private readonly maxKeys: number;
@@ -69,11 +94,7 @@ export class RateLimiter {
   }
 
   private refusal(limitClass: LimitClass, tokens: number): Taken {
-    const { tokens: rate, windowMs } = LIMITS[limitClass];
-    // Whole milliseconds first, less floating-point noise, so a wait of
-    // exactly 20 s is not reported as 21.
-    const ms = Math.ceil(((1 - tokens) * windowMs) / rate - 1e-6);
-    return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil(ms / 1000)) };
+    return refusalFor(limitClass, tokens);
   }
 
   // One request of the class from the key: allowed, consuming a token, or

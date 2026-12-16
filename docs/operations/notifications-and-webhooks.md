@@ -69,6 +69,10 @@ All are optional. A value that is not valid fails boot, naming the setting.
 | `WEBHOOK_ALLOWED_CIDRS` | none | Private ranges webhooks may reach (comma separated CIDRs), such as an internal automation host. Everything private is refused otherwise. |
 | `WEBHOOK_LOG_RETENTION_DAYS` | `30` | Finished deliveries older than this leave the log (1 to 3650). |
 
+`RUNNING_LATE_NOTIFY_MINUTES` and `COMPLIANCE_NOTICE_DAYS` are the instance's values; a tenant
+may set its own with `olliefms tenant settings set` (docs/operations/tenancy.md, "Settings per
+tenant"). Every instance uses a change within ten seconds.
+
 `JOBS_DELIVERY_CONCURRENCY` (default 8) sets how many pushes and webhook
 calls an instance makes at once (see
 [jobs-and-geocoding.md](jobs-and-geocoding.md)).

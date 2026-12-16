@@ -19,7 +19,7 @@ import {
   signInRequired,
 } from "./core/auth/principal.js";
 import { Provisioner } from "./core/auth/provisioning.js";
-import { ALL_SCOPES, hasScope } from "./core/auth/scopes.js";
+import { allScopes, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
 import "./core/http/builtinRoutes.js";
 import { mountAssetRoutes } from "./assets/routes.js";
@@ -313,7 +313,9 @@ export function buildApp(deps: AppDeps) {
       ...(caller.username ? { username: caller.username } : {}),
       displayName: p.displayName,
       kind: p.label,
-      scopes: ALL_SCOPES.filter((s) => hasScope(p.scopes, s)).map((s) => toWire(s, scopePrefix)),
+      scopes: allScopes()
+        .filter((s) => hasScope(p.scopes, s))
+        .map((s) => toWire(s, scopePrefix)),
       scopePrefix,
       driverProfileId: p.kind === "device" ? null : (p.driverProfileId ?? null),
       expiresAt: caller.expiresAt.toISOString(),

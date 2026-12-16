@@ -1,4 +1,3 @@
-import type pg from "pg";
 import { type AuditDraft, audited } from "../cli/audit.js";
 import { failed, notFound, usage } from "../cli/errors.js";
 import { table } from "../cli/output.js";
@@ -20,7 +19,6 @@ async function hostFor(db: Db, modules: readonly LoadedModule[], config: Modules
   try {
     host = createModuleHost({
       db,
-      pool: (db as unknown as { $client: pg.Pool }).$client,
       modules,
       secretKey: config.secretKey,
     });
@@ -57,7 +55,7 @@ export function moduleCommands(modules: readonly LoadedModule[]): CommandModule 
         );
         const data = modules.flatMap((m) => {
           const row = rows.get(m.def.name);
-          return row ? [presentModule(m, row)] : [];
+          return row ? [presentModule(m, row, config.scopePrefix)] : [];
         });
         return {
           data: { modules: data },

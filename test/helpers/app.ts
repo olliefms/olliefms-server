@@ -61,7 +61,6 @@ export async function testApp(
     await runMigrations(t.pool, migrationsOf(options.modules));
     modules = createModuleHost({
       db: t.db,
-      pool: t.pool,
       modules: options.modules,
       secretKey: config.modules.secretKey,
     });

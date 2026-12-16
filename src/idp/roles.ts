@@ -1,4 +1,4 @@
-import { isScope, SCOPE, type Scope } from "../core/auth/public.js";
+import { isScope, moduleScopeEntries, SCOPE, type Scope } from "../core/auth/public.js";
 
 // Role names live only in this directory: they expand to an account's
 // entitlement (entitledScopes), which the authorization server grants from.
@@ -212,13 +212,28 @@ const DRIVER_SCOPES: readonly Scope[] = [
 
 // A stored role name this build does not know grants nothing.
 export function roleScopes(role: string): Scope[] {
-  if (role === "owner") return [...OWNER_SCOPES];
-  if (role === "fleet_manager") return [...FLEET_MANAGER_SCOPES];
-  if (role === "dispatcher") return [...DISPATCHER_SCOPES];
-  if (role === "billing") return [...BILLING_SCOPES];
-  if (role === "safety") return [...SAFETY_SCOPES];
-  if (role === "driver") return [...DRIVER_SCOPES];
+  return [...coreRoleScopes(role), ...moduleRoleScopes(role)];
+}
+
+function coreRoleScopes(role: string): readonly Scope[] {
+  if (role === "owner") return OWNER_SCOPES;
+  if (role === "fleet_manager") return FLEET_MANAGER_SCOPES;
+  if (role === "dispatcher") return DISPATCHER_SCOPES;
+  if (role === "billing") return BILLING_SCOPES;
+  if (role === "safety") return SAFETY_SCOPES;
+  if (role === "driver") return DRIVER_SCOPES;
   return [];
+}
+
+// A loaded module's scopes (docs/operations/modules.md): the owner holds every
+// one, as it holds every core scope a person can; another built-in role holds
+// those whose module lists it in defaultRoles. A role name no built-in role
+// has grants nothing.
+function moduleRoleScopes(role: string): Scope[] {
+  if (!(ROLES as readonly string[]).includes(role)) return [];
+  return moduleScopeEntries()
+    .filter(([, def]) => role === "owner" || def.defaultRoles.includes(role))
+    .map(([scope]) => scope);
 }
 
 // Everything a user may hold now: their role bundles plus extra scopes. Extras

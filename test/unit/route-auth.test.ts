@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { registerAction, resetRegistry } from "../../src/actions/registry.js";
 import { DEFAULT_SCOPE_PREFIX, fromWire, toWire } from "../../src/core/auth/prefix.js";
-import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope } from "../../src/core/auth/scopes.js";
+import { ALL_SCOPES, SCOPE, SCOPE_CATALOG, type Scope, scopeDef } from "../../src/core/auth/scopes.js";
 import { AUTHORIZATION_SERVER_ROUTES } from "../../src/idp/oauthRoutes.js";
 import { declareRoute, honoPath, type RouteAuth, routeAuthOf } from "../../src/policy/credentials.js";
 import { FIELD_SCOPES_IN_USE } from "../../src/policy/fieldScopes.js";
@@ -312,7 +312,7 @@ describe("route walk", () => {
   });
 
   it("reserves no scope a route already uses", () => {
-    expect([...usedScopes()].filter((s) => SCOPE_CATALOG[s].reserved)).toEqual([]);
+    expect([...usedScopes()].filter((s) => scopeDef(s).reserved)).toEqual([]);
   });
 
   it("reads a requirement by OpenAPI or hono template", () => {

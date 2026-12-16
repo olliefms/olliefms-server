@@ -1,9 +1,8 @@
 import { and, asc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
 import type pg from "pg";
 import type { Db, Tx } from "../db/client.js";
 import { events, job } from "../db/schema/index.js";
-import type { EventRow } from "../events/journal.js";
+import { type EventRow, writeEvent } from "../events/journal.js";
 import type { RowBus } from "../events/sse.js";
 import { enqueue } from "../jobs/queue.js";
 import { HeldJobError, type JobHandler, RetryableJobError } from "../jobs/runner.js";
@@ -12,9 +11,14 @@ import type {
   ModuleContext,
   ModuleDb,
   ModuleEvent,
+  ModuleNotification,
   ModuleTx,
+  NewModuleEvent,
   SettingValues,
 } from "../module-api/index.js";
+import type { NotificationTypeName } from "../notifications/catalog.js";
+import { raiseNotification } from "../notifications/raise.js";
+import { registerModuleCatalogs } from "./catalogs.js";
 import { type LoadedModule, ModuleError, needsSecretKey, subscribes } from "./manifest.js";
 import { type SecretBox, secretBox } from "./secrets.js";
 import { withDefaults } from "./settings.js";
@@ -102,16 +106,55 @@ function matching(patterns: readonly string[]) {
   );
 }
 
+// An event a module writes: about one of its own kinds of record, with a type
+// under its own name. The actor is the system: the module acts on its own.
+function writeModuleEvent(m: LoadedModule, tx: Tx, e: NewModuleEvent): void {
+  const name = m.def.name;
+  if (!Object.hasOwn(m.def.eventKinds ?? {}, e.entityKind)) {
+    throw new Error(`module ${name} declares no event kind ${e.entityKind}`);
+  }
+  if (!MODULE_EVENT_TYPE.test(e.type) || !e.type.startsWith(`${name}.`)) {
+    throw new Error(`module ${name}: event type ${e.type} must be ${name}.<...>`);
+  }
+  if (typeof e.entityId !== "string" || !e.entityId || e.entityId.length > 200) {
+    throw new Error(`module ${name}: an event needs an entityId of at most 200 characters`);
+  }
+  writeEvent(tx, {
+    type: e.type,
+    entityKind: e.entityKind,
+    entityId: e.entityId,
+    actor: { kind: "system" },
+    ...(e.severity ? { severity: e.severity } : {}),
+    ...(e.payload ? { payload: e.payload } : {}),
+  });
+}
+
+function raiseModuleNotification(m: LoadedModule, tx: Tx, n: ModuleNotification): void {
+  const name = m.def.name;
+  if (!Object.hasOwn(m.def.notificationTypes ?? {}, n.type)) {
+    throw new Error(`module ${name} declares no notification type ${n.type}`);
+  }
+  if (typeof n.key !== "string" || !n.key) throw new Error(`module ${name}: a notification needs a key`);
+  raiseNotification(tx, {
+    type: n.type as NotificationTypeName,
+    entity: { kind: n.entity.kind, id: n.entity.id },
+    data: n.data,
+    target: n.to === "holders" ? { kind: "holders" } : { kind: "principal", principalId: n.to.principalId },
+    key: `${name}:${n.key}`,
+  });
+}
+
+const MODULE_EVENT_TYPE = /^[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,63}){1,4}$/;
+
 export function createModuleHost(opts: {
   db: Db;
-  pool: pg.Pool;
   modules: readonly LoadedModule[];
   secretKey: Buffer | null;
   // Tells the job runner to look for work now.
   wake?: () => void;
   log?: Pick<Console, "log" | "warn" | "error">;
 }): ModuleHost {
-  const { db, pool, modules } = opts;
+  const { db, modules } = opts;
   const log = opts.log ?? console;
   const byName = new Map(modules.map((m) => [m.def.name, m]));
   for (const m of modules) {
@@ -122,6 +165,9 @@ export function createModuleHost(opts: {
       );
     }
   }
+  // Already done when loadModules loaded them; again for a caller that
+  // checked them itself (the tests). Registering a module twice changes nothing.
+  registerModuleCatalogs(modules);
   const box = opts.secretKey ? secretBox(opts.secretKey) : null;
   const wake = () => opts.wake?.();
 
@@ -161,41 +207,59 @@ export function createModuleHost(opts: {
       });
     };
 
-  // A transaction on one pooled connection, search_path set to the module's
-  // schema for it alone. drizzle wraps the same connection so enqueue joins it.
+  // A transaction from the core's own database handle, so the module's events
+  // and notifications join the journal at commit like the core's. search_path
+  // is the module's schema while its own SQL runs, and the server's default
+  // whenever core code writes (enqueue now; events and notifications at
+  // commit), so a module table never stands in for a core one.
   const transaction = async <T>(m: LoadedModule, fn: (tx: ModuleTx) => Promise<T>): Promise<T> => {
-    const client = await pool.connect();
-    let broken: Error | undefined;
     let queued = false;
-    try {
-      await client.query("begin isolation level read committed");
-      await client.query(`set local search_path to "${m.schema}", public`);
-      const store = drizzle(client) as unknown as Db;
+    const result = await db.transaction(async (store) => {
+      const client = (store as unknown as { session: { client: pg.PoolClient } }).session.client;
+      const modulePath = () => client.query(`set local search_path to "${m.schema}", public`);
+      const corePath = () => client.query("set local search_path to default");
+      await modulePath();
       const enqueueHere = enqueueFor(m, store);
+      let closed = false;
+      const open = (what: string) => {
+        if (closed) throw new Error(`module ${m.def.name}: ${what} after its transaction ended`);
+      };
       const tx: ModuleTx = {
         query: async <R>(text: string, params: readonly unknown[] = []) => {
+          open("query");
           const r = await client.query(text, [...params]);
           return { rows: r.rows as R[], rowCount: r.rowCount ?? 0 };
         },
         enqueue: async (kind, payload, options) => {
-          await enqueueHere(kind, payload, options);
+          open("enqueue");
+          await corePath();
+          try {
+            await enqueueHere(kind, payload, options);
+          } finally {
+            await modulePath();
+          }
+          queued = true;
+        },
+        writeEvent: async (e) => {
+          open("writeEvent");
+          writeModuleEvent(m, store, e);
+        },
+        notify: async (n) => {
+          open("notify");
+          raiseModuleNotification(m, store, n);
           queued = true;
         },
       };
-      const result = await fn(tx);
-      await client.query("commit");
-      if (queued) wake();
-      return result;
-    } catch (err) {
       try {
-        await client.query("rollback");
-      } catch (rollback) {
-        broken = rollback instanceof Error ? rollback : new Error(String(rollback));
+        const out = await fn(tx);
+        await corePath();
+        return out;
+      } finally {
+        closed = true;
       }
-      throw err;
-    } finally {
-      client.release(broken);
-    }
+    });
+    if (queued) wake();
+    return result;
   };
 
   const contextFor = (m: LoadedModule): ModuleContext => {
@@ -203,6 +267,8 @@ export function createModuleHost(opts: {
     const moduleDb: ModuleDb = {
       query: (text, params) => transaction(m, (tx) => tx.query(text, params)),
       enqueue: (kind, payload, options) => transaction(m, (tx) => tx.enqueue(kind, payload, options)),
+      writeEvent: (e) => transaction(m, (tx) => tx.writeEvent(e)),
+      notify: (n) => transaction(m, (tx) => tx.notify(n)),
       transaction: (fn) => transaction(m, fn),
     };
     return {

@@ -13,7 +13,7 @@ import {
   type ProvisioningMode,
   type UserinfoMode,
 } from "./core/auth/provisioningConfig.js";
-import { isScope, SCOPE, SCOPE_CATALOG } from "./core/auth/scopes.js";
+import { isScope, SCOPE, scopeDef } from "./core/auth/scopes.js";
 import { parseCidr } from "./core/http/clientAddress.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
@@ -320,7 +320,7 @@ function dcrConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["dcr"] {
     const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
     if (!isScope(name))
       return fail("IDP_DCR_SCOPES", "names a scope that is not in the catalog (docs/scopes.md)");
-    const def = SCOPE_CATALOG[name];
+    const def = scopeDef(name);
     // Account administration, and devices and webhooks: credentials or
     // outbound effects that outlive the OAuth grant.
     if (DCR_NEVER.has(name)) {

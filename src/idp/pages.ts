@@ -5,10 +5,11 @@ import type { Context } from "hono";
 import { compactVerify, createLocalJWKSet } from "jose";
 import type { Config } from "../config.js";
 import {
+  isScope,
   type PrincipalEnv,
   requestClientNetwork,
-  SCOPE_CATALOG,
   type Scope,
+  scopeDef,
   type TrustedProxies,
 } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
@@ -392,7 +393,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
   const describeScope = (name: string): { name: string; description: string } => {
     if (isOidcScope(name)) return { name, description: OIDC_DESCRIPTIONS[name] ?? name };
     const short = name.startsWith(prefix) ? (name.slice(prefix.length) as Scope) : (name as Scope);
-    return { name, description: SCOPE_CATALOG[short]?.description ?? name };
+    return { name, description: isScope(short) ? scopeDef(short).description : name };
   };
 
   app.get(CONSENT_PAGE, async (c) => {

@@ -2,8 +2,9 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type AuditDraft, type AuditedCommand, recordAudit, recordRefusal } from "../cli/audit.js";
 import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
+import { toWire } from "../core/auth/prefix.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
-import { covers, SCOPE } from "../core/auth/scopes.js";
+import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { problemResponse } from "../http/fields.js";
@@ -66,6 +67,20 @@ const Module = z
       .nullable()
       .openapi({ description: "The events it subscribes to, or null" }),
     jobs: z.array(z.string()).openapi({ description: "Its job kinds" }),
+    scopes: z
+      .array(
+        z.object({
+          name: z.string().openapi({ description: "As a token carries it, with the server's scope prefix" }),
+          description: z.string(),
+          defaultRoles: z.array(z.string()).openapi({
+            description:
+              "Built-in roles that hold it besides owner, as the module declares them (built-in accounts only)",
+          }),
+        }),
+      )
+      .openapi({ description: "The scopes it adds to the catalog" }),
+    eventKinds: z.array(z.string()).openapi({ description: "The kinds of record it writes events about" }),
+    notificationTypes: z.array(z.string()).openapi({ description: "The notification types it raises" }),
     hasSettings: z.boolean(),
     connection: Connection.nullable().openapi({ description: "Null when the module has no connect flow" }),
     updatedAt: z.string().datetime(),
@@ -323,7 +338,7 @@ const disconnectRoute = classifyRoute(
 
 type ModuleBody = z.infer<typeof Module>;
 
-export function presentModule(m: LoadedModule, row: ModuleStateRow): ModuleBody {
+export function presentModule(m: LoadedModule, row: ModuleStateRow, prefix: string): ModuleBody {
   const d = m.def;
   return {
     name: d.name,
@@ -342,6 +357,13 @@ export function presentModule(m: LoadedModule, row: ModuleStateRow): ModuleBody 
         }
       : null,
     jobs: (d.jobs ?? []).map((j) => `${d.name}.${j.kind}`),
+    scopes: Object.entries(d.scopes ?? {}).map(([name, def]) => ({
+      name: toWire(name as Scope, prefix),
+      description: def.description,
+      defaultRoles: [...(def.defaultRoles ?? [])],
+    })),
+    eventKinds: Object.keys(d.eventKinds ?? {}),
+    notificationTypes: Object.keys(d.notificationTypes ?? {}),
     hasSettings: Object.keys(d.settings ?? {}).length > 0,
     connection: d.connect
       ? {
@@ -472,7 +494,7 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     );
     const items = modules.flatMap((m) => {
       const row = rows.get(m.def.name);
-      return row ? [presentModule(m, row)] : [];
+      return row ? [presentModule(m, row, c.get("scopePrefix"))] : [];
     });
     return c.json({ items }, 200);
   });
@@ -480,7 +502,7 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
   app.openapi(getRoute, async (c) => {
     caller(c);
     const { m } = need(c.req.valid("param").name);
-    return c.json(presentModule(m, await stateOf(m)), 200);
+    return c.json(presentModule(m, await stateOf(m), c.get("scopePrefix")), 200);
   });
 
   app.openapi(patchRoute, async (c) => {
@@ -497,7 +519,7 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
         Object.assign(draft.detail, outcome);
         const row = await findState(tx, m.def.name);
         if (!row) throw noSuchModule();
-        return { status: 200, body: presentModule(m, row) };
+        return { status: 200, body: presentModule(m, row, c.get("scopePrefix")) };
       },
     );
     if (enabled) deps.jobs?.wake();
@@ -656,6 +678,6 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
         );
       }
     }
-    return c.json(presentModule(m, row), 200);
+    return c.json(presentModule(m, row, c.get("scopePrefix")), 200);
   });
 }

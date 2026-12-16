@@ -24,10 +24,10 @@ import {
 } from "../policy/notifications.js";
 import { refreshAudience } from "./audience.js";
 import {
-  NOTIFICATION_TYPE_NAMES,
-  NOTIFICATION_TYPES,
   type NotificationType,
   type NotificationTypeName,
+  notificationType,
+  notificationTypeNames,
 } from "./catalog.js";
 import type { NotificationRow } from "./create.js";
 
@@ -355,9 +355,7 @@ export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: Ap
 
 // The types a caller can receive: those whose scope they hold.
 const typesFor = (p: SignedIn): NotificationTypeName[] =>
-  NOTIFICATION_TYPE_NAMES.filter((t) =>
-    (NOTIFICATION_TYPES[t] as NotificationType).scopes.some((s) => hasScope(p.scopes, s)),
-  );
+  notificationTypeNames().filter((t) => notificationType(t)?.scopes.some((s) => hasScope(p.scopes, s)));
 
 async function settingsOf(db: AppDeps["db"], p: SignedIn) {
   const rows = await db
@@ -366,7 +364,7 @@ async function settingsOf(db: AppDeps["db"], p: SignedIn) {
     .where(eq(notificationSetting.principalId, p.principalId));
   return typesFor(p).map((type) => {
     const r = rows.find((x) => x.type === type);
-    const def: NotificationType = NOTIFICATION_TYPES[type];
+    const def = notificationType(type) as NotificationType;
     return {
       type,
       inApp: r?.inApp ?? true,

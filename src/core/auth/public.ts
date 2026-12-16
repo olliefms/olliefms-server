@@ -44,4 +44,15 @@ export type { IssuerAlgorithm } from "./issuerConfig.js";
 export { fromWire, toWire } from "./prefix.js";
 export { type Caller, type PrincipalEnv, requireCaller, requireScope } from "./principal.js";
 export { describeRevoked, NOTHING_REVOKED, type RevokedCounts } from "./revokeUser.js";
-export { ALL_SCOPES, covers, hasScope, isScope, SCOPE, SCOPE_CATALOG, type Scope } from "./scopes.js";
+export {
+  ALL_SCOPES,
+  allScopes,
+  covers,
+  hasScope,
+  isScope,
+  moduleScopeEntries,
+  SCOPE,
+  SCOPE_CATALOG,
+  type Scope,
+  scopeDef,
+} from "./scopes.js";

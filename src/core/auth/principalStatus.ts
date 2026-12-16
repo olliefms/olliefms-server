@@ -13,7 +13,7 @@ import { BUILTIN_ISSUER, findPrincipal, type PrincipalRecord, setStatus } from "
 import { fromWire } from "./prefix.js";
 import { DEVICE_ISSUER } from "./provisioning.js";
 import type { RevokedCounts } from "./revokeUser.js";
-import { SCOPE_CATALOG, type Scope } from "./scopes.js";
+import { type Scope, scopeDef } from "./scopes.js";
 
 // changed: the principal was relinked while this ran, so nothing was judged.
 // device-revoked: enabling the principal of a revoked device, which stays revoked.
@@ -117,7 +117,7 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
       const prefix = request.prefix;
       entitled = (client?.scopes ?? []).flatMap((wire) => {
         const scope = fromWire(wire, prefix);
-        return scope && !SCOPE_CATALOG[scope].serviceAccountsOnly ? [scope] : [];
+        return scope && !scopeDef(scope).serviceAccountsOnly ? [scope] : [];
       });
     }
   }

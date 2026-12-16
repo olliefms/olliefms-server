@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { jobHandlers } from "../../src/boot.js";
+import { DEFAULT_SCOPE_PREFIX, toWire } from "../../src/core/auth/prefix.js";
 import { adminAudit, job, moduleState, user as userTable } from "../../src/db/schema/index.js";
 import type { EventRow } from "../../src/events/journal.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
@@ -332,6 +333,127 @@ describe("module host", () => {
   });
 });
 
+describe("module catalogs", () => {
+  let billing: H;
+  beforeAll(async () => {
+    await createUser(t, { username: "md-billing", password: PASSWORD, roles: ["billing"] });
+    billing = (await accessTokenFor(t, "md-billing")).headers;
+    expect((await call(owner, "PATCH", "/v1/modules/hello", { enabled: true })).status).toBe(200);
+  });
+
+  const wire = toWire("hello.greetings:read", DEFAULT_SCOPE_PREFIX);
+  const scopesOf = async (h: H) =>
+    ((await (await call(h, "GET", "/v1/me")).json()) as { scopes: string[] }).scopes;
+
+  it("publishes a module's scope, held by the owner and the roles it names", async () => {
+    const version = (await (await t.app.request("/v1/system/version")).json()) as {
+      scopes: Array<{ name: string; status: string }>;
+    };
+    expect(version.scopes.at(-1)).toMatchObject({ name: wire, status: "active" });
+    expect(version.scopes.filter((s) => s.name.includes("hello."))).toHaveLength(1);
+    expect(await scopesOf(owner)).toContain(wire);
+    expect(await scopesOf(dispatcher)).toContain(wire);
+    expect(await scopesOf(billing)).not.toContain(wire);
+    expect(await (await call(owner, "GET", "/v1/modules/hello")).json()).toMatchObject({
+      scopes: [{ name: wire, defaultRoles: ["dispatcher"] }],
+      eventKinds: ["hello.greeting"],
+      notificationTypes: ["hello.greeted"],
+    });
+  });
+
+  it("writes a module's events and notifications to those holding its scope", async () => {
+    const id = await newTerminal("Catalog terminal");
+    await drain();
+    const greeted = (
+      await t.pool.query<{ id: string }>("select id from mod_hello.greeting where terminal_id = $1", [id])
+    ).rows[0]?.id;
+    expect(greeted).toBeDefined();
+
+    const eventsFor = async (h: H) => {
+      const res = await call(h, "GET", "/v1/events?entityKind=hello.greeting");
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { items: Array<Record<string, unknown>> }).items;
+    };
+    const seen = await eventsFor(dispatcher);
+    expect(seen.find((e) => e.entityId === greeted)).toMatchObject({
+      type: "hello.greeting.created",
+      actorKind: "system",
+      payload: { terminalId: id, text: `Hello, terminal ${id}` },
+    });
+    expect(await eventsFor(billing)).toEqual([]);
+
+    const notificationsFor = async (h: H) => {
+      const res = await call(h, "GET", "/v1/notifications");
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { items: Array<Record<string, unknown>> }).items.filter(
+        (n) => n.type === "hello.greeted",
+      );
+    };
+    const mine = await notificationsFor(dispatcher);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ entityKind: "hello.greeting", entityId: greeted });
+    expect(await notificationsFor(owner)).toHaveLength(1);
+    expect(await notificationsFor(billing)).toEqual([]);
+
+    // The greeting's job again: no second event or notification.
+    await t.db.update(job).set({ status: "queued", runAfter: new Date() }).where(eq(job.kind, "hello.greet"));
+    await drain();
+    expect(await notificationsFor(dispatcher)).toHaveLength(1);
+  });
+
+  it("offers a module's notification types in the settings of those who get them", async () => {
+    const typesOf = async (h: H) =>
+      (
+        (await (await call(h, "GET", "/v1/me/notification-settings")).json()) as {
+          items: Array<{ type: string }>;
+        }
+      ).items.map((s) => s.type);
+    expect(await typesOf(dispatcher)).toContain("hello.greeted");
+    expect(await typesOf(billing)).not.toContain("hello.greeted");
+  });
+
+  it("never lets a module table stand in for a core one", async () => {
+    await t.pool.query(
+      "create table mod_hello.events (id int); create table mod_hello.job (id int); create table mod_hello.notification (id int)",
+    );
+    try {
+      const id = await newTerminal("Shadowed terminal");
+      await nudgeDelivery();
+      await drain();
+      const core = await t.pool.query(
+        "select 1 from public.events where type = 'hello.greeting.created' and payload->>'terminalId' = $1",
+        [id],
+      );
+      expect(core.rowCount).toBe(1);
+      for (const table of ["events", "job", "notification"]) {
+        const shadow = await t.pool.query(`select count(*)::int as n from mod_hello.${table}`);
+        expect(shadow.rows[0]).toEqual({ n: 0 });
+      }
+    } finally {
+      await t.pool.query("drop table mod_hello.events, mod_hello.job, mod_hello.notification");
+    }
+  });
+
+  it("refuses an event or notification the module does not declare", async () => {
+    const ctx = t.modules?.contextFor(t.modules.modules[0] as never);
+    await expect(
+      ctx?.db.writeEvent({ type: "hello.thing.created", entityKind: "terminal", entityId: "x" }),
+    ).rejects.toThrow("declares no event kind terminal");
+    await expect(
+      ctx?.db.writeEvent({ type: "terminal.created", entityKind: "hello.greeting", entityId: "x" }),
+    ).rejects.toThrow("must be hello.<...>");
+    await expect(
+      ctx?.db.notify({
+        type: "trip.dispatched",
+        entity: { kind: "x", id: "x" },
+        data: {},
+        key: "k",
+        to: "holders",
+      }),
+    ).rejects.toThrow("declares no notification type trip.dispatched");
+  });
+});
+
 describe("module host, guards", () => {
   it("wakes an idle delivery when a wanted event is written, never one waiting to retry", async () => {
     const m = t.modules;
@@ -420,7 +542,7 @@ describe("module CLI", () => {
   it("runs a module's own command", async () => {
     const res = await cli(t, ["hello", "counts", "--json"], { env: env() });
     expect(res.code, res.stderr).toBe(0);
-    expect(JSON.parse(res.stdout).counts).toEqual([{ type: "terminal.created", count: 1 }]);
+    expect(JSON.parse(res.stdout).counts).toEqual(await counts());
     const rows = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module command"));
     expect(rows.at(-1)?.detail).toEqual({ module: "hello", command: "counts" });
   });

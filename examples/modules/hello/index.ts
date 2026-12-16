@@ -4,7 +4,8 @@
 // A sample OllieFMS module. It shows every part of the module interface in a
 // few lines: a migration (counts of terminal events in its own schema), an
 // event subscription, a job, settings with a secret, a connect flow against a
-// pretend outside system, and a CLI command. It imports nothing of the server
+// pretend outside system, a CLI command, and its own scope, event kind and
+// notification type (each greeting is an event and a notification). It imports nothing of the server
 // but @olliefms/module-api. See docs/operations/modules.md.
 
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,23 @@ export default defineModule({
       default: "https://example.com/authorize",
     }),
     apiToken: setting.string({ description: "A token for the pretend outside system", secret: true }),
+  },
+  scopes: {
+    "hello.greetings:read": {
+      description: "See the Hello module's greetings: their events and notifications",
+      defaultRoles: ["dispatcher"],
+    },
+  },
+  eventKinds: {
+    "hello.greeting": { readScope: "hello.greetings:read" },
+  },
+  notificationTypes: {
+    "hello.greeted": {
+      scopes: ["hello.greetings:read"],
+      title: () => "A new terminal was greeted",
+      body: (d) => String(d.text ?? ""),
+      path: (_entity, d) => `/terminals/${String(d.terminalId ?? "")}`,
+    },
   },
   events: {
     types: ["terminal.*"],
@@ -54,8 +72,32 @@ export default defineModule({
       async run(payload, ctx) {
         const { greeting, loud } = await ctx.settings();
         if (payload.fail === "retry") throw new RetryLater("the pretend outside system is busy", 1000);
-        const text = `${greeting}, terminal ${String(payload.terminalId ?? "?")}`;
-        await ctx.db.query("insert into greeting (text) values ($1)", [loud ? text.toUpperCase() : text]);
+        const terminalId = String(payload.terminalId ?? "?");
+        const base = `${greeting}, terminal ${terminalId}`;
+        const text = loud ? base.toUpperCase() : base;
+        // Once per terminal, even when the job runs twice: the event and the
+        // notification go with the row that was inserted, or not at all.
+        await ctx.db.transaction(async (tx) => {
+          const { rows } = await tx.query<{ id: string }>(
+            "insert into greeting (terminal_id, text) values ($1, $2) on conflict (terminal_id) do nothing returning id",
+            [terminalId, text],
+          );
+          const id = rows[0]?.id;
+          if (!id) return;
+          await tx.writeEvent({
+            type: "hello.greeting.created",
+            entityKind: "hello.greeting",
+            entityId: String(id),
+            payload: { terminalId, text },
+          });
+          await tx.notify({
+            type: "hello.greeted",
+            entity: { kind: "hello.greeting", id: String(id) },
+            data: { terminalId, text },
+            key: `greeting:${id}`,
+            to: "holders",
+          });
+        });
       },
     },
   ],

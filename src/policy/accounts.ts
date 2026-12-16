@@ -1,5 +1,5 @@
 import type { SignedIn } from "../core/auth/principal.js";
-import { covers, hasScope, SCOPE, SCOPE_CATALOG, type Scope } from "../core/auth/scopes.js";
+import { allScopes, covers, hasScope, SCOPE, type Scope, scopeDef } from "../core/auth/scopes.js";
 import { cannotDisableSelf, forbidden, insufficientScope } from "../http/problems.js";
 import { fields, internal, present } from "./present.js";
 
@@ -55,8 +55,8 @@ export function assertCanRegisterFirstParty(
   if (p.kind === "device") throw forbidden("A device credential cannot manage OAuth clients");
   const asked =
     scopes ??
-    (Object.keys(SCOPE_CATALOG) as Scope[]).filter((scope) => {
-      const def = SCOPE_CATALOG[scope];
+    allScopes().filter((scope) => {
+      const def = scopeDef(scope);
       return !def.backlog && !def.retired && !def.heldByNone && !def.serviceAccountsOnly;
     });
   assertCoversAll(p, asked, prefix);
@@ -64,7 +64,7 @@ export function assertCanRegisterFirstParty(
 
 function assertCoversAll(p: SignedIn, scopes: readonly Scope[], prefix: string): void {
   for (const scope of scopes) {
-    if (SCOPE_CATALOG[scope].serviceAccountsOnly) continue;
+    if (scopeDef(scope).serviceAccountsOnly) continue;
     if (!covers(p.scopes, scope)) throw insufficientScope(scope, prefix);
   }
 }

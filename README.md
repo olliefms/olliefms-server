@@ -747,7 +747,9 @@ identity provider's role mappings. The admin guide:
 A module is an npm package the server loads at boot to add work behind the
 core's API: its own tables (schema `mod_<name>`), the journal events it
 subscribes to, background jobs, settings (some secret), a sign-in to an outside
-system, and CLI commands. A module adds no routes: every module is listed,
+system, CLI commands, and its own scopes (`<name>.<resource>:<action>`, held
+by the `owner` role and the built-in roles the module names), event kinds and
+notification types. A module adds no routes: every module is listed,
 switched on and off, configured and connected through `/v1/modules`
 (`system:admin`), or `olliefms module list|enable|disable`. Modules start
 disabled, and enabling one delivers events from then on. They run in the server

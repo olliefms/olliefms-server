@@ -23,9 +23,12 @@ of the Program that contains the module host. The Module Interface is:
 3. **What the Program hands a module through the module API**: the
    `ModuleContext` (database access through `ModuleDb`, confined by contract to
    the module's own schema `mod_<name>`; its settings and connect credentials;
-   queueing its own jobs; its log), the journal events delivered to its event
-   subscription, its migrations folder run in its own schema, its connect
-   flow, and its CLI commands.
+   queueing its own jobs; writing journal events about the kinds of record it
+   declares and raising the notification types it declares; its log), the
+   journal events delivered to its event subscription, its migrations folder
+   run in its own schema, its connect flow, its CLI commands, and the scopes,
+   event kinds and notification types it declares, which the Program adds to
+   its catalogs.
 4. **The generic module routes** `/v1/modules`, which administrators and
    clients use to list, enable, configure and connect modules.
 

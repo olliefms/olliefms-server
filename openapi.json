@@ -598,6 +598,44 @@
             },
             "description": "Its job kinds"
           },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "As a token carries it, with the server's scope prefix"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "defaultRoles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Built-in roles that hold it besides owner, as the module declares them (built-in accounts only)"
+                }
+              },
+              "required": ["name", "description", "defaultRoles"]
+            },
+            "description": "The scopes it adds to the catalog"
+          },
+          "eventKinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds of record it writes events about"
+          },
+          "notificationTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The notification types it raises"
+          },
           "hasSettings": {
             "type": "boolean"
           },
@@ -620,6 +658,9 @@
           "enabled",
           "events",
           "jobs",
+          "scopes",
+          "eventKinds",
+          "notificationTypes",
           "hasSettings",
           "connection",
           "updatedAt"

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { UUID_RE } from "../../cli/args.js";
 import { refused, usage } from "../../cli/errors.js";
-import { isReservedEmail, SCOPE, SCOPE_CATALOG, type Scope } from "../../core/auth/public.js";
+import { isReservedEmail, SCOPE, type Scope, scopeDef } from "../../core/auth/public.js";
 import { EMAIL_KEY_MAX } from "../accountLimit.js";
 import { ROLES, type Role } from "../roles.js";
 import { USERNAME_RE } from "../users.js";
@@ -48,7 +48,7 @@ export function assertGrantable(scopes: readonly Scope[], allowPrivileged: boole
     if (scope === SCOPE.systemAdmin) {
       throw refused("owner-only-scope", `${scope} comes only with the owner role`);
     }
-    const def = SCOPE_CATALOG[scope];
+    const def = scopeDef(scope);
     if (def.backlog || def.retired || def.heldByNone || def.serviceAccountsOnly) {
       throw refused("unavailable-scope", `${scope} cannot be granted to a user`);
     }

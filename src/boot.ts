@@ -99,7 +99,6 @@ export async function boot(
   let wake = () => {};
   const host = createModuleHost({
     db,
-    pool,
     modules,
     secretKey: config.modules.secretKey,
     wake: () => wake(),

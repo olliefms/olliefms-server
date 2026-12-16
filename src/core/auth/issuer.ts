@@ -10,7 +10,7 @@ import {
 } from "jose";
 import { type IssuerAlgorithm, type IssuerConfig, jwksUrlProblem } from "./issuerConfig.js";
 import { fromWire } from "./prefix.js";
-import { ALL_SCOPES, type Scope } from "./scopes.js";
+import { allScopes, type Scope } from "./scopes.js";
 
 // The verifier for the one trusted issuer. It reads a bearer value and answers
 // with the token's identity and scopes, or why it is refused. It never logs or
@@ -599,7 +599,7 @@ export class IssuerVerifier {
         issuer: config.issuer,
         subject: payload.sub,
         clientId,
-        scopes: ALL_SCOPES.filter((scope) => held.has(scope)),
+        scopes: allScopes().filter((scope) => held.has(scope)),
         expiresAt,
         profile: {
           email: payload.email,

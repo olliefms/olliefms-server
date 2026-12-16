@@ -7,6 +7,7 @@ CREATE TABLE "event_count" (
 --> statement-breakpoint
 CREATE TABLE "greeting" (
 	"id" bigserial PRIMARY KEY NOT NULL,
+	"terminal_id" text NOT NULL UNIQUE,
 	"text" text NOT NULL,
 	"at" timestamp with time zone DEFAULT now() NOT NULL
 );

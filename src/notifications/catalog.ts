@@ -14,7 +14,9 @@ export type Target =
   // Everyone holding the type's scope, and the driver named for their own.
   | { kind: "compliance"; driverId: string | null }
   // One principal.
-  | { kind: "principal"; principalId: string };
+  | { kind: "principal"; principalId: string }
+  // Everyone holding one of the type's scopes (a module's notifications).
+  | { kind: "holders" };
 
 // A candidate recipient: their audience record, and their driver profile.
 export type Candidate = Exclude<ReachPrincipal, { kind: "anonymous" }> & { principalId: string };
@@ -123,14 +125,56 @@ export const NOTIFICATION_TYPES = {
   },
 } as const satisfies Record<string, NotificationType>;
 
-export type NotificationTypeName = keyof typeof NOTIFICATION_TYPES;
-export const NOTIFICATION_TYPE_NAMES = Object.keys(NOTIFICATION_TYPES) as NotificationTypeName[];
-export const isNotificationType = (t: string): t is NotificationTypeName => t in NOTIFICATION_TYPES;
+export type CoreNotificationTypeName = keyof typeof NOTIFICATION_TYPES;
+// A loaded module's types are `<module>.<type>` (registerModuleNotificationTypes).
+export type NotificationTypeName = CoreNotificationTypeName | `${string}.${string}`;
+
+const moduleTypes = new Map<string, Readonly<NotificationType> & { module: string }>();
+
+export const MODULE_NOTIFICATION_TYPE_PATTERN = /^[a-z][a-z0-9_]{0,31}\.[a-z][a-z0-9_.]{0,63}$/;
+
+// Adds a loaded module's notification types, before the app is built.
+// Registering the same module again (the CLI runs in a test's process many
+// times) replaces its own types; a name another module took throws.
+export function registerModuleNotificationTypes(
+  module: string,
+  defs: Readonly<Record<string, NotificationType>>,
+): void {
+  for (const [name, def] of Object.entries(defs)) {
+    if (!MODULE_NOTIFICATION_TYPE_PATTERN.test(name) || !name.startsWith(`${module}.`)) {
+      throw new Error(`module ${module}: notification type ${name} must be ${module}.<type>`);
+    }
+    if (Object.hasOwn(NOTIFICATION_TYPES, name)) throw new Error(`module ${module}: ${name} is a core type`);
+    const taken = moduleTypes.get(name);
+    if (taken && taken.module !== module)
+      throw new Error(`module ${module}: ${name} belongs to ${taken.module}`);
+    moduleTypes.set(name, Object.freeze({ ...def, scopes: Object.freeze([...def.scopes]), module }));
+  }
+}
+
+// Every type there is: the core's, then the modules', in registration order.
+export const notificationTypeNames = (): NotificationTypeName[] => [
+  ...(Object.keys(NOTIFICATION_TYPES) as CoreNotificationTypeName[]),
+  ...(moduleTypes.keys() as Iterable<NotificationTypeName>),
+];
+
+export const isNotificationType = (t: string): t is NotificationTypeName =>
+  Object.hasOwn(NOTIFICATION_TYPES, t) || moduleTypes.has(t);
+
+// A type's definition, or null for a name no loaded code raises (a row a
+// removed module left behind).
+export function notificationType(t: string): NotificationType | null {
+  if (Object.hasOwn(NOTIFICATION_TYPES, t)) return NOTIFICATION_TYPES[t as CoreNotificationTypeName];
+  return moduleTypes.get(t) ?? null;
+}
 
 // Whether this candidate gets a notification of this type about this target.
 export function reaches(type: NotificationTypeName, target: Target, c: Candidate): boolean {
-  const def: NotificationType = NOTIFICATION_TYPES[type];
+  const def = notificationType(type);
+  if (!def) return false;
   switch (target.kind) {
+    case "holders":
+      return def.scopes.some((s) => hasScope(c.scopes, s));
     case "principal":
       return c.principalId === target.principalId && def.scopes.some((s) => hasScope(c.scopes, s));
     case "compliance":

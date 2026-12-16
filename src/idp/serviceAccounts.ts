@@ -8,8 +8,8 @@ import {
   type PrincipalRecord,
   retireServicePrincipal,
   SCOPE,
-  SCOPE_CATALOG,
   type Scope,
+  scopeDef,
   setStatus,
   toWire,
 } from "../core/auth/public.js";
@@ -47,7 +47,7 @@ import { newClientSecret } from "./secrets.js";
 export function assertServiceScopes(scopes: readonly Scope[], allowPrivileged: boolean): void {
   if (!scopes.length) throw refused("no-scope", "a service account needs at least one scope");
   for (const scope of scopes) {
-    const def = SCOPE_CATALOG[scope];
+    const def = scopeDef(scope);
     if (def.backlog || def.retired || def.heldByNone) {
       throw refused("unavailable-scope", `${scope} cannot be given to a service account`);
     }

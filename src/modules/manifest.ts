@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { isScope, MODULE_SCOPE_PATTERN } from "../core/auth/scopes.js";
 import { MODULE_API_VERSION, type ModuleDefinition, type SettingField } from "../module-api/index.js";
+import { MODULE_NOTIFICATION_TYPE_PATTERN } from "../notifications/catalog.js";
 import { isRange, parseVersion, satisfies } from "./semver.js";
 
 // A module as the host keeps it: its definition, checked, and where it came from.
@@ -22,6 +24,8 @@ export const MODULE_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const JOB_KIND = /^[a-z][a-z0-9_-]{0,63}$/;
 const COMMAND_WORD = /^[a-z][a-z0-9-]{0,31}$/;
+const ROLE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+const EVENT_KIND = /^[a-z][a-z0-9_]{0,31}\.[a-z][a-z0-9_]{0,63}$/;
 // An event type, a prefix ending in .*, or * for every event.
 const EVENT_PATTERN = /^(\*|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*(\.\*)?)$/;
 
@@ -117,6 +121,33 @@ const Definition = z
       .optional(),
     settings: z.record(z.string().regex(FIELD_NAME, "is not a valid setting name"), Field).optional(),
     connect: z.object({ start: fn, finish: fn, disconnect: fn.optional() }).strict().optional(),
+    scopes: z
+      .record(
+        z.string(),
+        z
+          .object({
+            description: text(500),
+            defaultRoles: z.array(z.string().regex(ROLE_NAME, "is not a role name")).max(20).optional(),
+          })
+          .strict(),
+      )
+      .optional(),
+    eventKinds: z.record(z.string(), z.object({ readScope: z.string().min(1) }).strict()).optional(),
+    notificationTypes: z
+      .record(
+        z.string(),
+        z
+          .object({
+            scopes: z.array(z.string().min(1)).min(1).max(10),
+            webhook: z.boolean().optional(),
+            urgency: z.enum(["high", "normal"]).optional(),
+            title: fn,
+            body: fn,
+            path: fn,
+          })
+          .strict(),
+      )
+      .optional(),
     events: z
       .object({
         types: z.array(z.string().regex(EVENT_PATTERN, "is not an event type or prefix")).min(1).max(100),
@@ -218,6 +249,37 @@ export function checkModule(source: string, exported: unknown): LoadedModule {
     commands.add(command.name);
     const [min, max] = command.args ?? [0, 0];
     if (min > max) throw new ModuleError(source, `command ${command.name}: args minimum is above maximum`);
+  }
+  const own = (what: string, name: string) => {
+    if (!name.startsWith(`${def.name}.`))
+      throw new ModuleError(source, `${what} ${name} must start with ${def.name}.`);
+  };
+  // A scope it may name: one of its own, or the core's.
+  const known = (where: string, scope: string) => {
+    if (Object.hasOwn(def.scopes ?? {}, scope)) return;
+    if (scope.includes(".") || !isScope(scope))
+      throw new ModuleError(source, `${where} names ${scope}, which is neither its own scope nor a core one`);
+  };
+  // Checked here rather than by the schema, whose error for a bad record key
+  // does not say which rule it broke.
+  const shaped = (what: string, name: string, pattern: RegExp, form: string) => {
+    if (!pattern.test(name)) throw new ModuleError(source, `${what} ${name} is not ${form}`);
+    own(what, name);
+  };
+  for (const name of Object.keys(def.scopes ?? {}))
+    shaped("scope", name, MODULE_SCOPE_PATTERN, "a scope name (<module>.<resource>:<action>)");
+  for (const [name, kind] of Object.entries(def.eventKinds ?? {})) {
+    shaped("event kind", name, EVENT_KIND, "an event kind (<module>.<kind>)");
+    known(`event kind ${name}`, kind.readScope);
+  }
+  for (const [name, type] of Object.entries(def.notificationTypes ?? {})) {
+    shaped(
+      "notification type",
+      name,
+      MODULE_NOTIFICATION_TYPE_PATTERN,
+      "a notification type (<module>.<type>)",
+    );
+    for (const scope of type.scopes) known(`notification type ${name}`, scope);
   }
   const secretFields: string[] = [];
   for (const [name, field] of Object.entries(def.settings ?? {})) {

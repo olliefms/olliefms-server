@@ -82,7 +82,12 @@ export const SCOPE = {
   scaleTicketsWriteSelf: "scale-tickets:write:self",
 } as const;
 
-export type Scope = (typeof SCOPE)[keyof typeof SCOPE];
+// The core's own scopes, spelled above.
+export type CoreScope = (typeof SCOPE)[keyof typeof SCOPE];
+// A scope a loaded module adds: `<module>.<resource>:<action>` (registered at
+// boot by src/modules/catalogs.ts). The dot keeps it apart from every core name.
+export type ModuleScope = `${string}.${string}:${string}`;
+export type Scope = CoreScope | ModuleScope;
 
 // The change that adds the first route requiring a scope no route uses yet.
 export type ReservedRef =
@@ -113,7 +118,7 @@ export type ScopeDef = {
 };
 
 // Key order is the order of ALL_SCOPES and of docs/scopes.md.
-const DEFINITIONS: Record<Scope, ScopeDef> = {
+const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   // Platform and identity
   [SCOPE.systemAdmin]: {
     description:
@@ -393,13 +398,66 @@ const DEFINITIONS: Record<Scope, ScopeDef> = {
 
 for (const def of Object.values(DEFINITIONS)) Object.freeze(def);
 
-export const SCOPE_CATALOG: Readonly<Record<Scope, Readonly<ScopeDef>>> = Object.freeze(DEFINITIONS);
+// The core's catalog. A module's scopes are kept apart (registerModuleScopes):
+// read any scope's definition with scopeDef, and list them all with allScopes.
+export const SCOPE_CATALOG: Readonly<Record<CoreScope, Readonly<ScopeDef>>> = Object.freeze(DEFINITIONS);
 
-export const ALL_SCOPES: readonly Scope[] = Object.freeze(Object.keys(SCOPE_CATALOG) as Scope[]);
+// The core's scopes alone, in catalog order (docs/scopes.md).
+export const ALL_SCOPES: readonly CoreScope[] = Object.freeze(Object.keys(SCOPE_CATALOG) as CoreScope[]);
+
+// A module scope's definition: who added it, and the built-in roles that get it
+// by default. Role names are data here: only the built-in identity provider
+// reads them (src/idp/roles.ts).
+export type ModuleScopeDef = ScopeDef & { module: string; defaultRoles: readonly string[] };
+
+export const MODULE_SCOPE_PATTERN =
+  /^[a-z][a-z0-9_]{0,31}\.[a-z][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,31}(:self)?$/;
+
+const moduleScopes = new Map<ModuleScope, Readonly<ModuleScopeDef>>();
+
+// Adds a loaded module's scopes, once, before the app is built. Registering the
+// same definitions again (the CLI runs in a test's process many times) is a
+// no-op; a different definition under a taken name throws.
+export function registerModuleScopes(
+  module: string,
+  defs: Readonly<
+    Record<string, { description: string; reach: ScopeDef["reach"]; defaultRoles: readonly string[] }>
+  >,
+): void {
+  for (const [name, def] of Object.entries(defs)) {
+    if (!MODULE_SCOPE_PATTERN.test(name) || !name.startsWith(`${module}.`)) {
+      throw new Error(`module ${module}: scope ${name} must be ${module}.<resource>:<action>`);
+    }
+    const entry = Object.freeze({ ...def, defaultRoles: Object.freeze([...def.defaultRoles]), module });
+    const taken = moduleScopes.get(name as ModuleScope);
+    if (taken && JSON.stringify(taken) !== JSON.stringify(entry)) {
+      throw new Error(`module ${module}: scope ${name} is already registered differently`);
+    }
+    moduleScopes.set(name as ModuleScope, entry);
+  }
+}
+
+// Every scope there is: the core's, then the modules', in registration order.
+export function allScopes(): readonly Scope[] {
+  return [...ALL_SCOPES, ...moduleScopes.keys()];
+}
+
+export function moduleScopeEntries(): ReadonlyArray<[ModuleScope, Readonly<ModuleScopeDef>]> {
+  return [...moduleScopes.entries()];
+}
 
 // Own-property check: "toString" and "__proto__" are not scopes.
 export function isScope(value: string): value is Scope {
-  return Object.hasOwn(SCOPE_CATALOG, value);
+  return Object.hasOwn(SCOPE_CATALOG, value) || moduleScopes.has(value as ModuleScope);
+}
+
+// The definition of a scope isScope accepted.
+export function scopeDef(scope: Scope): Readonly<ScopeDef> {
+  const def = Object.hasOwn(SCOPE_CATALOG, scope)
+    ? SCOPE_CATALOG[scope as CoreScope]
+    : moduleScopes.get(scope as ModuleScope);
+  if (!def) throw new Error(`not a scope: ${scope}`);
+  return def;
 }
 
 // Exact match only. No wildcard, and a plain scope does not satisfy its :self form.

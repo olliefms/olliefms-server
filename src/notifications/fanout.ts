@@ -13,13 +13,7 @@ import { writeInIdOrder } from "../events/journal.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { candidates } from "./audience.js";
-import {
-  isNotificationType,
-  NOTIFICATION_TYPES,
-  type NotificationType,
-  reaches,
-  type Target,
-} from "./catalog.js";
+import { notificationType, reaches, type Target } from "./catalog.js";
 import { FANOUT_JOB, type Raised } from "./raise.js";
 
 export const PUSH_JOB = "push.deliver";
@@ -40,7 +34,7 @@ export type FanoutDeps = {
 
 // The webhook may carry this type: one of the type's scopes was granted to the
 // token that registered it.
-export const webhookCarries = (def: NotificationType, scopes: readonly string[]) =>
+export const webhookCarries = (def: { scopes: readonly Scope[] }, scopes: readonly string[]) =>
   def.scopes.some((s: Scope) => hasScope(scopes, s));
 
 // Works out who gets a raised notification and inserts one row each, then
@@ -49,8 +43,8 @@ export const webhookCarries = (def: NotificationType, scopes: readonly string[])
 // Safe to repeat: a recipient who already has the notification (the same
 // key) gets nothing more.
 export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<number> {
-  if (!isNotificationType(n.type)) throw new Error(`fanout: unknown notification type ${n.type}`);
-  const def: NotificationType = NOTIFICATION_TYPES[n.type];
+  const def = notificationType(n.type);
+  if (!def) throw new Error(`fanout: unknown notification type ${n.type}`);
   const now = deps.now?.() ?? new Date();
   const cfg = deps.config;
   let inserted = 0;

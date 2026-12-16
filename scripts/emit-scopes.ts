@@ -2,7 +2,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { TRUCK_DEVICE_SCOPES } from "../src/core/auth/deviceScopes.js";
 import { DEFAULT_SCOPE_PREFIX, toWire } from "../src/core/auth/prefix.js";
-import { ALL_SCOPES, SCOPE_CATALOG, type Scope, type ScopeDef } from "../src/core/auth/scopes.js";
+import {
+  ALL_SCOPES,
+  type CoreScope,
+  SCOPE_CATALOG,
+  type Scope,
+  type ScopeDef,
+} from "../src/core/auth/scopes.js";
 import { roleScopes } from "../src/idp/roles.js";
 
 const BUNDLES: ReadonlyArray<readonly [string, ReadonlySet<Scope>]> = [
@@ -25,7 +31,7 @@ function status(def: ScopeDef): string {
   return parts.join("; ");
 }
 
-function row(scope: Scope): string {
+function row(scope: CoreScope): string {
   const def = SCOPE_CATALOG[scope];
   const holders = BUNDLES.filter(([, scopes]) => scopes.has(scope)).map(([letter]) => letter);
   const cells = [

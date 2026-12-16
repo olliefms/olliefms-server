@@ -11,7 +11,7 @@ import { decodeIdCursor, encodeCursor, listParamsSchema } from "../http/paginati
 import { notFound, Problem } from "../http/problems.js";
 import { UUID_RE } from "../ids.js";
 import { refreshAudience } from "../notifications/audience.js";
-import { isNotificationType, NOTIFICATION_TYPES, type NotificationType } from "../notifications/catalog.js";
+import { notificationType } from "../notifications/catalog.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
   administersWebhooks,
@@ -322,8 +322,8 @@ const webhooksOff = () =>
 function checkTypes(p: SignedIn, given: string[] | null | undefined) {
   if (!given) return;
   for (const t of given) {
-    if (!isNotificationType(t)) throw badInput(`types: ${t} is not a notification type`);
-    const def: NotificationType = NOTIFICATION_TYPES[t];
+    const def = notificationType(t);
+    if (!def) throw badInput(`types: ${t} is not a notification type`);
     if (!def.webhook) throw badInput(`types: ${t} is not sent by webhook`);
     if (!def.scopes.some((s) => hasScope(p.scopes, s)))
       throw badInput(`types: ${t} is not a type this caller gets`);

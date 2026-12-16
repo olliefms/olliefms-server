@@ -1,13 +1,21 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
+import { allScopes, isScope } from "../../src/core/auth/scopes.js";
 import { coreCommands } from "../../src/core/cli/core.js";
 import { builtinCli } from "../../src/idp/index.js";
+import { roleScopes } from "../../src/idp/roles.js";
 import { defineModule, MODULE_API_VERSION, setting } from "../../src/module-api/index.js";
+import { registerModuleCatalogs } from "../../src/modules/catalogs.js";
 import { checkModule, checkTogether, RESERVED_NAMES, subscribes } from "../../src/modules/manifest.js";
 import { secretBox } from "../../src/modules/secrets.js";
 import { satisfies } from "../../src/modules/semver.js";
 import { checkSettings, jsonSchemaOf, withDefaults } from "../../src/modules/settings.js";
+import {
+  isNotificationType,
+  notificationType,
+  notificationTypeNames,
+} from "../../src/notifications/catalog.js";
 
 const base = {
   name: "sample",
@@ -96,6 +104,90 @@ describe("module definitions", () => {
     expect(subscribes(["trip.created"], "trip.created")).toBe(true);
     expect(subscribes(["trip.created"], "trip.created2")).toBe(false);
     expect(subscribes(["*"], "anything")).toBe(true);
+  });
+});
+
+describe("module catalogs", () => {
+  const note = { title: () => "t", body: () => "b", path: () => "/" };
+  const refused = (def: Record<string, unknown>) => () => checkModule("x", exported({ ...base, ...def }));
+
+  it("accepts its own scopes, event kinds and notification types", () => {
+    const m = checkModule(
+      "x",
+      exported({
+        ...base,
+        scopes: {
+          "sample.widgets:read": { description: "Read widgets", defaultRoles: ["dispatcher"] },
+          "sample.widgets:read:self": { description: "Read own widgets" },
+        },
+        eventKinds: { "sample.widget": { readScope: "sample.widgets:read" } },
+        notificationTypes: {
+          "sample.widget.ready": { scopes: ["sample.widgets:read", "trips:read"], ...note },
+        },
+      }),
+    );
+    expect(Object.keys(m.def.scopes ?? {})).toHaveLength(2);
+  });
+
+  it.each([
+    [
+      { scopes: { "other.widgets:read": { description: "d" } } },
+      "scope other.widgets:read must start with sample.",
+    ],
+    [{ scopes: { "sample.widgets": { description: "d" } } }, "is not a scope name"],
+    [{ scopes: { "sample.w:read": { description: "d", defaultRoles: ["Owner!"] } } }, "is not a role name"],
+    [
+      { eventKinds: { "sample.widget": { readScope: "other.widgets:read" } } },
+      "neither its own scope nor a core one",
+    ],
+    [{ eventKinds: { widget: { readScope: "trips:read" } } }, "is not an event kind"],
+    [
+      { eventKinds: { "other.widget": { readScope: "trips:read" } } },
+      "event kind other.widget must start with",
+    ],
+    [{ notificationTypes: { "sample.ready": { scopes: ["nope:read"], ...note } } }, "neither its own scope"],
+    [
+      { notificationTypes: { "trip.dispatched": { scopes: ["trips:read"], ...note } } },
+      "must start with sample.",
+    ],
+  ])("refuses %j", (def, message) => {
+    expect(refused(def)).toThrow(message);
+  });
+
+  it("gives a module's scopes to the owner and the roles it names, and adds its types", () => {
+    const m = checkModule(
+      "x",
+      exported({
+        ...base,
+        name: "catalogued",
+        scopes: {
+          "catalogued.things:read": { description: "Read things", defaultRoles: ["safety", "nobody"] },
+        },
+        eventKinds: { "catalogued.thing": { readScope: "catalogued.things:read" } },
+        notificationTypes: {
+          "catalogued.ready": {
+            scopes: ["catalogued.things:read"],
+            ...note,
+            title: () => {
+              throw new Error("bug");
+            },
+          },
+        },
+      }),
+    );
+    registerModuleCatalogs([m]);
+    registerModuleCatalogs([m]);
+    expect(isScope("catalogued.things:read")).toBe(true);
+    expect(allScopes().at(-1)).toBe("catalogued.things:read");
+    expect(roleScopes("owner")).toContain("catalogued.things:read");
+    expect(roleScopes("safety")).toContain("catalogued.things:read");
+    expect(roleScopes("dispatcher")).not.toContain("catalogued.things:read");
+    expect(roleScopes("nobody")).toEqual([]);
+    expect(isNotificationType("catalogued.ready")).toBe(true);
+    expect(notificationTypeNames().at(-1)).toBe("catalogued.ready");
+    // A module's bug in its text never stops a delivery.
+    expect(notificationType("catalogued.ready")?.title({})).toBe("catalogued.ready");
+    expect(notificationType("catalogued.ready")?.webhook).toBe(true);
   });
 });
 

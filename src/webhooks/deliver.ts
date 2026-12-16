@@ -10,7 +10,7 @@ import {
   webhookDelivery,
 } from "../db/schema/index.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
-import { isNotificationType, NOTIFICATION_TYPES, type NotificationType } from "../notifications/catalog.js";
+import { notificationType } from "../notifications/catalog.js";
 import { WEBHOOK_JOB, WEBHOOK_MAX_ATTEMPTS, webhookCarries } from "../notifications/fanout.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { presentNotification } from "../policy/notifications.js";
@@ -104,7 +104,7 @@ export async function deliverWebhook(
     n = row;
     // Never more than the owner gets now: the owner active, and the type's
     // scope still in both the owner's record and the webhook's grant.
-    const def: NotificationType | null = isNotificationType(row.type) ? NOTIFICATION_TYPES[row.type] : null;
+    const def = notificationType(row.type);
     const [owner] = await db
       .select({ scopes: notificationAudience.scopes })
       .from(principal)

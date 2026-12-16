@@ -74,6 +74,38 @@ export type ModuleTx = {
   query<R = Record<string, unknown>>(text: string, params?: readonly unknown[]): Promise<QueryResult<R>>;
   // Queues one of this module's jobs, committed with the transaction.
   enqueue(kind: string, payload?: Record<string, unknown>, options?: EnqueueOptions): Promise<void>;
+  // Writes an event to the server's journal, committed with the transaction.
+  // Its entityKind is one the module declares in eventKinds, and its type
+  // starts with the module's name: `<module>.<...>`.
+  writeEvent(event: NewModuleEvent): Promise<void>;
+  // Raises one of the module's notification types, committed with the
+  // transaction. Call it after the writeEvent that caused it.
+  notify(notification: ModuleNotification): Promise<void>;
+};
+
+export type NewModuleEvent = {
+  type: string;
+  entityKind: string;
+  entityId: string;
+  severity?: "info" | "warning" | "error";
+  // Small: ids, numbers and names, never a whole record or a secret.
+  payload?: Record<string, unknown>;
+};
+
+export type ModuleNotification = {
+  // One of the module's notificationTypes.
+  type: string;
+  // What it is about; the push message's path gets it.
+  entity: { kind: string; id: string };
+  // What every recipient sees: small, never a secret.
+  data: Record<string, unknown>;
+  // Makes it one notification per recipient: raising the same key again
+  // reaches no one twice. Scoped to the module.
+  key: string;
+  // holders: everyone holding one of the type's scopes. Or one principal (a
+  // user or service account id the module was given by the core), if they
+  // hold one of them.
+  to: "holders" | { principalId: string };
 };
 
 export type ModuleDb = ModuleTx & {
@@ -144,6 +176,40 @@ export class RetryLater extends Error {
 }
 
 // --- What a module declares ----------------------------------------------
+
+// A scope the module adds, keyed by its name: `<module>.<resource>:<action>`,
+// ending in `:self` when it reaches only the holder's own records. Routes are
+// the core's, so a module's scope guards what its own data reaches: the
+// event kinds and notification types it declares, and whatever a future
+// backend interface lets it check.
+export type ScopeDeclaration = {
+  // One sentence an administrator reads when granting it.
+  description: string;
+  // Names of the built-in roles of the server's own identity provider that
+  // hold it (docs/operations/modules.md lists them); its owner role holds every
+  // module scope anyway. A name the server does not know grants nothing. With
+  // an outside identity provider, that provider's administrator grants it.
+  defaultRoles?: readonly string[];
+};
+
+// A kind of record the module writes events about, keyed by its name:
+// `<module>.<kind>`. A caller sees those events (on /v1/events and its stream)
+// only when it holds readScope: one of the module's own scopes or a core one.
+export type EventKindDeclaration = { readScope: string };
+
+// A notification type the module raises, keyed by its name: `<module>.<type>`.
+export type NotificationTypeDeclaration = {
+  // A recipient needs one of these: the module's own scopes or core ones.
+  scopes: readonly string[];
+  // Sent by webhook too (default true), or in-app and push only.
+  webhook?: boolean;
+  // How a push service treats it (default normal).
+  urgency?: "high" | "normal";
+  title(data: Record<string, unknown>): string;
+  body(data: Record<string, unknown>): string;
+  // A path in the app to open, for push.
+  path(entity: { kind: string; id: string }, data: Record<string, unknown>): string;
+};
 
 export type ModuleJob = {
   // Short name; the job's kind is `<module>.<kind>`.
@@ -228,6 +294,9 @@ export type ModuleDefinition = {
   migrations?: string;
   settings?: Record<string, SettingField>;
   connect?: ConnectFlow;
+  scopes?: Record<string, ScopeDeclaration>;
+  eventKinds?: Record<string, EventKindDeclaration>;
+  notificationTypes?: Record<string, NotificationTypeDeclaration>;
   events?: EventSubscription;
   jobs?: readonly ModuleJob[];
   commands?: readonly ModuleCommand[];

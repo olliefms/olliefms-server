@@ -4,7 +4,7 @@ import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
 import { notification, principal, pushSubscription } from "../db/schema/index.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
-import { isNotificationType, NOTIFICATION_TYPES, type NotificationType } from "../notifications/catalog.js";
+import { notificationType } from "../notifications/catalog.js";
 import { PUSH_JOB, PUSH_MAX_ATTEMPTS } from "../notifications/fanout.js";
 import { pushEndpointAllowed, vapidKeys } from "./keys.js";
 
@@ -14,7 +14,7 @@ import { pushEndpointAllowed, vapidKeys } from "./keys.js";
 // What a push message carries: enough to show it and open the app. Anything
 // more is fetched with the app's own token.
 export function pushMessage(row: typeof notification.$inferSelect) {
-  const def: NotificationType | null = isNotificationType(row.type) ? NOTIFICATION_TYPES[row.type] : null;
+  const def = notificationType(row.type);
   const entity = { kind: row.entityKind ?? "", id: row.entityId ?? "" };
   return {
     id: row.id,

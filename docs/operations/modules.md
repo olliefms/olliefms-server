@@ -18,7 +18,10 @@ process. It can:
   API or the CLI;
 - connect to an outside system through a browser sign-in (OAuth or similar),
   keeping the credentials it gets back;
-- add CLI commands (`olliefms <name> <command>`).
+- add CLI commands (`olliefms <name> <command>`);
+- add its own scopes (`<name>.<resource>:<action>`), its own kinds of record
+  that it writes journal events about (`<name>.<kind>`), and its own
+  notification types (`<name>.<type>`). See "Scopes, events and notifications".
 
 A module adds no HTTP routes. The core owns the whole API, so every client works
 the same against every server whatever modules it runs; modules are configured
@@ -147,6 +150,41 @@ back a module only to a version whose migrations match the database: a module's
 schema newer than the module makes `olliefms` commands stop with exit 5, as the
 core's does.
 
+## Scopes, events and notifications
+
+A module may declare scopes of its own, named `<module>.<resource>:<action>`
+(for example `hello.greetings:read`). They are added to the server's catalog at
+boot for every loaded module, enabled or not, so turning a module off never
+changes what a token means. `GET /v1/system/version` lists them after the core's
+scopes, with the server's scope prefix like the others; `docs/scopes.md` lists
+the core's only.
+
+Who holds them:
+
+- **Built-in accounts** (no `OIDC_ISSUER`): the `owner` role holds every module
+  scope. Each other role holds the module scopes whose module names it in
+  `defaultRoles` (`fleet_manager`, `dispatcher`, `billing`, `safety`, `driver`); `olliefms module list --json` and `GET /v1/modules/<name>`
+  show each module's scopes and those roles. A role name the server does not
+  know grants nothing. To give one to someone whose role lacks it, grant it as an extra
+  scope (`olliefms idp user scope grant <user> <scope>`). Taking a module out of
+  `OLLIE_MODULES` drops its scopes from every role; a stored extra scope that no
+  loaded module defines grants nothing.
+- **An outside identity provider** (`OIDC_ISSUER` set): add the module's scopes,
+  with the prefix, to the provider's API and grant them as you grant the core's.
+  The server ignores `defaultRoles` in that mode.
+
+A module's events (`GET /v1/events`, the event stream, webhooks never: webhooks
+carry notifications) are about its own kinds of record, `<module>.<kind>`, and
+reach only callers holding the scope it names for that kind. Its notifications
+work like the core's: in-app, Web Push, and webhooks (unless the module marks a
+type in-app only), each recipient able to turn them off in
+`/v1/me/notification-settings`. A module notification reaches those holding one
+of the type's scopes, or one person the module names who holds one.
+
+A module writes its events and notifications in the same transaction as its own
+rows, so they appear only if its work commits. They are recorded with actor
+`system`.
+
 ## Events and failures
 
 A module's events are delivered one at a time in journal order. When its
@@ -192,6 +230,8 @@ Start from `examples/modules/hello`: a `package.json`, a default export made by
 `defineModule` from `@olliefms/module-api`, and a `migrations/` folder in
 drizzle-kit's format (SQL files and `meta/_journal.json`; unqualified table
 names land in `mod_<name>`). A module imports nothing from the server but
-`@olliefms/module-api`, and writes only its own schema. Under the OllieFMS Module
+`@olliefms/module-api`, and writes only its own schema; it writes to the
+journal and raises notifications only through `writeEvent` and `notify` on its
+database handle, for the event kinds and notification types it declares. Under the OllieFMS Module
 Exception a module that does so may carry any licence
 (`docs/legal/MODULE-INTERFACE.md`).

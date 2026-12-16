@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { registerModuleCatalogs } from "./catalogs.js";
 import { checkModule, checkTogether, type LoadedModule, ModuleError } from "./manifest.js";
 
 // Loads the modules OLLIE_MODULES names. Only the composition roots
@@ -64,5 +65,6 @@ export async function loadModules(
     loaded.push(checkModule(source, exported));
   }
   checkTogether(loaded);
+  registerModuleCatalogs(loaded);
   return loaded;
 }

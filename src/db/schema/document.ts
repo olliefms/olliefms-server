@@ -4,9 +4,11 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -20,6 +22,7 @@ import { driver } from "./driver.js";
 import { expense } from "./expense.js";
 import { load, loadStop } from "./load.js";
 import { principal } from "./principal.js";
+import { tenantId } from "./tenant.js";
 import { terminal } from "./terminal.js";
 import { trip, tripStop } from "./trip.js";
 
@@ -96,12 +99,16 @@ export type DocumentMediaType = (typeof DOCUMENT_MEDIA_TYPES)[number];
 export const blob = pgTable(
   "blob",
   {
-    sha256: text("sha256").primaryKey(),
+    tenantId: tenantId(),
+    sha256: text("sha256").notNull(),
     size: bigint("size", { mode: "number" }).notNull(),
     mediaType: text("media_type", { enum: DOCUMENT_MEDIA_TYPES }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    // Per tenant: one tenant's upload never shows that another holds the same
+    // bytes, and each tenant's files sit under its own store prefix.
+    primaryKey({ columns: [table.tenantId, table.sha256] }),
     check("blob_sha256_hex", sql`${table.sha256} ~ '^[0-9a-f]{64}$'`),
     check("blob_size_positive", sql`${table.size} > 0`),
     check("blob_media_type_known", sql`${table.mediaType} in (${listOf(DOCUMENT_MEDIA_TYPES)})`),
@@ -147,6 +154,7 @@ export const document = pgTable(
 export const documentPage = pgTable(
   "document_page",
   {
+    tenantId: tenantId(),
     id: uuid("id")
       .primaryKey()
       .$defaultFn(() => uuidv7()),
@@ -154,14 +162,17 @@ export const documentPage = pgTable(
       .notNull()
       .references(() => document.id),
     position: integer("position").notNull(),
-    sha256: text("sha256")
-      .notNull()
-      .references(() => blob.sha256),
+    // With tenant_id, the blob holding the page's bytes.
+    sha256: text("sha256").notNull(),
     filename: text("filename"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("document_page_position").on(table.documentId, table.position),
+    foreignKey({
+      columns: [table.tenantId, table.sha256],
+      foreignColumns: [blob.tenantId, blob.sha256],
+    }).onDelete("no action"),
     index("document_page_sha256_idx").on(table.sha256),
     check("document_page_position_range", sql`${table.position} >= 1`),
   ],

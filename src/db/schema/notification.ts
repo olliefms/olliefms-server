@@ -14,6 +14,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { principal } from "./principal.js";
+import { tenantId } from "./tenant.js";
 
 // One notification for one recipient. The write that causes it raises it in
 // its own transaction (src/notifications/raise.ts), which queues a fanout job;
@@ -88,6 +89,7 @@ export const notificationSetting = pgTable(
 export const pushSubscription = pgTable(
   "push_subscription",
   {
+    tenantId: tenantId(),
     id: uuid("id")
       .primaryKey()
       .$defaultFn(() => uuidv7()),
@@ -102,7 +104,7 @@ export const pushSubscription = pgTable(
     lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
   },
   (t) => [
-    uniqueIndex("push_subscription_endpoint").on(t.endpoint),
+    uniqueIndex("push_subscription_endpoint").on(t.tenantId, t.endpoint),
     index("push_subscription_principal_idx").on(t.principalId, t.createdAt),
   ],
 );

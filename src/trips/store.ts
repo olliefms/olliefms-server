@@ -236,7 +236,7 @@ async function nextTripNumber(tx: Tx, now: Date): Promise<string> {
       .insert(tripNumberCounter)
       .values({ year, last: 1 })
       .onConflictDoUpdate({
-        target: tripNumberCounter.year,
+        target: [tripNumberCounter.tenantId, tripNumberCounter.year],
         set: { last: sql`${tripNumberCounter.last} + 1` },
       })
       .returning({ last: tripNumberCounter.last });

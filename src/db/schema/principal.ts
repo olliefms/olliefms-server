@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, pgTable, text, timestamp, unique, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
+import { TENANT_COLUMN } from "./tenant.js";
 
 // A label for audit and filtering. It grants nothing and refuses nothing.
 export type PrincipalKind = "user" | "service" | "device";
@@ -35,7 +36,7 @@ export const principal = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
-    unique("principal_issuer_subject_unique").on(table.issuer, table.subject),
+    uniqueIndex("principal_issuer_subject_unique").on(TENANT_COLUMN, table.issuer, table.subject),
     check("principal_kind", sql`${table.kind} in ('user', 'service', 'device')`),
     check("principal_status", sql`${table.status} in ('active', 'disabled')`),
   ],

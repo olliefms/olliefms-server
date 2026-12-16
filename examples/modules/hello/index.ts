@@ -18,7 +18,7 @@ export default defineModule({
   publisher: "OG Holdings US, Inc.",
   version: "0.1.0",
   license: "Apache-2.0",
-  coreApi: "^0.1.0",
+  coreApi: "^0.2.0",
   migrations: fileURLToPath(new URL("./migrations", import.meta.url)),
   settings: {
     greeting: setting.string({ description: "What the greet job writes", default: "Hello", maxLength: 100 }),
@@ -54,7 +54,7 @@ export default defineModule({
       await ctx.db.transaction(async (tx) => {
         const counted = await tx.query(
           `insert into event_count (type, count, last_event_id) values ($1, 1, $2)
-         on conflict (type) do update set count = event_count.count + 1, last_event_id = excluded.last_event_id
+         on conflict (tenant_id, type) do update set count = event_count.count + 1, last_event_id = excluded.last_event_id
          where event_count.last_event_id < excluded.last_event_id`,
           [event.type, event.id],
         );
@@ -79,7 +79,7 @@ export default defineModule({
         // notification go with the row that was inserted, or not at all.
         await ctx.db.transaction(async (tx) => {
           const { rows } = await tx.query<{ id: string }>(
-            "insert into greeting (terminal_id, text) values ($1, $2) on conflict (terminal_id) do nothing returning id",
+            "insert into greeting (terminal_id, text) values ($1, $2) on conflict (tenant_id, terminal_id) do nothing returning id",
             [terminalId, text],
           );
           const id = rows[0]?.id;

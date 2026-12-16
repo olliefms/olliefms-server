@@ -115,7 +115,7 @@ export async function chargeFailure(
       from (select 1) as one
       left join previous on true
       where previous.failures is null or previous.next_allowed_at <= ${limiterNow()}
-      on conflict (key) do update set
+      on conflict (tenant_id, key) do update set
         failures = auth_failure.failures + 1,
         next_allowed_at = ${limiterNow()} + make_interval(secs => least(
           ${BACKOFF_CAP_SECONDS},
@@ -204,7 +204,7 @@ async function admitPace(db: SqlDb, key: string): Promise<FailureCharge> {
     admitted as (
       insert into auth_failure (key, failures, next_allowed_at)
       values (${key}, 1, ${limiterNow()} + make_interval(secs => ${PACE_SECONDS}))
-      on conflict (key) do update set
+      on conflict (tenant_id, key) do update set
         failures = auth_failure.failures + 1,
         next_allowed_at = ${limiterNow()} + make_interval(secs => ${PACE_SECONDS})
       where auth_failure.next_allowed_at <= ${limiterNow()}
@@ -317,7 +317,7 @@ async function rememberNetwork(db: SqlDb, key: string, userId: string): Promise<
   await db.execute(sql`
     insert into auth_known_network (key, user_id, last_sign_in_at)
     values (${key}, ${userId}, ${limiterNow()})
-    on conflict (key) do update set user_id = excluded.user_id, last_sign_in_at = excluded.last_sign_in_at
+    on conflict (tenant_id, key) do update set user_id = excluded.user_id, last_sign_in_at = excluded.last_sign_in_at
   `);
   await db.execute(sql`
     with doomed as (

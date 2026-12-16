@@ -145,12 +145,53 @@ moves that job to now.
 ## Upgrading
 
 Migration 0045 adds `module_state` and `module_connect_state`. It changes
-nothing for a server with no modules.
+nothing for a server with no modules. Migration 0046 adds `tenant_id` to both;
+existing state becomes the default tenant's. A module's own tables need the
+module's own tenancy migration (see Tenancy above) before this server boots
+with it.
 
 A new version of a module may bring migrations; they run at the next boot. Roll
 back a module only to a version whose migrations match the database: a module's
 schema newer than the module makes `olliefms` commands stop with exit 5, as the
 core's does.
+
+## Tenancy
+
+The server keeps every company in one database, separated by a `tenant_id` on
+each row and PostgreSQL row-level security (docs/operations/tenancy.md).
+Modules are installed and enabled per server, but their state (on or off,
+settings, connection, event cursor) is per tenant: enabling a module turns it
+on for the tenant the request or `olliefms --tenant` command is in. Event
+delivery runs one `module.events` job per tenant.
+
+A module's own tables follow the same rule. Every table in `mod_<name>` must
+have a `tenant_id` column and row-level security turned on and forced, with a
+policy; boot fails otherwise, naming the table. Give each table:
+
+```sql
+"tenant_id" uuid NOT NULL DEFAULT public.ollie_current_tenant() REFERENCES public.tenant(id)
+```
+
+plus `tenant_id` in its primary and unique keys, and:
+
+```sql
+ALTER TABLE "t" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "t" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "tenant_isolation" ON "t"
+  USING (public.ollie_tenant_visible("tenant_id"))
+  WITH CHECK (public.ollie_tenant_visible("tenant_id"));
+```
+
+The column fills itself, so a module's inserts don't name it.
+`ctx.tenant()` gives the current tenant's id when a module needs it (an outside
+system's account per tenant, say). `examples/modules/hello/migrations/0001_tenancy.sql`
+converts a module written for interface 0.1.0; its old rows go to the default
+tenant. A module built for 0.1.0 does not load on this server (its `coreApi`
+range must accept 0.2.0).
+
+One module may also supply the tenancy provider (`tenancy` in its definition):
+it maps each request to a tenant and lists tenants. At most one module may;
+with none, the server serves only the default tenant.
 
 ## Scopes, events and notifications
 

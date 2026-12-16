@@ -1,7 +1,12 @@
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
-import { job } from "../db/schema/index.js";
+import { job, tenant } from "../db/schema/index.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
+import { uuidv7 } from "../ids.js";
+import { asSystem } from "../tenancy/context.js";
+
+// The connection's tenant, null for system work: what a job queued now gets.
+const CONNECTION_TENANT = sql`(nullif(current_setting('app.tenant_id', true), ''))::uuid`;
 
 // Every write to the job table. Queueing runs in the caller's transaction, so
 // a job exists exactly when the write that wanted it commits. The runner
@@ -19,33 +24,34 @@ export type NewJob = {
   runAfter?: Date;
 };
 
+// The job's tenant is the caller's (the column's default reads the
+// connection's tenant, src/db/client.ts); queued as system work (asSystem), it
+// is an instance-level job with none. Dedupe keys are per tenant.
 export async function enqueue(tx: Tx | Db, j: NewJob): Promise<void> {
   const runAfter = j.runAfter ?? new Date();
+  const payload = JSON.stringify(j.payload ?? {});
   if (j.dedupeKey !== undefined) {
     // A job given up on for this key is superseded by the new one.
-    await tx.delete(job).where(and(eq(job.dedupeKey, j.dedupeKey), eq(job.status, "failed")));
+    await tx.execute(sql`
+      delete from ${job}
+      where dedupe_key = ${j.dedupeKey} and status = 'failed'
+        and tenant_id is not distinct from ${CONNECTION_TENANT}`);
   }
-  await tx
-    .insert(job)
-    .values({
-      kind: j.kind,
-      payload: j.payload ?? {},
-      dedupeKey: j.dedupeKey ?? null,
-      maxAttempts: j.maxAttempts,
-      runAfter,
-    })
-    .onConflictDoUpdate({
-      target: job.dedupeKey,
-      targetWhere: sql`${job.status} = 'queued'`,
-      set: {
-        kind: j.kind,
-        payload: j.payload ?? {},
-        maxAttempts: j.maxAttempts,
-        attempts: 0,
-        runAfter,
-        lastError: null,
-      },
-    });
+  // Raw SQL: the conflict target is the job_queued_dedupe index, whose first
+  // part is an expression drizzle's target cannot name.
+  await tx.execute(sql`
+    insert into ${job} (id, kind, payload, dedupe_key, max_attempts, run_after)
+    values (${uuidv7()}, ${j.kind}, ${payload}::jsonb, ${j.dedupeKey ?? null}, ${j.maxAttempts}, ${runAfter.toISOString()}::timestamptz)
+    on conflict (coalesce(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid), dedupe_key)
+      where status = 'queued'
+    do update set
+      kind = excluded.kind,
+      payload = excluded.payload,
+      max_attempts = excluded.max_attempts,
+      attempts = 0,
+      run_after = excluded.run_after,
+      last_error = null,
+      updated_at = now()`);
 }
 
 // Takes the next job of one of these kinds that is due: a queued one whose
@@ -63,7 +69,10 @@ export async function claim(
     kinds.map((k) => sql`${k}`),
     sql`, `,
   );
-  const result = await db.execute(sql`
+  // System work: the claim looks at every tenant's jobs. A suspended tenant's
+  // jobs wait until it is resumed.
+  const result = await asSystem(() =>
+    db.execute(sql`
     update ${job} set
       status = 'running',
       attempts = ${job.attempts} + 1,
@@ -71,15 +80,25 @@ export async function claim(
       locked_until = now() + ${`${leaseMs} milliseconds`}::interval,
       updated_at = now()
     where ${job.id} = (
-      select id from ${job}
+      select id from ${job} c
       where kind in (${kindList})
         and ((status = 'queued' and run_after <= now())
           or (status = 'running' and locked_until < now()))
-      order by coalesce(case when status = 'running' then locked_until end, run_after), id
+        and (c.tenant_id is null
+          or exists (select 1 from ${tenant} t where t.id = c.tenant_id and t.status = 'active'))
+      -- Fairness between tenants: a tenant with fewer jobs of these kinds
+      -- running now goes first, so one busy tenant cannot starve the rest.
+      order by (
+          select count(*) from ${job} r
+          where r.status = 'running' and r.locked_until >= now() and r.kind in (${kindList})
+            and r.tenant_id is not distinct from c.tenant_id
+        ),
+        coalesce(case when status = 'running' then locked_until end, run_after), id
       for update skip locked
       limit 1
     )
-    returning *`);
+    returning *`),
+  );
   const raw = result.rows[0] as Record<string, unknown> | undefined;
   return raw ? rowOf(raw) : undefined;
 }
@@ -91,6 +110,7 @@ function rowOf(r: Record<string, unknown>): JobRow {
   return {
     id: r.id as string,
     kind: r.kind as string,
+    tenantId: (r.tenant_id as string | null) ?? null,
     payload: r.payload as Record<string, unknown>,
     dedupeKey: (r.dedupe_key as string | null) ?? null,
     status: r.status as JobRow["status"],
@@ -130,7 +150,14 @@ export async function superseded(db: Db | Tx, j: JobRow): Promise<boolean> {
   const [newer] = await db
     .select({ id: job.id })
     .from(job)
-    .where(and(eq(job.dedupeKey, j.dedupeKey), eq(job.status, "queued"), ne(job.id, j.id)))
+    .where(
+      and(
+        eq(job.dedupeKey, j.dedupeKey),
+        eq(job.status, "queued"),
+        ne(job.id, j.id),
+        j.tenantId === null ? isNull(job.tenantId) : eq(job.tenantId, j.tenantId),
+      ),
+    )
     .limit(1);
   return newer !== undefined;
 }

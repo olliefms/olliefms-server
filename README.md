@@ -765,7 +765,10 @@ process, so install only modules you trust. None ships with the server;
 Migration 0045 adds the `module_state` and `module_connect_state` tables and
 changes nothing without modules. Installing, connecting, event delivery and
 its failures, several instances and upgrades:
-[docs/operations/modules.md](docs/operations/modules.md).
+[docs/operations/modules.md](docs/operations/modules.md). A module's tables
+carry `tenant_id` and row-level security, and a module may supply the tenancy
+provider that lets one server serve several companies
+([docs/operations/tenancy.md](docs/operations/tenancy.md)).
 
 ## Built-in authorization server
 
@@ -1534,6 +1537,17 @@ needs it added to the `azure.extensions` server parameter; Amazon RDS, Cloud
 SQL and most others allow it by default. If the server's user cannot create
 extensions, have an administrator run `CREATE EXTENSION pg_trgm;` in the
 database first; boot then finds it in place.
+
+Migration 0046 adds tenants: every company table gets a `tenant_id` and
+row-level security, and the existing data becomes the `default` tenant. Stop
+every instance before upgrading. Row-level security binds only a role that is
+not a superuser and has no `BYPASSRLS`; the compose file's `olliefms` user is a
+superuser, so the server logs a warning at boot. One tenant needs nothing
+more, but running as an ordinary role is recommended and is required for
+several tenants: [docs/operations/tenancy.md](docs/operations/tenancy.md)
+("Database role") has the steps. The admin CLI works in the default tenant
+unless `--tenant SLUG` or `OLLIE_TENANT` names another, and `olliefms tenant
+list|create|suspend|resume` manages tenants.
 
 ## Development
 

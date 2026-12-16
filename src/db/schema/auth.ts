@@ -5,6 +5,7 @@ import {
   index,
   integer,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -12,30 +13,40 @@ import {
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN, tenantId } from "./tenant.js";
 
-export const user = pgTable("user", {
-  // A user cannot be committed without a principal of the same id. Migration
-  // 0018 makes this key DEFERRABLE INITIALLY DEFERRED, which drizzle cannot
-  // express: a change to it has to keep that in the SQL.
-  id: uuid("id")
-    .primaryKey()
-    .$defaultFn(() => uuidv7())
-    .references(() => principal.id),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  emailVerified: boolean("email_verified").default(false).notNull(),
-  image: text("image"),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
-    .$onUpdate(() => new Date())
-    .notNull(),
-  username: text("username").unique(),
-  displayUsername: text("display_username"),
-  roles: text("roles").array().default([]).notNull(),
-  extraScopes: text("extra_scopes").array().default([]),
-  status: text("status").default("active").notNull(),
-});
+export const user = pgTable(
+  "user",
+  {
+    // A user cannot be committed without a principal of the same id. Migration
+    // 0018 makes this key DEFERRABLE INITIALLY DEFERRED, which drizzle cannot
+    // express: a change to it has to keep that in the SQL.
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7())
+      .references(() => principal.id),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    emailVerified: boolean("email_verified").default(false).notNull(),
+    image: text("image"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+    username: text("username"),
+    displayUsername: text("display_username"),
+    roles: text("roles").array().default([]).notNull(),
+    extraScopes: text("extra_scopes").array().default([]),
+    status: text("status").default("active").notNull(),
+  },
+  // Unique within a tenant (migration 0046). tenant_id is in the table but not
+  // declared here (src/db/schema/tenant.ts).
+  (table) => [
+    uniqueIndex("user_email_unique").on(TENANT_COLUMN, table.email),
+    uniqueIndex("user_username_unique").on(TENANT_COLUMN, table.username),
+  ],
+);
 
 export const session = pgTable(
   "session",
@@ -143,11 +154,15 @@ export const passkey = pgTable(
 export const authFailure = pgTable(
   "auth_failure",
   {
-    key: text("key").primaryKey(),
+    tenantId: tenantId(),
+    key: text("key").notNull(),
     failures: integer("failures").notNull(),
     nextAllowedAt: timestamp("next_allowed_at", { withTimezone: true }).notNull(),
   },
-  (table) => [index("auth_failure_next_allowed_at_key_idx").on(table.nextAllowedAt, table.key)],
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.key] }),
+    index("auth_failure_next_allowed_at_key_idx").on(table.nextAllowedAt, table.key),
+  ],
 );
 
 // A network on which an identifier completed a password sign-in, keyed like
@@ -158,13 +173,15 @@ export const authFailure = pgTable(
 export const authKnownNetwork = pgTable(
   "auth_known_network",
   {
-    key: text("key").primaryKey(),
+    tenantId: tenantId(),
+    key: text("key").notNull(),
     userId: uuid("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     lastSignInAt: timestamp("last_sign_in_at", { withTimezone: true }).notNull(),
   },
   (table) => [
+    primaryKey({ columns: [table.tenantId, table.key] }),
     index("auth_known_network_user_id_idx").on(table.userId),
     index("auth_known_network_last_sign_in_at_key_idx").on(table.lastSignInAt, table.key),
   ],

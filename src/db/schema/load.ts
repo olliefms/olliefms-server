@@ -7,6 +7,7 @@ import {
   integer,
   numeric,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -17,6 +18,7 @@ import { TRAILER_TYPES } from "./asset.js";
 import { customer } from "./customer.js";
 import { facility } from "./facility.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN, tenantId } from "./tenant.js";
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 
@@ -289,10 +291,15 @@ export const loadBookedRateItem = pgTable(
 // The last number given out for each year, for loads created without one
 // (LD-2026-0001, LD-2026-0002, ...). The row lock taken by the increment
 // hands out each number once.
-export const loadNumberCounter = pgTable("load_number_counter", {
-  year: integer("year").primaryKey(),
-  last: integer("last").notNull(),
-});
+export const loadNumberCounter = pgTable(
+  "load_number_counter",
+  {
+    tenantId: tenantId(),
+    year: integer("year").notNull(),
+    last: integer("last").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.year] })],
+);
 
 // What an invoice is now: issued (owed), paid, or void. Overdue is not a
 // state: it is an issued invoice past its due date, worked out when read.
@@ -359,7 +366,7 @@ export const invoice = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
-    uniqueIndex("invoice_number_unique").on(sql`lower(${table.invoiceNumber})`),
+    uniqueIndex("invoice_number_unique").on(TENANT_COLUMN, sql`lower(${table.invoiceNumber})`),
     // A load is on at most one invoice that is not void.
     uniqueIndex("invoice_load_live").on(table.loadId).where(sql`${table.voidedAt} is null`),
     index("invoice_load_idx").on(table.loadId),
@@ -408,7 +415,12 @@ export const invoiceLine = pgTable(
 // The last number given out for each year, for invoices issued without one
 // (INV-2026-0001, ...), the year being the fleet's. Works like
 // load_number_counter.
-export const invoiceNumberCounter = pgTable("invoice_number_counter", {
-  year: integer("year").primaryKey(),
-  last: integer("last").notNull(),
-});
+export const invoiceNumberCounter = pgTable(
+  "invoice_number_counter",
+  {
+    tenantId: tenantId(),
+    year: integer("year").notNull(),
+    last: integer("last").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.year] })],
+);

@@ -26,6 +26,9 @@ import {
 import { geofenceHandler } from "./positions/geofence.js";
 import { pruneHandler, queuePrune } from "./positions/prune.js";
 import { pushHandler } from "./push/deliver.js";
+import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/context.js";
+import { moduleTenancy, singleTenant } from "./tenancy/provider.js";
+import { BYPASS_REFUSAL, BYPASS_WARNING, rowSecurityBypassed } from "./tenancy/rls.js";
 import { webhookHandler } from "./webhooks/deliver.js";
 
 // Every kind of background job this server runs. A kind left out (geocoding
@@ -95,7 +98,16 @@ export async function boot(
   // Modules first: one that does not load, or needs MODULES_SECRET_KEY when it
   // is not set, fails boot before anything is written.
   const modules = await loadModules(config.modules.sources, opts.importModule);
+  // A module may provide the tenancy provider (at most one). Without one this
+  // is a single-tenant server, and code outside any tenant works as `default`.
+  const providers = modules.filter((m) => m.def.tenancy);
+  if (providers.length > 1) {
+    throw new Error(`more than one module provides tenancy: ${providers.map((m) => m.def.name).join(", ")}`);
+  }
+  const provider = providers[0]?.def.tenancy;
+  setFallbackTenant(provider ? undefined : DEFAULT_TENANT_ID);
   const { db, pool } = createDb(config.databaseUrl);
+  const tenancy = provider ? moduleTenancy(db, provider) : singleTenant;
   let wake = () => {};
   const host = createModuleHost({
     db,
@@ -105,12 +117,19 @@ export async function boot(
   });
   // The core's migrations, then each module's in its own schema.
   await runMigrations(pool, migrationsOf(modules));
+  if (await rowSecurityBypassed(db)) {
+    if (provider) throw new Error(BYPASS_REFUSAL);
+    console.warn(BYPASS_WARNING);
+  }
   await ensureInstallId(db);
+  // The identity provider's boot work is the default tenant's until it is
+  // per tenant (ADR 0002 phase 2, third part).
+  const asDefault = <T>(fn: () => Promise<T>) => runInTenant(DEFAULT_TENANT_ID, fn);
   // A read only. The subject itself is never logged.
-  if (await bootstrapIgnored(db, config.provisioning)) {
+  if (await asDefault(() => bootstrapIgnored(db, config.provisioning))) {
     console.log("OIDC_BOOTSTRAP_SUBJECT is ignored: a user or service principal already exists");
   }
-  const builtin = await loadBuiltinAccounts(db, config);
+  const builtin = await asDefault(() => loadBuiltinAccounts(db, config));
   // Proxy trust and RATE_LIMIT, said once, for the sign-in limiter and the
   // per-network limits alike.
   for (const line of limitWarnings(config)) {
@@ -152,11 +171,13 @@ export async function boot(
     driverProfileIdFor: (principalId) => driverProfileIdFor(db, principalId),
     jobs,
     modules: host,
+    tenancy,
   });
   return {
     app,
     db,
     pool,
+    tenancy,
     stop: async () => {
       unwatch();
       await jobs.stop();

@@ -4,6 +4,7 @@ import type { BlobStore } from "../../documents/blobStore.js";
 import type { NotificationBus } from "../../events/bus.js";
 import type { EventBus } from "../../events/stream.js";
 import type { ModuleHost } from "../../modules/host.js";
+import type { Tenancy } from "../../tenancy/provider.js";
 import type { BuiltinAccounts } from "../auth/builtin.js";
 import type { IssuerVerifier } from "../auth/issuer.js";
 import type { UserinfoSource } from "../auth/userinfo.js";
@@ -42,4 +43,7 @@ export type AppDeps = {
   modules?: ModuleHost;
   // Where document bytes live. Defaults to the store DOCUMENT_STORE names.
   blobStore?: BlobStore;
+  // Which tenant each request is for (src/tenancy/provider.ts). Defaults to the
+  // one tenant of a self-hosted install.
+  tenancy?: Tenancy;
 };

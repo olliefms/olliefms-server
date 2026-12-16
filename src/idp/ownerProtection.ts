@@ -1,6 +1,7 @@
 import { and, arrayContains, eq, ne, sql } from "drizzle-orm";
 import { builtinPrincipalOf, type OwnerGuard, type Scope } from "../core/auth/public.js";
 import type { Tx } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import { passkey as passkeyTable, user as userTable } from "../db/schema/auth.js";
 import { principal as principalTable } from "../db/schema/index.js";
 import { accountActive } from "./account.js";
@@ -49,7 +50,7 @@ export const isActiveOwner = (s: Standing) => s.status === "active" && s.roles.i
 // The transaction must be read committed: a snapshot taken by this statement
 // would predate the commit it waited for.
 export async function lockOwners(tx: Tx): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock(${OWNER_LOCK}::bigint)`);
+  await lockForTenant(tx, OWNER_LOCK);
 }
 
 // Active or not. A disabled owner is still an owner for bootstrap.

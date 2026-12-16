@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, ilike, isNotNull, isNull } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { customer, settings } from "../db/schema/index.js";
+import { customer, getTenantSetting, setTenantSetting } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { Address } from "../http/address.js";
@@ -38,13 +38,12 @@ export type CustomerPatch = { [K in keyof CustomerInput]?: CustomerInput[K] | un
 const PLAIN = ["name", "phone", "paymentTermsDays", "mcNumber", "dotNumber", "notes", "podFromBol"] as const;
 
 // The required documents a new customer gets when it names none (review D3):
-// kept in the settings table, changed through PUT /v1/settings/required-documents.
+// kept in the tenant_setting table, changed through PUT /v1/settings/required-documents.
 export const DOCUMENT_DEFAULTS_KEY = "documents.required_default";
 export type DocumentDefaults = { requiredDocuments: string[]; podFromBol: boolean };
 
 export async function documentDefaults(db: Pick<Tx, "select">): Promise<DocumentDefaults> {
-  const [row] = await db.select().from(settings).where(eq(settings.key, DOCUMENT_DEFAULTS_KEY));
-  const value = (row?.value ?? {}) as Partial<DocumentDefaults>;
+  const value = (await getTenantSetting<Partial<DocumentDefaults>>(db, DOCUMENT_DEFAULTS_KEY)) ?? {};
   return { requiredDocuments: value.requiredDocuments ?? [], podFromBol: value.podFromBol ?? false };
 }
 
@@ -54,10 +53,7 @@ export async function setDocumentDefaults(
   value: DocumentDefaults,
 ): Promise<DocumentDefaults> {
   const before = await documentDefaults(tx);
-  await tx
-    .insert(settings)
-    .values({ key: DOCUMENT_DEFAULTS_KEY, value })
-    .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
+  await setTenantSetting(tx, DOCUMENT_DEFAULTS_KEY, value);
   if (JSON.stringify(before) !== JSON.stringify(value)) {
     writeEvent(tx, {
       type: "document_defaults.updated",

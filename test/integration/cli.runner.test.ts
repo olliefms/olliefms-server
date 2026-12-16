@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrationsFolderPath } from "../../src/db/migrate.js";
+import { DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, cliEnv, removeAllUsers, SECRETS } from "../helpers/cli.js";
 
@@ -238,12 +239,26 @@ describe("pending migrations", () => {
     const fresh = new URL(t.url);
     fresh.pathname = "/cli_fresh";
     url = fresh.toString();
+    // pgvector is not a trusted extension: the server's role can't create it,
+    // so an administrator does, as docs/operations/tenancy.md says.
+    const admin = new URL(t.adminUrl);
+    admin.pathname = "/cli_fresh";
+    const su = new pg.Client({ connectionString: admin.toString() });
+    await su.connect();
+    try {
+      await su.query("create extension if not exists vector");
+      await su.query("create extension if not exists pg_trgm");
+    } finally {
+      await su.end();
+    }
   });
 
   async function query(text: string, values: unknown[] = []) {
     const client = new pg.Client({ connectionString: url });
     await client.connect();
     try {
+      // The server's role sees rows only of the tenant its connection names.
+      await client.query("select set_config('app.tenant_id', $1, false)", [DEFAULT_TENANT_ID]);
       return (await client.query(text, values)).rows;
     } finally {
       await client.end();

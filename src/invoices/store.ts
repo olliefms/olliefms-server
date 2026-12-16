@@ -98,7 +98,7 @@ async function nextInvoiceNumber(tx: Tx, today: string): Promise<string> {
       .insert(invoiceNumberCounter)
       .values({ year, last: 1 })
       .onConflictDoUpdate({
-        target: invoiceNumberCounter.year,
+        target: [invoiceNumberCounter.tenantId, invoiceNumberCounter.year],
         set: { last: sql`${invoiceNumberCounter.last} + 1` },
       })
       .returning({ last: invoiceNumberCounter.last });

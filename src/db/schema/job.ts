@@ -11,6 +11,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
+import { optionalTenantId } from "./tenant.js";
 
 // Background work, run by src/jobs/runner.ts. A job is queued, running (claimed
 // by a runner until locked_until), or failed (given up on, kept to be looked
@@ -27,6 +28,9 @@ export const job = pgTable(
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
     // At most one queued job per key: queueing again for the same key runs the
     // waiting job now instead of adding another.
+    // Null: an instance-level job (a prune across every tenant), run as system
+    // work. Otherwise the tenant whose work it is, which its handler runs as.
+    tenantId: optionalTenantId(),
     dedupeKey: text("dedupe_key"),
     status: text("status", { enum: ["queued", "running", "failed"] })
       .notNull()
@@ -49,7 +53,9 @@ export const job = pgTable(
   (t) => [
     index("job_queued_idx").on(t.runAfter).where(sql`${t.status} = 'queued'`),
     index("job_running_idx").on(t.lockedUntil).where(sql`${t.status} = 'running'`),
-    uniqueIndex("job_queued_dedupe").on(t.dedupeKey).where(sql`${t.status} = 'queued'`),
+    uniqueIndex("job_queued_dedupe")
+      .on(sql`coalesce(${t.tenantId}, '00000000-0000-0000-0000-000000000000'::uuid)`, t.dedupeKey)
+      .where(sql`${t.status} = 'queued'`),
     check("job_status", sql`${t.status} in ('queued', 'running', 'failed')`),
     check("job_lease", sql`(${t.status} = 'running') = (${t.lockedUntil} is not null)`),
     check("job_max_attempts", sql`${t.maxAttempts} > 0`),

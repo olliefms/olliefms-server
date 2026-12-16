@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
 import type pg from "pg";
 import type { Db, Tx } from "../db/client.js";
+import { tenantLockPart } from "../db/locks.js";
 import { events, job } from "../db/schema/index.js";
 import { type EventRow, writeEvent } from "../events/journal.js";
 import type { RowBus } from "../events/sse.js";
@@ -18,6 +19,8 @@ import type {
 } from "../module-api/index.js";
 import type { NotificationTypeName } from "../notifications/catalog.js";
 import { raiseNotification } from "../notifications/raise.js";
+import { currentTenantId, requireTenantId, runInTenant } from "../tenancy/context.js";
+import { forEachTenant } from "../tenancy/store.js";
 import { registerModuleCatalogs } from "./catalogs.js";
 import { type LoadedModule, ModuleError, needsSecretKey, subscribes } from "./manifest.js";
 import { type SecretBox, secretBox } from "./secrets.js";
@@ -61,6 +64,8 @@ export type ModuleHost = {
   // At boot: a state row for every module, and delivery queued for those
   // enabled.
   prepare(): Promise<void>;
+  // State rows for the current tenant's loaded modules, made when missing.
+  ensureTenant(): Promise<void>;
   // Wakes a module's delivery when an event it wants is written.
   watch(bus: RowBus<EventRow>): () => void;
 };
@@ -185,7 +190,22 @@ export function createModuleHost(opts: {
       ? (JSON.parse(box.open(m.def.name, "credentials", row.credentials)) as Record<string, unknown>)
       : null;
 
+  // Each tenant gets a state row per loaded module (disabled) the first time
+  // anything asks for one on this instance: a tenant made after boot needs
+  // no restart.
+  const ensured = new Set<string>();
+  const ensureTenant = async () => {
+    const key = currentTenantId() ?? "";
+    if (ensured.has(key) || !modules.length) return;
+    await ensureStates(
+      db,
+      modules.map((m) => m.def.name),
+    );
+    ensured.add(key);
+  };
+
   const stateOf = async (m: LoadedModule) => {
+    await ensureTenant();
     const row = await findState(db, m.def.name);
     if (!row) throw new Error(`module ${m.def.name} has no state row`);
     return row;
@@ -275,6 +295,7 @@ export function createModuleHost(opts: {
       module: name,
       schema: m.schema,
       db: moduleDb,
+      tenant: () => requireTenantId(),
       settings: async () => settingsOf(m, await stateOf(m)),
       credentials: async () => credentialsOf(m, await stateOf(m)),
       connectionFailed: (reason) => markConnectionFailed(db, name, reason),
@@ -310,7 +331,7 @@ export function createModuleHost(opts: {
     await db.transaction(async (tx) => {
       const [got] = (
         await tx.execute<{ ok: boolean }>(
-          sql`select pg_try_advisory_xact_lock(hashtext(${deliveryKey(name)})) as ok`,
+          sql`select pg_try_advisory_xact_lock(${tenantLockPart(deliveryKey(name))}) as ok`,
         )
       ).rows;
       if (!got?.ok) {
@@ -392,29 +413,33 @@ export function createModuleHost(opts: {
   // keeps its backoff, and a module's RetryLater its retryAfterMs, however many
   // events arrive meanwhile.
   const nudging = new Set<string>();
-  async function nudge(name: string) {
-    if (nudging.has(name)) return;
-    nudging.add(name);
+  async function nudge(name: string, tenantId: string | undefined) {
+    const key = `${tenantId ?? ""}:${name}`;
+    if (nudging.has(key)) return;
+    nudging.add(key);
     try {
-      const moved = await db
-        .update(job)
-        .set({ runAfter: new Date() })
-        .where(
-          and(
-            eq(job.dedupeKey, deliveryKey(name)),
-            eq(job.status, "queued"),
-            eq(job.attempts, 0),
-            sql`${job.runAfter} > now()`,
-          ),
-        )
-        .returning({ id: job.id });
+      // As the event's tenant: its delivery job is that tenant's.
+      const move = () =>
+        db
+          .update(job)
+          .set({ runAfter: new Date() })
+          .where(
+            and(
+              eq(job.dedupeKey, deliveryKey(name)),
+              eq(job.status, "queued"),
+              eq(job.attempts, 0),
+              sql`${job.runAfter} > now()`,
+            ),
+          )
+          .returning({ id: job.id });
+      const moved = tenantId ? await runInTenant(tenantId, move) : await move();
       if (moved.length) wake();
     } catch (err) {
       log.warn(
         `module ${name}: could not wake event delivery (${err instanceof Error ? err.name : "error"})`,
       );
     } finally {
-      nudging.delete(name);
+      nudging.delete(key);
     }
   }
 
@@ -427,24 +452,27 @@ export function createModuleHost(opts: {
     credentialsOf,
     jobHandlers: () => (modules.length ? [eventsHandler, ...moduleJobHandlers()] : []),
     queueDelivery,
+    ensureTenant,
+    // Every active tenant's state rows, and event delivery queued for each
+    // tenant's enabled modules.
     async prepare() {
-      await ensureStates(
-        db,
-        modules.map((m) => m.def.name),
-      );
-      for (const m of modules) {
-        if (!m.def.events) continue;
-        const row = await stateOf(m);
-        if (row.enabled && row.deliveryError === null) await queueDelivery(db, m.def.name);
-      }
+      if (!modules.length) return;
+      await forEachTenant(db, async () => {
+        await ensureTenant();
+        for (const m of modules) {
+          if (!m.def.events) continue;
+          const row = await stateOf(m);
+          if (row.enabled && row.deliveryError === null) await queueDelivery(db, m.def.name);
+        }
+      });
     },
     watch(bus) {
       const subscribed = modules.filter((m) => m.def.events);
       if (!subscribed.length) return () => {};
-      return bus.subscribe((e) => {
+      return bus.subscribe((e, tenantId) => {
         for (const m of subscribed) {
           if (m.def.events && subscribes(m.def.events.types, e.type)) {
-            void nudge(m.def.name);
+            void nudge(m.def.name, tenantId);
           }
         }
       });

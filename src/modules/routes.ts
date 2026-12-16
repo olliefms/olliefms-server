@@ -11,7 +11,7 @@ import { problemResponse } from "../http/fields.js";
 import { type IdempotentResult, refuseIdempotencyKey, replayOrRun } from "../http/idempotency.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
 import { insufficientScope, notFound, Problem, principalDisabled } from "../http/problems.js";
-import { classifyRoute } from "../policy/credentials.js";
+import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import type { ModuleHost } from "./host.js";
 import type { LoadedModule } from "./manifest.js";
 import {
@@ -434,6 +434,16 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     if (!row) throw noSuchModule();
     return row;
   };
+  // The tenant's state rows exist before any route reads them.
+  if (host) {
+    for (const path of ["/v1/modules", "/v1/modules/*"]) {
+      declareRoute("ALL", path);
+      app.use(path, async (_c, next) => {
+        await host.ensureTenant();
+        return next();
+      });
+    }
+  }
 
   // One audited administrator write: authority now (system:admin still held),
   // the change, and its admin_audit row in the same transaction; a refusal is

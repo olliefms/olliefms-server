@@ -44,7 +44,11 @@ const openStreams = new WeakMap<object, Map<string, number>>();
 
 // onGap means the bus lost rows it cannot redeliver. The subscriber ends, and
 // the client resumes from the table with Last-Event-ID.
-export type RowBus<R> = { subscribe(fn: (r: R) => void, onGap?: () => void): () => void };
+// A subscriber gets the rows of the tenant it subscribed as (src/events/bus.ts);
+// one with no tenant gets every tenant's, and the tenant.
+export type RowBus<R> = {
+  subscribe(fn: (r: R, tenantId?: string) => void, onGap?: () => void): () => void;
+};
 
 export type StreamSource<R extends { id: number }> = {
   // For the log line only: "events" or "notifications".

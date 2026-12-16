@@ -6,6 +6,7 @@ import { UNSAFE_NAME } from "../cli/args.js";
 import type { Config } from "../config.js";
 import { declareRoute, type PrincipalEnv } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
 import { oauthClient } from "../db/schema/idp.js";
 import { type ClientSpec, ClientSpecProblem, checkRedirectUri, registerClient } from "./clients.js";
@@ -385,7 +386,7 @@ export function mountRegistration(
       await deps.ensureResource();
       const outcome = await db.transaction(
         async (tx): Promise<Outcome> => {
-          await tx.execute(sql`select pg_advisory_xact_lock(${DCR_LOCK}::bigint)`);
+          await lockForTenant(tx, DCR_LOCK);
           if (
             parsed.registration.name &&
             (await impersonates(tx, parsed.registration.name, idp.instanceName))
@@ -495,7 +496,7 @@ export async function narrowDynamicClients(db: Db, config: Config): Promise<numb
   )}]::text[]`;
   return db.transaction(
     async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(${DCR_LOCK}::bigint)`);
+      await lockForTenant(tx, DCR_LOCK);
       const changed = await tx.execute(sql`
         update ${oauthClient}
         set scopes = array(select s from unnest(${oauthClient.scopes}) with ordinality as u(s, i)

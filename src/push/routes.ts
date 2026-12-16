@@ -181,7 +181,7 @@ export function mountPushRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           userAgent,
         })
         .onConflictDoUpdate({
-          target: pushSubscription.endpoint,
+          target: [pushSubscription.tenantId, pushSubscription.endpoint],
           set: {
             principalId: p.principalId,
             p256dh: body.keys.p256dh,

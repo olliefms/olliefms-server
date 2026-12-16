@@ -11,6 +11,7 @@ import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
 import { createEventBus } from "../../src/events/bus.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { DEFAULT_TENANT_ID, setFallbackTenant } from "../../src/tenancy/context.js";
 import type { TestApp } from "../helpers/app.js";
 import { cliEnv } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
@@ -95,6 +96,8 @@ async function grant(clientId: string) {
 }
 
 beforeAll(async () => {
+  // A server without a tenancy module works in the default tenant.
+  setFallbackTenant(DEFAULT_TENANT_ID);
   container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
   const created = createDb(container.getConnectionUri());
   pool = created.pool;

@@ -1,0 +1,53 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+// Running as the system sees and writes every tenant's rows (docs/STATE_MACHINES.md
+// section 35, T3). Only the server's own work may: adding a file here is a
+// design change, reviewed as one.
+const ROOT = resolve(import.meta.dirname, "../..");
+const SRC = join(ROOT, "src");
+
+const SYSTEM_CALLERS = [
+  "src/db/migrate.ts", // migrations and the module table check
+  "src/documents/prune.ts", // queues the instance prune job
+  "src/jobs/queue.ts", // claims across tenants
+  "src/jobs/runner.ts", // runs a job that has no tenant
+  "src/notifications/jobs.ts", // queues the compliance scan and prune jobs
+  "src/positions/prune.ts", // queues the instance prune job
+  "src/tenancy/cli.ts", // olliefms tenant ...
+  "src/tenancy/context.ts", // defines it
+  "src/webhooks/cli.ts", // push rotate-key: the instance's VAPID key and every tenant's subscriptions
+];
+
+// Setting the tenant settings by hand bypasses the context; only the pool wrapper does.
+const SET_CONFIG_WRITERS = ["src/db/client.ts"];
+
+function files(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return files(path);
+    return path.endsWith(".ts") ? [path] : [];
+  });
+}
+
+const sources = files(SRC).map((path) => ({
+  path: relative(ROOT, path).split("\\").join("/"),
+  text: readFileSync(path, "utf8"),
+}));
+
+describe("tenancy boundary", () => {
+  it("runs as the system only from the server's own work", () => {
+    const callers = sources.filter((s) => /\basSystem\b/.test(s.text)).map((s) => s.path);
+    expect(callers.sort()).toEqual([...SYSTEM_CALLERS].sort());
+  });
+
+  it("sets the tenant on a connection only in the pool wrapper", () => {
+    const writers = sources
+      .filter(
+        (s) => /app\.tenant_(id|scope)/.test(s.text) && /set_config|\bset\s+(local\s+)?app\./i.test(s.text),
+      )
+      .map((s) => s.path);
+    expect(writers.sort()).toEqual(SET_CONFIG_WRITERS);
+  });
+});

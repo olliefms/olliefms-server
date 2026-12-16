@@ -4,7 +4,9 @@ import { type Config, loadConfig } from "../config.js";
 import type { OwnerGuard } from "../core/auth/builtin.js";
 import { createDb, type Db } from "../db/client.js";
 import { type ModuleMigrations, runMigrations } from "../db/migrate.js";
-import { CliError, EXIT, failed, refused, sanitise, usage } from "./errors.js";
+import { DEFAULT_TENANT_SLUG, runInTenant, setFallbackTenant } from "../tenancy/context.js";
+import { findTenantBySlug, TENANT_SLUG_RE } from "../tenancy/store.js";
+import { CliError, EXIT, failed, notFound, refused, sanitise, usage } from "./errors.js";
 import { schemaState } from "./migrations.js";
 import { type CommandResult, presenter, table } from "./output.js";
 
@@ -54,14 +56,27 @@ const GLOBAL_OPTIONS = {
   json: { type: "boolean" },
   migrate: { type: "boolean" },
   help: { type: "boolean", short: "h" },
+  tenant: { type: "string" },
 } as const;
 const GLOBAL_FLAGS = new Set(["--json", "--migrate", "--help", "-h"]);
+// Global options that take a value, as the next argument or after "=".
+const GLOBAL_VALUED = new Set(["--tenant"]);
 
 // The leading words, skipping global flags, with the argument index of each.
 function leadingWords(argv: string[]) {
   const words: Array<{ word: string; at: number }> = [];
+  let skip = false;
   for (const [at, token] of argv.entries()) {
+    if (skip) {
+      skip = false;
+      continue;
+    }
     if (GLOBAL_FLAGS.has(token)) continue;
+    if (GLOBAL_VALUED.has(token)) {
+      skip = true;
+      continue;
+    }
+    if ([...GLOBAL_VALUED].some((o) => token.startsWith(`${o}=`))) continue;
     if (token.startsWith("-")) break;
     words.push({ word: token, at });
   }
@@ -112,6 +127,7 @@ function helpText(commands: readonly Command[], external: boolean): string {
     ...table([
       ["  --json", "machine-readable output, errors included"],
       ["  --migrate", "apply pending database migrations first"],
+      ["  --tenant SLUG", "the tenant to work in (or OLLIE_TENANT); default: default"],
       ["  -h, --help", "show help"],
     ]),
     "",
@@ -150,6 +166,14 @@ function parse(command: Command, args: string[]): Input {
     flag: (name) => values[name] === true,
     positionals: parsed.positionals,
   };
+}
+
+async function tenantFor(db: Db, slug: string | undefined) {
+  const want = slug ?? DEFAULT_TENANT_SLUG;
+  if (!TENANT_SLUG_RE.test(want)) throw usage("--tenant must be a tenant's slug");
+  const found = await findTenantBySlug(db, want);
+  if (!found) throw notFound("no_such_tenant", "no such tenant");
+  return found;
 }
 
 function config(env: NodeJS.ProcessEnv): Config {
@@ -230,7 +254,11 @@ export async function runCli(
     pool.on("connect", (client) => client.on("error", () => {}));
     close = () => pool.end();
     await ensureSchema(pool, input.flag("migrate"), moduleMigrations);
-    const result = await execute({ db });
+    // Every command works in one tenant, as that tenant: row-level security
+    // shows it that tenant's rows only (docs/operations/tenancy.md).
+    const tenant = await tenantFor(db, input.string("tenant") ?? io.env.OLLIE_TENANT);
+    setFallbackTenant(tenant.id);
+    const result = await runInTenant(tenant.id, () => execute({ db }));
     out.result(result);
     return result.refused ? EXIT.refused : 0;
   } catch (err) {

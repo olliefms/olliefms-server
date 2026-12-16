@@ -15,7 +15,7 @@
 // The version of this interface. A module names the versions it supports in
 // `coreApi`; until 1.0.0 a minor version may break modules written for an
 // earlier one.
-export const MODULE_API_VERSION = "0.1.0";
+export const MODULE_API_VERSION = "0.2.0";
 
 // --- Settings -------------------------------------------------------------
 
@@ -131,7 +131,13 @@ export type ModuleContext = {
   readonly module: string;
   // Its Postgres schema: mod_<name>.
   readonly schema: string;
+  // Its queries run as the tenant whose work this is (the request's, the
+  // job's or the event's): row-level security shows them that tenant's rows
+  // only, the module's own tables included (docs/operations/modules.md).
   readonly db: ModuleDb;
+  // The id of that tenant. Each tenant enables, configures and connects the
+  // module on its own.
+  tenant(): string;
   // The module's settings as stored, secret fields included, defaults filled in.
   settings(): Promise<SettingValues>;
   // What the connect flow's finish returned, or null when not connected.
@@ -276,6 +282,45 @@ export type ModuleCommand = {
   ): Promise<CommandResult>;
 };
 
+// --- Tenancy --------------------------------------------------------------
+
+// A tenant as a tenancy provider sees it.
+export type TenantInfo = {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly status: "active" | "suspended";
+  // The tenant's own public URL, or null for PUBLIC_BASE_URL.
+  readonly baseUrl: string | null;
+};
+
+export type TenantRequest = {
+  // The request's host, as the client sent it (no port): Host, or the
+  // forwarded host when the server trusts the proxy that set it.
+  readonly host: string;
+  readonly method: string;
+  readonly path: string;
+  readonly headers: Headers;
+};
+
+// What a request is for: a tenant, nothing (answered 404 with no body, which
+// reveals nothing), or another address (answered 302).
+export type TenantResolution = { tenant: string } | { notFound: true } | { redirect: string };
+
+export type TenantDirectory = {
+  bySlug(slug: string): Promise<TenantInfo | undefined>;
+  // The tenant whose base URL has this host.
+  byHost(host: string): Promise<TenantInfo | undefined>;
+};
+
+// Decides which tenant each request is for, before anything else reads it.
+// Without one the server serves its one tenant, `default`, whatever the host.
+// At most one loaded module may provide it, and a server with one refuses to
+// boot when its database role bypasses row-level security.
+export type TenancyProvider = {
+  resolve(request: TenantRequest, tenants: TenantDirectory): Promise<TenantResolution>;
+};
+
 export type ModuleDefinition = {
   // Lowercase letters, digits and underscores, starting with a letter, at most
   // 32 characters. Also the schema name (mod_<name>) and the job kind prefix.
@@ -303,6 +348,7 @@ export type ModuleDefinition = {
   events?: EventSubscription;
   jobs?: readonly ModuleJob[];
   commands?: readonly ModuleCommand[];
+  tenancy?: TenancyProvider;
 };
 
 export type OllieModule = ModuleDefinition & { readonly moduleApi: typeof MODULE_API_VERSION };

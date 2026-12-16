@@ -3,16 +3,24 @@ import type pg from "pg";
 import type { Db } from "../db/client.js";
 import { events, notification } from "../db/schema/index.js";
 import type { NotificationRow } from "../notifications/create.js";
+import { currentTenantId, runInTenant } from "../tenancy/context.js";
 import type { EventRow } from "./journal.js";
 import { EVENTS_CHANNEL, NOTIFICATIONS_CHANNEL, startListener } from "./listener.js";
 import type { RowBus } from "./sse.js";
 import type { EventBus } from "./stream.js";
 
-type Subscriber<R> = { fn: (r: R) => void; onGap: (() => void) | undefined };
+// A subscriber that subscribed as a tenant (a stream, in its request) gets
+// that tenant's rows only; one that subscribed as system work, or with no
+// tenant (the module host at boot), gets every tenant's, with the tenant.
+type Subscriber<R> = {
+  fn: (r: R, tenantId: string | undefined) => void;
+  onGap: (() => void) | undefined;
+  tenantId: string | undefined;
+};
 
 type Fanout<R> = RowBus<R> & {
   subscriberCount(): number;
-  send(row: R): void;
+  send(row: R, tenantId: string | undefined): void;
   gap(): void;
 };
 
@@ -20,13 +28,16 @@ function fanout<R>(): Fanout<R> {
   const subs = new Set<Subscriber<R>>();
   return {
     subscribe: (fn, onGap) => {
-      const s: Subscriber<R> = { fn, onGap };
+      const s: Subscriber<R> = { fn, onGap, tenantId: currentTenantId() };
       subs.add(s);
       return () => subs.delete(s);
     },
     subscriberCount: () => subs.size,
-    send: (row) => {
-      for (const s of [...subs]) s.fn(row);
+    send: (row, tenantId) => {
+      for (const s of [...subs]) {
+        if (s.tenantId === undefined || tenantId === undefined || s.tenantId === tenantId)
+          s.fn(row, tenantId);
+      }
     },
     // A subscriber that missed a row cannot get it from the bus again. It is
     // told, and resumes from the table by id.
@@ -76,10 +87,11 @@ export async function createEventBus(
   };
   const deliver =
     <R>(to: Fanout<R>, load: (id: number) => Promise<R | undefined>, what: string) =>
-    async (id: number) => {
+    async (id: number, tenantId: string | undefined) => {
       let row: R | undefined;
       try {
-        row = await load(id);
+        // Read as the row's tenant: row-level security shows it to no other.
+        row = tenantId ? await runInTenant(tenantId, () => load(id)) : await load(id);
       } catch (err) {
         // A lost row of one kind ends only that bus's subscribers: an events
         // stream has nothing to replay for a notification, nor the reverse.
@@ -88,7 +100,7 @@ export async function createEventBus(
         to.gap();
         return;
       }
-      if (row) to.send(row);
+      if (row) to.send(row, tenantId);
     };
   const deliverEvent = deliver(
     eventSubs,
@@ -103,8 +115,8 @@ export async function createEventBus(
   const listener = await startListener(
     pool,
     {
-      [EVENTS_CHANNEL]: (id) => enqueue(() => deliverEvent(id)),
-      [NOTIFICATIONS_CHANNEL]: (id) => enqueue(() => deliverNotification(id)),
+      [EVENTS_CHANNEL]: (id, tenantId) => enqueue(() => deliverEvent(id, tenantId)),
+      [NOTIFICATIONS_CHANNEL]: (id, tenantId) => enqueue(() => deliverNotification(id, tenantId)),
     },
     // Ordered after loads already queued, so it lands after what they send.
     () => void enqueue(gap),

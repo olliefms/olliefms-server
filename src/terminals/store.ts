@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import { driver, facility, terminal, trailer, truck } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
@@ -39,8 +40,7 @@ export type TerminalPatch = { [K in keyof TerminalInput]?: TerminalInput[K] | un
 // and moving the default never leaves two or none.
 export const TERMINAL_WRITE_LOCK = 0x6f6c6c7465;
 
-export const lockTerminals = (tx: Tx) =>
-  tx.execute(sql`select pg_advisory_xact_lock(${TERMINAL_WRITE_LOCK}::bigint)`);
+export const lockTerminals = (tx: Tx) => lockForTenant(tx, TERMINAL_WRITE_LOCK);
 
 const nameTakenProblem = () => nameTaken("Another terminal has this name");
 

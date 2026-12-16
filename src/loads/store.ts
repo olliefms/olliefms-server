@@ -210,7 +210,7 @@ async function nextLoadNumber(tx: Tx, now: Date): Promise<string> {
       .insert(loadNumberCounter)
       .values({ year, last: 1 })
       .onConflictDoUpdate({
-        target: loadNumberCounter.year,
+        target: [loadNumberCounter.tenantId, loadNumberCounter.year],
         set: { last: sql`${loadNumberCounter.last} + 1` },
       })
       .returning({ last: loadNumberCounter.last });

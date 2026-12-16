@@ -18,6 +18,7 @@ import { trailer, truck } from "./asset.js";
 import { driver } from "./driver.js";
 import { load } from "./load.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN } from "./tenant.js";
 import { trip } from "./trip.js";
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
@@ -149,7 +150,7 @@ export const expense = pgTable(
     index("expense_load_idx").on(table.loadId).where(sql`${table.loadId} is not null`),
     index("expense_submitted_by_idx").on(table.submittedBy),
     uniqueIndex("expense_external_ref_unique")
-      .on(table.source, table.externalRef)
+      .on(TENANT_COLUMN, table.source, table.externalRef)
       .where(sql`${table.externalRef} is not null`),
     check("expense_category_known", sql`${table.category} in (${listOf(EXPENSE_CATEGORIES)})`),
     check("expense_paid_by_known", sql`${table.paidBy} in (${listOf(EXPENSE_PAYERS)})`),

@@ -144,7 +144,10 @@ export type ModuleContext = {
 
 // One row of the server's event journal, as a module receives it. Payloads are
 // the core's own and may gain fields; never rely on a field the event's
-// documentation (docs/STATE_MACHINES.md) does not name.
+// documentation (docs/STATE_MACHINES.md) does not name. They are whole: fields
+// the API masks from some readers (pay rates, compliance details) are not
+// masked here, so a module that sends them elsewhere must say so in its
+// documentation.
 export type ModuleEvent = {
   // The journal's id: increasing, delivered in this order.
   id: string;

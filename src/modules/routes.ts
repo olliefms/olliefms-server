@@ -4,13 +4,13 @@ import { type AuditDraft, type AuditedCommand, recordAudit, recordRefusal } from
 import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
 import { toWire } from "../core/auth/prefix.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
-import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { problemResponse } from "../http/fields.js";
 import { type IdempotentResult, refuseIdempotencyKey, replayOrRun } from "../http/idempotency.js";
 import { payloadTooLargeResponse } from "../http/problemResponses.js";
-import { notFound, Problem } from "../http/problems.js";
+import { insufficientScope, notFound, Problem, principalDisabled } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import type { ModuleHost } from "./host.js";
 import type { LoadedModule } from "./manifest.js";
@@ -306,6 +306,9 @@ const callbackRoute = classifyRoute(
       },
       303: { description: "To returnTo, with module and connect=connected or connect=error" },
       400: problemResponse("The state is missing, unknown, used or expired (invalid-state)"),
+      403: problemResponse(
+        "The administrator who started the flow no longer holds system:admin (insufficient_scope or principal_disabled)",
+      ),
       404: missing,
       502: problemResponse("The outside system or the module refused the connection (connect-failed)"),
     },
@@ -588,6 +591,27 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       url.searchParams.set("connect", outcome);
       return url.toString();
     };
+    // The administrator who started the flow must still hold system:admin now
+    // (built-in mode): up to 10 minutes may have passed, and a role taken away
+    // meanwhile must not connect. Judged before the module calls its outside
+    // system, and again in the transaction that stores the credentials.
+    const stillAdmin = async (tx: Tx) => {
+      if (!deps.builtin) return;
+      const entitled = await deps.builtin.entitlement(tx, pending.principalId);
+      if (entitled === null) throw principalDisabled();
+      if (!covers(entitled, SCOPE.systemAdmin)) {
+        throw insufficientScope(SCOPE.systemAdmin, deps.config.scopePrefix);
+      }
+    };
+    try {
+      await deps.db.transaction(stillAdmin, { isolationLevel: "read committed" });
+    } catch (err) {
+      if (!(err instanceof Problem)) throw err;
+      await recordRefusal(deps.db, "module connect", draft, err.slug, actor);
+      const to = back("error");
+      if (to) return c.redirect(to, 303);
+      throw err;
+    }
     let result: Awaited<ReturnType<typeof flow.finish>>;
     try {
       // Outside any transaction: the module calls its outside system.
@@ -617,6 +641,7 @@ export function mountModuleRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
     }
     const saved = await deps.db.transaction(
       async (tx) => {
+        await stillAdmin(tx);
         const out = await saveConnect(tx, h, m, result);
         draft.detail.account = out.account;
         await recordAudit(tx, "module connect", draft, { result: "ok" }, actor);

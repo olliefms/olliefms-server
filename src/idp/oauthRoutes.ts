@@ -413,22 +413,30 @@ export function mountAuthorizationServer(
   deps: { db: Db; config: Config; authServer: AuthServer; branding: Branding },
 ) {
   const { db, config, authServer, branding } = deps;
-  const cookies = idpCookieNames(config.idp?.issuer ?? "");
+  if (!config.idp) throw new Error("the authorization server needs built-in mode");
+  // Read per request: issuer and cookies follow the tenant's address
+  // (src/tenancy/urls.ts).
+  const live = () => config.idp as IdpConfig;
+  const cookies = () => idpCookieNames(live().issuer);
   const lookup = sessionLookup(authServer);
-  const idp = config.idp;
-  if (!idp) throw new Error("the authorization server needs built-in mode");
   const prefix = config.scopePrefix;
-  // Built once, on first use: the plugin's document depends on nothing that
-  // changes. Only the grant types follow the clients registered.
-  let discovery: Promise<Record<string, unknown>> | null = null;
+  // Built once per tenant address, on first use: the plugin's document depends
+  // on nothing else that changes. Only the grant types follow the clients
+  // registered.
+  const discoveries = new Map<string, Promise<Record<string, unknown>>>();
   const document = () => {
-    discovery ??= authServer.api
-      .getOpenIdConfig()
-      .then((doc) => filterDiscovery(doc as unknown as Record<string, unknown>, idp))
-      .catch((err: unknown) => {
-        discovery = null;
-        throw err;
-      });
+    const idp = live();
+    let discovery = discoveries.get(idp.issuer);
+    if (!discovery) {
+      discovery = authServer.api
+        .getOpenIdConfig()
+        .then((doc) => filterDiscovery(doc as unknown as Record<string, unknown>, idp))
+        .catch((err: unknown) => {
+          discoveries.delete(idp.issuer);
+          throw err;
+        });
+      discoveries.set(idp.issuer, discovery);
+    }
     return discovery;
   };
   const serveDiscovery = async (c: Context) => {
@@ -440,7 +448,7 @@ export function mountAuthorizationServer(
   // The token and revoke endpoints answer server clients (no Origin), this
   // server's pages and the browser clients CORS_ORIGINS lists; any other
   // Origin is a page on another site, refused before any work.
-  const browserOrigins = [new URL(idp.issuer).origin, ...config.corsOrigins];
+  const browserOrigins = () => [new URL(live().issuer).origin, ...config.corsOrigins];
   const originRefused = () =>
     oauthError(400, "invalid_request", "the request's Origin is not this server's or a listed one");
 
@@ -459,8 +467,18 @@ export function mountAuthorizationServer(
   app.get(RFC8414_DISCOVERY_PATH, (c) => serveDiscovery(c));
   // From a cache of a few seconds (src/idp/keys.ts, keySetCache): a burst of
   // requests reads the table once.
-  const keys = keySetCache(db, idp);
-  app.get(JWKS_PATH, async (c) => c.json({ keys: await keys.get() }, 200, { "cache-control": JWKS_CACHE }));
+  // One cache per tenant address: each tenant publishes its own keys.
+  const keySets = new Map<string, ReturnType<typeof keySetCache>>();
+  const keys = () => {
+    const idp = live();
+    let set = keySets.get(idp.issuer);
+    if (!set) {
+      set = keySetCache(db, idp);
+      keySets.set(idp.issuer, set);
+    }
+    return set;
+  };
+  app.get(JWKS_PATH, async (c) => c.json({ keys: await keys().get() }, 200, { "cache-control": JWKS_CACHE }));
 
   // Authorize. With a client and a redirect URI the server can trust, the
   // request must name exactly the API resource (else no token it buys would be
@@ -490,11 +508,11 @@ export function mountAuthorizationServer(
     if (current.state === "refused") {
       return errorPage(branding, "session_invalid", {
         detail: "authorize with a session that is not an IdP session",
-        headers: new Headers({ "set-cookie": clearCookie(cookies.session, cookies.secure) }),
+        headers: new Headers({ "set-cookie": clearCookie(cookies().session, cookies().secure) }),
       });
     }
     const headers =
-      current.state === "none" ? withoutCookie(c.req.raw.headers, cookies.session) : c.req.raw.headers;
+      current.state === "none" ? withoutCookie(c.req.raw.headers, cookies().session) : c.req.raw.headers;
     params.delete("claims");
     params.delete("dpop_jkt");
     const trusted = await trustedRedirect(db, params.get("client_id"), params.get("redirect_uri"));
@@ -519,7 +537,7 @@ export function mountAuthorizationServer(
     }
     const refuse = (error: string, description: string, state: string | null) =>
       trusted && !gated
-        ? errorRedirect(trusted.redirectUri, idp.issuer, error, description, state)
+        ? errorRedirect(trusted.redirectUri, live().issuer, error, description, state)
         : errorPage(branding, errorCodeOf(error), { detail: `authorize: ${error}` });
     if (trusted) {
       const state = params.get("state");
@@ -539,7 +557,7 @@ export function mountAuthorizationServer(
     // The plugin's own answers (an error before any page, say): only to this
     // server's pages.
     const destination = await destinationOf(res);
-    if (destination && new URL(destination, idp.issuer).origin !== new URL(idp.issuer).origin) {
+    if (destination && new URL(destination, live().issuer).origin !== new URL(live().issuer).origin) {
       const error = new URL(destination).searchParams.get("error");
       return errorPage(branding, errorCodeOf(error), {
         detail: `authorize: ${error ?? "redirect"} before consent`,
@@ -553,7 +571,7 @@ export function mountAuthorizationServer(
   // refresh is narrowed to what the account and the client hold now. The
   // token the plugin then mints is checked once more (src/idp/authServer.ts).
   app.post(TOKEN_PATH, async (c) => {
-    if (foreignOrigin(c.req.raw.headers, browserOrigins)) return originRefused();
+    if (foreignOrigin(c.req.raw.headers, browserOrigins())) return originRefused();
     const type = c.req.header("content-type") ?? "";
     if (!type.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
       return oauthError(400, "invalid_request", "the body must be application/x-www-form-urlencoded");
@@ -616,7 +634,7 @@ export function mountAuthorizationServer(
       }
     }
     // The key set this process serves holds the key that signed it.
-    keys.noteSigned(signingKid(body.access_token));
+    keys().noteSigned(signingKid(body.access_token));
     await noteUsed(db, issuedTo(body.access_token));
     return res;
   });
@@ -638,7 +656,7 @@ export function mountAuthorizationServer(
   app.post(USERINFO_PATH, userinfo);
 
   app.post(REVOKE_PATH, (c) => {
-    if (foreignOrigin(c.req.raw.headers, browserOrigins)) return originRefused();
+    if (foreignOrigin(c.req.raw.headers, browserOrigins())) return originRefused();
     return forward(authServer, c.req.raw, REVOKE_PATH, searchOf(c));
   });
   // End-session, its confirmation, the sign-in and consent pages and the
@@ -665,7 +683,7 @@ export function mountAuthorizationServer(
     }
     return errorRedirect(
       trusted.redirectUri,
-      idp.issuer,
+      live().issuer,
       "access_denied",
       "the account cannot grant any of the requested scopes",
       params.get("state"),

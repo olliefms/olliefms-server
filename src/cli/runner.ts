@@ -6,6 +6,7 @@ import { createDb, type Db } from "../db/client.js";
 import { type ModuleMigrations, runMigrations } from "../db/migrate.js";
 import { DEFAULT_TENANT_SLUG, runInTenant, setFallbackTenant } from "../tenancy/context.js";
 import { findTenantBySlug, TENANT_SLUG_RE } from "../tenancy/store.js";
+import { noteTenantBaseUrl, tenantConfig } from "../tenancy/urls.js";
 import { CliError, EXIT, failed, notFound, refused, sanitise, usage } from "./errors.js";
 import { schemaState } from "./migrations.js";
 import { type CommandResult, presenter, table } from "./output.js";
@@ -244,7 +245,8 @@ export async function runCli(
       }
     }
     const input = parse(command, rest);
-    const settings = config(io.env);
+    // As the tenant the command works in sees it (src/tenancy/urls.ts).
+    const settings = tenantConfig(config(io.env));
     const execute = command.prepare(input, { config: settings, io, ...(owners ? { owners } : {}) });
 
     const { db, pool } = createDb(settings.databaseUrl, { max: 2, connectionTimeoutMillis: 10_000 });
@@ -258,6 +260,7 @@ export async function runCli(
     // shows it that tenant's rows only (docs/operations/tenancy.md).
     const tenant = await tenantFor(db, input.string("tenant") ?? io.env.OLLIE_TENANT);
     setFallbackTenant(tenant.id);
+    noteTenantBaseUrl(tenant.id, tenant.baseUrl);
     const result = await runInTenant(tenant.id, () => execute({ db }));
     out.result(result);
     return result.refused ? EXIT.refused : 0;

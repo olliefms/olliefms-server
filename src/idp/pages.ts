@@ -3,7 +3,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { compactVerify, createLocalJWKSet } from "jose";
-import type { Config } from "../config.js";
+import type { Config, IdpConfig } from "../config.js";
 import {
   isScope,
   type PrincipalEnv,
@@ -116,11 +116,12 @@ async function redirectOf(res: Response): Promise<string | null> {
 
 export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   const { db, config, authServer, proxies, branding, logo } = deps;
-  const idp = config.idp;
-  if (!idp) throw new Error("the IdP pages need built-in mode");
-  const issuer = idp.issuer;
-  const issuerOrigin = new URL(issuer).origin;
-  const cookies = idpCookieNames(issuer);
+  if (!config.idp) throw new Error("the IdP pages need built-in mode");
+  // Read per request: they follow the tenant's address (src/tenancy/urls.ts).
+  const liveIdp = () => config.idp as IdpConfig;
+  const issuer = () => liveIdp().issuer;
+  const issuerOrigin = () => new URL(issuer()).origin;
+  const cookies = () => idpCookieNames(issuer());
   const csrf = new Csrf(config.authSecret);
   const lookup = sessionLookup(authServer);
   const session = (headers: Headers) => resolveIdpSession(db, lookup, headers);
@@ -128,7 +129,7 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
 
   const fail = (code: Parameters<typeof errorPage>[1], detail: string, headers?: Headers) =>
     errorPage(branding, code, { detail, ...(headers ? { headers } : {}) });
-  const clearSession = () => new Headers({ "set-cookie": clearCookie(cookies.session, cookies.secure) });
+  const clearSession = () => new Headers({ "set-cookie": clearCookie(cookies().session, cookies().secure) });
 
   // One of the instance's endpoints, called in process: JSON in, JSON out,
   // with the browser's cookies (never the IdP session cookie unless asked) and
@@ -139,17 +140,17 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
     headers: Headers,
     options: { keepSession?: boolean } = {},
   ) => {
-    const sent = options.keepSession ? new Headers(headers) : withoutCookie(headers, cookies.session);
+    const sent = options.keepSession ? new Headers(headers) : withoutCookie(headers, cookies().session);
     const out = new Headers();
     const cookie = sent.get("cookie");
     if (cookie) out.set("cookie", cookie);
     const agent = headers.get("user-agent");
     if (agent) out.set("user-agent", agent);
-    out.set("origin", issuerOrigin);
+    out.set("origin", issuerOrigin());
     out.set("accept", "application/json");
     out.set("content-type", "application/json");
     return authServer.handler(
-      new Request(`${issuer}${path}`, { method: "POST", headers: out, body: JSON.stringify(body ?? {}) }),
+      new Request(`${issuer()}${path}`, { method: "POST", headers: out, body: JSON.stringify(body ?? {}) }),
     );
   };
 
@@ -174,7 +175,7 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   // once the user just signed in has consented to it (src/idp/oauthRoutes.ts,
   // mayRedirectTo); otherwise our error page, still setting the new session.
   const continueTo = async (location: string, setCookies: string[], client: ClientRow) => {
-    if (client.kind !== "dynamic" || new URL(location, issuerOrigin).origin === issuerOrigin) {
+    if (client.kind !== "dynamic" || new URL(location, issuerOrigin()).origin === issuerOrigin()) {
       return seeOther(location, setCookies);
     }
     const signedIn = await session(
@@ -192,7 +193,7 @@ export function mountIdpPages(app: OpenAPIHono<PrincipalEnv>, deps: PagesDeps) {
   };
 
   const csrfCookieLine = (value: string) =>
-    `${cookies.csrf}=${value}; Path=/; HttpOnly; SameSite=Lax${cookies.secure ? "; Secure" : ""}`;
+    `${cookies().csrf}=${value}; Path=/; HttpOnly; SameSite=Lax${cookies().secure ? "; Secure" : ""}`;
 
   const renderSignIn = (input: {
     oauthQuery: string;
@@ -243,7 +244,7 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
 
   // The CSRF cookie's value, made when the browser has none.
   const csrfValueOf = (headers: Headers) => {
-    const current = readCookie(headers, cookies.csrf);
+    const current = readCookie(headers, cookies().csrf);
     if (current && /^[A-Za-z0-9_-]{43}$/.test(current)) return { value: current, fresh: false };
     return { value: Csrf.newCookieValue(), fresh: true };
   };
@@ -268,10 +269,10 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
   app.post(PASSKEY_OPTIONS_PAGE, async (c) => {
     const refused = (status: 400 | 403) =>
       c.json({ error: "refused" }, status, { "cache-control": "no-store" });
-    if (!originAllowed(c.req.raw.headers, issuerOrigin)) return refused(403);
+    if (!originAllowed(c.req.raw.headers, issuerOrigin())) return refused(403);
     const form = await formOf(c);
     if (!form) return refused(400);
-    if (!csrf.checkPreSession(readCookie(c.req.raw.headers, cookies.csrf), form.get("csrf"))) {
+    if (!csrf.checkPreSession(readCookie(c.req.raw.headers, cookies().csrf), form.get("csrf"))) {
       return refused(403);
     }
     const res = await callInstance(SIGN_IN_PASSKEY_OPTIONS_PATH, {}, c.req.raw.headers);
@@ -282,10 +283,10 @@ ${local ? "" : html`<noscript><p>Passkey sign-in needs JavaScript.</p></noscript
 
   app.post(LOGIN_PAGE, async (c) => {
     const headers = c.req.raw.headers;
-    if (!originAllowed(headers, issuerOrigin)) return fail("forbidden", "sign-in post: origin");
+    if (!originAllowed(headers, issuerOrigin())) return fail("forbidden", "sign-in post: origin");
     const form = await formOf(c);
     if (!form) return fail("invalid_request", "sign-in post: not a form");
-    const csrfValue = readCookie(headers, cookies.csrf);
+    const csrfValue = readCookie(headers, cookies().csrf);
     if (!csrfValue || !csrf.checkPreSession(csrfValue, form.get("csrf"))) {
       return fail("forbidden", "sign-in post: csrf");
     }
@@ -449,7 +450,7 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
 
   app.post(CONSENT_PAGE, async (c) => {
     const headers = c.req.raw.headers;
-    if (!originAllowed(headers, issuerOrigin)) return fail("forbidden", "consent post: origin");
+    if (!originAllowed(headers, issuerOrigin())) return fail("forbidden", "consent post: origin");
     const form = await formOf(c);
     if (!form) return fail("invalid_request", "consent post: not a form");
     const oauthQuery = form.get("oauth_query") ?? "";
@@ -509,13 +510,13 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     try {
       const { payload, protectedHeader } = await compactVerify(
         hint,
-        createLocalJWKSet({ keys: (await publishedKeys(db, idp)) as never[] }),
+        createLocalJWKSet({ keys: (await publishedKeys(db, liveIdp())) as never[] }),
         { algorithms: ["RS256", "ES256"] },
       );
       // An access token is not an ID token, though it is signed by the same key.
       if (protectedHeader.typ?.toLowerCase().includes("at+jwt")) return null;
       const claims = JSON.parse(new TextDecoder().decode(payload)) as Record<string, unknown>;
-      if (claims.iss !== issuer) return null;
+      if (claims.iss !== issuer()) return null;
       const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
       const clientId = aud.length === 1 && typeof aud[0] === "string" ? aud[0] : null;
       if (!clientId || typeof claims.sub !== "string" || typeof claims.sid !== "string") return null;
@@ -686,7 +687,7 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
   // browser's own cookie carries.
   app.post(END_SESSION_CONFIRM_PATH, async (c) => {
     const headers = c.req.raw.headers;
-    if (!originAllowed(headers, issuerOrigin)) return fail("forbidden", "end-session confirm: origin");
+    if (!originAllowed(headers, issuerOrigin())) return fail("forbidden", "end-session confirm: origin");
     const form = await formOf(c);
     if (!form) return fail("invalid_request", "end-session confirm: not a form");
     // Signing out is allowed for an account that is no longer active.

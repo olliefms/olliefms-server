@@ -11,7 +11,7 @@ import { UNSAFE_NAME } from "../cli/args.js";
 import { type AuditDraft, recordAudit } from "../cli/audit.js";
 import { errorChain } from "../cli/errors.js";
 import { effectiveStatus } from "../cli/output.js";
-import type { Config } from "../config.js";
+import type { Config, IdpConfig } from "../config.js";
 import { type PrincipalEnv, revokeUserCredentials } from "../core/auth/public.js";
 import type { Db, Tx } from "../db/client.js";
 import { passkey as passkeyTable, verification } from "../db/schema/auth.js";
@@ -94,26 +94,27 @@ async function readForm(c: Context, max: number, fields: readonly string[]): Pro
 
 export function mountLinkPages(app: OpenAPIHono<PrincipalEnv>, deps: LinkPagesDeps) {
   const { db, config, branding } = deps;
-  const idp = config.idp;
-  if (!idp) throw new Error("the link pages need built-in mode");
-  const issuerOrigin = new URL(idp.issuer).origin;
-  const cookies = idpCookieNames(idp.issuer);
+  if (!config.idp) throw new Error("the link pages need built-in mode");
+  // Read per request: they follow the tenant's address (src/tenancy/urls.ts).
+  const liveIdp = () => config.idp as IdpConfig;
+  const issuerOrigin = () => new URL(liveIdp().issuer).origin;
+  const cookies = () => idpCookieNames(liveIdp().issuer);
   const csrf = new Csrf(config.authSecret);
 
   const invalid = (detail: string) => errorPage(branding, "link_invalid", { detail });
   const refuse = (detail: string) => errorPage(branding, "forbidden", { detail });
 
   const csrfCookieLine = (value: string) =>
-    `${cookies.csrf}=${value}; Path=/; HttpOnly; SameSite=Lax${cookies.secure ? "; Secure" : ""}`;
+    `${cookies().csrf}=${value}; Path=/; HttpOnly; SameSite=Lax${cookies().secure ? "; Secure" : ""}`;
   const csrfValueOf = (headers: Headers) => {
-    const current = readCookie(headers, cookies.csrf);
+    const current = readCookie(headers, cookies().csrf);
     if (current && /^[A-Za-z0-9_-]{43}$/.test(current)) return { value: current, fresh: false };
     return { value: Csrf.newCookieValue(), fresh: true };
   };
   // Origin, then the CSRF token, before anything is looked up.
   const allowed = (c: Context, form: URLSearchParams) =>
-    originAllowed(c.req.raw.headers, issuerOrigin) &&
-    csrf.checkPreSession(readCookie(c.req.raw.headers, cookies.csrf), form.get("csrf"), "link");
+    originAllowed(c.req.raw.headers, issuerOrigin()) &&
+    csrf.checkPreSession(readCookie(c.req.raw.headers, cookies().csrf), form.get("csrf"), "link");
 
   // A page of one of the forms. token: the link's, put back on a page shown
   // again after a mistake (its fragment is gone by then); otherwise the script
@@ -167,7 +168,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
   app.post(RESET_ACCOUNT_PATH, async (c) => {
     const refused = (status: 400 | 403) =>
       c.json({ error: "refused" }, status, { "cache-control": "no-store" });
-    if (!originAllowed(c.req.raw.headers, issuerOrigin)) return refused(403);
+    if (!originAllowed(c.req.raw.headers, issuerOrigin())) return refused(403);
     const form = await readForm(c, FORM_MAX.options, ["csrf", "token"]);
     if (!form) return refused(400);
     if (!allowed(c, form)) return refused(403);
@@ -180,7 +181,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
   });
 
   app.post(RESET_PAGE, async (c) => {
-    if (!originAllowed(c.req.raw.headers, issuerOrigin)) return refuse("reset post: origin");
+    if (!originAllowed(c.req.raw.headers, issuerOrigin())) return refuse("reset post: origin");
     const form = await readForm(c, FORM_MAX.reset, ["csrf", "token", "password", "confirm"]);
     if (!form) return invalid("reset post: not a reset form");
     if (!allowed(c, form)) return refuse("reset post: csrf");
@@ -245,7 +246,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
   app.post(ENROL_OPTIONS_PATH, async (c) => {
     const refused = (status: 400 | 403) =>
       c.json({ error: "refused" }, status, { "cache-control": "no-store" });
-    if (!originAllowed(c.req.raw.headers, issuerOrigin)) return refused(403);
+    if (!originAllowed(c.req.raw.headers, issuerOrigin())) return refused(403);
     const form = await readForm(c, FORM_MAX.options, ["csrf", "token"]);
     if (!form) return refused(400);
     if (!allowed(c, form)) return refused(403);
@@ -260,7 +261,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
       .where(eq(passkeyTable.userId, account.id))
       .orderBy(asc(passkeyTable.createdAt));
     const options = await generateRegistrationOptions({
-      rpName: idp.instanceName,
+      rpName: liveIdp().instanceName,
       rpID: config.rpId,
       userName: account.username ?? account.id,
       userDisplayName: account.displayName,
@@ -288,7 +289,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
   });
 
   app.post(ENROL_PAGE, async (c) => {
-    if (!originAllowed(c.req.raw.headers, issuerOrigin)) return refuse("enrol post: origin");
+    if (!originAllowed(c.req.raw.headers, issuerOrigin())) return refuse("enrol post: origin");
     const form = await readForm(c, FORM_MAX.enrol, ["csrf", "token", "passkey_response", "name"]);
     if (!form) return invalid("enrol post: not an enrolment form");
     if (!allowed(c, form)) return refuse("enrol post: csrf");
@@ -323,7 +324,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
       registered = await verifyRegistrationResponse({
         response,
         expectedChallenge: challenge,
-        expectedOrigin: issuerOrigin,
+        expectedOrigin: issuerOrigin(),
         expectedRPID: config.rpId,
         expectedType: "webauthn.create",
         requireUserVerification: true,

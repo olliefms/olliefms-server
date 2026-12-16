@@ -20,7 +20,7 @@ import { routeAuthFor } from "../../policy/credentials.js";
 import type { AppDeps } from "../http/deps.js";
 import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "./devices.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject } from "./directory.js";
-import type { IssuerVerifier } from "./issuer.js";
+import type { TokenVerifier } from "./issuer.js";
 import type { Provisioner } from "./provisioning.js";
 import { covers, type Scope } from "./scopes.js";
 
@@ -163,7 +163,7 @@ const mayProvision = (method: string, path: string) => {
   return auth !== undefined && auth.kind !== "public";
 };
 
-export type IssuerMode = { verifier: IssuerVerifier; provisioner: Provisioner | null };
+export type IssuerMode = { verifier: TokenVerifier; provisioner: Provisioner | null };
 
 async function resolveIssuerToken(
   deps: AppDeps,
@@ -230,7 +230,7 @@ async function resolveIssuerToken(
 // provisioned: every built-in account already has its principal.
 async function resolveBuiltinToken(
   deps: AppDeps,
-  verifier: IssuerVerifier,
+  verifier: TokenVerifier,
   header: string | undefined,
 ): Promise<Resolved> {
   const anonymous = { kind: "anonymous" } as const;
@@ -289,15 +289,15 @@ export function errorCodeOrName(err: unknown): string {
 export function resolvePrincipal(
   deps: AppDeps,
   issuer: IssuerMode | null,
-  builtinVerifier: IssuerVerifier | null = null,
+  builtinVerifier: TokenVerifier | null = null,
 ) {
   if (!issuer && !builtinVerifier) throw new Error("an issuer or the built-in verifier is required");
   // From the configured resource, never from the request. Both modes have an
   // authorization server to name.
-  const resourceMetadata = resourceMetadataUrl(deps.config.apiResource);
+  // Read per request: each tenant has its own resource (src/tenancy/urls.ts).
   return createMiddleware<PrincipalEnv>(async (c, next) => {
     c.set("scopePrefix", deps.config.scopePrefix);
-    c.set("resourceMetadata", resourceMetadata);
+    c.set("resourceMetadata", resourceMetadataUrl(deps.config.apiResource));
     // A public route is not resolved at all: whatever it carries, nothing is
     // judged or fetched.
     if (routeAuthFor(c.req.method, c.req.path)?.kind === "public") {
@@ -311,7 +311,7 @@ export function resolvePrincipal(
       if (bearer !== null && isDeviceBearer(bearer)) resolved = await resolveDeviceBearer(deps.db, bearer);
       else if (issuer) {
         resolved = await resolveIssuerToken(deps, issuer, header, { method: c.req.method, path: c.req.path });
-      } else resolved = await resolveBuiltinToken(deps, builtinVerifier as IssuerVerifier, header);
+      } else resolved = await resolveBuiltinToken(deps, builtinVerifier as TokenVerifier, header);
     } catch (err) {
       // Fails closed: a route that needs a caller answers 500, never anonymous.
       console.error(`credential resolution failed: ${errorCodeOrName(err)}`);

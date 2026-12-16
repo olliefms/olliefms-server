@@ -5,10 +5,10 @@ import { mountActions } from "./actions/registry.js";
 import type { Config } from "./config.js";
 import { BUILTIN_ISSUER } from "./core/auth/directory.js";
 import {
-  builtinIssuerVerifier,
   discoveryUrl,
-  type IssuerVerifier,
   remoteIssuerVerifier,
+  type TokenVerifier,
+  tenantBuiltinVerifier,
 } from "./core/auth/issuer.js";
 import { toWire } from "./core/auth/prefix.js";
 import {
@@ -68,6 +68,7 @@ import { mountSystemRoutes } from "./system/routes.js";
 import { currentTenantId } from "./tenancy/context.js";
 import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
+import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
 import { mountTripRoutes } from "./trips/routes.js";
 import { mountWebhookRoutes } from "./webhooks/routes.js";
@@ -90,13 +91,14 @@ const unlockOrigins = (config: Config) => [new URL(config.publicBaseUrl).origin,
 // in both modes. The built-in identity provider declares its own
 // (BuiltinAccounts.limitedRoutes); mountRateLimits applies both.
 export function coreLimitedRoutes(config: Config): LimitedRoute[] {
-  const allowed = unlockOrigins(config);
+  // Read per request: the tenant's own origin (src/tenancy/urls.ts).
+  const allowed = () => unlockOrigins(config);
   return [
     {
       method: "POST",
       path: DEVICE_UNLOCK_PATH,
       limitClass: "unlock",
-      spends: (req) => !foreignOrigin(req.headers, allowed),
+      spends: (req) => !foreignOrigin(req.headers, allowed()),
       refusal: (retryAfterSeconds) =>
         tooManyRequests("Too many unlocks from this client network", retryAfterSeconds).toResponse(),
     },
@@ -240,7 +242,10 @@ function issuerModeFor(deps: AppDeps): IssuerMode | null {
   return { verifier, provisioner };
 }
 
-export function buildApp(deps: AppDeps) {
+export function buildApp(given: AppDeps) {
+  // The config as each request's tenant sees it: its base URL stands in for
+  // PUBLIC_BASE_URL, and its issuer for IDP_ISSUER (src/tenancy/urls.ts).
+  const deps: AppDeps = { ...given, config: tenantConfig(given.config) };
   // The fleet tunables a tenant may override (src/tenancy/settings.ts).
   setInstanceTunablesFrom(deps.config);
   const bound = deps;
@@ -259,8 +264,10 @@ export function buildApp(deps: AppDeps) {
   }
   // Built-in mode: the built-in identity provider's tokens, verified by the same
   // rules as an external issuer's, with its keys read in process.
-  const builtinVerifier: IssuerVerifier | null = builtin
-    ? (deps.issuerVerifier ?? builtinIssuerVerifier(deps.config, builtin.issuer))
+  // One per tenant address: each tenant's built-in identity provider is its
+  // own issuer (src/tenancy/urls.ts).
+  const builtinVerifier: TokenVerifier | null = builtin
+    ? (deps.issuerVerifier ?? tenantBuiltinVerifier(deps.config, builtin.issuer, tenantAddressKey))
     : null;
   const app = new OpenAPIHono<PrincipalEnv>({
     defaultHook: (result, c) => {
@@ -272,7 +279,7 @@ export function buildApp(deps: AppDeps) {
   // Before everything: which tenant the request is for. An unknown host is
   // answered 404 with nothing read; everything after runs as the tenant, so
   // every query it makes sees that tenant's rows only.
-  app.use("*", tenantMiddleware(deps.db, deps.tenancy ?? singleTenant));
+  app.use("*", tenantMiddleware(deps.db, deps.tenancy ?? singleTenant, builtin?.prepareTenant));
   // First, so a preflight is never limited, resolved or guarded, and every
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.
@@ -284,9 +291,8 @@ export function buildApp(deps: AppDeps) {
   // no body and verifies no credential.
   mountRateLimits(app, deps, limitedRoutesFor(deps.config, builtin));
   // Whatever RATE_LIMIT says, before the body limit and the resolver.
-  const allowedUnlockOrigins = unlockOrigins(deps.config);
   app.on("POST", DEVICE_UNLOCK_PATH, async (c, next) => {
-    if (foreignOrigin(c.req.raw.headers, allowedUnlockOrigins)) {
+    if (foreignOrigin(c.req.raw.headers, unlockOrigins(deps.config))) {
       throw forbidden("A browser page on another origin may not unlock a device");
     }
     return next();

@@ -9,7 +9,7 @@ import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
 import { asSystem, DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import type { Tenancy } from "../../src/tenancy/provider.js";
 import { createTenant } from "../../src/tenancy/store.js";
-import { noteTenantBaseUrl, tenantConfig } from "../../src/tenancy/urls.js";
+import { noteTenantBaseUrl, tenantAddressKey, tenantConfig } from "../../src/tenancy/urls.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
 // Decision T18: on a multi-tenant server each tenant's built-in identity
@@ -136,5 +136,18 @@ describe("the built-in identity provider per tenant", () => {
     // Another tenant's issuer: refused before any key is read.
     expect((await me("localhost", tokenB)).status).toBe(401);
     expect((await me("b.test", tokenA)).status).toBe(401);
+  });
+
+  it("keeps a tenant with no base URL of its own apart from the default", async () => {
+    const tenantC = (await asSystem(() => createTenant(t.db, { slug: "c", name: "Fleet C" }))).id;
+    hosts.set("c.test", tenantC);
+    noteTenantBaseUrl(tenantC, null);
+    // Same addresses as the default tenant, but its own verifier and keys.
+    expect(runInTenant(tenantC, tenantAddressKey)).not.toBe(runInTenant(DEFAULT_TENANT_ID, tenantAddressKey));
+    const tokenA = await serviceToken(DEFAULT_TENANT_ID, "http://localhost:3000");
+    const res = await app.request("http://c.test/v1/terminals", {
+      headers: { authorization: `Bearer ${tokenA}` },
+    });
+    expect(res.status).toBe(401);
   });
 });

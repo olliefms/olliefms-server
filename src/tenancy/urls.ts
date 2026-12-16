@@ -85,8 +85,14 @@ export function tenantConfig<C extends Config>(config: C): C {
   });
 }
 
-// The base URL a config proxy currently answers for, as a cache key: "" for
-// the environment's.
+// A cache key for what is kept per tenant address (the built-in verifier and
+// authorization server): "" for the default tenant on the environment's
+// address. Another tenant's key always names the tenant, even with no base URL
+// of its own: it then shares the environment's addresses, but never the
+// default tenant's cached signing keys, which would let a token the default
+// tenant signed verify there.
 export function tenantAddressKey(): string {
-  return tenantBaseUrl() ?? "";
+  const id = currentTenantId();
+  const base = tenantBaseUrl() ?? "";
+  return id === undefined || id === DEFAULT_TENANT_ID ? base : `${id} ${base}`;
 }

@@ -4,12 +4,19 @@ import { loadConfig } from "../../src/config.js";
 import { toWire } from "../../src/core/auth/prefix.js";
 import { SCOPE } from "../../src/core/auth/scopes.js";
 import { clientNetwork } from "../../src/core/http/clientAddress.js";
-import { LIMITS, type LimitClass, RateLimiter, setRefusalWarner } from "../../src/core/http/limiter.js";
+import {
+  bucketKey,
+  LIMITS,
+  type LimitClass,
+  RateLimiter,
+  setRefusalWarner,
+} from "../../src/core/http/limiter.js";
 import { authFailure, authKnownNetwork } from "../../src/db/schema/auth.js";
 import { setLimiterClock } from "../../src/idp/accountLimit.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { setPasswordWorkDelay } from "../../src/idp/passwordWork.js";
+import { DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { ORIGIN, oauthKit, pkce, REDIRECT, RESOURCE } from "../helpers/oauth.js";
@@ -63,14 +70,14 @@ const freshPeer = () => `203.0.${peer++}.7`;
 
 // Spend every token the key has left in the class.
 function drain(limitClass: LimitClass, address: string, l: RateLimiter = limiter) {
-  const key = clientNetwork(address);
+  const key = bucketKey(DEFAULT_TENANT_ID, clientNetwork(address));
   for (let i = 0; i <= LIMITS[limitClass].burst && l.take(limitClass, key).ok; i++);
   expect(l.peek(limitClass, key).ok).toBe(false);
 }
 
 // How many tokens the key has left in the class, spending them.
 function remaining(limitClass: LimitClass, address: string): number {
-  const key = clientNetwork(address);
+  const key = bucketKey(DEFAULT_TENANT_ID, clientNetwork(address));
   let n = 0;
   while (n <= LIMITS[limitClass].burst && limiter.take(limitClass, key).ok) n++;
   return n;
@@ -268,7 +275,7 @@ describe("spending", () => {
     ["POST /idp/account/enrol/options", "/idp/account/enrol/options", "reset"],
   ] as const)("%s: a foreign or absent Origin spends nothing", async (_name, path, cls) => {
     const a = freshPeer();
-    const key = clientNetwork(a);
+    const key = bucketKey(DEFAULT_TENANT_ID, clientNetwork(a));
     for (let i = 1; i < LIMITS[cls].burst; i++) limiter.take(cls, key);
     // One token left.
     for (const origin of [EVIL, null, "null", EVIL]) {

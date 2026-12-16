@@ -522,6 +522,16 @@ function rateLimit(value: string | undefined): "on" | "off" {
   return value;
 }
 
+// RATE_LIMIT_STORE: where the per-network limiter keeps its buckets. memory
+// (the default) is per process; postgres shares them between instances.
+export const RATE_LIMIT_STORES = ["memory", "postgres"] as const;
+function rateLimitStore(value: string | undefined): (typeof RATE_LIMIT_STORES)[number] {
+  if (!isSet(value)) return "memory";
+  if (value !== "memory" && value !== "postgres")
+    return fail("RATE_LIMIT_STORE", "must be memory or postgres");
+  return value;
+}
+
 function onOff(name: string, value: string | undefined): boolean {
   if (!isSet(value)) return true;
   if (value !== "on" && value !== "off") return fail(name, "must be on or off");
@@ -805,6 +815,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     trustedProxies: trustedProxies(env.TRUSTED_PROXIES),
     // Both modes. In external mode it governs device unlock alone.
     rateLimit: rateLimit(env.RATE_LIMIT),
+    rateLimitStore: rateLimitStore(env.RATE_LIMIT_STORE),
     // The background job runner (src/jobs/runner.ts). JOBS=off leaves this
     // instance's runner stopped: jobs wait for an instance that runs one.
     jobs: onOff("JOBS", env.JOBS),

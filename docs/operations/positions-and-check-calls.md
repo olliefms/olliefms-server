@@ -74,6 +74,10 @@ Create one with the admin CLI or `/v1/idp/clients` (see the README's
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long a truck must stay inside before it has arrived, and outside before it has left, 0 to 3600. |
 | `POSITION_RETENTION_DAYS` | `180` | Positions older than this are deleted, in batches, daily. `0` keeps them for ever. |
 
+The three geofence settings are the instance's values; a tenant may set its own
+with `olliefms tenant settings set` (docs/operations/tenancy.md, "Settings per
+tenant"). Every instance uses a change within ten seconds.
+
 A truck leaving counts only once it is beyond 1.2 times the radius, so GPS
 jitter at the edge does not flap a stop. Big yards and distribution centres
 often need 800 metres or more; a downtown dock less than the default.

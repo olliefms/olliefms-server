@@ -1404,7 +1404,7 @@ Since migration 0046 (the tenant-aware core, ADR 0002 phase 2; operations: docs/
 
 Invariants:
 
-- **T1.** Every table outside `tenant`, `settings` and the migrations table carries `tenant_id` with row-level security enabled and forced and the `tenant_isolation` policy (`ollie_tenant_visible`); a module's tables too, or boot fails (`unscopedTables`, src/db/migrate.ts). Pinned by test/integration/tenancy.test.ts.
+- **T1.** Every table outside `tenant`, `settings`, `rate_limit_bucket` and the migrations table carries `tenant_id` with row-level security enabled and forced and the `tenant_isolation` policy (`ollie_tenant_visible`); a module's tables too, or boot fails (`unscopedTables`, src/db/migrate.ts). Pinned by test/integration/tenancy.test.ts.
 - **T2.** A connection's tenant is set when it is borrowed from the pool (`app.tenant_id`, `app.tenant_scope`, src/db/client.ts), from the AsyncLocalStorage scope (`runInTenant`, `asSystem`, src/tenancy/context.ts) or the process fallback (the default tenant on a single-tenant server, in tests and in the CLI; none on a multi-tenant server). With no tenant a connection sees no rows and writes none. Code never writes `tenant_id`: the column defaults to `ollie_current_tenant()`.
 - **T3.** Only the server's own work runs as the system (every tenant): migrations, job claiming, LISTEN, queueing instance jobs, `olliefms tenant`. A claimed job runs as its tenant, or as the system when it has none (`positions.prune`, `documents.access-prune`, `compliance.scan`, `notifications.prune`, which visit each tenant themselves).
 - **T4.** Job claiming skips suspended tenants and prefers the tenant with the fewest running jobs; dedupe keys are per tenant (section 21).

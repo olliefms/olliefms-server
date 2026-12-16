@@ -631,6 +631,9 @@ only. Settings, with their defaults:
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long inside (or outside) before it counts |
 | `POSITION_RETENTION_DAYS` | `180` | Older positions are deleted daily; `0` keeps them |
 
+The three geofence settings are the instance's values; a tenant may set its own
+(`olliefms tenant settings set`, docs/operations/tenancy.md).
+
 The geofence and pruning are background jobs, so some instance needs
 `JOBS=on`. Migration 0041 marks every actual time already recorded as
 entered by hand. Set `GEOFENCE=arrival` or `off` before upgrading if drivers
@@ -1466,9 +1469,14 @@ The limits are only as good as `TRUSTED_PROXIES`:
   any client, which bypasses the limits and lets it spend another network's
   budget (a yard NAT's unlocks, say). Boot warns about an entry with prefix 0.
 
-The buckets are per process: a restart empties them, and N instances allow N
-times every limit. Keep limiting general volume at the proxy, and for several
-instances limit at the load balancer. `RATE_LIMIT=off` turns every per-network
+With `RATE_LIMIT_STORE=memory` (the default) the buckets are per process: a
+restart empties them, and N instances allow N times every limit. Keep limiting
+general volume at the proxy, and for several instances either limit at the
+load balancer or set `RATE_LIMIT_STORE=postgres`, which keeps the buckets in
+the database (an unlogged table, `rate_limit_bucket`, one statement per limited
+request) so every instance spends from the same one. Either way a bucket
+belongs to one tenant and one network, so one fleet's failed sign-ins never
+lock out another's users behind the same network. `RATE_LIMIT=off` turns every per-network
 class off (registration's included), for a proxy or balancer that limits every
 listed route; it does not touch the sign-in limiter, the registration caps or
 the body limits. Anything but `on`, `off` or empty fails boot.

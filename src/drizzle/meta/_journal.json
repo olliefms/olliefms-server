@@ -330,6 +330,13 @@
       "when": 1797430003557,
       "tag": "0046_tenancy",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797432266142,
+      "tag": "0047_rate_limit_bucket",
+      "breakpoints": true
     }
   ]
 }

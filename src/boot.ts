@@ -3,6 +3,7 @@ import type { Config } from "./config.js";
 import type { BuiltinAccounts } from "./core/auth/builtin.js";
 import { bootstrapIgnored } from "./core/auth/provisioning.js";
 import { limitWarnings } from "./core/http/clientAddress.js";
+import { PostgresRateLimiter } from "./core/http/pgLimiter.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
@@ -29,6 +30,7 @@ import { pushHandler } from "./push/deliver.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/context.js";
 import { moduleTenancy, singleTenant } from "./tenancy/provider.js";
 import { BYPASS_REFUSAL, BYPASS_WARNING, rowSecurityBypassed } from "./tenancy/rls.js";
+import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { webhookHandler } from "./webhooks/deliver.js";
 
 // Every kind of background job this server runs. A kind left out (geocoding
@@ -106,6 +108,8 @@ export async function boot(
   }
   const provider = providers[0]?.def.tenancy;
   setFallbackTenant(provider ? undefined : DEFAULT_TENANT_ID);
+  // Fleet tunables: the instance's values, which a tenant may override.
+  setInstanceTunablesFrom(config);
   const { db, pool } = createDb(config.databaseUrl);
   const tenancy = provider ? moduleTenancy(db, provider) : singleTenant;
   let wake = () => {};
@@ -172,6 +176,8 @@ export async function boot(
     jobs,
     modules: host,
     tenancy,
+    // RATE_LIMIT_STORE=postgres: buckets shared by every instance.
+    ...(config.rateLimitStore === "postgres" ? { limiter: new PostgresRateLimiter(db) } : {}),
   });
   return {
     app,

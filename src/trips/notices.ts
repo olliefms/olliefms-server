@@ -3,7 +3,7 @@ import type { Tx } from "../db/client.js";
 import { tripStop } from "../db/schema/index.js";
 import { uuidv7 } from "../ids.js";
 import { raiseNotification } from "../notifications/raise.js";
-import { notificationTunables } from "../notifications/tunables.js";
+import { tenantTunables } from "../tenancy/settings.js";
 import type { TripRecord, TripStopRecord } from "./store.js";
 
 // The notifications a trip write raises (R25): trip.dispatched and
@@ -69,7 +69,7 @@ export async function tripNotices(tx: Tx, was: TripRecord, now: TripRecord, at: 
     }
   }
   if (!HOLDING.includes(now.status)) return;
-  const threshold = notificationTunables.runningLateMinutes;
+  const threshold = (await tenantTunables(tx)).runningLateMinutes;
   for (const s of now.stops) {
     const before = was.stops.find((b) => b.id === s.id);
     const moved =

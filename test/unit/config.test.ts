@@ -141,4 +141,14 @@ describe("loadConfig", () => {
       );
     });
   });
+
+  // RATE_LIMIT_STORE: memory (the default) or postgres.
+  it("reads RATE_LIMIT_STORE, memory by default", () => {
+    expect(loadConfig(base).rateLimitStore).toBe("memory");
+    expect(loadConfig({ ...base, RATE_LIMIT_STORE: "" }).rateLimitStore).toBe("memory");
+    expect(loadConfig({ ...base, RATE_LIMIT_STORE: "postgres" }).rateLimitStore).toBe("postgres");
+    expect(() => loadConfig({ ...base, RATE_LIMIT_STORE: "redis" })).toThrow(
+      /^Invalid configuration: RATE_LIMIT_STORE: must be memory or postgres$/,
+    );
+  });
 });

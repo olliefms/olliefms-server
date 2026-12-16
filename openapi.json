@@ -16659,6 +16659,31 @@
               }
             }
           },
+          "403": {
+            "description": "The administrator who started the flow no longer holds system:admin (insufficient_scope or principal_disabled)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such module loaded (not-found)",
             "content": {

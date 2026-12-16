@@ -321,7 +321,10 @@ export function createModuleHost(opts: {
     );
 
   // One nudge in flight per module is enough: it moves the waiting delivery
-  // to now, and that delivery reads every event up to its start.
+  // to now, and that delivery reads every event up to its start. Only a
+  // delivery that is idle (attempts 0): one waiting to retry after a failure
+  // keeps its backoff, and a module's RetryLater its retryAfterMs, however many
+  // events arrive meanwhile.
   const nudging = new Set<string>();
   async function nudge(name: string) {
     if (nudging.has(name)) return;
@@ -331,7 +334,12 @@ export function createModuleHost(opts: {
         .update(job)
         .set({ runAfter: new Date() })
         .where(
-          and(eq(job.dedupeKey, deliveryKey(name)), eq(job.status, "queued"), sql`${job.runAfter} > now()`),
+          and(
+            eq(job.dedupeKey, deliveryKey(name)),
+            eq(job.status, "queued"),
+            eq(job.attempts, 0),
+            sql`${job.runAfter} > now()`,
+          ),
         )
         .returning({ id: job.id });
       if (moved.length) wake();

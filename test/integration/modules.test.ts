@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { jobHandlers } from "../../src/boot.js";
-import { adminAudit, job, moduleState } from "../../src/db/schema/index.js";
+import { adminAudit, job, moduleState, user as userTable } from "../../src/db/schema/index.js";
+import type { EventRow } from "../../src/events/journal.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { defineModule, RetryLater } from "../../src/module-api/index.js";
 import { EVENTS_JOB } from "../../src/modules/host.js";
@@ -328,6 +329,71 @@ describe("module host", () => {
     expect(await resumed.json()).toMatchObject({ enabled: true, events: { error: null } });
     await drain();
     expect(flaky.seen).toEqual([a, b, c]);
+  });
+});
+
+describe("module host, guards", () => {
+  it("wakes an idle delivery when a wanted event is written, never one waiting to retry", async () => {
+    const m = t.modules;
+    if (!m) throw new Error("modules not loaded");
+    let emit: (e: EventRow) => void = () => {};
+    const unwatch = m.watch({
+      subscribe(fn) {
+        emit = fn;
+        return () => {};
+      },
+    });
+    const key = "module.events:hello";
+    const later = new Date(Date.now() + 60 * 60_000);
+    const settle = () => new Promise((r) => setTimeout(r, 300));
+    const delivery = async () =>
+      (
+        await t.db
+          .select()
+          .from(job)
+          .where(and(eq(job.dedupeKey, key), eq(job.status, "queued")))
+      )[0];
+    try {
+      // Waiting to retry after a failure: the event leaves its backoff alone.
+      await m.queueDelivery(t.db, "hello", later);
+      await t.db
+        .update(job)
+        .set({ attempts: 3 })
+        .where(and(eq(job.dedupeKey, key), eq(job.status, "queued")));
+      emit({ type: "terminal.created" } as EventRow);
+      await settle();
+      expect((await delivery())?.runAfter.getTime()).toBe(later.getTime());
+
+      // Idle (no attempt spent): moved to now.
+      await m.queueDelivery(t.db, "hello", later);
+      emit({ type: "terminal.created" } as EventRow);
+      await settle();
+      expect((await delivery())?.runAfter.getTime()).toBeLessThanOrEqual(Date.now());
+    } finally {
+      unwatch();
+      await t.db.delete(job).where(and(eq(job.dedupeKey, key), eq(job.status, "queued")));
+    }
+  });
+
+  it("refuses a connect callback once its starter no longer holds system:admin", async () => {
+    await createUser(t, { username: "md-owner2", password: PASSWORD, roles: ["owner"] });
+    const second = (await accessTokenFor(t, "md-owner2")).headers;
+    const start = await call(second, "POST", "/v1/modules/hello/connect", {
+      returnTo: "http://localhost:3000/settings/modules",
+    });
+    expect(start.status, await start.clone().text()).toBe(200);
+    const state = new URL(((await start.json()) as { url: string }).url).searchParams.get("state") ?? "";
+
+    await t.db.update(userTable).set({ status: "disabled" }).where(eq(userTable.username, "md-owner2"));
+    const back = await t.app.request(`/v1/modules/hello/connect/callback?state=${state}&code=late`);
+    expect(back.status).toBe(303);
+    expect(back.headers.get("location")).toBe(
+      "http://localhost:3000/settings/modules?module=hello&connect=error",
+    );
+    const [row] = await t.db.select().from(moduleState).where(eq(moduleState.name, "hello"));
+    expect(row).toMatchObject({ connectionStatus: "not_connected", credentials: null });
+    const audit = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module connect"));
+    expect(audit.at(-1)).toMatchObject({ result: "refused", detail: { refusal: "principal_disabled" } });
   });
 });
 

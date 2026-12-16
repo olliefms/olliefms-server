@@ -1373,10 +1373,10 @@ Since migration 0045 (the module host, ADR 0002 phase 1). One `module_state` row
 | enabled [delivery error] | enable | enabled, delivery error cleared, delivery queued from the cursor |
 | enabled | disable | disabled (cursor kept; delivery job ends at its next run) |
 | enabled | delivery handles an event | cursor = that event's id |
-| enabled | delivery finds no more wanted events up to the journal head it read | cursor = that head; next run in 60 s or when a wanted event is written |
+| enabled | delivery finds no more wanted events up to the journal head it read | cursor = that head; next run in 60 s or when a wanted event is written (a delivery waiting to retry keeps its backoff) |
 | enabled | delivery gives up (non-retryable error, or 25 tries) | enabled, `delivery_error` set; no delivery job |
 | any | settings put | settings replaced, secrets set, kept or cleared |
-| not connected or error | connect callback with a live state | connected (credentials encrypted, account) |
+| not connected or error | connect callback with a live state, its starter still holding `system:admin` | connected (credentials encrypted, account) |
 | connected | the module reports its credentials refused | error (credentials kept) |
 | connected or error | disconnect | not connected (credentials null) |
 
@@ -1386,6 +1386,7 @@ Invariants:
 - **M2.** A failing event holds that module's later events and no other module's.
 - **M3.** A module job (`<name>.<kind>`) runs only while its module is enabled; otherwise it is held (section 21), never failed for that.
 - **M4.** Secret settings and credentials are stored only as AES-256-GCM ciphertext bound to module and field (`src/modules/secrets.ts`), are never returned by the API or CLI, and are never written to `admin_audit` (only setting names).
-- **M5.** A connect state (`module_connect_state`) is stored as a SHA-256 hash, is single use (deleted when taken, whatever follows) and lives 10 minutes. The module's `start` and `finish` run outside any transaction.
+- **M5.** A connect state (`module_connect_state`) is stored as a SHA-256 hash, is single use (deleted when taken, whatever follows) and lives 10 minutes. The module's `start` and `finish` run outside any transaction. The callback judges the starting principal's authority now (built-in mode), before `finish` and again in the transaction that stores the credentials.
 - **M6.** A module's tables live in schema `mod_<name>`, migrated at boot after the core under `MIGRATION_LOCK`; removing a module from `OLLIE_MODULES` deletes nothing.
+- **M7.** Events reach a module with their payloads unmasked (docs/operations/modules.md, "What a module sees").
 

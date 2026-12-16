@@ -111,8 +111,10 @@ A module with a connect flow is connected by an administrator in a browser:
    system. It carries a single-use state, valid for 10 minutes.
 2. The administrator signs in there; the outside system sends the browser back
    to `PUBLIC_BASE_URL/v1/modules/{name}/connect/callback`.
-3. The server checks the state, the module turns the answer into credentials,
-   and they are stored encrypted. The browser goes to `returnTo` with
+3. The server checks the state and that the administrator who started the flow
+   still holds `system:admin` (a role taken away meanwhile refuses it, with an
+   audit row), the module turns the answer into credentials, and they are
+   stored encrypted. The browser goes to `returnTo` with
    `module=<name>&connect=connected` (or `connect=error`), or sees JSON.
 
 Register `PUBLIC_BASE_URL/v1/modules/{name}/connect/callback` as the redirect
@@ -153,7 +155,9 @@ A module's events are delivered one at a time in journal order. When its
 handler fails:
 
 - with a retryable error (the module says the outside system is busy), the
-  delivery waits and tries the same event again, with backoff, up to 25 times;
+  delivery waits and tries the same event again, with backoff (or after the
+  wait the module asked for), up to 25 times; new events do not cut the wait
+  short;
 - otherwise, or once retries run out, delivery stops at that event. Nothing
   after it is delivered until an administrator resumes it. `GET /v1/modules`
   and `olliefms module list` show `events.error`.
@@ -162,6 +166,15 @@ To resume from the event that failed, enable the module again
 (`olliefms module enable <name>`, or `PATCH` with `{"enabled": true}`) once the
 cause is fixed. To skip what was missed instead, disable and then enable it:
 delivery starts again at the newest event.
+
+## What a module sees
+
+A module runs inside the server, with the server's privileges: install only
+modules you trust, as you would the server itself. Its events carry the
+journal's payloads whole. Fields that the API masks from some readers (pay
+rates, a driver's compliance details, before and after values of a change) are
+not masked for a module, which may copy them to its outside system. Read a
+module's documentation for what it sends where.
 
 ## Looking at modules
 

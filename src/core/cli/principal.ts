@@ -196,7 +196,7 @@ const add: Command = {
             displayName: name ?? subject,
             name: name ?? null,
           })
-          .onConflictDoNothing({ target: [principalTable.issuer, principalTable.subject] })
+          .onConflictDoNothing()
           .returning(COLUMNS);
         if (!inserted) {
           throw refused("principal-exists", "a principal with that issuer and subject already exists");

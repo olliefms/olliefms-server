@@ -8,8 +8,9 @@ released after it.
 
 ## Current designation
 
-Module interface version 0.1.0 (`MODULE_API_VERSION`), from the first release
-of the Program that contains the module host. The Module Interface is:
+Module interface version 0.2.0 (`MODULE_API_VERSION`), from the first release
+of the Program that contains the tenant-aware core (0.1.0 before it, from the
+first release that contains the module host). The Module Interface is:
 
 1. **The module API**: the source directory `src/module-api/` of the Program,
    and the `@olliefms/module-api` package built from it (`packages/module-api/`).
@@ -28,7 +29,13 @@ of the Program that contains the module host. The Module Interface is:
    journal events delivered to its event subscription, its migrations folder
    run in its own schema, its connect flow, its CLI commands, and the scopes,
    event kinds and notification types it declares, which the Program adds to
-   its catalogs.
+   its catalogs. Since 0.2.0 also: the current tenant (`ModuleContext.tenant()`),
+   the tenancy provider a module may supply (`ModuleDefinition.tenancy`, the
+   `TenancyProvider` type and the `TenantDirectory` the Program hands it), and
+   the SQL functions `public.ollie_current_tenant()` and
+   `public.ollie_tenant_visible(uuid)` and the table `public.tenant`, which a
+   module's tables reference for their tenant column and row-level security
+   policy (`docs/operations/modules.md`, "Tenancy").
 4. **The generic module routes** `/v1/modules`, which administrators and
    clients use to list, enable, configure and connect modules.
 

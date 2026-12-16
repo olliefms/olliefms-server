@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { Db } from "../db/client.js";
+import { asSystem, runInTenant } from "../tenancy/context.js";
 import { backoffMs, claim, complete, fail, holdLater, type JobRow, retryLater, superseded } from "./queue.js";
 
 // The background job runner. Each server instance runs one (JOBS=off turns it
@@ -150,6 +151,12 @@ export function createJobRunner(opts: {
   async function runOnce(lane?: JobLane): Promise<boolean> {
     const job = await claim(db, lane ? kindsOf(lane) : kinds, name, leaseMs);
     if (!job) return false;
+    // The job runs, and is finished, as its tenant: every query it makes sees
+    // that tenant's rows only. An instance-level job runs as system work.
+    return job.tenantId ? runInTenant(job.tenantId, () => runClaimed(job)) : asSystem(() => runClaimed(job));
+  }
+
+  async function runClaimed(job: JobRow): Promise<boolean> {
     const handler = handlers.get(job.kind);
     if (!handler) throw new Error(`job ${job.id}: no handler for ${job.kind}`);
     // A claim that lapsed on its last attempt (its runner died mid-run) has

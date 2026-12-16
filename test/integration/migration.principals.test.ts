@@ -15,6 +15,7 @@ import { registerEventVisibility } from "../../src/events/policy.js";
 import { createAccountStore } from "../../src/idp/accountStore.js";
 import { createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { DEFAULT_TENANT_ID, setFallbackTenant } from "../../src/tenancy/context.js";
 import { from, type TestApp } from "../helpers/app.js";
 import { cliEnv, json } from "../helpers/cli.js";
 import { endPool } from "../helpers/db.js";
@@ -141,6 +142,8 @@ async function withCredentials(username: string, status: string) {
 }
 
 beforeAll(async () => {
+  // A server without a tenancy module works in the default tenant.
+  setFallbackTenant(DEFAULT_TENANT_ID);
   container = await new PostgreSqlContainer("pgvector/pgvector:pg17").start();
   const created = createDb(container.getConnectionUri());
   pool = created.pool;
@@ -276,7 +279,8 @@ describe("backfilling principals", () => {
   it("adds a deferred foreign key from user.id to principal.id", async () => {
     const { rows } = await pool.query(`
       select condeferrable, condeferred, confrelid::regclass::text as target
-      from pg_constraint where conrelid = '"user"'::regclass and contype = 'f'`);
+      from pg_constraint where conrelid = '"user"'::regclass and contype = 'f'
+        and confrelid <> 'tenant'::regclass`);
     expect(rows).toEqual([{ condeferrable: true, condeferred: true, target: "principal" }]);
   });
 });

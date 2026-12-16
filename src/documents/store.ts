@@ -16,6 +16,7 @@ import {
 import { rosterAt } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
+import { tenantLockPart } from "../db/locks.js";
 import {
   AUDIENCE_KINDS,
   type AudienceKind,
@@ -56,7 +57,10 @@ import { carriedBy } from "../trips/coverage.js";
 export const DOCUMENT_KIND = "document" as const;
 
 export type DocumentRow = typeof document.$inferSelect;
-export type PageRow = typeof documentPage.$inferSelect & { size: number; mediaType: DocumentMediaType };
+export type PageRow = Omit<typeof documentPage.$inferSelect, "tenantId"> & {
+  size: number;
+  mediaType: DocumentMediaType;
+};
 export type LinkRef = { kind: LinkKind; id: string };
 
 // allDrivers carries no id.
@@ -298,8 +302,8 @@ export async function checkNewDocument(
 export const BLOB_LOCK = 0x6f6c6c62;
 export async function lockBlob(tx: Pick<Tx, "execute">, sha256: string, shared: boolean) {
   await (shared
-    ? tx.execute(sql`select pg_advisory_xact_lock_shared(${BLOB_LOCK}::int, hashtext(${sha256}))`)
-    : tx.execute(sql`select pg_advisory_xact_lock(${BLOB_LOCK}::int, hashtext(${sha256}))`));
+    ? tx.execute(sql`select pg_advisory_xact_lock_shared(${BLOB_LOCK}::int, ${tenantLockPart(sha256)})`)
+    : tx.execute(sql`select pg_advisory_xact_lock(${BLOB_LOCK}::int, ${tenantLockPart(sha256)})`));
 }
 
 export async function createDocument(
@@ -530,7 +534,7 @@ async function withChildren(db: Pick<Tx, "select">, rows: DocumentRow[]): Promis
   const pages = await db
     .select(pageColumns)
     .from(documentPage)
-    .innerJoin(blob, eq(blob.sha256, documentPage.sha256))
+    .innerJoin(blob, and(eq(blob.tenantId, documentPage.tenantId), eq(blob.sha256, documentPage.sha256)))
     .where(inArray(documentPage.documentId, ids))
     .orderBy(asc(documentPage.documentId), asc(documentPage.position));
   const links = await db

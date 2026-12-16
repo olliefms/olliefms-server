@@ -1,6 +1,19 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  check,
+  foreignKey,
+  index,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { principal } from "./principal.js";
+import { tenantId } from "./tenant.js";
 
 // The state of each module this instance has loaded (OLLIE_MODULES), written
 // only by src/modules/state.ts. A row is created the first time a module is
@@ -10,7 +23,8 @@ import { principal } from "./principal.js";
 export const moduleState = pgTable(
   "module_state",
   {
-    name: text("name").primaryKey(),
+    tenantId: tenantId(),
+    name: text("name").notNull(),
     // Loaded modules start disabled. A disabled module gets no events and its
     // jobs are held; its settings can still be changed.
     enabled: boolean("enabled").notNull().default(false),
@@ -40,6 +54,7 @@ export const moduleState = pgTable(
       .$onUpdate(() => new Date()),
   },
   (t) => [
+    primaryKey({ columns: [t.tenantId, t.name] }),
     check("module_state_name", sql`${t.name} ~ '^[a-z][a-z0-9_]{0,31}$'`),
     check(
       "module_state_connection",
@@ -53,10 +68,10 @@ export const moduleState = pgTable(
 export const moduleConnectState = pgTable(
   "module_connect_state",
   {
+    tenantId: tenantId(),
     stateHash: text("state_hash").primaryKey(),
-    module: text("module")
-      .notNull()
-      .references(() => moduleState.name),
+    // With tenant_id, the module_state row.
+    module: text("module").notNull(),
     principalId: uuid("principal_id")
       .notNull()
       .references(() => principal.id),
@@ -65,5 +80,8 @@ export const moduleConnectState = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("module_connect_state_expires_idx").on(t.expiresAt)],
+  (t) => [
+    foreignKey({ columns: [t.tenantId, t.module], foreignColumns: [moduleState.tenantId, moduleState.name] }),
+    index("module_connect_state_expires_idx").on(t.expiresAt),
+  ],
 );

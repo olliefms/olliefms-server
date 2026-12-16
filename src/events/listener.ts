@@ -5,7 +5,15 @@ export const NOTIFICATIONS_CHANNEL = "olliefms_notifications";
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
 
-type OnId = (id: number) => unknown;
+// A notification's payload is `<tenant id>:<row id>` (migration 0046), or a
+// bare row id from a trigger older than tenancy.
+type OnId = (id: number, tenantId: string | undefined) => unknown;
+
+export function parsePayload(payload: string): { id: number; tenantId: string | undefined } {
+  const at = payload.lastIndexOf(":");
+  if (at < 0) return { id: Number(payload), tenantId: undefined };
+  return { id: Number(payload.slice(at + 1)), tenantId: payload.slice(0, at) };
+}
 
 // One connection listens on every channel given: a function alone is the
 // events channel's handler. NOTIFYs on all of them arrive in commit order.
@@ -86,7 +94,10 @@ export async function startListener(
       // exits on that. The client resumes from Last-Event-ID.
       // then() catches a sync throw as well as a rejected promise.
       void Promise.resolve()
-        .then(() => onId(Number(msg.payload)))
+        .then(() => {
+          const { id, tenantId } = parsePayload(msg.payload as string);
+          return onId(id, tenantId);
+        })
         .catch((err: unknown) => {
           console.error("events listener failed to handle notification", err);
         });

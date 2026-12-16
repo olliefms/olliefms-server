@@ -1,5 +1,6 @@
 import type { CommandModule } from "../../cli/runner.js";
 import { documentCommands } from "../../documents/cli.js";
+import { tenantCommands } from "../../tenancy/cli.js";
 import { deliveryCommands } from "../../webhooks/cli.js";
 import { deviceCommands } from "./device.js";
 import { oidcCommands } from "./oidc.js";
@@ -14,5 +15,6 @@ export const coreCommands: CommandModule = {
     ...oidcCommands,
     ...documentCommands,
     ...deliveryCommands,
+    ...tenantCommands,
   ],
 };

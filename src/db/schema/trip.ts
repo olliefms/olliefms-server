@@ -21,6 +21,7 @@ import { facility } from "./facility.js";
 import { CANCEL_REASONS, loadStop } from "./load.js";
 import { payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN, tenantId } from "./tenant.js";
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 
@@ -122,7 +123,7 @@ export const trip = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
-    uniqueIndex("trip_number_unique").on(sql`lower(${table.tripNumber})`),
+    uniqueIndex("trip_number_unique").on(TENANT_COLUMN, sql`lower(${table.tripNumber})`),
     index("trip_status_idx").on(table.status),
     index("trip_truck_idx").on(table.truckId),
     index("trip_driver_idx").on(table.driverId),
@@ -289,7 +290,12 @@ export const tripStop = pgTable(
 );
 
 // The last number given out for each year, for trips created without one.
-export const tripNumberCounter = pgTable("trip_number_counter", {
-  year: integer("year").primaryKey(),
-  last: integer("last").notNull(),
-});
+export const tripNumberCounter = pgTable(
+  "trip_number_counter",
+  {
+    tenantId: tenantId(),
+    year: integer("year").notNull(),
+    last: integer("last").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.year] })],
+);

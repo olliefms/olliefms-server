@@ -29,7 +29,7 @@ const flakyModule = defineModule({
   publisher: "test",
   version: "1.0.0",
   license: "Apache-2.0",
-  coreApi: "^0.1.0",
+  coreApi: "^0.2.0",
   events: {
     types: ["facility.created"],
     async handle(event) {

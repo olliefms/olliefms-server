@@ -984,7 +984,7 @@ Migration `0032` marks existing coordinates and time zones `manual`, and queues 
 
 ## 21. Job
 
-Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), in lanes: `geocode` and `default` one job at a time, `delivery` up to `JOBS_DELIVERY_CONCURRENCY` at once. States: queued, running, failed; done is no row (*terminal*).
+Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), in lanes: `geocode` and `default` one job at a time, `delivery` up to `JOBS_DELIVERY_CONCURRENCY` at once. States: queued, running, failed; done is no row (*terminal*). Since migration 0046 a job carries the tenant that queued it (or none for the server's own), is claimed only while that tenant is active, fairly across tenants, and runs as that tenant (section 35, T3 and T4); the queued-dedupe key is per tenant.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -1364,7 +1364,7 @@ Invariants:
 
 ## 34. Module
 
-Since migration 0045 (the module host, ADR 0002 phase 1). One `module_state` row per module this instance has ever loaded, keyed by name (tenant and name in phase 2), created disabled at boot or by a CLI command and never deleted. Written only by `src/modules/state.ts`; the administrator operations are `src/modules/ops.ts`, used by the API (`src/modules/routes.ts`) and the CLI (`src/modules/cli.ts`), each in one read-committed transaction with its `admin_audit` row and the row locked first. Explicit: `enabled`, `connection_status` (CHECK `module_state_connection`). Event delivery is one `module.events` job per module (dedupe key `module.events:<name>`, `delivery` lane) following `event_cursor`.
+Since migration 0045 (the module host, ADR 0002 phase 1). One `module_state` row per module this instance has ever loaded, keyed by tenant and name (since migration 0046; each tenant gets its rows when it first uses a module), created disabled at boot or by a CLI command and never deleted. Written only by `src/modules/state.ts`; the administrator operations are `src/modules/ops.ts`, used by the API (`src/modules/routes.ts`) and the CLI (`src/modules/cli.ts`), each in one read-committed transaction with its `admin_audit` row and the row locked first. Explicit: `enabled`, `connection_status` (CHECK `module_state_connection`). Event delivery is one `module.events` job per module and tenant (dedupe key `module.events:<name>`, `delivery` lane) following `event_cursor`.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -1392,3 +1392,22 @@ Invariants:
 - **M8.** While a module's transaction runs core code (enqueue at once; events, notifications and their jobs at commit), `search_path` is the server's default, so a table in `mod_<name>` never stands in for a core table.
 - **M9.** Events reach a module with their payloads unmasked (docs/operations/modules.md, "What a module sees").
 
+## 35. Tenant
+
+Since migration 0046 (the tenant-aware core, ADR 0002 phase 2; operations: docs/operations/tenancy.md). One `tenant` row per company the server holds; `default` (`00000000-0000-0000-0000-000000000001`) always exists and is the only one served without a tenancy module. Written only by `src/tenancy/store.ts`, through `olliefms tenant ...` (`src/tenancy/cli.ts`), audited with no tenant. Explicit: `status` (CHECK, `active` or `suspended`). Never deleted.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `tenant create` | active |
+| active | `tenant suspend` (not `default`) | suspended: requests answer 403 `tenant-suspended`, its jobs stay queued |
+| suspended | `tenant resume` | active |
+
+Invariants:
+
+- **T1.** Every table outside `tenant`, `settings` and the migrations table carries `tenant_id` with row-level security enabled and forced and the `tenant_isolation` policy (`ollie_tenant_visible`); a module's tables too, or boot fails (`unscopedTables`, src/db/migrate.ts). Pinned by test/integration/tenancy.test.ts.
+- **T2.** A connection's tenant is set when it is borrowed from the pool (`app.tenant_id`, `app.tenant_scope`, src/db/client.ts), from the AsyncLocalStorage scope (`runInTenant`, `asSystem`, src/tenancy/context.ts) or the process fallback (the default tenant on a single-tenant server, in tests and in the CLI; none on a multi-tenant server). With no tenant a connection sees no rows and writes none. Code never writes `tenant_id`: the column defaults to `ollie_current_tenant()`.
+- **T3.** Only the server's own work runs as the system (every tenant): migrations, job claiming, LISTEN, queueing instance jobs, `olliefms tenant`. A claimed job runs as its tenant, or as the system when it has none (`positions.prune`, `documents.access-prune`, `compliance.scan`, `notifications.prune`, which visit each tenant themselves).
+- **T4.** Job claiming skips suspended tenants and prefers the tenant with the fewest running jobs; dedupe keys are per tenant (section 21).
+- **T5.** Event and notification NOTIFY payloads are `<tenant>:<id>`; a stream subscriber gets only its own tenant's rows. Advisory locks are per tenant (`src/db/locks.ts`), the default tenant keeping the old keys so a mixed-version restart can't run two writers.
+- **T6.** Unique numbers (invoice and trip numbers, unit numbers, usernames, names) are unique per tenant; event, job and row ids stay global.
+- **T7.** Blob files of a tenant other than `default` live under `t/<tenant id>/` in the blob store.

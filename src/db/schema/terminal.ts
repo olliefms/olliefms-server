@@ -4,6 +4,7 @@ import { uuidv7 } from "../../ids.js";
 import { facility } from "./facility.js";
 import { payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN } from "./tenant.js";
 
 // A home base the fleet runs from. Drivers and assets name one, its time zone
 // sets their pay periods, and its pay rates are its drivers' defaults. Its
@@ -38,8 +39,8 @@ export const terminal = pgTable(
   },
   (table) => [
     index("terminal_facility_idx").on(table.facilityId),
-    uniqueIndex("terminal_name_unique").on(sql`lower(${table.name})`),
-    uniqueIndex("terminal_one_default").on(table.isDefault).where(sql`${table.isDefault}`),
+    uniqueIndex("terminal_name_unique").on(TENANT_COLUMN, sql`lower(${table.name})`),
+    uniqueIndex("terminal_one_default").on(TENANT_COLUMN, table.isDefault).where(sql`${table.isDefault}`),
     check("terminal_default_not_archived", sql`not (${table.isDefault} and ${table.archivedAt} is not null)`),
     check("terminal_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
     check("terminal_late_grace_range", sql`${table.lateGraceMinutes} between 0 and 1440`),

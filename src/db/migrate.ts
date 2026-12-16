@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import type pg from "pg";
+import { asSystem } from "../tenancy/context.js";
 
 // drizzle's migrator takes no lock. Two instances booting on one database
 // would both apply the same pending migration and one would fail.
@@ -35,10 +36,49 @@ async function migrateModule(client: pg.PoolClient, m: ModuleMigrations) {
   } finally {
     await client.query("reset search_path");
   }
+  // Its migrations table is its own bookkeeping, not tenant data.
+  const bad = await unscopedTables(client, m.schema, [MODULE_MIGRATIONS_TABLE]);
+  if (bad.length) {
+    throw new Error(
+      `module schema ${m.schema}: ${bad.join(", ")} must have tenant_id and row-level security ` +
+        "(docs/operations/modules.md, Tenancy)",
+    );
+  }
+}
+
+// System work: a migration that moves data sees every tenant's rows.
+// Tables of the instance itself, which have no tenant_id and no row-level
+// security: the tenant list and the instance's own settings.
+export const INSTANCE_TABLES = ["tenant", "settings"] as const;
+
+// Every table in the schema that is not tenant-scoped as migration 0046 scopes
+// the core's: tenant_id, row-level security enabled and forced, and a policy.
+// Boot fails on a module table listed here (docs/operations/modules.md); a test
+// holds the core's tables to the same rule.
+export async function unscopedTables(
+  client: Pick<pg.PoolClient, "query">,
+  schema: string,
+  except: readonly string[] = [],
+): Promise<string[]> {
+  const { rows } = await client.query<{ name: string }>(
+    `select c.relname as name
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = $1 and c.relkind in ('r', 'p')
+        and c.relname <> all($2::text[])
+        and not (
+          c.relrowsecurity and c.relforcerowsecurity
+          and exists (select 1 from pg_attribute a
+                       where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped)
+          and exists (select 1 from pg_policy p where p.polrelid = c.oid)
+        )
+      order by 1`,
+    [schema, [...except]],
+  );
+  return rows.map((r) => r.name);
 }
 
 export async function runMigrations(pool: pg.Pool, modules: readonly ModuleMigrations[] = []) {
-  const client = await pool.connect();
+  const client = await asSystem(() => pool.connect());
   let failed: Error | undefined;
   try {
     await client.query("select pg_advisory_lock($1::bigint)", [MIGRATION_LOCK]);

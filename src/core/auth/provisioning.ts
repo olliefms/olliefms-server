@@ -1,5 +1,6 @@
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { Db, Tx } from "../../db/client.js";
+import { lockForTenant, lockForTenantShared } from "../../db/locks.js";
 import { adminAudit, type PrincipalKind, principal } from "../../db/schema/index.js";
 import {
   BUILTIN_ISSUER,
@@ -41,7 +42,7 @@ export const matchableIssuers = (configured: string | null): string[] => [
 export const BOOTSTRAP_LOCK = 0x6f6c6c6962;
 
 export async function lockBootstrapShared(tx: Tx): Promise<void> {
-  await tx.execute(sql`select pg_advisory_xact_lock_shared(${BOOTSTRAP_LOCK}::bigint)`);
+  await lockForTenantShared(tx, BOOTSTRAP_LOCK);
 }
 
 const PEOPLE: PrincipalKind[] = ["user", "service"];
@@ -412,7 +413,7 @@ export class Provisioner {
       const [inserted] = await tx
         .insert(principal)
         .values(this.values(token, userinfo))
-        .onConflictDoNothing({ target: [principal.issuer, principal.subject] })
+        .onConflictDoNothing()
         .returning();
       if (inserted) {
         this.log(`provisioning: created principal ${inserted.id}`);
@@ -432,7 +433,7 @@ export class Provisioner {
   ): Promise<PrincipalRecord | null> {
     const { db, issuer } = this.options;
     return db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(${BOOTSTRAP_LOCK}::bigint)`);
+      await lockForTenant(tx, BOOTSTRAP_LOCK);
       // A concurrent bootstrap of the same subject committed while this waited.
       const existing = await findPrincipalBySubject(tx, issuer, token.subject);
       if (existing) return existing;

@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN } from "./tenant.js";
 
 // A bill-to party: the shipper, broker or agent a load is invoiced to. Loads
 // name one. Never deleted: a customer no longer billed is archived, and an
@@ -62,7 +63,9 @@ export const customer = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
-    uniqueIndex("customer_name_active").on(sql`lower(${table.name})`).where(sql`${table.archivedAt} is null`),
+    uniqueIndex("customer_name_active")
+      .on(TENANT_COLUMN, sql`lower(${table.name})`)
+      .where(sql`${table.archivedAt} is null`),
     index("customer_name_trgm_idx").using("gin", table.name.op("gin_trgm_ops")),
     check(
       "customer_billing_address_whole",

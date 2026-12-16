@@ -3,9 +3,9 @@ import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
 import {
   driver,
-  getSetting,
+  getTenantSetting,
   notification,
-  setSetting,
+  setTenantSetting,
   terminal,
   trailer,
   truck,
@@ -13,6 +13,8 @@ import {
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
+import { asSystem } from "../tenancy/context.js";
+import { forEachTenant } from "../tenancy/store.js";
 import { pruneDeliveryLog } from "../webhooks/store.js";
 import { raiseFromJob } from "./raise.js";
 
@@ -28,14 +30,17 @@ const DAY_MS = 24 * HOUR_MS;
 export const SCAN_HOUR = 6;
 
 export const queueComplianceScan = (db: Db, runAfter = new Date()) =>
-  enqueue(db, { kind: COMPLIANCE_JOB, dedupeKey: COMPLIANCE_JOB, maxAttempts: 5, runAfter });
+  // Instance-level: the job scans each tenant in turn.
+  asSystem(() => enqueue(db, { kind: COMPLIANCE_JOB, dedupeKey: COMPLIANCE_JOB, maxAttempts: 5, runAfter }));
 export const queueNotificationsPrune = (db: Db, runAfter = new Date()) =>
-  enqueue(db, {
-    kind: NOTIFICATIONS_PRUNE_JOB,
-    dedupeKey: NOTIFICATIONS_PRUNE_JOB,
-    maxAttempts: 5,
-    runAfter,
-  });
+  asSystem(() =>
+    enqueue(db, {
+      kind: NOTIFICATIONS_PRUNE_JOB,
+      dedupeKey: NOTIFICATIONS_PRUNE_JOB,
+      maxAttempts: 5,
+      runAfter,
+    }),
+  );
 
 const nextHour = (now: Date) => new Date(Math.floor(now.getTime() / HOUR_MS) * HOUR_MS + HOUR_MS + 60_000);
 
@@ -147,7 +152,7 @@ export async function scanCompliance(db: Db, config: NotificationsConfig, now = 
     const local = localParts(now, zone);
     if (local.hour < SCAN_HOUR) continue;
     const key = `compliance_scan:${zone}`;
-    if ((await getSetting<string>(db, key)) === local.date) continue;
+    if ((await getTenantSetting<string>(db, key)) === local.date) continue;
     for (const i of all.filter((x) => x.zone === zone)) {
       const daysLeft = daysBetween(local.date, i.expiresOn as string);
       if (!config.complianceNoticeDays.includes(daysLeft)) continue;
@@ -168,7 +173,7 @@ export async function scanCompliance(db: Db, config: NotificationsConfig, now = 
       });
       raised++;
     }
-    await setSetting(db, key, local.date);
+    await setTenantSetting(db, key, local.date);
   }
   return raised;
 }
@@ -181,7 +186,12 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
     backoff: { baseMs: 60_000, capMs: HOUR_MS },
     async run() {
       const now = new Date();
-      if (await scanCompliance(db, config, now)) wake?.();
+      // An instance-level job: each tenant's fleet is scanned as that tenant.
+      let raised = 0;
+      await forEachTenant(db, async () => {
+        raised += await scanCompliance(db, config, now);
+      });
+      if (raised) wake?.();
       await queueComplianceScan(db, nextHour(now));
     },
   };

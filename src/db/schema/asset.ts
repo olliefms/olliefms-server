@@ -15,6 +15,7 @@ import { uuidv7 } from "../../ids.js";
 import { driver } from "./driver.js";
 import { facility } from "./facility.js";
 import { principal } from "./principal.js";
+import { TENANT_COLUMN } from "./tenant.js";
 import { terminal } from "./terminal.js";
 
 // Trucks and trailers, the drivers seated in a truck and the trailers hooked
@@ -72,7 +73,7 @@ export const truck = pgTable(
   },
   (table) => [
     uniqueIndex("truck_unit_number_active")
-      .on(sql`lower(${table.unitNumber})`)
+      .on(TENANT_COLUMN, sql`lower(${table.unitNumber})`)
       .where(sql`${table.archivedAt} is null`),
     index("truck_terminal_idx").on(table.terminalId),
     check("truck_year_range", sql`${table.year} between 1900 and 2100`),
@@ -120,7 +121,7 @@ export const trailer = pgTable(
   },
   (table) => [
     uniqueIndex("trailer_unit_number_active")
-      .on(sql`lower(${table.unitNumber})`)
+      .on(TENANT_COLUMN, sql`lower(${table.unitNumber})`)
       .where(sql`${table.archivedAt} is null`),
     index("trailer_terminal_idx").on(table.terminalId),
     check("trailer_year_range", sql`${table.year} between 1900 and 2100`),

@@ -66,6 +66,7 @@ import {
 import { mountPositionRoutes } from "./positions/routes.js";
 import { mountPushRoutes } from "./push/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
+import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
 import { mountTripRoutes } from "./trips/routes.js";
 import { mountWebhookRoutes } from "./webhooks/routes.js";
@@ -112,6 +113,8 @@ export function limitedRoutesFor(
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
 declareRoute("ALL", DEVICE_UNLOCK_PATH);
 declareRoute("ALL", "/v1/*");
+// The tenant middleware, before everything (src/tenancy/provider.ts).
+declareRoute("ALL", "/*");
 // CORS is registered as ALL too, on these paths.
 for (const path of CORS_PATHS) declareRoute("ALL", path);
 
@@ -264,6 +267,10 @@ export function buildApp(deps: AppDeps) {
   });
   app.onError(problemHandler);
   app.notFound((c) => notFound(`No route for ${c.req.method} ${c.req.path}`).respond(c));
+  // Before everything: which tenant the request is for. An unknown host is
+  // answered 404 with nothing read; everything after runs as the tenant, so
+  // every query it makes sees that tenant's rows only.
+  app.use("*", tenantMiddleware(deps.db, deps.tenancy ?? singleTenant));
   // First, so a preflight is never limited, resolved or guarded, and every
   // later answer, refusals included, carries the headers. None when no origin
   // is listed.

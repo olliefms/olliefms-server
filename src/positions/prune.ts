@@ -2,6 +2,7 @@ import type { PositionsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
+import { asSystem } from "../tenancy/context.js";
 import { prunePositions } from "./store.js";
 
 // The positions.prune job: deletes positions older than
@@ -15,7 +16,8 @@ const BATCH = 10_000;
 const DAY_MS = 24 * 3600_000;
 
 export const queuePrune = (db: Db, runAfter = new Date()) =>
-  enqueue(db, { kind: PRUNE_JOB, dedupeKey: PRUNE_JOB, maxAttempts: 5, runAfter });
+  // Instance-level: one job prunes every tenant's positions.
+  asSystem(() => enqueue(db, { kind: PRUNE_JOB, dedupeKey: PRUNE_JOB, maxAttempts: 5, runAfter }));
 
 export function pruneHandler(db: Db, config: PositionsConfig): JobHandler {
   return {

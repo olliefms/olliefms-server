@@ -46,6 +46,7 @@ export const RESERVED_NAMES = new Set([
   "oidc",
   "document",
   "webhook",
+  "tenant",
   "push",
   "bootstrap",
   "facility",

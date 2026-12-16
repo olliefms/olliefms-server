@@ -661,7 +661,8 @@ describe("the table", () => {
   it("references a principal, never a user", async () => {
     const fk = await t.db.execute<{ target: string }>(
       sql`select confrelid::regclass::text as target from pg_constraint
-          where conrelid = 'notification'::regclass and contype = 'f'`,
+          where conrelid = 'notification'::regclass and contype = 'f'
+            and confrelid <> 'tenant'::regclass`,
     );
     expect(fk.rows).toEqual([{ target: "principal" }]);
   });

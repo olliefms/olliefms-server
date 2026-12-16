@@ -1,8 +1,8 @@
-import { sql } from "drizzle-orm";
 import { PgTransaction } from "drizzle-orm/pg-core";
 import type { Principal } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { beforeCommit } from "../db/commit.js";
+import { lockForTenant } from "../db/locks.js";
 import { events } from "../db/schema/index.js";
 
 export type EventRow = typeof events.$inferSelect;
@@ -46,7 +46,7 @@ function actorColumns(actor: NewEvent["actor"]) {
 // another writer holds, so the lock cannot deadlock (#19).
 export const EVENTS_WRITE_LOCK = 0x6f6c6c6965;
 
-const takeLock = (tx: Db) => tx.execute(sql`select pg_advisory_xact_lock(${EVENTS_WRITE_LOCK}::bigint)`);
+const takeLock = (tx: Db) => lockForTenant(tx, EVENTS_WRITE_LOCK);
 
 type OrderedInsert = (tx: Tx) => Promise<unknown>;
 

@@ -1,5 +1,20 @@
 {
   "version": "7",
   "dialect": "postgresql",
-  "entries": [{ "idx": 0, "version": "7", "when": 1797300000000, "tag": "0000_counts", "breakpoints": true }]
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0000_counts",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797440000000,
+      "tag": "0001_tenancy",
+      "breakpoints": true
+    }
+  ]
 }

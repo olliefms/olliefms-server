@@ -1,0 +1,104 @@
+import { eq, sql } from "drizzle-orm";
+import { check, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { uuidv7 } from "../../ids.js";
+import type { Db } from "../client.js";
+
+// A fleet this server serves (ADR 0002 section 5, docs/operations/tenancy.md).
+// A self-hosted install has exactly one, `default` (DEFAULT_TENANT_ID in
+// src/tenancy/context.ts), made by migration 0046. Every other table carries
+// tenant_id and a row-level security policy that shows a connection only its
+// own tenant's rows; this table and `settings` are the instance's own and have
+// neither. Written only by src/tenancy/store.ts. Never deleted: a tenant no
+// longer served is suspended.
+export const tenant = pgTable(
+  "tenant",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    // A short name for the CLI (--tenant) and a multi-tenant provider:
+    // lowercase letters, digits and hyphens.
+    slug: text("slug").notNull(),
+    // The fleet's display name.
+    name: text("name").notNull(),
+    // A suspended tenant is answered 403 tenant-suspended on every route and
+    // its jobs are held.
+    status: text("status", { enum: ["active", "suspended"] })
+      .notNull()
+      .default("active"),
+    // The tenant's own public URL, where a multi-tenant provider serves it.
+    // Null: PUBLIC_BASE_URL.
+    baseUrl: text("base_url"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    uniqueIndex("tenant_slug_unique").on(t.slug),
+    check("tenant_slug_format", sql`${t.slug} ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'`),
+    check("tenant_status", sql`${t.status} in ('active', 'suspended')`),
+  ],
+);
+
+// The tenant column every tenant table starts with. Its default is the
+// connection's tenant (ollie_current_tenant(), migration 0046, which reads
+// app.tenant_id as src/db/client.ts sets it), so an insert
+// names no tenant; an insert with none in context fails on NOT NULL rather
+// than landing in some tenant.
+export const TENANT_DEFAULT = sql`ollie_current_tenant()`;
+
+// tenant_id in an index of a table that does not declare the column: every
+// tenant table has it (migration 0046), but drizzle declares it only where a
+// key or a query needs it, so rows read through drizzle never carry it and no
+// API answer can leak it.
+export const TENANT_COLUMN = sql`tenant_id`;
+
+export const tenantId = () =>
+  uuid("tenant_id")
+    .notNull()
+    .default(TENANT_DEFAULT)
+    .references(() => tenant.id);
+
+// For the few tables where a row may belong to the instance rather than a
+// tenant (job, admin_audit): null there means instance-level, seen only by
+// system work.
+export const optionalTenantId = () =>
+  uuid("tenant_id")
+    .default(TENANT_DEFAULT)
+    .references(() => tenant.id);
+
+// A tenant's own stored values: what a fleet sets for itself (its document
+// defaults, the compliance scan's last day per zone). The instance's own
+// values (install id, Web Push keys) stay in `settings`.
+export const tenantSetting = pgTable(
+  "tenant_setting",
+  {
+    tenantId: tenantId(),
+    key: text("key").notNull(),
+    value: jsonb("value").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.key] })],
+);
+
+// Read and write the connection's tenant's value: row-level security keeps the
+// read to that tenant, and the insert takes it as its default.
+export async function getTenantSetting<T>(db: Pick<Db, "select">, key: string): Promise<T | null> {
+  const [row] = await db
+    .select({ value: tenantSetting.value })
+    .from(tenantSetting)
+    .where(eq(tenantSetting.key, key));
+  return row ? (row.value as T) : null;
+}
+
+export async function setTenantSetting(db: Pick<Db, "insert">, key: string, value: unknown): Promise<void> {
+  await db
+    .insert(tenantSetting)
+    .values({ key, value })
+    .onConflictDoUpdate({
+      target: [tenantSetting.tenantId, tenantSetting.key],
+      set: { value, updatedAt: new Date() },
+    });
+}

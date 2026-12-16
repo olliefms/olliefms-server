@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { UNSAFE_NAME } from "../cli/args.js";
 import type { Config } from "../config.js";
 import { isScope, toWire } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import { adminAudit } from "../db/schema/adminAudit.js";
 import { oauthClientResource } from "../db/schema/idp.js";
 import {
@@ -164,7 +164,7 @@ export async function applyClientsFile(
   if (!entries.length) return result;
   await db.transaction(
     async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(${CLIENT_SEED_LOCK}::bigint)`);
+      await lockForTenant(tx, CLIENT_SEED_LOCK);
       for (const entry of entries) {
         const stored = await storedSpec(tx, entry.clientId);
         // A service account or a self-registered client is not the file's to

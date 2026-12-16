@@ -4,6 +4,7 @@ import type { Db } from "../db/client.js";
 import { documentAccess } from "../db/schema/index.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
+import { asSystem } from "../tenancy/context.js";
 
 // The documents.access-prune job: deletes access log rows older than
 // DOCUMENT_ACCESS_LOG_RETENTION_DAYS, a batch at a time, and queues itself
@@ -16,7 +17,10 @@ const BATCH = 10_000;
 const DAY_MS = 24 * 3600_000;
 
 export const queueAccessPrune = (db: Db, runAfter = new Date()) =>
-  enqueue(db, { kind: ACCESS_PRUNE_JOB, dedupeKey: ACCESS_PRUNE_JOB, maxAttempts: 5, runAfter });
+  // Instance-level: one job prunes every tenant's access log.
+  asSystem(() =>
+    enqueue(db, { kind: ACCESS_PRUNE_JOB, dedupeKey: ACCESS_PRUNE_JOB, maxAttempts: 5, runAfter }),
+  );
 
 export async function pruneAccessLog(db: Db, cutoff: Date, batch: number): Promise<number> {
   const result = await db.execute(sql`

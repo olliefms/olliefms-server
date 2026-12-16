@@ -64,6 +64,9 @@ const DETAIL_FIELDS = {
   "document purge": ["archivedBefore", "documents", "kept", "files"],
   "webhook disable": ["webhookId", "principalId", "url", "changed"],
   "push rotate-key": ["dropped"],
+  "tenant create": ["slug", "name", "baseUrl", "tenantId"],
+  "tenant suspend": ["slug", "tenantId", "previousStatus"],
+  "tenant resume": ["slug", "tenantId", "previousStatus"],
   "module enable": ["module", "changed", "resumed", "credentialKind"],
   "module disable": ["module", "changed", "credentialKind"],
   // Setting names only, never a value.

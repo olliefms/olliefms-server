@@ -3,6 +3,7 @@ import { mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promis
 import { dirname, join, resolve } from "node:path";
 import { AwsClient } from "aws4fetch";
 import type { DocumentsConfig } from "../config.js";
+import { currentTenantId, DEFAULT_TENANT_ID } from "../tenancy/context.js";
 
 // Where a document's bytes live. Files are content-addressed: the key is the
 // SHA-256 of the bytes, lowercase hex, so the same bytes are kept once and a
@@ -20,6 +21,10 @@ import type { DocumentsConfig } from "../config.js";
 // upload checks with `has` after its rows commit and writes them again (see
 // lockBlob in src/documents/store.ts).
 
+// Every call works in the current tenant's part of the store
+// (docs/operations/tenancy.md): the default tenant's files sit where they
+// always did, and any other tenant's under t/<tenant id>/, so a tenant never
+// reads, lists or deletes another's bytes.
 export interface BlobStore {
   readonly kind: "fs" | "s3";
   put(sha256: string, bytes: Uint8Array): Promise<void>;
@@ -45,9 +50,21 @@ function checkedKey(sha256: string): string {
 // ab/cd/abcd…: two levels of 256 directories keep each directory small.
 const shardOf = (sha256: string) => join(sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 
+// The store prefix of the tenant the code runs as: none for the default tenant
+// (and for code outside any tenant), t/<id> for any other.
+export function blobNamespace(): string | undefined {
+  const t = currentTenantId();
+  return !t || t === DEFAULT_TENANT_ID ? undefined : join("t", t);
+}
+
 export function fsBlobStore(root: string): BlobStore {
-  const base = resolve(root);
-  const pathOf = (sha256: string) => join(base, shardOf(checkedKey(sha256)));
+  const root0 = resolve(root);
+  // The tenant's own directory, read at each call.
+  const baseOf = () => {
+    const ns = blobNamespace();
+    return ns ? join(root0, ns) : root0;
+  };
+  const pathOf = (sha256: string) => join(baseOf(), shardOf(checkedKey(sha256)));
   return {
     kind: "fs",
     async put(sha256, bytes) {
@@ -79,7 +96,11 @@ export function fsBlobStore(root: string): BlobStore {
       await rm(pathOf(sha256), { force: true });
     },
     async *list() {
+      // The default tenant's directory holds t/ too; only two-hex shards are
+      // its own.
+      const base = baseOf();
       for (const a of await dirOf(base)) {
+        if (!/^[0-9a-f]{2}$/.test(a)) continue;
         for (const b of await dirOf(join(base, a))) {
           for (const name of await dirOf(join(base, a, b))) {
             if (!SHA256_HEX.test(name)) continue;
@@ -140,8 +161,13 @@ export function s3BlobStore(settings: S3Settings, fetcher: typeof fetch = fetch)
     });
     return client;
   };
+  // documents/ for the default tenant, documents/t/<id>/ for any other.
+  const prefixOf = () => {
+    const ns = blobNamespace();
+    return ns ? `documents/${ns}/` : "documents/";
+  };
   const urlOf = (sha256: string) => {
-    const key = `documents/${shardOf(checkedKey(sha256))}`;
+    const key = `${prefixOf()}${shardOf(checkedKey(sha256))}`;
     const endpoint = new URL(settings.endpoint);
     if (settings.forcePathStyle)
       return `${endpoint.origin}${endpoint.pathname.replace(/\/$/, "")}/${settings.bucket}/${key}`;
@@ -198,10 +224,16 @@ export function s3BlobStore(settings: S3Settings, fetcher: typeof fetch = fetch)
     async *list() {
       const aws = await clientOf();
       let token: string | undefined;
+      const prefix = prefixOf();
+      // Exactly prefix + ab/cd/<sha>: the default tenant's prefix also holds
+      // every other tenant's under t/.
+      const own = new RegExp(
+        `^${prefix.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{64}$`,
+      );
       do {
         const url = new URL(`${bucketUrl()}/`);
         url.searchParams.set("list-type", "2");
-        url.searchParams.set("prefix", "documents/");
+        url.searchParams.set("prefix", prefix);
         if (token) url.searchParams.set("continuation-token", token);
         const res = await fetcher(await aws.sign(url.toString(), { method: "GET" }));
         if (!res.ok) {
@@ -213,7 +245,8 @@ export function s3BlobStore(settings: S3Settings, fetcher: typeof fetch = fetch)
           const key = /<Key>([^<]*)<\/Key>/.exec(item ?? "")?.[1] ?? "";
           const modified = /<LastModified>([^<]*)<\/LastModified>/.exec(item ?? "")?.[1];
           const name = key.slice(key.lastIndexOf("/") + 1);
-          if (SHA256_HEX.test(name) && modified) yield { sha256: name, modifiedAt: new Date(modified) };
+          if (own.test(key) && SHA256_HEX.test(name) && modified)
+            yield { sha256: name, modifiedAt: new Date(modified) };
         }
         token = /<IsTruncated>true<\/IsTruncated>/.test(xml)
           ? unxml(/<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)?.[1])

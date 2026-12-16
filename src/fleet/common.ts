@@ -1,6 +1,7 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import { terminal } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { terminalUnavailable } from "../http/problems.js";
@@ -13,8 +14,7 @@ import type { DRIVER_KIND } from "./kinds.js";
 // are decided by one writer at a time.
 export const FLEET_WRITE_LOCK = 0x6f6c6c66;
 
-export const lockFleet = (tx: Tx) =>
-  tx.execute(sql`select pg_advisory_xact_lock(${FLEET_WRITE_LOCK}::bigint)`);
+export const lockFleet = (tx: Tx) => lockForTenant(tx, FLEET_WRITE_LOCK);
 
 // The terminal a driver or asset is to be based at. One named must exist and,
 // when active is asked for, not be archived. None named on create: the

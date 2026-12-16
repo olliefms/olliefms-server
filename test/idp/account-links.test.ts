@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, like, sql } from "drizzle-orm";
+import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   account,
@@ -19,6 +20,7 @@ import { Csrf } from "../../src/idp/csrf.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
 import { hashToken } from "../../src/idp/links.js";
 import { hashSecret } from "../../src/idp/secrets.js";
+import { DEFAULT_TENANT_ID } from "../../src/tenancy/context.js";
 import { from, type TestApp, testApp } from "../helpers/app.js";
 import { auditDuring, cli, SECRETS } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -711,10 +713,13 @@ describe("passkey enrolment links", () => {
       const raced = enrol(link.token, key);
       await gate.waiting();
       // The other registration commits while this one waits at its insert.
-      const other = await t.pool.connect();
+      // As the superuser: only it may skip the gate's trigger.
+      const other = new pg.Client({ connectionString: t.adminUrl });
+      await other.connect();
       try {
         await other.query("begin");
         await other.query("set local session_replication_role = replica");
+        await other.query("select set_config('app.tenant_id', $1, true)", [DEFAULT_TENANT_ID]);
         await other.query(
           `insert into passkey (id, user_id, public_key, credential_id, counter, device_type, backed_up)
            values (gen_random_uuid(), $1, 'key', $2, 0, 'singleDevice', false)`,
@@ -722,7 +727,7 @@ describe("passkey enrolment links", () => {
         );
         await other.query("commit");
       } finally {
-        other.release();
+        await other.end();
       }
       await gate.open();
       opened = true;

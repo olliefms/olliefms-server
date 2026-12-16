@@ -1,0 +1,292 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../../src/app.js";
+import { loadConfig } from "../../src/config.js";
+import { tenantLockKey } from "../../src/db/locks.js";
+import { INSTANCE_TABLES, unscopedTables } from "../../src/db/migrate.js";
+import { terminal } from "../../src/db/schema/index.js";
+import { fsBlobStore } from "../../src/documents/blobStore.js";
+import { createEventBus } from "../../src/events/bus.js";
+import type { EventRow } from "../../src/events/journal.js";
+import { writeEvent } from "../../src/events/journal.js";
+import { enqueue } from "../../src/jobs/queue.js";
+import { createJobRunner } from "../../src/jobs/runner.js";
+import {
+  asSystem,
+  currentTenantId,
+  DEFAULT_TENANT_ID,
+  runInTenant,
+  setFallbackTenant,
+} from "../../src/tenancy/context.js";
+import type { Tenancy } from "../../src/tenancy/provider.js";
+import { createTenant, setTenantStatus } from "../../src/tenancy/store.js";
+import { TERMINAL_WRITE_LOCK } from "../../src/terminals/store.js";
+import { LocalIssuer } from "../auth-matrix/localIssuer.js";
+import { startTestDb, type TestDb } from "../helpers/db.js";
+import { provision } from "../helpers/external.js";
+
+// Two tenants on one database, as a hosted server runs them (ADR 0002 section
+// 5): a multi-tenant server has no fallback tenant, so code outside any tenant
+// sees nothing, and row-level security keeps each tenant to its own rows. The
+// test database role is no superuser (test/helpers/db.ts), so the policies hold.
+
+const RESOURCE = "http://localhost:3000";
+const json = { "content-type": "application/json" };
+
+let t: TestDb;
+let local: LocalIssuer;
+let bus: Awaited<ReturnType<typeof createEventBus>>;
+let app: ReturnType<typeof buildApp>;
+let tenantB: string;
+let suspended: string;
+
+// a.test is the default tenant, b.test and c.test two more; anything else is
+// unknown.
+const hosts = new Map<string, string>();
+const tenancy: Tenancy = {
+  multiTenant: true,
+  resolve: async ({ host }) => {
+    const id = hosts.get(host);
+    return id ? { tenant: id } : { notFound: true };
+  },
+};
+
+const headers = async () => ({
+  ...json,
+  authorization: `Bearer ${await local.sign({ claims: { scope: "olliefms:terminals:read olliefms:terminals:write" } })}`,
+});
+
+beforeAll(async () => {
+  t = await startTestDb();
+  // A multi-tenant server: no fallback.
+  setFallbackTenant(undefined);
+  local = await LocalIssuer.start(RESOURCE);
+  const b = await asSystem(() => createTenant(t.db, { slug: "b", name: "Fleet B" }));
+  const c = await asSystem(() => createTenant(t.db, { slug: "c", name: "Fleet C" }));
+  tenantB = b.id;
+  suspended = c.id;
+  await setTenantStatus(t.db, c.id, "suspended");
+  hosts.set("a.test", DEFAULT_TENANT_ID);
+  hosts.set("b.test", b.id);
+  hosts.set("c.test", c.id);
+  // The same outside subject is a principal in each tenant.
+  for (const id of [DEFAULT_TENANT_ID, b.id])
+    await runInTenant(id, () => provision(t, local.issuer, "user-1"));
+  bus = await createEventBus(t.db, t.pool);
+  const config = loadConfig({
+    DATABASE_URL: t.url,
+    AUTH_SECRET: "t".repeat(40),
+    PUBLIC_BASE_URL: RESOURCE,
+    RP_ID: "localhost",
+    OIDC_ISSUER: local.issuer,
+    RATE_LIMIT: "off",
+  });
+  app = buildApp({
+    db: t.db,
+    config,
+    version: "test",
+    driverProfileIdFor: async () => null,
+    eventBus: bus,
+    notificationBus: bus.notifications,
+    tenancy,
+  });
+});
+
+afterAll(async () => {
+  await bus?.stop();
+  await local?.stop();
+  await t?.stop();
+});
+
+const post = async (host: string, name: string) =>
+  app.request(`http://${host}/v1/terminals`, {
+    method: "POST",
+    headers: await headers(),
+    body: JSON.stringify({ name, timezone: "UTC" }),
+  });
+const list = async (host: string) => {
+  const res = await app.request(`http://${host}/v1/terminals`, { headers: await headers() });
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { items: Array<{ id: string; name: string }> }).items;
+};
+
+describe("every table is tenant-scoped", () => {
+  it("has tenant_id, forced row-level security and a policy, but the instance's own tables", async () => {
+    const client = await asSystem(() => t.pool.connect());
+    try {
+      expect(await unscopedTables(client, "public", INSTANCE_TABLES)).toEqual([]);
+    } finally {
+      client.release();
+    }
+  });
+});
+
+describe("requests", () => {
+  it("answers an unknown host 404 with no body, and a suspended tenant 403", async () => {
+    const unknown = await app.request("http://nowhere.test/v1/terminals", { headers: await headers() });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.text()).toBe("");
+    const off = await app.request("http://c.test/v1/terminals", { headers: await headers() });
+    expect(off.status).toBe(403);
+    expect(((await off.json()) as { type: string }).type).toContain("tenant-suspended");
+  });
+
+  it("keeps each tenant's rows to itself, names unique per tenant only", async () => {
+    const a = await post("a.test", "Yard");
+    expect(a.status).toBe(201);
+    const b = await post("b.test", "Yard");
+    expect(b.status).toBe(201);
+    const aId = ((await a.json()) as { id: string }).id;
+    const bId = ((await b.json()) as { id: string }).id;
+    expect((await list("a.test")).map((x) => x.id)).toEqual([aId]);
+    expect((await list("b.test")).map((x) => x.id)).toEqual([bId]);
+    // Another tenant's id is not found, read or written.
+    const cross = await app.request(`http://b.test/v1/terminals/${aId}`, { headers: await headers() });
+    expect(cross.status).toBe(404);
+    const patched = await app.request(`http://b.test/v1/terminals/${aId}`, {
+      method: "PATCH",
+      headers: await headers(),
+      body: JSON.stringify({ notes: "mine now" }),
+    });
+    expect(patched.status).toBe(404);
+    // A duplicate within one tenant is still refused.
+    expect((await post("a.test", "yard")).status).toBe(409);
+  });
+});
+
+describe("the database", () => {
+  it("shows code outside any tenant nothing, and refuses its inserts", async () => {
+    const seen = await t.db.select({ id: terminal.id }).from(terminal);
+    expect(seen).toEqual([]);
+    const err = await t.db
+      .execute(sql`insert into tenant_setting (key, value) values ('probe', '1'::jsonb)`)
+      .catch((e: Error) => e);
+    expect(String((err as Error).cause)).toMatch(/row-level security|tenant_id/);
+  });
+
+  it("refuses a row written for another tenant", async () => {
+    const err = await runInTenant(tenantB, () =>
+      t.db.execute(
+        sql`insert into tenant_setting (tenant_id, key, value) values (${DEFAULT_TENANT_ID}, 'probe', '1'::jsonb)`,
+      ),
+    ).catch((e: Error) => e);
+    expect(String((err as Error).cause)).toMatch(/row-level security/);
+  });
+
+  it("lets system work see every tenant", async () => {
+    const all = await asSystem(() => t.db.select({ id: terminal.id }).from(terminal));
+    expect(all.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keys the default tenant's locks as before, and another tenant's apart", async () => {
+    const keyAs = async (tenant: string) =>
+      runInTenant(tenant, async () => {
+        const { rows } = await t.db.execute<{ k: string }>(
+          sql`select ${tenantLockKey(TERMINAL_WRITE_LOCK)}::text as k`,
+        );
+        return rows[0]?.k;
+      });
+    expect(await keyAs(DEFAULT_TENANT_ID)).toBe(String(TERMINAL_WRITE_LOCK));
+    expect(await keyAs(tenantB)).not.toBe(String(TERMINAL_WRITE_LOCK));
+  });
+});
+
+describe("jobs", () => {
+  it("run as the tenant that queued them, and instance jobs as system work", async () => {
+    const ran: Array<string | undefined> = [];
+    const runner = createJobRunner({
+      db: t.db,
+      handlers: [
+        {
+          kind: "test.tenant",
+          lane: "default",
+          maxAttempts: 1,
+          backoff: { baseMs: 1, capMs: 1 },
+          run: async () => {
+            ran.push(currentTenantId() ?? "system");
+          },
+        },
+      ],
+    });
+    // One dedupe key in each tenant: two jobs, not one.
+    for (const id of [DEFAULT_TENANT_ID, tenantB]) {
+      await runInTenant(id, () => enqueue(t.db, { kind: "test.tenant", dedupeKey: "same", maxAttempts: 1 }));
+    }
+    await asSystem(() => enqueue(t.db, { kind: "test.tenant", dedupeKey: "same", maxAttempts: 1 }));
+    while (await runner.runOnce()) {}
+    expect(ran.sort()).toEqual([DEFAULT_TENANT_ID, tenantB, "system"].sort());
+  });
+
+  it("holds a suspended tenant's jobs", async () => {
+    const ran: string[] = [];
+    const runner = createJobRunner({
+      db: t.db,
+      handlers: [
+        {
+          kind: "test.held",
+          lane: "default",
+          maxAttempts: 1,
+          backoff: { baseMs: 1, capMs: 1 },
+          run: async () => {
+            ran.push(currentTenantId() ?? "system");
+          },
+        },
+      ],
+    });
+    await runInTenant(suspended, () => enqueue(t.db, { kind: "test.held", maxAttempts: 1 }));
+    expect(await runner.runOnce()).toBe(false);
+    expect(ran).toEqual([]);
+  });
+});
+
+describe("the event bus", () => {
+  it("sends a subscriber its own tenant's events only", async () => {
+    const got: EventRow[] = [];
+    const unsubscribe = runInTenant(tenantB, () => bus.subscribe((e) => got.push(e)));
+    const write = (tenant: string, id: string) =>
+      runInTenant(tenant, () =>
+        writeEvent(t.db, {
+          type: "terminal.updated",
+          entityKind: "terminal",
+          entityId: id,
+          actor: { kind: "system" },
+          payload: {},
+        }),
+      );
+    await write(DEFAULT_TENANT_ID, "00000000-0000-7000-8000-00000000000a");
+    await write(tenantB, "00000000-0000-7000-8000-00000000000b");
+    await expect.poll(() => got.length, { timeout: 5000 }).toBe(1);
+    await new Promise((r) => setTimeout(r, 200));
+    unsubscribe();
+    expect(got.map((e) => e.entityId)).toEqual(["00000000-0000-7000-8000-00000000000b"]);
+  });
+});
+
+describe("the document store", () => {
+  it("keeps the default tenant's files where they were and another tenant's apart", async () => {
+    const root = await mkdtemp(join(tmpdir(), "blobs-"));
+    try {
+      const store = fsBlobStore(root);
+      const sha = "a".repeat(64);
+      await runInTenant(DEFAULT_TENANT_ID, () => store.put(sha, new Uint8Array([1])));
+      expect(await runInTenant(tenantB, () => store.has(sha))).toBe(false);
+      await runInTenant(tenantB, () => store.put(sha, new Uint8Array([2])));
+      expect(await runInTenant(tenantB, () => store.get(sha))).toEqual(new Uint8Array([2]));
+      expect(await runInTenant(DEFAULT_TENANT_ID, () => store.get(sha))).toEqual(new Uint8Array([1]));
+      const listed = async (tenant: string) => {
+        const out: string[] = [];
+        await runInTenant(tenant, async () => {
+          for await (const item of store.list()) out.push(item.sha256);
+        });
+        return out;
+      };
+      expect(await listed(DEFAULT_TENANT_ID)).toEqual([sha]);
+      expect(await listed(tenantB)).toEqual([sha]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

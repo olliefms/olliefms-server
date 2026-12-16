@@ -5,7 +5,7 @@ import { APIError } from "better-auth/api";
 import { type JwtOptions, jwt } from "better-auth/plugins";
 import { eq } from "drizzle-orm";
 import type { Config, IdpConfig } from "../config.js";
-import { isReservedEmail, supportedScopeNames } from "../core/auth/public.js";
+import { isReservedEmail, supportedScopeNames, tenantAddressKey } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import * as schema from "../db/schema/index.js";
 import { user as userTable } from "../db/schema/index.js";
@@ -399,3 +399,32 @@ export function createAuthServer(db: Db, config: Config, options: { quiet?: bool
   });
 }
 export type AuthServer = ReturnType<typeof createAuthServer>;
+
+// One authorization server per tenant address (src/tenancy/urls.ts): issuer,
+// cookies, passkey RP ID and the published endpoints all follow the tenant's
+// base URL, so each is made on first use inside its tenant, from the config as
+// that tenant sees it, and kept. The value returned stands for whichever one
+// the current tenant has: every property is read from it at the moment it is
+// used.
+export function perTenantAuthServer(db: Db, config: Config): AuthServer {
+  const servers = new Map<string, AuthServer>();
+  const current = (): AuthServer => {
+    const key = tenantAddressKey();
+    let server = servers.get(key);
+    if (!server) {
+      server = createAuthServer(db, config, { quiet: servers.size > 0 });
+      servers.set(key, server);
+    }
+    return server;
+  };
+  return new Proxy({} as AuthServer, {
+    get(_target, prop) {
+      const server = current();
+      const value = Reflect.get(server as object, prop, server);
+      return typeof value === "function" ? value.bind(server) : value;
+    },
+    has(_target, prop) {
+      return Reflect.has(current() as object, prop);
+    },
+  });
+}

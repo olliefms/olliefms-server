@@ -10,6 +10,7 @@ import type {
 } from "../module-api/index.js";
 import { DEFAULT_TENANT_ID, runInTenant } from "./context.js";
 import { findTenant, findTenantBySlug, listTenants, type TenantRow } from "./store.js";
+import { noteTenantBaseUrl } from "./urls.js";
 
 // Which tenant a request is for (ADR 0002 section 5, docs/operations/tenancy.md).
 // Without a provider from a module the server serves its one tenant, `default`,
@@ -73,14 +74,31 @@ const STATUS_TTL_MS = 10_000;
 
 // The first middleware: resolves the tenant, answers an unknown host 404 with no
 // body and a suspended tenant 403, and runs everything after it as the tenant.
-export function tenantMiddleware(db: Db, tenancy: Tenancy): MiddlewareHandler {
+// prepare, when given, runs once per tenant and process on its first request
+// (not for the default tenant, which boot prepares), inside the tenant: the
+// built-in identity provider readies the tenant's signing key there.
+export function tenantMiddleware(db: Db, tenancy: Tenancy, prepare?: () => Promise<void>): MiddlewareHandler {
+  const prepared = new Map<string, Promise<void>>();
+  const prepareOnce = (id: string) => {
+    if (!prepare || id === DEFAULT_TENANT_ID) return undefined;
+    let p = prepared.get(id);
+    if (!p) {
+      p = runInTenant(id, prepare);
+      prepared.set(id, p);
+      // A failure is tried again by the next request.
+      p.catch(() => prepared.delete(id));
+    }
+    return p;
+  };
   const statuses = new Map<string, { status: TenantRow["status"] | "missing"; at: number }>();
+  // The tenant's base URL is learnt with its status (src/tenancy/urls.ts).
   const statusOf = async (id: string) => {
     const now = Date.now();
     const hit = statuses.get(id);
     if (hit && now - hit.at < STATUS_TTL_MS) return hit.status;
     const t = await findTenant(db, id);
     const status = t?.status ?? "missing";
+    if (t) noteTenantBaseUrl(t.id, t.baseUrl);
     statuses.set(id, { status, at: now });
     return status;
   };
@@ -100,6 +118,7 @@ export function tenantMiddleware(db: Db, tenancy: Tenancy): MiddlewareHandler {
     const status = await statusOf(resolution.tenant);
     if (status === "missing") return c.body(null, 404);
     if (status === "suspended") return tenantSuspended().respond(c);
+    await prepareOnce(resolution.tenant);
     await runInTenant(resolution.tenant, () => next());
   };
 }

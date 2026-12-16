@@ -1,10 +1,10 @@
 import type { Config } from "../config.js";
-import { type BuiltinAccounts, trustedProxySet } from "../core/auth/public.js";
+import { type BuiltinAccounts, tenantConfig, trustedProxySet } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
 import { mountIdpClients } from "./admin/clients.js";
 import { mountIdpUsers } from "./admin/users.js";
 import { entitlementOf } from "./authority.js";
-import { type AuthServer, createAuthServer } from "./authServer.js";
+import { type AuthServer, perTenantAuthServer } from "./authServer.js";
 import { bootstrapOwner } from "./bootstrap.js";
 import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
@@ -32,10 +32,14 @@ export function createBuiltinAccounts(options: {
   config: Config;
   authServer?: AuthServer;
 }): BuiltinAccounts {
-  const { db, config } = options;
+  const { db } = options;
+  // Each tenant's addresses and issuer (src/tenancy/urls.ts).
+  const config = tenantConfig(options.config);
   const idp = config.idp;
   if (!idp) throw new Error("the built-in identity provider needs built-in mode (OIDC_ISSUER unset)");
-  const authServer = options.authServer ?? createAuthServer(db, config);
+  // One authorization server per tenant address, made on first use in that
+  // tenant (decision T18). A test's own server stands for every tenant.
+  const authServer = options.authServer ?? perTenantAuthServer(db, config);
   const proxies = trustedProxySet(config.trustedProxies);
   const deps = { db, config, proxies };
   // Read now, so a bad logo fails boot.
@@ -45,10 +49,15 @@ export function createBuiltinAccounts(options: {
     owners: ownerGuard,
     entitlement: (tx, principalId) => entitlementOf(tx, principalId, config.scopePrefix),
     issuer: {
-      issuer: idp.issuer,
+      get issuer() {
+        return builtinIssuer(config);
+      },
       // Both: a token signed before IDP_SIGNING_ALG changed verifies until it expires.
       algorithms: ["RS256", "ES256"],
-      loadKeys: () => publishedKeys(db, idp),
+      loadKeys: () => publishedKeys(db, builtinIdp(config)),
+    },
+    prepareTenant: async () => {
+      await checkSigningKey(authServer, config);
     },
     // At boot, after the migrations: the signing key (made on first boot), the
     // first owner IDP_BOOTSTRAP_OWNER_* names while there are no users, then
@@ -93,6 +102,13 @@ export function createBuiltinAccounts(options: {
     capabilities: ["idp.builtin"],
   };
 }
+
+function builtinIdp(config: Config) {
+  const idp = config.idp;
+  if (!idp) throw new Error("the built-in identity provider needs built-in mode (OIDC_ISSUER unset)");
+  return idp;
+}
+const builtinIssuer = (config: Config) => builtinIdp(config).issuer;
 
 // What the CLI composition root registers in built-in mode.
 export const builtinCli = { commands: builtinUserCommands, owners: ownerGuard };

@@ -41,11 +41,12 @@ const mediaType = (req: Request) =>
 export function idpLimitedRoutes(config: Config, branding: Branding): LimitedRoute[] {
   const idp = config.idp;
   if (!idp) throw new Error("the limited routes need built-in mode");
-  const issuerOrigin = new URL(idp.issuer).origin;
+  // Read per request: the issuer follows the tenant's address.
+  const issuerOrigin = () => new URL((config.idp ?? idp).issuer).origin;
   // A page post spends only once its Origin passes, the check its handler
   // makes first: a hostile page cannot spend its visitor's network budget with
   // cross-site form posts. A forged Origin outside a browser is charged.
-  const sameOrigin = (req: Request) => originAllowed(req.headers, issuerOrigin);
+  const sameOrigin = (req: Request) => originAllowed(req.headers, issuerOrigin());
   const page = (limitClass: string) => () =>
     errorPage(branding, "rate_limited", { detail: `${limitClass} limit` });
   const json = () =>
@@ -60,8 +61,7 @@ export function idpLimitedRoutes(config: Config, branding: Branding): LimitedRou
   // slip past the check are bounded by the token class, so token's rate is
   // the effective failure rate then.
   const failure = { limitClass: "token-failure", failed: tokenFailure } as const;
-  const browserOrigins = [issuerOrigin, ...config.corsOrigins];
-  const notForeign = (req: Request) => !foreignOrigin(req.headers, browserOrigins);
+  const notForeign = (req: Request) => !foreignOrigin(req.headers, [issuerOrigin(), ...config.corsOrigins]);
   // The authorize pages: never a cross-site image, fetch or frame.
   const navigable = (req: Request) => !unwantedPageFetch(req.headers);
   const routes: LimitedRoute[] = [

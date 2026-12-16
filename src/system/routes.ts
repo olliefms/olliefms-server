@@ -137,14 +137,16 @@ export function mountSystemRoutes(
 // /openapi.json it is not in the OpenAPI document. API_RESOURCE is an origin, so
 // there is no path-suffixed form.
 function mountResourceMetadata(app: OpenAPIHono<PrincipalEnv>, { config }: AppDeps) {
-  const issuer = config.oidc?.issuer ?? config.idp?.issuer;
-  if (!issuer) throw new Error("no issuer to name in the protected-resource metadata");
-  const metadata = {
+  if (!(config.oidc?.issuer ?? config.idp?.issuer))
+    throw new Error("no issuer to name in the protected-resource metadata");
+  // Built per request: the resource and the built-in issuer are the tenant's
+  // (src/tenancy/urls.ts).
+  const metadata = () => ({
     resource: config.apiResource,
-    authorization_servers: [issuer],
+    authorization_servers: [(config.oidc?.issuer ?? config.idp?.issuer) as string],
     scopes_supported: supportedScopeNames(config.scopePrefix),
     bearer_methods_supported: ["header"],
-  };
+  });
   declareRoute("GET", RESOURCE_METADATA_PATH, { kind: "public" });
-  app.get(RESOURCE_METADATA_PATH, (c) => c.json(metadata, 200, { "cache-control": "public, max-age=300" }));
+  app.get(RESOURCE_METADATA_PATH, (c) => c.json(metadata(), 200, { "cache-control": "public, max-age=300" }));
 }

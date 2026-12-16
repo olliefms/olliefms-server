@@ -1,0 +1,140 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../../src/app.js";
+import { loadConfig } from "../../src/config.js";
+import { SCOPE } from "../../src/core/auth/scopes.js";
+import { createEventBus } from "../../src/events/bus.js";
+import { perTenantAuthServer } from "../../src/idp/authServer.js";
+import { createBuiltinAccounts } from "../../src/idp/index.js";
+import { createServiceAccount } from "../../src/idp/serviceAccounts.js";
+import { asSystem, DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
+import type { Tenancy } from "../../src/tenancy/provider.js";
+import { createTenant } from "../../src/tenancy/store.js";
+import { noteTenantBaseUrl, tenantConfig } from "../../src/tenancy/urls.js";
+import { startTestDb, type TestDb } from "../helpers/db.js";
+
+// Decision T18: on a multi-tenant server each tenant's built-in identity
+// provider is its own issuer (its base URL followed by /idp), publishes and
+// signs with its own keys, and its tokens are good at that tenant only.
+
+let t: TestDb;
+let bus: Awaited<ReturnType<typeof createEventBus>>;
+let app: ReturnType<typeof buildApp>;
+let config: ReturnType<typeof loadConfig>;
+let authServer: ReturnType<typeof perTenantAuthServer>;
+let tenantB: string;
+
+const hosts = new Map<string, string>();
+const tenancy: Tenancy = {
+  multiTenant: true,
+  resolve: async ({ host }) => {
+    const id = hosts.get(host);
+    return id ? { tenant: id } : { notFound: true };
+  },
+};
+
+beforeAll(async () => {
+  t = await startTestDb();
+  setFallbackTenant(undefined);
+  tenantB = (
+    await asSystem(() => createTenant(t.db, { slug: "b", name: "Fleet B", baseUrl: "https://b.test" }))
+  ).id;
+  hosts.set("localhost", DEFAULT_TENANT_ID);
+  hosts.set("b.test", tenantB);
+  config = loadConfig({
+    DATABASE_URL: t.url,
+    AUTH_SECRET: "t".repeat(40),
+    PUBLIC_BASE_URL: "http://localhost:3000",
+    RP_ID: "localhost",
+    RATE_LIMIT: "off",
+  });
+  bus = await createEventBus(t.db, t.pool);
+  authServer = perTenantAuthServer(t.db, tenantConfig(config));
+  const builtin = createBuiltinAccounts({ db: t.db, config, authServer });
+  // What boot does for the default tenant; tenant B is prepared on its first request.
+  await runInTenant(DEFAULT_TENANT_ID, () => builtin.prepare());
+  app = buildApp({
+    db: t.db,
+    builtin,
+    config,
+    version: "test",
+    driverProfileIdFor: async () => null,
+    eventBus: bus,
+    notificationBus: bus.notifications,
+    tenancy,
+  });
+});
+
+afterAll(async () => {
+  setFallbackTenant(DEFAULT_TENANT_ID);
+  await bus?.stop();
+  await t?.stop();
+});
+
+const get = async (url: string) => {
+  const res = await app.request(url);
+  expect(res.status, url).toBe(200);
+  return (await res.json()) as Record<string, unknown>;
+};
+
+async function serviceToken(tenant: string, base: string) {
+  const made = await runInTenant(tenant, async () => {
+    await authServer.$context;
+    return t.db.transaction((tx) =>
+      createServiceAccount(tx, tenantConfig(config), {
+        name: "dispatch sync",
+        scopes: [SCOPE.terminalsRead],
+        allowPrivileged: false,
+        authMethod: "client_secret_basic",
+        description: null,
+      }),
+    );
+  });
+  const res = await app.request(`${base}/idp/oauth2/token`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      authorization: `Basic ${Buffer.from(`${made.clientId}:${made.clientSecret}`).toString("base64")}`,
+    },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      resource: new URL(base).origin,
+    }).toString(),
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+  return ((await res.json()) as { access_token: string }).access_token;
+}
+
+describe("the built-in identity provider per tenant", () => {
+  it("names each tenant's own issuer and resource in discovery and metadata", async () => {
+    const a = await get("http://localhost/idp/.well-known/openid-configuration");
+    const b = await get("http://b.test/idp/.well-known/openid-configuration");
+    expect(a.issuer).toBe("http://localhost:3000/idp");
+    expect(b.issuer).toBe("https://b.test/idp");
+    expect(String(b.token_endpoint)).toMatch(/^https:\/\/b\.test\/idp\//);
+    const meta = await get("http://b.test/.well-known/oauth-protected-resource");
+    expect(meta).toMatchObject({ resource: "https://b.test", authorization_servers: ["https://b.test/idp"] });
+  });
+
+  it("publishes and signs with each tenant's own keys", async () => {
+    const kids = async (host: string) =>
+      ((await get(`http://${host}/idp/jwks`)).keys as Array<{ kid: string }>).map((k) => k.kid);
+    const a = await kids("localhost");
+    const b = await kids("b.test");
+    expect(a.length).toBeGreaterThan(0);
+    expect(b.length).toBeGreaterThan(0);
+    expect(b.filter((kid) => a.includes(kid))).toEqual([]);
+  });
+
+  it("accepts a tenant's token at that tenant only", async () => {
+    noteTenantBaseUrl(tenantB, "https://b.test");
+    const tokenB = await serviceToken(tenantB, "https://b.test");
+    const tokenA = await serviceToken(DEFAULT_TENANT_ID, "http://localhost:3000");
+    const me = (host: string, token: string) =>
+      app.request(`http://${host}/v1/terminals`, { headers: { authorization: `Bearer ${token}` } });
+    expect((await me("b.test", tokenB)).status).toBe(200);
+    expect((await me("localhost", tokenA)).status).toBe(200);
+    // Another tenant's issuer: refused before any key is read.
+    expect((await me("localhost", tokenB)).status).toBe(401);
+    expect((await me("b.test", tokenA)).status).toBe(401);
+  });
+});

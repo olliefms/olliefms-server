@@ -41,7 +41,8 @@ export type OwnerGuard = {
 // The built-in issuer, as the core trusts it: through IssuerVerifier like an
 // external one, with its published keys read in process instead of fetched.
 export type BuiltinIssuer = {
-  // IDP_ISSUER, which every token it signs carries as iss.
+  // IDP_ISSUER (or the tenant's base URL followed by /idp), which every token
+  // it signs carries as iss.
   issuer: string;
   algorithms: IssuerAlgorithm[];
   // Its published public keys (JWKs). The core keeps them and reads again on an
@@ -69,7 +70,13 @@ export type LimitedRoute = {
 
 export type BuiltinAccounts = {
   owners: OwnerGuard;
+  // Read per request: each tenant's built-in identity provider is its own
+  // issuer (docs/operations/tenancy.md, "Addresses and sign-in").
   issuer: BuiltinIssuer;
+  // Once per tenant and process, on the tenant's first request, inside it:
+  // readies the tenant's own identity provider (its signing key, made when it
+  // has none). Its failure fails that request, and the next one tries again.
+  prepareTenant?(): Promise<void>;
   // What a principal is entitled to now, for a write that administers
   // accounts or creates something durable (src/core/auth/authority.ts): null
   // when it is not active or the module does not know it. First in the

@@ -784,6 +784,12 @@ served at `{IDP_ISSUER}/.well-known/openid-configuration` and at
 provider's. In built-in mode they are the only credential a person presents to
 `/v1`: no session is a `/v1` credential.
 
+On a server with more than one tenant, each tenant with its own base URL has
+its own authorization server at `<base URL>/idp`, with its own keys, users and
+clients; `IDP_ISSUER`, `PUBLIC_BASE_URL`, `API_RESOURCE` and `RP_ID` describe
+only the tenant with no base URL. See
+[docs/operations/tenancy.md](docs/operations/tenancy.md#addresses-and-sign-in).
+
 It offers the authorization code flow with PKCE (S256 only), refresh tokens
 (issued only with `offline_access`, rotated on every use; reusing one revokes
 the client's whole grant for that user), userinfo, RFC 7009 revocation of

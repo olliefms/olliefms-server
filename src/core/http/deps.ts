@@ -6,7 +6,7 @@ import type { EventBus } from "../../events/stream.js";
 import type { ModuleHost } from "../../modules/host.js";
 import type { Tenancy } from "../../tenancy/provider.js";
 import type { BuiltinAccounts } from "../auth/builtin.js";
-import type { IssuerVerifier } from "../auth/issuer.js";
+import type { TokenVerifier } from "../auth/issuer.js";
 import type { UserinfoSource } from "../auth/userinfo.js";
 import type { Limiter } from "./limiter.js";
 
@@ -27,7 +27,7 @@ export type AppDeps = {
   sseHeartbeatMs?: number;
   // External mode only. Defaults to a verifier that fetches the configured
   // issuer's keys. Tests pass one with their own clock.
-  issuerVerifier?: IssuerVerifier;
+  issuerVerifier?: TokenVerifier;
   // External mode only. Defaults to the configured issuer's userinfo endpoint,
   // unless OIDC_USERINFO is off. Tests pass one with a shorter timeout.
   userinfo?: UserinfoSource;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { Db } from "../db/client.js";
 import { asSystem, runInTenant } from "../tenancy/context.js";
+import { learnTenantAddress } from "../tenancy/urls.js";
 import { backoffMs, claim, complete, fail, holdLater, type JobRow, retryLater, superseded } from "./queue.js";
 
 // The background job runner. Each server instance runs one (JOBS=off turns it
@@ -153,7 +154,11 @@ export function createJobRunner(opts: {
     if (!job) return false;
     // The job runs, and is finished, as its tenant: every query it makes sees
     // that tenant's rows only. An instance-level job runs as system work.
-    return job.tenantId ? runInTenant(job.tenantId, () => runClaimed(job)) : asSystem(() => runClaimed(job));
+    if (!job.tenantId) return asSystem(() => runClaimed(job));
+    const tenantId = job.tenantId;
+    // The tenant's address, for links and issuers its handler builds.
+    await learnTenantAddress(db, tenantId);
+    return runInTenant(tenantId, () => runClaimed(job));
   }
 
   async function runClaimed(job: JobRow): Promise<boolean> {

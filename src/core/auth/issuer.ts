@@ -653,3 +653,42 @@ export function builtinIssuerVerifier(
     { scopePrefix: config.scopePrefix, ...(options.now ? { now: options.now } : {}) },
   );
 }
+
+// What the core asks of a verifier: the issuer it trusts now, and a verdict.
+export type TokenVerifier = Pick<IssuerVerifier, "issuer" | "verify">;
+
+// The built-in issuer of every tenant (decision T18): each tenant's built-in
+// identity provider is its own issuer (its base URL followed by /idp, or
+// IDP_ISSUER for a tenant with none), signs with its own keys, and its tokens
+// name its own API resource. One verifier per address, made on first use; each
+// reads its keys inside the tenant it was asked in, so row-level security
+// hands it that tenant's keys only. A token from another tenant's issuer is
+// "wrong issuer".
+export function tenantBuiltinVerifier(
+  config: { apiResource: string; scopePrefix: string },
+  issuer: { issuer: string; algorithms: IssuerAlgorithm[]; loadKeys(): Promise<unknown[]> },
+  addressKey: () => string,
+  options: { now?: () => number } = {},
+): TokenVerifier {
+  const byAddress = new Map<string, IssuerVerifier>();
+  const current = () => {
+    const key = addressKey();
+    let v = byAddress.get(key);
+    if (!v) {
+      // Read now, as the tenant sees them.
+      v = builtinIssuerVerifier(
+        { apiResource: config.apiResource, scopePrefix: config.scopePrefix },
+        { issuer: issuer.issuer, algorithms: issuer.algorithms, loadKeys: () => issuer.loadKeys() },
+        options,
+      );
+      byAddress.set(key, v);
+    }
+    return v;
+  };
+  return {
+    get issuer() {
+      return current().issuer;
+    },
+    verify: (bearer: string) => current().verify(bearer),
+  };
+}

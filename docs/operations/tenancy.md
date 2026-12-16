@@ -89,6 +89,37 @@ The server's own work (claiming jobs, LISTEN, migrations, pruning) runs as the
 system, which sees every tenant (`app.tenant_scope = 'all'`). A claimed job
 runs as the tenant that queued it.
 
+## Addresses and sign-in
+
+A tenant's base URL (`tenant create --base-url https://acme.example.com`)
+stands in for `PUBLIC_BASE_URL` in everything that tenant sees: links the
+server writes, the passkey RP ID (its host name) and, in built-in mode, its
+identity provider's issuer, `<base URL>/idp`, and the API resource its tokens
+name (the URL's origin). A tenant with no base URL (normally only `default`) uses the
+environment's `PUBLIC_BASE_URL`, `API_RESOURCE`, `RP_ID` and `IDP_ISSUER`.
+
+In built-in mode each tenant's identity provider is its own: its own users,
+clients and consents (row-level security), its own signing keys (made on the
+tenant's first request to an instance), its own discovery document and key set
+at `<base URL>/idp/...`, and its own session cookies. A token one tenant's
+issuer signed is refused at every other tenant as "wrong issuer". The settings
+of the built-in identity provider (`IDP_*`, `AUTH_LOCAL_SIGNIN`,
+`IDP_SIGNING_ALG`, token lifetimes) apply to every tenant alike; the first owner
+from `IDP_BOOTSTRAP_OWNER_*` and `IDP_CLIENTS_FILE` are the default tenant's.
+Make another tenant's first owner with
+`olliefms --tenant <slug> create-owner ...`.
+
+With an external issuer (`OIDC_ISSUER`) there is one issuer and one API
+resource (`API_RESOURCE`, `OIDC_AUDIENCE`) for the whole server, whatever the
+tenant; principals are still per tenant, so the same outside user is a
+different principal in each tenant they are registered or provisioned in. A
+separate external issuer per tenant is not offered yet.
+
+Each instance learns a tenant's base URL when it first serves a request for it,
+runs one of its jobs, or runs a command in it. There is no command to change a
+tenant's base URL: a change would invalidate every token, session and passkey
+its users hold.
+
 ## Admin CLI
 
 Every command works in one tenant: `default`, or the one named by `--tenant`

@@ -157,6 +157,114 @@ describe("requests", () => {
   });
 });
 
+// The main flows in two tenants side by side (T20): each sees only its own
+// records, and an id from the other tenant answers as if it did not exist (T8).
+describe("main flows", () => {
+  const FLOW_SCOPES = [
+    "customers:read",
+    "customers:write",
+    "facilities:read",
+    "facilities:write",
+    "loads:read",
+    "loads:write",
+    "rates:read",
+    "rates:write",
+    "trips:read",
+    "trips:write",
+    "webhooks:read",
+    "webhooks:write",
+    "events:read",
+    "stops:write",
+  ]
+    .map((s) => `olliefms:${s}`)
+    .join(" ");
+  const send = async (host: string, method: string, path: string, body?: unknown) =>
+    app.request(`http://${host}${path}`, {
+      method,
+      headers: {
+        ...json,
+        authorization: `Bearer ${await local.sign({ claims: { scope: FLOW_SCOPES } })}`,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  const ok = async (res: Promise<Response>, status = 200) => {
+    const r = await res;
+    expect(r.status, await r.clone().text()).toBe(status);
+    return (await r.json()) as Record<string, unknown> & { id: string };
+  };
+  const ids = async (host: string, path: string) =>
+    ((await ok(send(host, "GET", path))) as unknown as { items: Array<{ id: string }> }).items.map(
+      (x) => x.id,
+    );
+
+  async function loadIn(host: string) {
+    const customer = await ok(send(host, "POST", "/v1/customers", { name: "Same Customer" }), 201);
+    const place = (name: string) =>
+      ok(
+        send(host, "POST", "/v1/facilities", {
+          name,
+          address: { line1: "1 Main St", city: "Fort Worth", state: "TX" },
+          lat: 33,
+          lng: -97,
+          timezone: "America/Chicago",
+        }),
+        201,
+      );
+    const [from, to] = [await place("Shipper"), await place("Receiver")];
+    const load = await ok(
+      send(host, "POST", "/v1/loads", {
+        customerId: customer.id,
+        stops: [
+          { type: "pickup", facilityId: from.id, appointmentStart: "2026-12-04T15:00" },
+          { type: "delivery", facilityId: to.id, appointmentStart: "2026-12-05T09:00" },
+        ],
+        rateItems: [{ type: "linehaul", amount: 1000 }],
+      }),
+      201,
+    );
+    const stops = load.stops as Array<{ id: string }>;
+    const trip = await ok(
+      send(host, "POST", "/v1/trips", { stops: stops.map((x) => ({ loadStopId: x.id })) }),
+      201,
+    );
+    const hook = await ok(send(host, "POST", "/v1/webhooks", { url: "https://93.184.215.14/hook" }), 201);
+    return { customer, from, load, stops, trip, hook };
+  }
+
+  it("keeps customers, facilities, loads, trips and webhooks apart, and refuses the other tenant's ids", async () => {
+    const a = await loadIn("a.test");
+    const b = await loadIn("b.test");
+    // The same names in both tenants: unique per tenant only.
+    for (const [path, mine, theirs] of [
+      ["/v1/customers", a.customer.id, b.customer.id],
+      ["/v1/facilities", a.from.id, b.from.id],
+      ["/v1/loads", a.load.id, b.load.id],
+      ["/v1/trips", a.trip.id, b.trip.id],
+      ["/v1/webhooks", a.hook.id, b.hook.id],
+    ] as const) {
+      const seen = await ids("a.test", path);
+      expect(seen, path).toContain(mine);
+      expect(seen, path).not.toContain(theirs);
+      expect((await send("a.test", "GET", `${path}/${theirs}`)).status, path).toBe(404);
+    }
+    // Writes that name another tenant's records find nothing.
+    expect((await send("a.test", "PATCH", `/v1/loads/${b.load.id}`, { commodity: "x" })).status).toBe(404);
+    expect(
+      (await send("a.test", "POST", "/v1/loads", { customerId: b.customer.id, stops: [] })).status,
+    ).toBeGreaterThanOrEqual(400);
+    expect(
+      (await send("a.test", "POST", "/v1/trips", { stops: b.stops.map((x) => ({ loadStopId: x.id })) }))
+        .status,
+    ).toBeGreaterThanOrEqual(400);
+    // Trip numbers count per tenant.
+    expect(a.trip.tripNumber).toBeDefined();
+    expect(a.trip.tripNumber).toBe(b.trip.tripNumber);
+    // Nothing was written across: tenant B's records are untouched.
+    const bLoad = await ok(send("b.test", "GET", `/v1/loads/${b.load.id}`));
+    expect(bLoad.commodity ?? null).toBeNull();
+  });
+});
+
 describe("the database", () => {
   it("shows code outside any tenant nothing, and refuses its inserts", async () => {
     const seen = await t.db.select({ id: terminal.id }).from(terminal);

@@ -153,6 +153,31 @@ export async function retryLater(db: Db, j: JobRow, runAfter: Date, error: strin
   }
 }
 
+// Put back to wait, without spending the attempt its claim counted: the job
+// could not run yet (its module is disabled), which is not a failure. A newer
+// job for the same key meanwhile takes its place, as in retryLater.
+export async function holdLater(db: Db, j: JobRow, runAfter: Date, reason: string): Promise<boolean> {
+  try {
+    const rows = await db
+      .update(job)
+      .set({
+        status: "queued",
+        runAfter,
+        attempts: sql`greatest(${job.attempts} - 1, 0)`,
+        lockedBy: null,
+        lockedUntil: null,
+        lastError: clip(reason),
+      })
+      .where(held(j))
+      .returning({ id: job.id });
+    return rows.length > 0;
+  } catch (err) {
+    const { code, constraint } = pgErrorOf(err);
+    if (code !== UNIQUE_VIOLATION || constraint !== "job_queued_dedupe") throw err;
+    return complete(db, j);
+  }
+}
+
 // Given up on: kept as failed, out of the queue.
 export async function fail(db: Db | Tx, j: JobRow, error: string): Promise<boolean> {
   const rows = await db

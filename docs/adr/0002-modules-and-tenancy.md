@@ -85,7 +85,7 @@ This is a deployment policy for OllieFMS.com rather than a rule the code enforce
 ## 9. Plan
 
 0. Licence and decisions (this ADR, the module exception, the CLA).
-1. Module host (ROADMAP "Module host").
+1. Module host (ROADMAP "Module host"). Signed manifests move to phase 5 (decision M4, 2026-12-15): until then the deployer's `OLLIE_MODULES` list is the trust decision.
 2. Tenant-aware core (ROADMAP "Tenant-aware core"), before more domain tables are added.
 3. Backend contracts, one feature area at a time as each is built or touched.
 4. Integration surface: system-level event subscriptions, `external_refs` on core records, encrypted per-tenant integration credentials, per-tenant OAuth app install.

@@ -1,0 +1,387 @@
+import { and, asc, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import type pg from "pg";
+import type { Db, Tx } from "../db/client.js";
+import { events, job } from "../db/schema/index.js";
+import type { EventRow } from "../events/journal.js";
+import type { RowBus } from "../events/sse.js";
+import { enqueue } from "../jobs/queue.js";
+import { HeldJobError, type JobHandler, RetryableJobError } from "../jobs/runner.js";
+import type {
+  EnqueueOptions,
+  ModuleContext,
+  ModuleDb,
+  ModuleEvent,
+  ModuleTx,
+  SettingValues,
+} from "../module-api/index.js";
+import { type LoadedModule, ModuleError, needsSecretKey, subscribes } from "./manifest.js";
+import { type SecretBox, secretBox } from "./secrets.js";
+import { withDefaults } from "./settings.js";
+import {
+  advanceCursor,
+  ensureStates,
+  findState,
+  type ModuleStateRow,
+  markConnectionFailed,
+  setDeliveryError,
+} from "./state.js";
+
+// The module host (docs/adr/0002-modules-and-tenancy.md, phase 1): the loaded
+// modules, what the server hands their code (ModuleContext), their jobs, and
+// the delivery of journal events to the modules that subscribe.
+
+export const EVENTS_JOB = "module.events";
+const EVENTS_BATCH = 100;
+// A delivery with nothing to do looks again after this, or sooner when an
+// event it wants is written on any instance (nudge).
+const EVENTS_IDLE_MS = 60_000;
+// A job of a disabled module waits this long before it is looked at again.
+const HOLD_MS = 10 * 60_000;
+const DEFAULT_ATTEMPTS = 5;
+const DEFAULT_BACKOFF = { baseMs: 10_000, capMs: 3_600_000 };
+
+export type ModuleHost = {
+  readonly modules: readonly LoadedModule[];
+  find(name: string): LoadedModule | undefined;
+  // Null when no MODULES_SECRET_KEY is set; then no loaded module needs one.
+  readonly box: SecretBox | null;
+  contextFor(m: LoadedModule): ModuleContext;
+  // The module's settings as its code sees them: defaults filled in, secrets
+  // decrypted.
+  settingsOf(m: LoadedModule, row: ModuleStateRow): SettingValues;
+  credentialsOf(m: LoadedModule, row: ModuleStateRow): Record<string, unknown> | null;
+  jobHandlers(): JobHandler[];
+  // Queues event delivery for a module, in the caller's transaction.
+  queueDelivery(tx: Tx | Db, name: string, runAfter?: Date): Promise<void>;
+  // At boot: a state row for every module, and delivery queued for those
+  // enabled.
+  prepare(): Promise<void>;
+  // Wakes a module's delivery when an event it wants is written.
+  watch(bus: RowBus<EventRow>): () => void;
+};
+
+const deliveryKey = (name: string) => `${EVENTS_JOB}:${name}`;
+
+const retryable = (err: unknown): err is Error & { retryAfterMs?: number } =>
+  err instanceof Error && (err as { retryable?: unknown }).retryable === true;
+
+// A module's error, as a job error: RetryLater (by its retryable flag) is
+// worth another try.
+function asJobError(err: unknown): unknown {
+  if (!retryable(err)) return err;
+  const after = typeof err.retryAfterMs === "number" ? err.retryAfterMs : undefined;
+  return new RetryableJobError(err.message, after);
+}
+
+export function toModuleEvent(e: EventRow): ModuleEvent {
+  return {
+    id: String(e.id),
+    type: e.type,
+    occurredAt: e.occurredAt.toISOString(),
+    entityKind: e.entityKind,
+    entityId: e.entityId,
+    secondaryKind: e.secondaryKind,
+    secondaryId: e.secondaryId,
+    actorKind: e.actorKind,
+    actorId: e.actorId,
+    severity: e.severity,
+    payload: e.payload as Record<string, unknown>,
+  };
+}
+
+// The journal rows a module's patterns match, as SQL. Event names are lowercase
+// words, so a prefix is compared with left(), never LIKE (whose _ matches anything).
+function matching(patterns: readonly string[]) {
+  if (patterns.includes("*")) return sql`true`;
+  const exact = patterns.filter((p) => !p.endsWith(".*"));
+  const prefixes = patterns.filter((p) => p.endsWith(".*")).map((p) => p.slice(0, -1));
+  return or(
+    exact.length ? inArray(events.type, exact) : sql`false`,
+    ...prefixes.map((p) => sql`left(${events.type}, ${p.length}) = ${p}`),
+  );
+}
+
+export function createModuleHost(opts: {
+  db: Db;
+  pool: pg.Pool;
+  modules: readonly LoadedModule[];
+  secretKey: Buffer | null;
+  // Tells the job runner to look for work now.
+  wake?: () => void;
+  log?: Pick<Console, "log" | "warn" | "error">;
+}): ModuleHost {
+  const { db, pool, modules } = opts;
+  const log = opts.log ?? console;
+  const byName = new Map(modules.map((m) => [m.def.name, m]));
+  for (const m of modules) {
+    if (needsSecretKey(m) && !opts.secretKey) {
+      throw new ModuleError(
+        m.source,
+        `${m.def.name} has secret settings or a connect flow, so MODULES_SECRET_KEY must be set`,
+      );
+    }
+  }
+  const box = opts.secretKey ? secretBox(opts.secretKey) : null;
+  const wake = () => opts.wake?.();
+
+  const settingsOf = (m: LoadedModule, row: ModuleStateRow): SettingValues => {
+    const values = withDefaults(m.def.settings ?? {}, row.settings);
+    for (const field of m.secretFields) {
+      const sealed = row.secrets[field];
+      if (sealed !== undefined && box) values[field] = box.open(m.def.name, field, sealed);
+    }
+    return values;
+  };
+
+  const credentialsOf = (m: LoadedModule, row: ModuleStateRow) =>
+    row.credentials && box
+      ? (JSON.parse(box.open(m.def.name, "credentials", row.credentials)) as Record<string, unknown>)
+      : null;
+
+  const stateOf = async (m: LoadedModule) => {
+    const row = await findState(db, m.def.name);
+    if (!row) throw new Error(`module ${m.def.name} has no state row`);
+    return row;
+  };
+
+  const enqueueFor =
+    (m: LoadedModule, store: Tx | Db) =>
+    async (kind: string, payload: Record<string, unknown> = {}, options: EnqueueOptions = {}) => {
+      const declared = m.def.jobs?.find((j) => j.kind === kind);
+      if (!declared) throw new Error(`module ${m.def.name} declares no job ${kind}`);
+      await enqueue(store, {
+        kind: `${m.def.name}.${kind}`,
+        payload,
+        maxAttempts: declared.maxAttempts ?? DEFAULT_ATTEMPTS,
+        ...(options.dedupeKey !== undefined
+          ? { dedupeKey: `${m.def.name}.${kind}:${options.dedupeKey}` }
+          : {}),
+        ...(options.runAfter ? { runAfter: options.runAfter } : {}),
+      });
+    };
+
+  // A transaction on one pooled connection, search_path set to the module's
+  // schema for it alone. drizzle wraps the same connection so enqueue joins it.
+  const transaction = async <T>(m: LoadedModule, fn: (tx: ModuleTx) => Promise<T>): Promise<T> => {
+    const client = await pool.connect();
+    let broken: Error | undefined;
+    let queued = false;
+    try {
+      await client.query("begin isolation level read committed");
+      await client.query(`set local search_path to "${m.schema}", public`);
+      const store = drizzle(client) as unknown as Db;
+      const enqueueHere = enqueueFor(m, store);
+      const tx: ModuleTx = {
+        query: async <R>(text: string, params: readonly unknown[] = []) => {
+          const r = await client.query(text, [...params]);
+          return { rows: r.rows as R[], rowCount: r.rowCount ?? 0 };
+        },
+        enqueue: async (kind, payload, options) => {
+          await enqueueHere(kind, payload, options);
+          queued = true;
+        },
+      };
+      const result = await fn(tx);
+      await client.query("commit");
+      if (queued) wake();
+      return result;
+    } catch (err) {
+      try {
+        await client.query("rollback");
+      } catch (rollback) {
+        broken = rollback instanceof Error ? rollback : new Error(String(rollback));
+      }
+      throw err;
+    } finally {
+      client.release(broken);
+    }
+  };
+
+  const contextFor = (m: LoadedModule): ModuleContext => {
+    const name = m.def.name;
+    const moduleDb: ModuleDb = {
+      query: (text, params) => transaction(m, (tx) => tx.query(text, params)),
+      enqueue: (kind, payload, options) => transaction(m, (tx) => tx.enqueue(kind, payload, options)),
+      transaction: (fn) => transaction(m, fn),
+    };
+    return {
+      module: name,
+      schema: m.schema,
+      db: moduleDb,
+      settings: async () => settingsOf(m, await stateOf(m)),
+      credentials: async () => credentialsOf(m, await stateOf(m)),
+      connectionFailed: (reason) => markConnectionFailed(db, name, reason),
+      log: {
+        info: (message) => log.log(`[module ${name}] ${message}`),
+        warn: (message) => log.warn(`[module ${name}] ${message}`),
+        error: (message) => log.error(`[module ${name}] ${message}`),
+      },
+    };
+  };
+
+  const queueDelivery = async (store: Tx | Db, name: string, runAfter?: Date) => {
+    await enqueue(store, {
+      kind: EVENTS_JOB,
+      payload: { module: name },
+      dedupeKey: deliveryKey(name),
+      maxAttempts: 25,
+      ...(runAfter ? { runAfter } : {}),
+    });
+  };
+
+  // One pass of a module's delivery: up to a batch of the events it wants past
+  // its cursor, each handled then recorded, in id order. Event ids commit in
+  // id order (src/events/journal.ts), so a cursor never passes an event that
+  // has yet to commit.
+  async function deliver(name: string): Promise<void> {
+    const m = byName.get(name);
+    if (!m?.def.events) return;
+    // One pass per module at a time, on any instance: a second job for the
+    // same module (queued by enable or boot while one runs) waits its turn, so
+    // events are never handled out of order. The lock is held by a
+    // transaction that does nothing else, for as long as the pass runs.
+    await db.transaction(async (tx) => {
+      const [got] = (
+        await tx.execute<{ ok: boolean }>(
+          sql`select pg_try_advisory_xact_lock(hashtext(${deliveryKey(name)})) as ok`,
+        )
+      ).rows;
+      if (!got?.ok) {
+        await queueDelivery(db, name, new Date(Date.now() + 5_000));
+        return;
+      }
+      await deliverPass(m);
+    });
+  }
+
+  async function deliverPass(m: LoadedModule): Promise<void> {
+    const name = m.def.name;
+    const subscription = m.def.events;
+    if (!subscription) return;
+    const row = await findState(db, name);
+    if (!row?.enabled) return;
+    const cursor = row.eventCursor ?? 0;
+    const [head] = await db.select({ id: sql<number>`coalesce(max(${events.id}), 0)::bigint` }).from(events);
+    const upTo = Number(head?.id ?? 0);
+    const batch = await db
+      .select()
+      .from(events)
+      .where(and(gt(events.id, cursor), lte(events.id, upTo), matching(subscription.types)))
+      .orderBy(asc(events.id))
+      .limit(EVENTS_BATCH);
+    const ctx = contextFor(m);
+    for (const e of batch) {
+      try {
+        await subscription.handle(toModuleEvent(e), ctx);
+      } catch (err) {
+        throw asJobError(err);
+      }
+      await advanceCursor(db, name, e.id);
+    }
+    const full = batch.length === EVENTS_BATCH;
+    // Nothing more it wants up to upTo: skip the rest of the journal it read past.
+    if (!full) await advanceCursor(db, name, upTo);
+    await queueDelivery(db, name, full ? new Date() : new Date(Date.now() + EVENTS_IDLE_MS));
+    if (full) wake();
+  }
+
+  const eventsHandler: JobHandler = {
+    kind: EVENTS_JOB,
+    lane: "delivery",
+    maxAttempts: 25,
+    backoff: { baseMs: 5_000, capMs: 3_600_000 },
+    run: (payload) => deliver(String(payload.module)),
+    // Delivery stops until an administrator enables the module again, which
+    // resumes it from the event that failed.
+    giveUp: async (payload, error) => {
+      await setDeliveryError(db, String(payload.module), error);
+    },
+  };
+
+  const moduleJobHandlers = (): JobHandler[] =>
+    modules.flatMap((m) =>
+      (m.def.jobs ?? []).map(
+        (j): JobHandler => ({
+          kind: `${m.def.name}.${j.kind}`,
+          lane: j.lane,
+          maxAttempts: j.maxAttempts ?? DEFAULT_ATTEMPTS,
+          backoff: j.backoff ?? DEFAULT_BACKOFF,
+          async run(payload) {
+            const row = await stateOf(m);
+            if (!row.enabled) throw new HeldJobError(`module ${m.def.name} is disabled`, HOLD_MS);
+            try {
+              await j.run(payload, contextFor(m));
+            } catch (err) {
+              throw asJobError(err);
+            }
+          },
+        }),
+      ),
+    );
+
+  // One nudge in flight per module is enough: it moves the waiting delivery
+  // to now, and that delivery reads every event up to its start. Only a
+  // delivery that is idle (attempts 0): one waiting to retry after a failure
+  // keeps its backoff, and a module's RetryLater its retryAfterMs, however many
+  // events arrive meanwhile.
+  const nudging = new Set<string>();
+  async function nudge(name: string) {
+    if (nudging.has(name)) return;
+    nudging.add(name);
+    try {
+      const moved = await db
+        .update(job)
+        .set({ runAfter: new Date() })
+        .where(
+          and(
+            eq(job.dedupeKey, deliveryKey(name)),
+            eq(job.status, "queued"),
+            eq(job.attempts, 0),
+            sql`${job.runAfter} > now()`,
+          ),
+        )
+        .returning({ id: job.id });
+      if (moved.length) wake();
+    } catch (err) {
+      log.warn(
+        `module ${name}: could not wake event delivery (${err instanceof Error ? err.name : "error"})`,
+      );
+    } finally {
+      nudging.delete(name);
+    }
+  }
+
+  return {
+    modules,
+    find: (name) => byName.get(name),
+    box,
+    contextFor,
+    settingsOf,
+    credentialsOf,
+    jobHandlers: () => (modules.length ? [eventsHandler, ...moduleJobHandlers()] : []),
+    queueDelivery,
+    async prepare() {
+      await ensureStates(
+        db,
+        modules.map((m) => m.def.name),
+      );
+      for (const m of modules) {
+        if (!m.def.events) continue;
+        const row = await stateOf(m);
+        if (row.enabled && row.deliveryError === null) await queueDelivery(db, m.def.name);
+      }
+    },
+    watch(bus) {
+      const subscribed = modules.filter((m) => m.def.events);
+      if (!subscribed.length) return () => {};
+      return bus.subscribe((e) => {
+        for (const m of subscribed) {
+          if (m.def.events && subscribes(m.def.events.types, e.type)) {
+            void nudge(m.def.name);
+          }
+        }
+      });
+    },
+  };
+}

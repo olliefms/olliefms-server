@@ -1,0 +1,21 @@
+{
+  "name": "@olliefms/module-hello",
+  "version": "0.1.0",
+  "description": "A sample OllieFMS module: counts terminal events, greets on a job, connects to a pretend outside system.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "migrations"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@olliefms/module-api": "^0.1.0"
+  }
+}

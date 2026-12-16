@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { Db } from "../db/client.js";
-import { backoffMs, claim, complete, fail, type JobRow, retryLater, superseded } from "./queue.js";
+import { backoffMs, claim, complete, fail, holdLater, type JobRow, retryLater, superseded } from "./queue.js";
 
 // The background job runner. Each server instance runs one (JOBS=off turns it
 // off), and runners on several instances share the job table safely: a claim is
@@ -25,6 +25,17 @@ export class RetryableJobError extends Error {
   constructor(
     message: string,
     public readonly retryAfterMs?: number,
+  ) {
+    super(message);
+  }
+}
+
+// Not a failure: the job cannot run yet and waits holdMs, its attempt given
+// back. Module jobs throw it while their module is disabled.
+export class HeldJobError extends Error {
+  constructor(
+    message: string,
+    public readonly holdMs: number,
   ) {
     super(message);
   }
@@ -102,6 +113,10 @@ export function createJobRunner(opts: {
 
   async function settle(job: JobRow, handler: JobHandler, error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof HeldJobError) {
+      await holdLater(db, job, new Date(now().getTime() + error.holdMs), message);
+      return;
+    }
     const retryable = error instanceof RetryableJobError;
     // A newer job for the same key was queued while this one ran: it answers
     // instead, so this one is neither retried nor given up on.

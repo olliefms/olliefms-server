@@ -13,6 +13,9 @@ import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
 import { uuidv7 } from "./ids.js";
 import { createJobRunner, type JobHandler } from "./jobs/runner.js";
+import { createModuleHost, type ModuleHost } from "./modules/host.js";
+import { loadModules } from "./modules/load.js";
+import { migrationsOf } from "./modules/manifest.js";
 import { fanoutHandler } from "./notifications/fanout.js";
 import {
   complianceScanHandler,
@@ -31,7 +34,7 @@ export function jobHandlers(
   db: Db,
   config: Config,
   version: string,
-  opts: { builtin?: BuiltinAccounts; wake?: () => void } = {},
+  opts: { builtin?: BuiltinAccounts; wake?: () => void; modules?: ModuleHost } = {},
 ): JobHandler[] {
   const handlers: JobHandler[] = [];
   if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
@@ -51,6 +54,14 @@ export function jobHandlers(
     pushHandler(db, n),
     webhookHandler(db, { config: n }),
   );
+  // The modules' own jobs and their event delivery, after the core's. A kind
+  // claimed twice fails boot rather than leaving one handler unreachable.
+  handlers.push(...(opts.modules?.jobHandlers() ?? []));
+  const kinds = new Set<string>();
+  for (const h of handlers) {
+    if (kinds.has(h.kind)) throw new Error(`two job handlers claim the kind ${h.kind}`);
+    kinds.add(h.kind);
+  }
   return handlers;
 }
 
@@ -76,9 +87,25 @@ export async function loadBuiltinAccounts(db: Db, config: Config): Promise<Built
   return builtin;
 }
 
-export async function boot(config: Config, version: string) {
+export async function boot(
+  config: Config,
+  version: string,
+  opts: { importModule?: (specifier: string) => Promise<unknown> } = {},
+) {
+  // Modules first: one that does not load, or needs MODULES_SECRET_KEY when it
+  // is not set, fails boot before anything is written.
+  const modules = await loadModules(config.modules.sources, opts.importModule);
   const { db, pool } = createDb(config.databaseUrl);
-  await runMigrations(pool);
+  let wake = () => {};
+  const host = createModuleHost({
+    db,
+    pool,
+    modules,
+    secretKey: config.modules.secretKey,
+    wake: () => wake(),
+  });
+  // The core's migrations, then each module's in its own schema.
+  await runMigrations(pool, migrationsOf(modules));
   await ensureInstallId(db);
   // A read only. The subject itself is never logged.
   if (await bootstrapIgnored(db, config.provisioning)) {
@@ -92,6 +119,11 @@ export async function boot(config: Config, version: string) {
     else console.log(line.message);
   }
   const eventBus = await createEventBus(db, pool);
+  // A state row for every loaded module; event delivery queued for those on.
+  await host.prepare();
+  if (modules.length) {
+    console.log(`modules loaded: ${modules.map((m) => `${m.def.name} ${m.def.version}`).join(", ")}`);
+  }
   // Positions older than POSITION_RETENTION_DAYS go at once and daily after.
   if (config.positions.retentionDays > 0) await queuePrune(db);
   // Document access log rows older than DOCUMENT_ACCESS_LOG_RETENTION_DAYS, likewise.
@@ -99,13 +131,17 @@ export async function boot(config: Config, version: string) {
   // Hourly, and daily: compliance notices and the notifications prune.
   await queueComplianceScan(db);
   await queueNotificationsPrune(db);
-  let wake = () => {};
   const jobs = createJobRunner({
     db,
-    handlers: jobHandlers(db, config, version, { ...(builtin ? { builtin } : {}), wake: () => wake() }),
+    handlers: jobHandlers(db, config, version, {
+      ...(builtin ? { builtin } : {}),
+      wake: () => wake(),
+      modules: host,
+    }),
     lanes: { delivery: config.jobDeliveryConcurrency },
   });
   wake = () => jobs.wake();
+  const unwatch = host.watch(eventBus);
   if (config.jobs) jobs.start();
   const app = buildApp({
     db,
@@ -116,12 +152,14 @@ export async function boot(config: Config, version: string) {
     notificationBus: eventBus.notifications,
     driverProfileIdFor: (principalId) => driverProfileIdFor(db, principalId),
     jobs,
+    modules: host,
   });
   return {
     app,
     db,
     pool,
     stop: async () => {
+      unwatch();
       await jobs.stop();
       await eventBus.stop();
       await pool.end();

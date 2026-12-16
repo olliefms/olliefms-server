@@ -316,6 +316,13 @@
       "when": 1797038701680,
       "tag": "0044_expenses",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797357635262,
+      "tag": "0045_modules",
+      "breakpoints": true
     }
   ]
 }

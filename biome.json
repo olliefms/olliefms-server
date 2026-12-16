@@ -64,6 +64,46 @@
           }
         }
       }
+    },
+    {
+      "includes": ["src/module-api/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../**", "**/src/**"],
+                    "message": "src/module-api is the module interface: it imports nothing from the server (docs/legal/MODULE-INTERFACE.md)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["examples/modules/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["../../**", "**/src/**"],
+                    "message": "A module imports nothing of the server but @olliefms/module-api (docs/adr/0002-modules-and-tenancy.md)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

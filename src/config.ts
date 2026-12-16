@@ -665,6 +665,34 @@ function documentsConfig(env: NodeJS.ProcessEnv) {
 }
 export type DocumentsConfig = ReturnType<typeof documentsConfig>;
 
+// Modules (docs/operations/modules.md): the packages to load, and the key that
+// encrypts their secret settings and connect credentials. Whether the key is
+// needed depends on the modules, so boot checks that once they are loaded.
+function modulesConfig(env: NodeJS.ProcessEnv) {
+  const sources = list(env.OLLIE_MODULES ?? "");
+  for (const source of sources) {
+    if (CONTROL.test(source) || /\s/.test(source)) {
+      fail("OLLIE_MODULES", "each entry must be a package name or an absolute path, with no spaces");
+    }
+  }
+  if (new Set(sources).size !== sources.length) fail("OLLIE_MODULES", "lists an entry twice");
+  let secretKey: Buffer | null = null;
+  if (isSet(env.MODULES_SECRET_KEY)) {
+    const raw = env.MODULES_SECRET_KEY as string;
+    const decoded = Buffer.from(raw, "base64");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw) || decoded.length !== 32) {
+      fail(
+        "MODULES_SECRET_KEY",
+        "must be 32 random bytes in base64; generate one with `openssl rand -base64 32`",
+      );
+    }
+    secretKey = decoded;
+  }
+  return { sources, secretKey };
+}
+
+export type ModulesConfig = ReturnType<typeof modulesConfig>;
+
 export type Config = ReturnType<typeof loadConfig>;
 
 // The browser push services a subscription's endpoint may name when
@@ -790,5 +818,6 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     positions: positionsConfig(env),
     documents: documentsConfig(env),
     notifications: notificationsConfig(env),
+    modules: modulesConfig(env),
   };
 }

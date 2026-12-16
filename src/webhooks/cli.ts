@@ -4,6 +4,7 @@ import { notFound, usage } from "../cli/errors.js";
 import { table } from "../cli/output.js";
 import type { Command } from "../cli/runner.js";
 import { rotateVapidKeys } from "../push/keys.js";
+import { asSystem } from "../tenancy/context.js";
 import { listWebhooks, updateWebhook } from "./store.js";
 
 // Admin commands for outbound delivery (R25): list and turn off webhooks, and
@@ -92,11 +93,15 @@ const rotateKey: Command = {
   prepare() {
     return async ({ db }) => {
       const draft: AuditDraft = { target: "vapid_keys", detail: {} };
-      const done = await audited(db, "push rotate-key", draft, async (tx) => {
-        const result = await rotateVapidKeys(tx);
-        Object.assign(draft.detail, { dropped: result.dropped });
-        return result;
-      });
+      // The key pair is the instance's, so every tenant's subscriptions go
+      // with it, not only the tenant the command runs in: system work.
+      const done = await asSystem(() =>
+        audited(db, "push rotate-key", draft, async (tx) => {
+          const result = await rotateVapidKeys(tx);
+          Object.assign(draft.detail, { dropped: result.dropped });
+          return result;
+        }),
+      );
       return {
         data: { publicKey: done.keys.publicKey, dropped: done.dropped },
         text: [`new public key: ${done.keys.publicKey}`, `push subscriptions dropped: ${done.dropped}`],

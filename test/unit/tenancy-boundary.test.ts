@@ -17,6 +17,7 @@ const SYSTEM_CALLERS = [
   "src/positions/prune.ts", // queues the instance prune job
   "src/tenancy/cli.ts", // olliefms tenant ...
   "src/tenancy/context.ts", // defines it
+  "src/webhooks/cli.ts", // push rotate-key: the instance's VAPID key and every tenant's subscriptions
 ];
 
 // Setting the tenant settings by hand bypasses the context; only the pool wrapper does.

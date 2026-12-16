@@ -112,6 +112,11 @@ Each writes one `admin_audit` row with no tenant. A tenant is never deleted by
 the server. Without a tenancy module the server serves only `default`, so
 tenants created there sit idle until one is loaded.
 
+`push rotate-key` is the one other command that reaches past its tenant: the
+Web Push (VAPID) key pair is the instance's, so rotating it drops every
+tenant's push subscriptions, whichever `--tenant` it runs in, and its
+`admin_audit` row has no tenant.
+
 ## Settings per tenant
 
 `tenant_setting` holds one tenant's values (`documents.required_default`, the

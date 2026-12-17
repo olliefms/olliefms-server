@@ -77,6 +77,12 @@ const DETAIL_FIELDS = {
   "module disconnect": ["module", "changed", "credentialKind"],
   // A module's own command (olliefms <module> <command>): which one, never its arguments.
   "module command": ["module", "command"],
+  "email smtp set": ["host", "port", "tls", "user", "fromAddress", "passwordChanged", "credentialKind"],
+  "email smtp unset": ["changed", "credentialKind"],
+  "email suppression remove": ["address", "changed", "credentialKind"],
+  "brand set": ["displayName", "replyTo", "credentialKind"],
+  "brand logo set": ["mediaType", "width", "height", "bytes", "sha256", "credentialKind"],
+  "brand logo remove": ["changed", "credentialKind"],
   "idp key rotate": ["kid", "alg", "retired"],
   "idp client add": [
     "clientId",

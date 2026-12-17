@@ -33,7 +33,7 @@ that swap the backend behind a route, never the route.
 |---|---|---|
 | Module host | ADR 0002 phase 1: `@olliefms/module-api` and its lint boundary, `defineModule` manifests loaded from `OLLIE_MODULES`, per-tenant enabling, the generic `/v1/modules` routes (list, settings, connect), catalogs open to registration (scopes, roles, notification types, event kinds, jobs, CLI), per-module migrations, a sample module. Two PRs (decisions M1 to M16): first the host (module API, loading, enabling, `/v1/modules` with settings and connect, event delivery, jobs, CLI, migrations, sample), then module scopes, roles, notification types and event kinds. Signed packages wait for phase 5 (M4) | |
 | Tenant-aware core | ADR 0002 phase 2: `TenantProvider` with a single-tenant default, `tenant_id` and row-level security on every table, instance settings split from tenant settings, per-tenant locks, numbering and job fairness, stream filtering, shared rate-limit state, a per-tenant issuer in the built-in identity provider. Self-hosted installs migrate to one default tenant with no visible change. Three PRs (decisions T1 to T21): first the data layer (tenant table, context, row-level security, per-tenant locks, jobs, streams, blobs, CLI, migration 0046), then shared rate-limit state and tenant settings, then the per-tenant issuer. External OIDC per tenant waits for a tenant that needs it (T18) | |
-| R26 | Load tracking for brokers and customers, in two PRs. First, outbound email (SMTP) as a delivery channel and a per-load tracking link: a scoped, expiring, revocable token that opens a read-only live view of one load, with no sign-in. Then pushed tracking updates to the broker's or customer's own contacts (webhook or email) on dispatch, arrival, departure, check calls, ETA changes, delivery and an optional position interval, each carrying the link. See the notes below | #49 |
+| R26 | Load tracking for brokers and customers, in three PRs (decisions B1 to B19, approved 2026-12-17). First, outbound email as a core service (SMTP, a server default each tenant may override) and the tenant's brand (name, Reply-To, logo). Then a per-load tracking link, switched on or off per load: a scoped, expiring, revocable token that opens a read-only live view of one load, with no sign-in. Then pushed tracking updates to the broker's or customer's own contacts (webhook or email) on dispatch, arrival, departure, check calls, ETA changes, delivery and an optional position interval, each carrying the link. See the notes below | #49 |
 | Maintenance and `me` | Truck and trailer maintenance; the rest of the `me` endpoints | |
 
 After those: the previous version's backlog items the scope catalog marks
@@ -144,4 +144,10 @@ they landed with R22 rather than waiting for a release.
     stable, versioned shape built from the journal, with the same exclusions
     as the link. EDI 214 is a later channel (see EDI above).
   - *Outbound email* also lets R25's notifications add email as a channel,
-    and is what settlements' invoice delivery sends with.
+    and is what settlements' invoice delivery sends with. It is a core
+    service with its own log, not part of tracking, and keeps each message's
+    subject and `Message-ID` so two-way email can be added later (B1).
+  - *Who sets what* (B19). A tenant's administrator sets its own SMTP server,
+    brand and tracking defaults; the operator keeps the default relay and can
+    stop tenants bringing their own SMTP. `system:admin` is to be split into
+    a tenant admin scope and an instance operator role (#78).

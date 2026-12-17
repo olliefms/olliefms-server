@@ -1,0 +1,126 @@
+# Email and branding: deploying and running
+
+For whoever deploys and administers an olliefms server. The rules are in
+`docs/STATE_MACHINES.md` (section 36, Email message); the API is in
+`src/llms.txt` and `openapi.json`; the decisions behind it are R26's B1 to
+B3, B18 and B19 (`docs/ROADMAP.md`, issue #49).
+
+## What there is
+
+- **Outbound email** is a core service. Anything in the server can queue a
+  message (`queueEmail`, `src/email/store.ts`): broker tracking is its first
+  user; notifications, dispatch messages and invoice delivery will use the
+  same queue. A message is written in the same transaction as the change that
+  wants it and sent afterwards by the `email.send` job, so a request never
+  waits on a mail server. Each message records what it was for (`purpose`)
+  and what it was about (a load, an invoice), and has its own `Message-ID`, so
+  replies can be matched to it if inbound email is ever added.
+- **The server's default transport** comes from the environment (below).
+- **A tenant's own SMTP server.** A tenant's administrator can set its own
+  SMTP server and From address (`PUT /v1/system/email/smtp`). Its mail then
+  goes through that server; without one it goes through the server's default.
+- **The brand**: a tenant's display name, Reply-To address and logo
+  (`/v1/system/brand`). Email and the public tracking page show them.
+
+Who does what (decision B19): the tenant's own administrator (anyone holding
+`system:admin`, which the owner role has and which reaches only that tenant)
+sets the tenant's SMTP server, brand and logo through the API. The server's
+operator sets the default transport in the environment, can stop tenants
+using their own SMTP (`EMAIL_TENANT_SMTP=off`), and has the `olliefms email`
+commands for support.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `EMAIL_PROVIDER` | `off` | `smtp` sends through `SMTP_HOST`; `log` writes each message's recipient and subject (never its body) to the server log instead of sending, for development; `off` sends nothing unless a tenant has its own SMTP server. |
+| `EMAIL_FROM` | none | The address the server's mail comes from, a plain address (`dispatch@mail.example.com`, no display name: each tenant's name is used). Needed with `smtp` or `log`. Its domain is also the domain of every `Message-ID`. Pick a domain whose SPF and DKIM records allow `SMTP_HOST` to send for it, or receivers will junk the mail. |
+| `SMTP_HOST` | none | The SMTP relay. Needed with `EMAIL_PROVIDER=smtp`; refused otherwise. Amazon SES, Postmark, SendGrid, Mailgun, Microsoft 365 and Google Workspace all take SMTP. |
+| `SMTP_PORT` | 587 (465 with `implicit`) | |
+| `SMTP_TLS` | `starttls` | `starttls` requires STARTTLS (port 587); `implicit` is TLS from the first byte (port 465); `none` is plain text and only allowed to `localhost`, `127.0.0.1` or `::1` (a local relay). TLS 1.2 or newer, certificate checked. |
+| `SMTP_USER` | none | Sign-in name, if the relay needs one. |
+| `SMTP_PASSWORD` or `SMTP_PASSWORD_FILE` | none | Its password, or a file holding it (read once, at the first send). Needs `SMTP_USER`. |
+| `EMAIL_TENANT_SMTP` | `on` | `off` refuses tenants their own SMTP server (`409 tenant-smtp-off`) and ignores any already stored: every tenant sends through the server's default. |
+| `EMAIL_LOG_RETENTION_DAYS` | 30 | Messages older than this are deleted from the log, daily (`email.prune`). |
+| `MODULES_SECRET_KEY` | none | Already used by modules. Also encrypts tenants' SMTP passwords; without it a tenant cannot store one (`409 secret-key-missing`). Losing it means each tenant re-enters its password. |
+
+## How a message is sent
+
+1. A feature queues it: one `email_message` row (`queued`) and one
+   `email.send` job, in its own transaction. An address on the tenant's
+   suppression list is written as `suppressed` instead and never sent.
+2. The job (delivery lane, `JOBS_DELIVERY_CONCURRENCY` at once) picks the
+   transport: the tenant's own SMTP server when it has one and
+   `EMAIL_TENANT_SMTP` is on, else the server's. From is the tenant's display
+   name (else its tenant name) at the tenant's From address or `EMAIL_FROM`;
+   Reply-To is the brand's, when set. The logo, when there is one, goes inside
+   the message as an inline image (`cid:logo`), so it shows without remote
+   images.
+3. On success the row is `sent` with `sent_at` and which transport sent it,
+   and its body is deleted (bodies can hold a secret link; the log keeps the
+   subject, recipient and outcome).
+4. A temporary failure (no connection, a timeout, an SMTP 4xx answer, or the
+   relay refusing our own sign-in) is tried again after about 1 minute, 5
+   minutes, 30 minutes, 2, 4, 8 and 8 hours: eight tries over about a day,
+   then `failed`.
+5. A refusal for good (an SMTP 5xx answer about the recipient) marks the
+   message `failed` and puts the address on the tenant's suppression list
+   (`rejected`). Bounces that arrive later by email are not read: the server
+   has no inbound mail.
+
+A tenant's own SMTP host is checked like a webhook URL: it must resolve only
+to public addresses (no private, loopback, link-local or cloud metadata
+address), the connection goes to the address checked, and the port must be
+25, 465, 587 or 2525, with STARTTLS or implicit TLS. The server's own
+`SMTP_HOST` is the operator's choice and is not restricted.
+
+## Egress
+
+SMTP is plain TCP to the relay's port, not HTTP: it does not go through
+`HTTPS_PROXY`. Allow outbound TCP from every instance to `SMTP_HOST:SMTP_PORT`
+and, when tenants may bring their own, to public addresses on ports 25, 465,
+587 and 2525. Many cloud hosts block port 25 by default; use 587 or 465.
+
+## Multi-instance and upgrades
+
+Any instance's job runner sends; messages are rows, so a restart loses
+nothing (a message being sent when an instance dies is sent again after its
+lease lapses, so a receiver may rarely see a duplicate with the same
+`Message-ID`). Every instance needs the same `EMAIL_*`, `SMTP_*` and
+`MODULES_SECRET_KEY`. Migration 0048 adds `email_message`,
+`email_suppression` and `tenant_brand`; nothing to do on upgrade. Email
+stays off until `EMAIL_PROVIDER` is set.
+
+## The brand
+
+`GET /v1/system/brand` shows it; `PATCH /v1/system/brand` sets
+`displayName` (null: the tenant's name) and `replyTo`; `PUT
+/v1/system/brand/logo` takes the image itself as the request body and
+`DELETE` removes it. The logo must be PNG, JPEG or WebP (SVG is refused: it
+can carry script), at most 512 KB and 1024 pixels each way; its type is read
+from its bytes. It is kept in the database and served publicly at
+`/brand/logo/<sha256>.<ext>` on the tenant's own host, cacheable for ever
+(a new logo is a new URL). Colours and email templates are planned: every
+page and email is drawn from one brand value and named templates, so they
+will be more brand settings, not a rework.
+
+## Looking into it
+
+- `GET /v1/system/email` (or `olliefms email show`): whether the tenant can
+  send, through which transport, and as whom.
+- `POST /v1/system/email/test` with `{"to": "you@example.com"}` (or
+  `olliefms email test --to you@example.com`): queues a test message.
+- `GET /v1/system/email/messages?status=failed`: the log, newest first, with
+  each message's attempts and last error (the relay's answer, cut short). No
+  bodies.
+- `GET /v1/system/email/suppressions`, `DELETE
+  /v1/system/email/suppressions/{address}`: addresses the tenant sends
+  nothing to, and taking one off once the recipient's problem is fixed.
+- `olliefms email smtp unset`: removes a tenant's own SMTP server, for
+  support when a tenant's settings are broken; the tenant sends through the
+  server's default again.
+
+Every change through the API or CLI writes an `admin_audit` row
+(`email smtp set`, `email smtp unset`, `email suppression remove`,
+`brand set`, `brand logo set`, `brand logo remove`) with the host, port,
+user and From address, never the password.

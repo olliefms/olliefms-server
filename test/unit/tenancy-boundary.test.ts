@@ -11,6 +11,7 @@ const SRC = join(ROOT, "src");
 const SYSTEM_CALLERS = [
   "src/db/migrate.ts", // migrations and the module table check
   "src/documents/prune.ts", // queues the instance prune job
+  "src/email/send.ts", // queues and runs the instance email.prune job
   "src/jobs/queue.ts", // claims across tenants
   "src/jobs/runner.ts", // runs a job that has no tenant
   "src/notifications/jobs.ts", // queues the compliance scan and prune jobs

@@ -671,6 +671,26 @@ webhook that did not arrive, with the `olliefms webhook` and
 `olliefms push rotate-key` commands:
 [docs/operations/notifications-and-webhooks.md](docs/operations/notifications-and-webhooks.md).
 
+## Email and branding
+
+The server sends email as a core service: broker tracking is its first user,
+and notifications, dispatch messages and invoice delivery will use it too.
+The operator sets the default SMTP relay (`EMAIL_PROVIDER`, `EMAIL_FROM`,
+`SMTP_*`); each company (tenant) can use its own SMTP server instead and set
+its display name, Reply-To and logo, which email and the public tracking page
+show. A message is queued with the change that wants it and sent by a
+background job, retried for about a day, logged without its body, and an
+address refused for good is suppressed.
+
+| | Owner | Others |
+|---|---|---|
+| Own SMTP server, brand and logo, test message, email log, suppressions (`/v1/system/email`, `/v1/system/brand`) | yes (`system:admin`) | no |
+
+Settings, egress (SMTP is plain TCP, not through `HTTPS_PROXY`), upgrade
+notes and how to look into a message that did not arrive, with the
+`olliefms email` commands:
+[docs/operations/email-and-branding.md](docs/operations/email-and-branding.md).
+
 ## Documents and driver resources
 
 Documents (`/v1/documents`) are the papers of the business: rate

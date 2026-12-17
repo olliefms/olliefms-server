@@ -36,6 +36,7 @@ import { mountCustomerRoutes } from "./customers/routes.js";
 import { blobStoreFor } from "./documents/blobStore.js";
 import { DOCUMENT_UPLOAD_PATH, mountDocumentRoutes, UPLOAD_OVERHEAD_BYTES } from "./documents/routes.js";
 import { mountDriverRoutes } from "./drivers/routes.js";
+import { mountBrandAssets, mountEmailRoutes } from "./email/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountExpenseRoutes } from "./expenses/routes.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
@@ -353,6 +354,8 @@ export function buildApp(given: AppDeps) {
   mountWebhookRoutes(app, bound);
   mountPrincipalAdmin(app, bound);
   mountModuleRoutes(app, bound);
+  mountEmailRoutes(app, bound);
+  mountBrandAssets(app, bound);
   mountTerminalRoutes(app, bound);
   mountFacilityRoutes(app, bound);
   mountDriverRoutes(app, bound);

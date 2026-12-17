@@ -36,6 +36,17 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "POST /v1/notifications/{id}/read": any(SCOPE.notificationsWrite),
   "GET /v1/me/notification-settings": any(SCOPE.notificationsRead),
   "PUT /v1/me/notification-settings": any(SCOPE.notificationsWrite),
+  "GET /v1/system/email": any(SCOPE.systemAdmin),
+  "PUT /v1/system/email/smtp": any(SCOPE.systemAdmin),
+  "DELETE /v1/system/email/smtp": any(SCOPE.systemAdmin),
+  "POST /v1/system/email/test": any(SCOPE.systemAdmin),
+  "GET /v1/system/email/messages": any(SCOPE.systemAdmin),
+  "GET /v1/system/email/suppressions": any(SCOPE.systemAdmin),
+  "DELETE /v1/system/email/suppressions/{address}": any(SCOPE.systemAdmin),
+  "GET /v1/system/brand": any(SCOPE.systemAdmin),
+  "PATCH /v1/system/brand": any(SCOPE.systemAdmin),
+  "PUT /v1/system/brand/logo": any(SCOPE.systemAdmin),
+  "DELETE /v1/system/brand/logo": any(SCOPE.systemAdmin),
   "GET /v1/modules": any(SCOPE.systemAdmin),
   "GET /v1/modules/{name}": any(SCOPE.systemAdmin),
   "PATCH /v1/modules/{name}": any(SCOPE.systemAdmin),
@@ -179,6 +190,8 @@ const PUBLIC_UNDOCUMENTED = [
   ...AUTHORIZATION_SERVER_ROUTES.map((r) => `${r.method} ${r.path}`),
   "GET /.well-known/oauth-protected-resource",
   "GET /llms.txt",
+  // A tenant's logo, for its tracking page and email (src/email/routes.ts).
+  "GET /brand/logo/:file",
   "GET /openapi.json",
 ];
 

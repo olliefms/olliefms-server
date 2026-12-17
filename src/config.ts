@@ -774,6 +774,74 @@ function notificationsConfig(env: NodeJS.ProcessEnv) {
 }
 export type NotificationsConfig = ReturnType<typeof notificationsConfig>;
 
+export const EMAIL_PROVIDERS = ["off", "smtp", "log"] as const;
+export type EmailProvider = (typeof EMAIL_PROVIDERS)[number];
+export const SMTP_TLS_MODES = ["starttls", "implicit", "none"] as const;
+export type SmtpTlsMode = (typeof SMTP_TLS_MODES)[number];
+
+const EMAIL_ADDRESS = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
+export const isEmailAddress = (v: string) => v.length <= 254 && EMAIL_ADDRESS.test(v) && !CONTROL.test(v);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+export const isLoopbackHost = (host: string) => LOOPBACK_HOSTS.has(host.toLowerCase());
+
+// Outbound email (src/email/, docs/operations/email-and-branding.md): the
+// server's default transport. Each tenant may bring its own SMTP server
+// (EMAIL_TENANT_SMTP, on by default); one without uses this.
+function emailConfig(env: NodeJS.ProcessEnv) {
+  const provider = (isSet(env.EMAIL_PROVIDER) ? env.EMAIL_PROVIDER : "off") as string;
+  if (!(EMAIL_PROVIDERS as readonly string[]).includes(provider))
+    fail("EMAIL_PROVIDER", "must be off, smtp or log");
+  const smtpNames = [
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_USER",
+    "SMTP_PASSWORD",
+    "SMTP_PASSWORD_FILE",
+    "SMTP_TLS",
+  ];
+  let smtp: {
+    host: string;
+    port: number;
+    tls: SmtpTlsMode;
+    user: string | null;
+    password: { value: string } | { file: string } | null;
+  } | null = null;
+  if (provider === "smtp") {
+    const host = env.SMTP_HOST;
+    if (!isSet(host) || CONTROL.test(host) || /\s/.test(host))
+      fail("SMTP_HOST", "is needed with EMAIL_PROVIDER=smtp");
+    const tls = (isSet(env.SMTP_TLS) ? env.SMTP_TLS : "starttls") as string;
+    if (!(SMTP_TLS_MODES as readonly string[]).includes(tls))
+      fail("SMTP_TLS", "must be starttls, implicit or none");
+    if (tls === "none" && !isLoopbackHost(host as string))
+      fail("SMTP_TLS", "none is allowed only to a loopback host (localhost, 127.0.0.1, ::1)");
+    const port = wholeIn("SMTP_PORT", env.SMTP_PORT, 1, 65535, tls === "implicit" ? 465 : 587);
+    const user = isSet(env.SMTP_USER) ? (env.SMTP_USER as string) : null;
+    const file = pathSetting(env, "SMTP_PASSWORD_FILE");
+    if (file && isSet(env.SMTP_PASSWORD)) fail("SMTP_PASSWORD", "set it or SMTP_PASSWORD_FILE, not both");
+    const password = file
+      ? { file }
+      : isSet(env.SMTP_PASSWORD)
+        ? { value: env.SMTP_PASSWORD as string }
+        : null;
+    if (password && !user) fail("SMTP_USER", "is needed when a password is set");
+    smtp = { host: host as string, port, tls: tls as SmtpTlsMode, user, password };
+  } else {
+    for (const name of smtpNames) if (isSet(env[name])) fail(name, "is only read with EMAIL_PROVIDER=smtp");
+  }
+  const from = isSet(env.EMAIL_FROM) ? (env.EMAIL_FROM as string) : null;
+  if (from !== null && !isEmailAddress(from)) fail("EMAIL_FROM", "must be a plain email address");
+  if (provider !== "off" && from === null) fail("EMAIL_FROM", "is needed when EMAIL_PROVIDER is smtp or log");
+  return {
+    provider: provider as EmailProvider,
+    smtp,
+    from,
+    tenantSmtp: isSet(env.EMAIL_TENANT_SMTP) ? onOff("EMAIL_TENANT_SMTP", env.EMAIL_TENANT_SMTP) : true,
+    logRetentionDays: wholeIn("EMAIL_LOG_RETENTION_DAYS", env.EMAIL_LOG_RETENTION_DAYS, 1, 3650, 30),
+  };
+}
+export type EmailConfig = ReturnType<typeof emailConfig>;
+
 export function loadConfig(env: NodeJS.ProcessEnv) {
   const parsed = schema.safeParse(env);
   if (!parsed.success) {
@@ -829,6 +897,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     positions: positionsConfig(env),
     documents: documentsConfig(env),
     notifications: notificationsConfig(env),
+    email: emailConfig(env),
     modules: modulesConfig(env),
   };
 }

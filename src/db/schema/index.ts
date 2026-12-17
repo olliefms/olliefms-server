@@ -6,6 +6,7 @@ export * from "./customer.js";
 export * from "./device.js";
 export * from "./document.js";
 export * from "./driver.js";
+export * from "./email.js";
 export * from "./events.js";
 export * from "./expense.js";
 export * from "./facility.js";

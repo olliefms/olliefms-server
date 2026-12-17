@@ -136,7 +136,12 @@ they landed with R22 rather than waiting for a release.
     arrived, departed), status, ETA and the last position, coarsened, only
     while the trip is under way. Never the driver's name or phone, rates,
     pay, documents or other loads. The server renders a small page so a
-    broker needs no app, plus the same data as JSON.
+    broker needs no app, plus the same data as JSON. As built (2026-12-17,
+    Jim's changes to B6 and B11): the token is kept as is so the office can
+    copy the URL at any time, a per-load precise switch shows the exact
+    position, the position window runs from dispatch until the final
+    delivery is departed, and opens are limited per client network. An
+    estimated ETA on the page is later work.
   - *Pushed updates.* Tracking contacts on the customer, with a per-load
     override (the broker's agent or a different tracking desk). Webhooks
     reuse R25's sender (signing, retries as jobs, SSRF guard, delivery log,

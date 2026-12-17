@@ -22,4 +22,5 @@ export * from "./principal.js";
 export * from "./settings.js";
 export * from "./tenant.js";
 export * from "./terminal.js";
+export * from "./tracking.js";
 export * from "./trip.js";

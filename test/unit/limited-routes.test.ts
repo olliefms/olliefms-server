@@ -34,6 +34,8 @@ describe("limited routes", () => {
   it("are the design's class table, with registration only under IDP_DCR=on", () => {
     const expected = [
       "POST /v1/devices/:id/unlock unlock",
+      "GET /track/:token tracking+tracking-failure",
+      "GET /v1/tracking/:token tracking+tracking-failure",
       "POST /idp/oauth2/token token+token-failure",
       "POST /idp/oauth2/revoke token+token-failure",
       "GET /idp/oauth2/authorize authorize",
@@ -52,9 +54,15 @@ describe("limited routes", () => {
   });
 
   it("are external mode's unlock alone", () => {
-    expect(limitedRoutesFor(stub, undefined).map((r) => r.limitClass)).toEqual(["unlock"]);
+    expect(limitedRoutesFor(stub, undefined).map((r) => r.limitClass)).toEqual([
+      "unlock",
+      "tracking",
+      "tracking",
+    ]);
     expect(coreLimitedRoutes(stub).map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /v1/devices/:id/unlock",
+      "GET /track/:token",
+      "GET /v1/tracking/:token",
     ]);
   });
 
@@ -104,7 +112,10 @@ describe("limited routes", () => {
     const get = (headers: Record<string, string>) =>
       new Request("https://fleet.example.com/idp/sign-in", { headers });
     const cross = { "sec-fetch-site": "cross-site" };
-    for (const route of routes.filter((r) => r.method === "GET")) {
+    // The public tracking page and JSON spend on every request: their handlers
+    // refuse nothing cheaply, and emptying a network's bucket only holds back
+    // tracking there (docs/operations/tracking.md).
+    for (const route of routes.filter((r) => r.method === "GET" && !r.path.includes("track"))) {
       const spends = route.spends ?? (() => true);
       expect(spends(get({})), route.path).toBe(true);
       expect(

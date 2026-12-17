@@ -71,6 +71,7 @@ import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
+import { mountTrackingRoutes, TRACKING_JSON_PATH, TRACKING_PAGE_PATH } from "./tracking/routes.js";
 import { mountTripRoutes } from "./trips/routes.js";
 import { mountWebhookRoutes } from "./webhooks/routes.js";
 
@@ -103,6 +104,20 @@ export function coreLimitedRoutes(config: Config): LimitedRoute[] {
       refusal: (retryAfterSeconds) =>
         tooManyRequests("Too many unlocks from this client network", retryAfterSeconds).toResponse(),
     },
+    // The public tracking page and JSON: guessing tokens is charged as failure.
+    ...[TRACKING_PAGE_PATH, TRACKING_JSON_PATH].map(
+      (path): LimitedRoute => ({
+        method: "GET",
+        path,
+        limitClass: "tracking",
+        failure: {
+          limitClass: "tracking-failure",
+          failed: async (res) => res.status === 404 || res.status === 410,
+        },
+        refusal: (retryAfterSeconds) =>
+          tooManyRequests("Too many requests from this client network", retryAfterSeconds).toResponse(),
+      }),
+    ),
   ];
 }
 
@@ -356,6 +371,7 @@ export function buildApp(given: AppDeps) {
   mountModuleRoutes(app, bound);
   mountEmailRoutes(app, bound);
   mountBrandAssets(app, bound);
+  mountTrackingRoutes(app, bound);
   mountTerminalRoutes(app, bound);
   mountFacilityRoutes(app, bound);
   mountDriverRoutes(app, bound);

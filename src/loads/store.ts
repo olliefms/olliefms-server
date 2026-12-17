@@ -36,6 +36,7 @@ import {
   loadOnTrip,
   Problem,
 } from "../http/problems.js";
+import { seedFromCustomer } from "../tracking/store.js";
 import {
   carriedBy,
   coverageOf,
@@ -644,6 +645,8 @@ export async function createLoad(
   if (!row) throw new Error("createLoad: insert returned no row");
   if (input.stops?.length) await writeStops(tx, row.id, input.stops, new Map());
   if (input.rateItems?.length) await writeRateItems(tx, row.id, input.rateItems);
+  // The customer's tracking defaults and contacts (R26, B5, B17).
+  await seedFromCustomer(tx, actor, row.id, input.customerId, false);
   loadEvent(tx, actor, "created", row.id, { loadNumber: row.loadNumber });
   return (await findLoad(tx, row.id)) as LoadRecord;
 }
@@ -737,6 +740,7 @@ export async function updateLoad(
     // Only stops or revenue lines changed: the load's updatedAt still moves.
     await tx.update(load).set({ updatedAt: new Date() }).where(eq(load.id, id));
   }
+  if (next.customerId) await seedFromCustomer(tx, actor, id, next.customerId, true);
   return loadUpdated(tx, actor, was, changed);
 }
 

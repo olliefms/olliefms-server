@@ -1435,3 +1435,25 @@ Invariants:
 - **E4.** An address on the tenant's suppression list (`email_suppression`, lowercase, unique per tenant) gets no message until someone removes it.
 - **E5.** Only a tenant's own `system:admin` changes its SMTP server, brand or suppressions over the API, each audited; the operator's CLI works in one tenant (`--tenant`).
 
+
+## 37. Tracking link
+
+Since migration 0049 (R26, decisions B5 to B11 and B17; operations: docs/operations/tracking.md). One `tracking_link` row per recipient of one load's tracking, written only by `src/tracking/store.ts`. Its state is derived when read (`linkState`), never stored, from the link, the load's switch (`load_tracking.enabled`, no row means off), the load's cancellation and final delivery (`deliveredAtOf`, from trips), and the tenant's tunables `TRACKING_EXPIRE_AFTER_DELIVERY_DAYS` and `TRACKING_MAX_DAYS`.
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | load created, or moved to a customer, with an active contact | paused or active (one link per contact; created loads take the customer's switches) |
+| (none) | the office adds a recipient | paused or active |
+| active | the load's tracking switched off | paused |
+| paused | switched on | active |
+| active or paused | the office revokes it, or the load moves to another customer (links copied from contacts) | revoked |
+| active or paused | the load is cancelled, `TRACKING_MAX_DAYS` after creation, or `TRACKING_EXPIRE_AFTER_DELIVERY_DAYS` after final delivery | expired |
+
+Invariants:
+
+- **T1.** Only an active link shows the load; a paused one shows only the carrier; revoked and expired answer 410 and unknown tokens 404, the same for the page and the JSON.
+- **T2.** What a link shows is built from an allow-list (`src/tracking/view.ts`): never a driver, truck, trailer, rate, document, note, instruction or check call.
+- **T3.** A position is shown only while a dispatched, live trip carrying the load has one of its stops not yet departed and the load is not delivered or cancelled, only a point taken since that dispatch and under two hours old, rounded to 0.01 degree unless `load_tracking.precise`.
+- **T4.** A token is 256 random bits (`olltr_` and 43 base64url characters), unique per tenant, and looked up only in the request's tenant. It is kept as is, so the office can copy the URL at any time (decision B6 as changed).
+- **T5.** Email about a load goes only to an active email link whose holder has not unsubscribed (`unsubscribed_at`), through `queueEmail`, with List-Unsubscribe one-click headers.
+- **T6.** Customer defaults (`customer_tracking`, `customer_tracking_contact`) affect only loads created or moved after the change.

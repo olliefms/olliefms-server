@@ -1406,9 +1406,32 @@ Invariants:
 
 - **T1.** Every table outside `tenant`, `settings`, `rate_limit_bucket` and the migrations table carries `tenant_id` with row-level security enabled and forced and the `tenant_isolation` policy (`ollie_tenant_visible`); a module's tables too, or boot fails (`unscopedTables`, src/db/migrate.ts). Pinned by test/integration/tenancy.test.ts.
 - **T2.** A connection's tenant is set when it is borrowed from the pool (`app.tenant_id`, `app.tenant_scope`, src/db/client.ts), from the AsyncLocalStorage scope (`runInTenant`, `asSystem`, src/tenancy/context.ts) or the process fallback (the default tenant on a single-tenant server, in tests and in the CLI; none on a multi-tenant server). With no tenant a connection sees no rows and writes none. Code never writes `tenant_id`: the column defaults to `ollie_current_tenant()`.
-- **T3.** Only the server's own work runs as the system (every tenant): migrations, job claiming, LISTEN, queueing instance jobs, `olliefms tenant`. A claimed job runs as its tenant, or as the system when it has none (`positions.prune`, `documents.access-prune`, `compliance.scan`, `notifications.prune`, which visit each tenant themselves).
+- **T3.** Only the server's own work runs as the system (every tenant): migrations, job claiming, LISTEN, queueing instance jobs, `olliefms tenant`. A claimed job runs as its tenant, or as the system when it has none (`positions.prune`, `documents.access-prune`, `compliance.scan`, `notifications.prune`, `email.prune`, which visit each tenant themselves).
 - **T4.** Job claiming skips suspended tenants and prefers the tenant with the fewest running jobs; dedupe keys are per tenant (section 21).
 - **T5.** Event and notification NOTIFY payloads are `<tenant>:<id>`; a stream subscriber gets only its own tenant's rows. Advisory locks are per tenant (`src/db/locks.ts`), the default tenant keeping the old keys so a mixed-version restart can't run two writers.
 - **T6.** Unique numbers (invoice and trip numbers, unit numbers, usernames, names) are unique per tenant; event, job and row ids stay global.
 - **T7.** Blob files of a tenant other than `default` live under `t/<tenant id>/` in the blob store.
 - **T8.** A tenant with a base URL answers at its own addresses (`src/tenancy/urls.ts`, `tenantConfig`): public links, passkey RP ID, and in built-in mode its own issuer `<base URL>/idp`, signing keys, discovery, key set, cookies and API resource. A token signed by one tenant's issuer is refused at every other tenant. An instance learns a base URL from the request, job or command that names the tenant; a non-default tenant it hasn't learned has no address. With an external issuer the issuer and resource are the server's, not the tenant's.
+
+## 36. Email message
+
+Since migration 0048 (R26, decisions B1 to B3; operations: docs/operations/email-and-branding.md). One `email_message` row per message to one address, queued by `queueEmail` (`src/email/store.ts`) in the transaction of the change that wants it and sent by the `email.send` job (`src/email/send.ts`, delivery lane). Explicit: `status` (CHECK).
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | queued, address not suppressed | queued (one `email.send` job) |
+| (none) | queued, address on the tenant's suppression list | suppressed (no job, no body) |
+| queued | the transport accepts it | sent (`sent_at`, `transport`; body deleted) |
+| queued | a temporary failure (connection, timeout, 4xx, our own sign-in refused) | queued (`attempts`, `last_error`; retried on the schedule) |
+| queued | an SMTP 5xx about the recipient | failed (body deleted; address suppressed `rejected`) |
+| queued | the eighth failure, or no transport (`EMAIL_PROVIDER=off` and no tenant SMTP) | failed (body deleted) |
+| any | older than `EMAIL_LOG_RETENTION_DAYS` | deleted (`email.prune`) |
+
+Invariants:
+
+- **E1.** No message is sent inside a request or a transaction: only the `email.send` job sends, after the queueing transaction commits.
+- **E2.** A message's body lives only while it is `queued`; every finished state has `body_text` and `body_html` null.
+- **E3.** A tenant's own SMTP host is resolved and refused when any address is private or reserved, and the connection goes to the address checked (as webhooks, section 32); its port is 25, 465, 587 or 2525 with TLS. Its password is AES-256-GCM ciphertext bound to the tenant (`src/email/settings.ts`), never returned, logged or audited.
+- **E4.** An address on the tenant's suppression list (`email_suppression`, lowercase, unique per tenant) gets no message until someone removes it.
+- **E5.** Only a tenant's own `system:admin` changes its SMTP server, brand or suppressions over the API, each audited; the operator's CLI works in one tenant (`--tenant`).
+

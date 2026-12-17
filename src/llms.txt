@@ -194,6 +194,25 @@ turns the webhook off; so do 10 deliveries in a row given up on with no success 
 (`enabled: true`) sends again what it missed in the last three days. GET /v1/admin/webhooks and PUT
 /v1/admin/webhooks/{id}/disabled (`system:admin`) list and turn off anyone's.
 
+## Email and brand
+
+A tenant's administrator (`system:admin`) manages how its email goes out and how it looks. GET /v1/system/email
+shows whether it can send (`available`), the server's default (`server.provider`, `server.fromAddress`), whether
+tenants may use their own SMTP server (`tenantSmtpAllowed`), its own (`own`, null for none) and `sendsAs` (From
+name and address, Reply-To). PUT /v1/system/email/smtp `{host, port, tls: starttls|implicit, user, password?,
+fromAddress}` sets its own SMTP server (host on a public address, port 25, 465, 587 or 2525; `password` left out
+keeps the stored one, null clears it; never returned: `hasPassword`); 409 `tenant-smtp-off` or
+`secret-key-missing`. DELETE /v1/system/email/smtp goes back to the server's. POST /v1/system/email/test `{to}`
+queues a test message (202, the message; 409 `email-off`; refuses Idempotency-Key). GET
+/v1/system/email/messages (`status` queued|sent|failed|suppressed|cancelled) is the log, newest first, without
+bodies; GET /v1/system/email/suppressions and DELETE /v1/system/email/suppressions/{address} manage addresses it
+sends nothing to (an address refused for good is added as `rejected`).
+
+GET /v1/system/brand `{name, displayName, replyTo, logo: {url, mediaType, width, height} | null}`; PATCH
+`{displayName?, replyTo?}` (null clears); PUT /v1/system/brand/logo with the image as the body (PNG, JPEG or WebP,
+at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
+(`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited.
+
 ## Terminals
 
 A terminal is a home base the fleet runs from; drivers, trucks and trailers name one. GET /v1/terminals (cursor pages,

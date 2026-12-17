@@ -9,6 +9,7 @@ import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
 import { accessPruneHandler, queueAccessPrune } from "./documents/prune.js";
 import { driverProfileIdFor } from "./drivers/store.js";
+import { emailHandler, emailPruneHandler, queueEmailPrune } from "./email/send.js";
 import { createEventBus } from "./events/bus.js";
 import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
@@ -58,6 +59,8 @@ export function jobHandlers(
     notificationsPruneHandler(db, n),
     pushHandler(db, n),
     webhookHandler(db, { config: n }),
+    emailHandler(db, { config }),
+    emailPruneHandler(db, config),
   );
   // The modules' own jobs and their event delivery, after the core's. A kind
   // claimed twice fails boot rather than leaving one handler unreachable.
@@ -153,6 +156,8 @@ export async function boot(
   // Hourly, and daily: compliance notices and the notifications prune.
   await queueComplianceScan(db);
   await queueNotificationsPrune(db);
+  // Daily: the email log's prune (EMAIL_LOG_RETENTION_DAYS).
+  await queueEmailPrune(db);
   const jobs = createJobRunner({
     db,
     handlers: jobHandlers(db, config, version, {

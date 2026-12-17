@@ -213,6 +213,27 @@ GET /v1/system/brand `{name, displayName, replyTo, logo: {url, mediaType, width,
 at most 512 KB and 1024 px each way; no SVG); DELETE removes it. The logo is public at `logo.url`
 (`/brand/logo/<sha256>.<ext>`), cacheable for ever. Every change is audited.
 
+## Broker tracking
+
+A load is shared with its customer through tracking links (`olltr_` tokens). GET /v1/loads/{id}/tracking
+(`loads:read`) answers `{enabled, precise, links}`; each link `{id, kind: email|link, label, email, url, state:
+active|paused|revoked|expired, expiresAt, fromContact, createdAt, revokedAt, unsubscribedAt, openCount,
+lastOpenedAt, lastSentAt}`. With `loads:write`: PATCH /v1/loads/{id}/tracking `{enabled?, precise?}` (off pauses
+every link; precise shows the exact position), POST /v1/loads/{id}/tracking/links `{kind, label, email?}` (201),
+DELETE /v1/loads/{id}/tracking/links/{linkId} revokes (for good), POST .../links/{linkId}/send emails it (202, the
+message; 409 `link-not-email`, `link-inactive`, `link-unsubscribed`, `email-off`). A customer's defaults, copied
+onto each new load: GET and PATCH /v1/customers/{id}/tracking `{share, precise, contacts}` (`customers:read`,
+`customers:write`), POST /v1/customers/{id}/tracking/contacts `{kind, label, email?}`, DELETE
+/v1/customers/{id}/tracking/contacts/{contactId}. A link stops working when revoked, when the load is cancelled,
+TRACKING_EXPIRE_AFTER_DELIVERY_DAYS after final delivery or TRACKING_MAX_DAYS after it was made.
+
+Public, no credential: GET /v1/tracking/{token} answers `tracking.v1` `{version, state: active|paused, carrier:
+{name, logoUrl}, load: {number, customerRef}, status: booked|dispatched|in_transit|delivered|cancelled, stops:
+[{position, type, name, city, state, timezone, appointment: {kind, start, end}, eta, arrivedAt, departedAt}],
+position: {lat, lng, precise, recordedAt} | null, generatedAt}` (paused: carrier only; 404 unknown, 410
+`link-gone`). The position is shown only from dispatch until the final delivery is departed and only when under
+two hours old, rounded to 0.01 degree unless precise. GET /track/{token} is the same as an HTML page (no script).
+
 ## Terminals
 
 A terminal is a home base the fleet runs from; drivers, trucks and trailers name one. GET /v1/terminals (cursor pages,

@@ -842,6 +842,21 @@ function emailConfig(env: NodeJS.ProcessEnv) {
 }
 export type EmailConfig = ReturnType<typeof emailConfig>;
 
+// Broker tracking links (src/tracking/, docs/operations/tracking.md): how long
+// a link lasts. Both are tunables a tenant may override.
+function trackingConfig(env: NodeJS.ProcessEnv) {
+  return {
+    expireAfterDeliveryDays: wholeIn(
+      "TRACKING_EXPIRE_AFTER_DELIVERY_DAYS",
+      env.TRACKING_EXPIRE_AFTER_DELIVERY_DAYS,
+      0,
+      90,
+      7,
+    ),
+    maxDays: wholeIn("TRACKING_MAX_DAYS", env.TRACKING_MAX_DAYS, 1, 365, 60),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv) {
   const parsed = schema.safeParse(env);
   if (!parsed.success) {
@@ -898,6 +913,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     documents: documentsConfig(env),
     notifications: notificationsConfig(env),
     email: emailConfig(env),
+    tracking: trackingConfig(env),
     modules: modulesConfig(env),
   };
 }

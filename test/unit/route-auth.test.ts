@@ -20,6 +20,8 @@ const PUBLIC_OPERATIONS = [
   "GET /v1/document-links/{id}/{page}",
   // The single-use state is the credential (src/modules/routes.ts).
   "GET /v1/modules/{name}/connect/callback",
+  // The link's token is the credential (src/tracking/routes.ts).
+  "GET /v1/tracking/{token}",
 ];
 
 const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions"];
@@ -47,6 +49,15 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PATCH /v1/system/brand": any(SCOPE.systemAdmin),
   "PUT /v1/system/brand/logo": any(SCOPE.systemAdmin),
   "DELETE /v1/system/brand/logo": any(SCOPE.systemAdmin),
+  "GET /v1/loads/{id}/tracking": any(SCOPE.loadsRead),
+  "PATCH /v1/loads/{id}/tracking": any(SCOPE.loadsWrite),
+  "POST /v1/loads/{id}/tracking/links": any(SCOPE.loadsWrite),
+  "DELETE /v1/loads/{id}/tracking/links/{linkId}": any(SCOPE.loadsWrite),
+  "POST /v1/loads/{id}/tracking/links/{linkId}/send": any(SCOPE.loadsWrite),
+  "GET /v1/customers/{id}/tracking": any(SCOPE.customersRead),
+  "PATCH /v1/customers/{id}/tracking": any(SCOPE.customersWrite),
+  "POST /v1/customers/{id}/tracking/contacts": any(SCOPE.customersWrite),
+  "DELETE /v1/customers/{id}/tracking/contacts/{contactId}": any(SCOPE.customersWrite),
   "GET /v1/modules": any(SCOPE.systemAdmin),
   "GET /v1/modules/{name}": any(SCOPE.systemAdmin),
   "PATCH /v1/modules/{name}": any(SCOPE.systemAdmin),
@@ -192,6 +203,10 @@ const PUBLIC_UNDOCUMENTED = [
   "GET /llms.txt",
   // A tenant's logo, for its tracking page and email (src/email/routes.ts).
   "GET /brand/logo/:file",
+  // The public tracking page and its one-click unsubscribe (src/tracking/routes.ts).
+  "GET /track/:token",
+  "GET /track/:token/unsubscribe",
+  "POST /track/:token/unsubscribe",
   "GET /openapi.json",
 ];
 

@@ -17,6 +17,8 @@ export type Tunables = {
   geofenceDwellSeconds: number;
   runningLateMinutes: number;
   complianceNoticeDays: number[];
+  trackingExpireAfterDeliveryDays: number;
+  trackingMaxDays: number;
 };
 
 type Def = {
@@ -81,6 +83,18 @@ export const TENANT_TUNABLES = {
     },
     show: (v: number[]) => v.join(","),
   },
+  TRACKING_EXPIRE_AFTER_DELIVERY_DAYS: {
+    field: "trackingExpireAfterDeliveryDays",
+    summary: "days after a load's final delivery that its tracking links stop working",
+    parse: whole(0, 90),
+    show: String,
+  },
+  TRACKING_MAX_DAYS: {
+    field: "trackingMaxDays",
+    summary: "days after it is made that a tracking link stops working, whatever else",
+    parse: whole(1, 365),
+    show: String,
+  },
 } as const satisfies { [name: string]: Def };
 
 export type TunableName = keyof typeof TENANT_TUNABLES;
@@ -96,6 +110,8 @@ let instance: Tunables = {
   geofenceDwellSeconds: 120,
   runningLateMinutes: 30,
   complianceNoticeDays: [30, 7, 0],
+  trackingExpireAfterDeliveryDays: 7,
+  trackingMaxDays: 60,
 };
 export function setInstanceTunables(values: Tunables): void {
   instance = { ...values, complianceNoticeDays: [...values.complianceNoticeDays] };
@@ -105,15 +121,19 @@ export function setInstanceTunables(values: Tunables): void {
 export function setInstanceTunablesFrom(config: {
   positions?: Partial<Config["positions"]>;
   notifications?: Partial<Config["notifications"]>;
+  tracking?: Partial<Config["tracking"]>;
 }): void {
   const p = config.positions ?? {};
   const n = config.notifications ?? {};
+  const t = config.tracking ?? {};
   setInstanceTunables({
     geofence: p.geofence ?? instance.geofence,
     geofenceRadiusMeters: p.geofenceRadiusMeters ?? instance.geofenceRadiusMeters,
     geofenceDwellSeconds: p.geofenceDwellSeconds ?? instance.geofenceDwellSeconds,
     runningLateMinutes: n.runningLateMinutes ?? instance.runningLateMinutes,
     complianceNoticeDays: n.complianceNoticeDays ?? instance.complianceNoticeDays,
+    trackingExpireAfterDeliveryDays: t.expireAfterDeliveryDays ?? instance.trackingExpireAfterDeliveryDays,
+    trackingMaxDays: t.maxDays ?? instance.trackingMaxDays,
   });
 }
 export function instanceTunables(): Tunables {

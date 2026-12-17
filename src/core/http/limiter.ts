@@ -32,6 +32,10 @@ export const LIMITS = {
   reset: { tokens: 20, windowMs: MINUTE, burst: 10 },
   // Device unlock, a core route in both modes.
   unlock: { tokens: 60, windowMs: MINUTE, burst: 30 },
+  // The public tracking page and its JSON (src/tracking/routes.ts).
+  tracking: { tokens: 60, windowMs: MINUTE, burst: 30 },
+  // Their unknown, revoked and expired links: checked before, charged after.
+  "tracking-failure": { tokens: 30, windowMs: MINUTE, burst: 10 },
   // Dynamic client registration.
   register: { tokens: 5, windowMs: HOUR, burst: 2 },
 } as const satisfies Record<string, { tokens: number; windowMs: number; burst: number }>;

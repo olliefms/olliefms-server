@@ -691,6 +691,29 @@ notes and how to look into a message that did not arrive, with the
 `olliefms email` commands:
 [docs/operations/email-and-branding.md](docs/operations/email-and-branding.md).
 
+## Broker tracking
+
+A load can be shared with the customer (a broker or shipper) through tracking
+links: a public page and its JSON on the company's own address, showing the
+carrier's name and logo, the load and reference numbers, a status, each stop's
+appointment, ETA, arrival and departure, and where the truck is while the load
+is under way (rounded to about 1 km unless the load's precise switch is on).
+Never the driver, the truck, rates, documents or notes. A customer's defaults
+(share or not, precise or not, and who gets a link) are copied onto each new
+load; the office turns a load's tracking off and on (off pauses every link),
+adds and revokes links, copies a link's URL at any time, and emails a link
+with a one-click unsubscribe.
+
+| | Owner, dispatcher | Others |
+|---|---|---|
+| A load's tracking (`/v1/loads/{id}/tracking`) | read and change (`loads:read`, `loads:write`) | with those scopes |
+| A customer's tracking defaults (`/v1/customers/{id}/tracking`) | read and change (`customers:read`, `customers:write`) | with those scopes |
+| The page `/track/{token}` and `/v1/tracking/{token}` | anyone with the link | anyone with the link |
+
+Settings (`TRACKING_EXPIRE_AFTER_DELIVERY_DAYS`, `TRACKING_MAX_DAYS`, both per
+tenant), limits, privacy and how to look into a link:
+[docs/operations/tracking.md](docs/operations/tracking.md).
+
 ## Documents and driver resources
 
 Documents (`/v1/documents`) are the papers of the business: rate

@@ -152,7 +152,7 @@ tenant's push subscriptions, whichever `--tenant` it runs in, and its
 
 ## Settings per tenant
 
-Environment variables are the instance's settings. Five of them are fleet
+Environment variables are the instance's settings. Seven of them are fleet
 preferences, and a tenant may set its own value, which wins for that tenant:
 
 | Setting | What it is |
@@ -162,6 +162,8 @@ preferences, and a tenant may set its own value, which wins for that tenant:
 | `GEOFENCE_DWELL_SECONDS` | how long inside or outside before a time is written |
 | `RUNNING_LATE_NOTIFY_MINUTES` | how late an ETA must be to notify |
 | `COMPLIANCE_NOTICE_DAYS` | days before a compliance date to notify |
+| `TRACKING_EXPIRE_AFTER_DELIVERY_DAYS` | days after final delivery that tracking links stop |
+| `TRACKING_MAX_DAYS` | days after it is made that a tracking link stops, whatever else |
 
 ```bash
 olliefms --tenant acme tenant settings list            # its value and the instance's

@@ -17,7 +17,8 @@ deployments.
 ## Placement
 `src/core/http/limiter.ts` (the buckets), applied only by `mountRateLimits` in
 `src/app.ts`, the composition root. Each route is declared either by the core
-(`CORE_LIMITED_ROUTES` in `src/app.ts`: device unlock, both modes) or by the built-in
+(`CORE_LIMITED_ROUTES` in `src/app.ts`: device unlock and the public tracking page and
+JSON, both modes) or by the built-in
 identity provider (`BuiltinAccounts.limitedRoutes`, built in `src/idp/limits.ts`, built-in
 mode only). `src/idp` names `LimitClass` and `LimitedRoute` only through
 `src/core/auth/public.ts` and never imports `limiter.ts`. better-auth's own `rateLimit`
@@ -43,7 +44,8 @@ exactly as it matches the handler, HEAD through GET.
   shipped compose file never produces it for a remote client: it trusts loopback and its
   gateway, and Caddy replaces `X-Forwarded-For`. Its cost: a deployment that misconfigures
   `TRUSTED_PROXIES` gets one instance-wide bucket per class, which any stranger can empty
-  (sign-in: a burst of 10 then 20 a minute; unlock: a burst of 30 then 60 a minute;
+  (sign-in: a burst of 10 then 20 a minute; unlock and the tracking page: a burst of 30
+  then 60 a minute;
   passkeys included). `RATE_LIMIT=off` or correct
   `TRUSTED_PROXIES` is the fix.
 - Over-broad trust is worse: a trusted peer the attacker can reach lets them name any

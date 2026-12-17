@@ -497,8 +497,25 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     if (!(await confirmConsent(db, signedIn.userId)))
       return fail("access_denied", "consent: account inactive");
     const location = await redirectOf(res);
-    if (location) return seeOther(location, res.headers.getSetCookie());
-    return fail("server_error", `consent: instance answered ${res.status}`);
+    if (!location) return fail("server_error", `consent: instance answered ${res.status}`);
+    const setCookies = res.headers.getSetCookie();
+    // Off this server only where authorize would have gone (mayRedirectTo): a
+    // denial stores no consent, so a dynamic client the user never allowed
+    // gets our error page, not the browser.
+    if (new URL(location, issuerOrigin()).origin !== issuerOrigin()) {
+      const clientId = query.get("client_id");
+      const client = clientId ? await findClient(db, clientId) : undefined;
+      if (!client || !(await mayRedirectTo(db, client, signedIn.userId))) {
+        const out = new Headers();
+        for (const cookie of setCookies) out.append("set-cookie", cookie);
+        const error = new URL(location).searchParams.get("error");
+        return errorPage(branding, errorCodeOf(error), {
+          detail: "consent: dynamic client before consent",
+          headers: out,
+        });
+      }
+    }
+    return seeOther(location, setCookies);
   });
 
   // ---- Sign-out (RP-initiated logout) ------------------------------------

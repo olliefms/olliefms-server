@@ -12,6 +12,7 @@ import {
 } from "../db/schema/index.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { loadDeliveredAt } from "../trips/coverage.js";
+import { takeSnapshot } from "./updates.js";
 
 // Who a load's tracking is shared with, and whether it is shared now
 // (decisions B5 to B8, B17; docs/STATE_MACHINES.md section 37). The only code
@@ -134,6 +135,8 @@ export async function setLoadSwitches(
 ): Promise<LoadSwitches> {
   const now = await loadSwitches(tx, loadId);
   const enabled = patch.enabled ?? now.enabled;
+  // Turned on: what the load is now is the baseline for pushed updates.
+  if (enabled && !now.enabled) await takeSnapshot(tx, loadId);
   const precise = patch.precise ?? now.precise;
   const [row] = await tx
     .insert(loadTracking)
@@ -228,6 +231,21 @@ export async function revokeLink(
     .where(and(eq(trackingLink.id, id), eq(trackingLink.loadId, loadId), isNull(trackingLink.revokedAt)))
     .returning();
   return row ?? (await findLink(tx, loadId, id));
+}
+
+export async function setLinkPreferences(
+  tx: Tx,
+  id: string,
+  patch: { updateTypes?: string[] | null | undefined; positionMinutes?: number | null | undefined },
+): Promise<LinkRow> {
+  const set: Partial<LinkRow> = {};
+  if (patch.updateTypes !== undefined) set.updateTypes = patch.updateTypes;
+  if (patch.positionMinutes !== undefined) set.positionMinutes = patch.positionMinutes;
+  const [row] = Object.keys(set).length
+    ? await tx.update(trackingLink).set(set).where(eq(trackingLink.id, id)).returning()
+    : await tx.select().from(trackingLink).where(eq(trackingLink.id, id));
+  if (!row) throw new Error("setLinkPreferences: the link is gone");
+  return row;
 }
 
 export async function linkByToken(db: Pick<Db, "select">, token: string): Promise<LinkRow | undefined> {

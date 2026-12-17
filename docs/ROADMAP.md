@@ -148,7 +148,12 @@ they landed with R22 rather than waiting for a release.
     reuse R25's sender (signing, retries as jobs, SSRF guard, delivery log,
     auto-disable); email goes through the new outbound email. Payload is a
     stable, versioned shape built from the journal, with the same exclusions
-    as the link. EDI 214 is a later channel (see EDI above).
+    as the link. EDI 214 is a later channel (see EDI above). As built
+    (B12 to B16): a once-a-minute job derives updates from the journal by
+    comparing each tracked load's view with a snapshot; customer webhooks
+    (up to 5, own table and log, R25 signing and SSRF guard) choose types
+    and a position interval; email links get combined updates at most every
+    10 minutes and may ask for a position every 2 or 4 hours.
   - *Outbound email* also lets R25's notifications add email as a channel,
     and is what settlements' invoice delivery sends with. It is a core
     service with its own log, not part of tracking, and keeps each message's

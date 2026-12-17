@@ -1452,8 +1452,44 @@ Since migration 0049 (R26, decisions B5 to B11 and B17; operations: docs/operati
 Invariants:
 
 - **T1.** Only an active link shows the load; a paused one shows only the carrier; revoked and expired answer 410 and unknown tokens 404, the same for the page and the JSON.
-- **T2.** What a link shows is built from an allow-list (`src/tracking/view.ts`): never a driver, truck, trailer, rate, document, note, instruction or check call.
+- **T2.** What a link shows is built from an allow-list (`src/tracking/view.ts`): never a driver, truck, trailer, rate, document, note, instruction or check call. Pushed updates (section 38) add only a check call's status and delay reason.
 - **T3.** A position is shown only while a dispatched, live trip carrying the load has one of its stops not yet departed and the load is not delivered or cancelled, only a point taken since that dispatch and under two hours old, rounded to 0.01 degree unless `load_tracking.precise`.
 - **T4.** A token is 256 random bits (`olltr_` and 43 base64url characters), unique per tenant, and looked up only in the request's tenant. It is kept as is, so the office can copy the URL at any time (decision B6 as changed).
 - **T5.** Email about a load goes only to an active email link whose holder has not unsubscribed (`unsubscribed_at`), through `queueEmail`, with List-Unsubscribe one-click headers.
 - **T6.** Customer defaults (`customer_tracking`, `customer_tracking_contact`) affect only loads created or moved after the change.
+
+## 38. Tracking update and webhook delivery
+
+Since migration 0050 (R26, decisions B12 to B16; operations: docs/operations/tracking.md). The `tracking.tick` job (`src/tracking/updates.ts`, default lane, one instance job that visits each tenant and requeues itself a minute later) follows the event journal from the tenant setting `tracking.events_cursor` (`load.updated`, `trip.updated`, `check_call.created`), compares each touched load's `trackingView` with its `tracking_snapshot`, and writes one `tracking_update` per change. Explicit: `tracking_update.type`, `tracking_webhook.status` and `tracking_webhook_delivery.status` (CHECK).
+
+Updates:
+
+| Event | Update |
+| --- | --- |
+| tracking switched on | none (a snapshot is taken: only what follows is pushed) |
+| status reaches dispatched, not cancelled | `dispatched` |
+| a stop's actual arrival or departure appears | `arrived`, `departed` (at that time) |
+| a stop's ETA moves 30 minutes or more since the last one sent, 30 minutes or more after it, before arrival | `eta_changed` |
+| a check call on a trip carrying the load | `check_call` (status and delay reason) |
+| status becomes delivered or cancelled | `delivered`, `cancelled` |
+| older than 30 days | deleted |
+
+Webhook delivery (`tracking_webhook_delivery`, sent by the `tracking.webhook` job, delivery lane, `src/tracking/webhooks.ts`):
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | an update of a type the customer's active webhook carries, or a position due at its interval | pending (one job; unique per webhook and update or minute) |
+| pending | 2xx | succeeded (`last_success_at` on the webhook, failure count reset) |
+| pending | another answer, a refused target or a network error | pending (retried on the R25 schedule) |
+| pending | 410 Gone | failed; the webhook disabled |
+| pending | the eighth failure | failed; the webhook disabled when failures run on with no success for 3 days |
+| pending | the webhook deleted or disabled, `WEBHOOKS=off`, or the load's tracking off | skipped |
+| any | older than `WEBHOOK_LOG_RETENTION_DAYS` | deleted (by the tick) |
+
+Invariants:
+
+- **U1.** Nothing that changes a load or trip writes an update: only the tick derives them, after commit, from the journal and the view, under a per-tenant advisory lock. On a tenant's first run the cursor starts at the journal's head.
+- **U2.** A webhook body's `load` is the link view (section 37, T2 and T3), and `link` a tracking link of kind link the server keeps for that webhook on the load. Its `id` (`trk_<update id>`) is the `webhook-id` on every attempt.
+- **U3.** A tracking webhook's URL is checked by the R25 SSRF guard on create, change and every attempt; its secret is shown only by create and rotate (both refuse Idempotency-Key) and never logged or audited.
+- **U4.** An email link gets updates made after it was, of the types it chose (default every type but position), at most one message every 10 minutes (`last_update_email_at`), only while active and not unsubscribed. `updates_through` moves in the same transaction that queues the message, only if unchanged, so two ticks never send twice.
+- **U5.** A position goes out only when the view would show one, the point is newer than the last one sent, and the recipient's interval (webhook 15 to 240 minutes, email 120 or 240) has passed.

@@ -18,6 +18,7 @@ const SYSTEM_CALLERS = [
   "src/positions/prune.ts", // queues the instance prune job
   "src/tenancy/cli.ts", // olliefms tenant ...
   "src/tenancy/context.ts", // defines it
+  "src/tracking/updates.ts", // queues the instance tracking.tick job
   "src/webhooks/cli.ts", // push rotate-key: the instance's VAPID key and every tenant's subscriptions
 ];
 

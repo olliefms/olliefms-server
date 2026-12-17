@@ -704,14 +704,23 @@ load; the office turns a load's tracking off and on (off pauses every link),
 adds and revokes links, copies a link's URL at any time, and emails a link
 with a one-click unsubscribe.
 
+Changes are also pushed: on dispatch, each arrival and departure, check calls,
+ETA moves of 30 minutes or more, delivery and cancellation (and, if asked, the
+truck's position at an interval), a customer's webhooks get a signed POST with
+the load's view and a link, and each email link gets a message, combining
+updates into at most one every 10 minutes and stopping on unsubscribe.
+
 | | Owner, dispatcher | Others |
 |---|---|---|
 | A load's tracking (`/v1/loads/{id}/tracking`) | read and change (`loads:read`, `loads:write`) | with those scopes |
 | A customer's tracking defaults (`/v1/customers/{id}/tracking`) | read and change (`customers:read`, `customers:write`) | with those scopes |
+| A customer's tracking webhooks (`/v1/customers/{id}/tracking/webhooks`) | read and change (`customers:read`, `customers:write`) | with those scopes |
 | The page `/track/{token}` and `/v1/tracking/{token}` | anyone with the link | anyone with the link |
 
 Settings (`TRACKING_EXPIRE_AFTER_DELIVERY_DAYS`, `TRACKING_MAX_DAYS`, both per
-tenant), limits, privacy and how to look into a link:
+tenant; webhooks follow `WEBHOOKS`, `WEBHOOK_ALLOW_HTTP`,
+`WEBHOOK_ALLOWED_CIDRS` and `WEBHOOK_LOG_RETENTION_DAYS`), egress, limits,
+privacy and how to look into a link or a webhook:
 [docs/operations/tracking.md](docs/operations/tracking.md).
 
 ## Documents and driver resources

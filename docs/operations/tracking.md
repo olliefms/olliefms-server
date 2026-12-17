@@ -2,9 +2,10 @@
 
 R26 lets a carrier share a load's progress with its customer (a broker or
 shipper) through **tracking links**: a public page, `/track/{token}`, and the
-same as JSON, `/v1/tracking/{token}`, on the company's own address. Pushed
-updates by webhook and email come in a later release. Decisions: issue #49;
-state machine: [STATE_MACHINES.md section 37](../STATE_MACHINES.md).
+same as JSON, `/v1/tracking/{token}`, on the company's own address, and
+**pushed updates** to the customer's own system (webhooks) and people (email).
+Decisions: issue #49; state machines: [STATE_MACHINES.md sections 37 and
+38](../STATE_MACHINES.md).
 
 ## What the customer sees
 
@@ -19,8 +20,9 @@ state machine: [STATE_MACHINES.md section 37](../STATE_MACHINES.md).
   delivery is departed, and only a point under two hours old. It is rounded to
   0.01 degree (about 1 km) unless the load's **precise** switch is on.
 
-Never the driver, the truck or trailer, rates, documents, notes, special
-instructions or check calls. The page has no script, refreshes itself every
+Never the driver, the truck or trailer, rates, documents, notes or special
+instructions. Pushed updates add only a check call's status and delay reason,
+never its notes, location or temperatures. The page has no script, refreshes itself every
 minute, and is sent with `Cache-Control: no-store`, `X-Robots-Tag: noindex`,
 `Referrer-Policy: no-referrer` and a Content-Security-Policy that allows only
 its own stylesheet and images from the same host.
@@ -50,6 +52,83 @@ Tracking is per load and **off by default**.
 Scopes: `loads:read` to see a load's tracking, `loads:write` to change it
 (owner and dispatcher by default), `customers:read`/`customers:write` for a
 customer's defaults. Drivers and devices see none of it.
+
+## Pushed updates
+
+Once a minute the `tracking.tick` job (default lane, one job for the instance
+that visits each tenant) follows the event journal from where it last stopped
+and, for each load with tracking **on**, compares what its page would show with
+what it showed last time. Each change becomes one update:
+
+| Type | When |
+| --- | --- |
+| `dispatched` | the load's first trip is dispatched |
+| `arrived`, `departed` | a stop's actual arrival or departure is recorded |
+| `eta_changed` | a stop's ETA moves by 30 minutes or more (at most every 30 minutes a stop, until arrival) |
+| `check_call` | the driver or office records a check call (status and delay reason only) |
+| `delivered` | the final delivery is departed |
+| `cancelled` | the load is cancelled |
+| `position` | the truck's position, at an interval the recipient chose (see below) |
+
+Turning a load's tracking on takes a snapshot first, so only what happens
+afterwards is pushed. While it is off nothing is pushed, and webhook deliveries
+already queued are skipped. Updates are kept 30 days.
+
+### Webhooks
+
+A customer's system gets its loads' updates by webhook. Up to 5 per customer:
+
+- `POST /v1/customers/{id}/tracking/webhooks` `{url, description?, types?,
+  positionMinutes?}`. The answer carries the signing **secret**, shown this
+  once (an `Idempotency-Key` is refused, so a replay never shows it again).
+  `types` null means every type; `positionMinutes` is 15, 30, 60, 120 or 240
+  (left out: 60; null: no positions).
+- `PATCH .../webhooks/{webhookId}` changes it, or `{enabled: true|false}`
+  switches it on or off (on again resets its failure count).
+- `POST .../webhooks/{webhookId}/rotate-secret` gives a new secret; the old one
+  also signs for a day, so the receiver can switch over.
+- `GET .../webhooks/{webhookId}/deliveries` is its delivery log.
+- `DELETE .../webhooks/{webhookId}` removes it.
+
+Each POST is signed like the notification webhooks (Standard Webhooks:
+`webhook-id`, `webhook-timestamp`, `webhook-signature`; see
+[notifications-and-webhooks.md](notifications-and-webhooks.md)), with a JSON
+body `{id, type: "tracking.<type>", version: 1, occurredAt, update, load,
+link}`, where `load` is the same `tracking.v1` view as `/v1/tracking/{token}`
+and `link` is a tracking link the server keeps on the load for that webhook (it
+shows on the load as a link of kind `link`). A position adds `position`. The
+`id` is stable across retries, so a receiver can drop duplicates.
+
+Delivery runs in the delivery lane with the R25 rules: the URL is resolved and
+refused when it points at a private or reserved address (`WEBHOOK_ALLOW_HTTP`
+and `WEBHOOK_ALLOWED_CIDRS` apply), no redirect is followed, a failure is
+retried up to 8 times over about a day, a `410 Gone` switches the webhook off
+at once, and failures with no success for 3 days switch it off. `WEBHOOKS=off`
+turns tracking webhooks off too. Deliveries are logged and pruned after
+`WEBHOOK_LOG_RETENTION_DAYS`.
+
+### Email
+
+Each active **email** link whose holder has not unsubscribed gets the load's
+updates made since the link was, in one message at most every 10 minutes
+(updates in between are combined: "Load 123 (ref PO-9): 3 updates"). By
+default every type but `position`. The office can choose per link:
+
+```http
+PATCH /v1/loads/{id}/tracking/links/{linkId}
+{"updateTypes": ["arrived", "delivered"], "positionMinutes": 120}
+```
+
+`updateTypes` null means the default; `positionMinutes` is null (none), 120 or
+240 for email. Every message has one-click unsubscribe, and needs the tenant's
+email to be set up ([email-and-branding.md](email-and-branding.md)).
+
+### Positions
+
+A position goes out only while the page would show one (from dispatch until
+the final delivery is departed, a point under two hours old, rounded unless
+the load is precise), only when there is a point newer than the last one sent,
+and no more often than the recipient's interval.
 
 ## How long a link lasts
 
@@ -85,10 +164,19 @@ the others (README, "Per-network limits"). Opens are counted on the link
 - Migration 0049 adds `customer_tracking`, `customer_tracking_contact`,
   `load_tracking` and `tracking_link`, all with row-level security. Nothing
   else changes for existing loads: they have no links and tracking off.
+- Migration 0050 adds `tracking_snapshot`, `tracking_update`,
+  `tracking_webhook` and `tracking_webhook_delivery` (row-level security) and
+  update preferences on `tracking_link`. The `tracking.tick` job is queued at
+  boot; on its first run in a tenant it starts at the journal's head, so no
+  history is pushed after an upgrade.
 - The page is served on each tenant's base URL, so the reverse proxy must pass
   `/track/*` through to the server as it does `/v1/*` and `/brand/*`.
-- No new egress: tracking calls no outside service. Emailing a link uses the
-  email settings ([email-and-branding.md](email-and-branding.md)).
+- Egress: tracking webhooks POST to the URLs customers give, from the server,
+  like the notification webhooks. A firewall that blocks outbound HTTPS blocks
+  them (their log shows the error); `WEBHOOKS=off` turns them off. Email uses
+  the email settings ([email-and-branding.md](email-and-branding.md)).
+- No new environment variables: pushed updates use the webhook and email
+  settings already there.
 - Multiple instances need nothing extra; use `RATE_LIMIT_STORE=postgres` to
   share the limits.
 
@@ -102,3 +190,11 @@ the others (README, "Per-network limits"). Opens are counted on the link
 - A customer lost a link: copy its URL again from the load, or add a new one.
 - Someone who should no longer see a load: revoke their link, or switch the
   load's tracking off to pause every link at once.
+- A customer's system gets nothing: check the webhook's `status` and
+  `disabledReason` and its delivery log (`lastStatusCode`, `lastError`), and
+  that the load's tracking is on. Switch it on again once their receiver
+  works.
+- A recipient gets no email updates: the link must be an active email link
+  that has not unsubscribed, the types it chose must include the update, and
+  the tenant's email must be working (`email_message` shows each one queued
+  with purpose `tracking.update`).

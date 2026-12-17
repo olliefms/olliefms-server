@@ -141,7 +141,8 @@ they landed with R22 rather than waiting for a release.
     copy the URL at any time, a per-load precise switch shows the exact
     position, the position window runs from dispatch until the final
     delivery is departed, and opens are limited per client network. An
-    estimated ETA on the page is later work.
+    estimated ETA on the page is later work, and so is a place name ("near
+    Jackson, TN") beside a coarse position (#81).
   - *Pushed updates.* Tracking contacts on the customer, with a per-load
     override (the broker's agent or a different tracking desk). Webhooks
     reuse R25's sender (signing, retries as jobs, SSRF guard, delivery log,

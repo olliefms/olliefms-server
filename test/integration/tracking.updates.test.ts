@@ -194,7 +194,7 @@ describe("tracking webhooks", () => {
       "validation",
     );
     const hook = await ok(send(owner, "POST", base, { url: HOOK_URL, description: "Broker TMS" }), 201);
-    expect(hook).toMatchObject({ url: HOOK_URL, status: "active", positionMinutes: 60, types: null });
+    expect(hook).toMatchObject({ url: HOOK_URL, status: "active", positionMinutes: null, types: null });
     expect(hook.secret).toMatch(/^whsec_/);
     const listed = (await ok(send(dispatcher, "GET", base))) as unknown as { items: Rec[] };
     expect(listed.items.map((h) => h.id)).toContain(hook.id);
@@ -237,6 +237,14 @@ describe("tracking webhooks", () => {
     // Never the driver, the truck or the rate.
     expect(one.body).not.toContain("Driver ");
     expect(one.body).not.toContain("TU-UNIT");
+    // Nothing happened: nothing sent, however long it is.
+    const before = clock;
+    await tick(11);
+    await tick(61);
+    await drain();
+    expect(hooked).toHaveLength(1);
+    // Back, so later points stay inside the two-hour window.
+    clock = before;
     // The webhook's link is one link of kind link on the load, kept.
     const links = (await ok(send(owner, "GET", `/v1/loads/${load.id}/tracking`))).links as Rec[];
     expect(links.filter((l) => l.kind === "link")).toHaveLength(1);
@@ -410,6 +418,8 @@ describe("tracking positions", () => {
     const other = (await ok(send(owner, "POST", "/v1/customers", { name: "Where Co" }), 201)).id;
     const base = `/v1/customers/${other}/tracking/webhooks`;
     await ok(send(owner, "POST", base, { url: HOOK_URL, positionMinutes: 15, types: ["delivered"] }), 201);
+    // Left to its default, a webhook gets no positions.
+    await ok(send(owner, "POST", base, { url: `${HOOK_URL}/quiet`, types: ["delivered"] }), 201);
     const { load, truck } = await underWay(other);
     const device = await enrol(t, owner, { truckId: truck.id, name: `Tablet ${n}` });
     const { headers } = await unlock(t.app, device.device.id, device.secret);
@@ -443,6 +453,7 @@ describe("tracking positions", () => {
     await tick(11);
     await drain();
     expect(positions()).toHaveLength(3);
+    expect(positions().every((h) => !h.target.url.href.endsWith("/quiet"))).toBe(true);
     void load;
   });
 

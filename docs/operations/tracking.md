@@ -82,7 +82,7 @@ A customer's system gets its loads' updates by webhook. Up to 5 per customer:
   positionMinutes?}`. The answer carries the signing **secret**, shown this
   once (an `Idempotency-Key` is refused, so a replay never shows it again).
   `types` null means every type; `positionMinutes` is 15, 30, 60, 120 or 240
-  (left out: 60; null: no positions).
+  (left out or null: no timed positions, the default; a recipient opts in).
 - `PATCH .../webhooks/{webhookId}` changes it, or `{enabled: true|false}`
   switches it on or off (on again resets its failure count).
 - `POST .../webhooks/{webhookId}/rotate-secret` gives a new secret; the old one
@@ -125,10 +125,17 @@ email to be set up ([email-and-branding.md](email-and-branding.md)).
 
 ### Positions
 
-A position goes out only while the page would show one (from dispatch until
-the final delivery is departed, a point under two hours old, rounded unless
-the load is precise), only when there is a point newer than the last one sent,
-and no more often than the recipient's interval.
+Timed positions are **off** for every recipient unless it asks for them (a
+webhook's or email link's `positionMinutes`). When on, a position goes out
+only while the page would show one (from dispatch until the final delivery is
+departed, a point under two hours old, rounded unless the load is precise),
+only when there is a point newer than the last one sent, and no more often
+than the recipient's interval.
+
+Nothing is sent when nothing happened: an email or webhook delivery is made
+only for a new update of a type the recipient takes, or a due position it
+asked for. The 10-minute email window only combines updates; it never sends
+on its own.
 
 ## How long a link lasts
 

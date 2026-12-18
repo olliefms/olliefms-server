@@ -145,7 +145,7 @@ const WebhookIn = z
       .refine((n) => (POSITION_MINUTES as readonly number[]).includes(n), "must be 15, 30, 60, 120 or 240")
       .nullable()
       .optional()
-      .openapi({ description: "Left out: 60. null: no position updates" }),
+      .openapi({ description: "Left out or null: no timed position updates (the default)" }),
   })
   .strict()
   .openapi("TrackingWebhookCreate");
@@ -931,7 +931,7 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         url: input.url,
         description: input.description?.trim() || null,
         types: input.types ? [...new Set(input.types)] : null,
-        positionMinutes: input.positionMinutes === undefined ? 60 : input.positionMinutes,
+        positionMinutes: input.positionMinutes ?? null,
       });
       return { ...presentHook(hook), secret: hook.secret };
     });

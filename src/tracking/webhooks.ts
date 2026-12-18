@@ -40,7 +40,6 @@ export const RETRY_SCHEDULE_MS = [5_000, 300_000, 1_800_000, 7_200_000, 18_000_0
 export const AUTO_DISABLE_FAILURES = 10;
 export const AUTO_DISABLE_MS = 3 * 86_400_000;
 const PREVIOUS_SECRET_MS = 86_400_000;
-export const DEFAULT_WEBHOOK_POSITION_MINUTES = 60;
 
 // ---- the office's writes ----
 
@@ -325,7 +324,7 @@ export async function queueWebhookPositions(db: Db, deps: TickDeps, now: Date): 
         )
         .orderBy(desc(trackingWebhookDelivery.createdAt))
         .limit(1);
-      const every = (hook.positionMinutes ?? DEFAULT_WEBHOOK_POSITION_MINUTES) * 60_000;
+      const every = (hook.positionMinutes as number) * 60_000;
       if (last && now.getTime() - last.at.getTime() < every - 30_000) continue;
       const record = await findLoad(db, l.id);
       if (!record) continue;

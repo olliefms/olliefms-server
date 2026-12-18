@@ -232,7 +232,7 @@ An email link's choices: PATCH /v1/loads/{id}/tracking/links/{linkId} `{updateTy
 positionMinutes?: 120 | 240 | null}` (`loads:write`; 409 `link-not-email`); each link shows `updateTypes` and
 `positionMinutes`. Email updates go at most every 10 minutes, combined. A customer's webhooks (at most 5;
 `customers:read` to list, `customers:write` to change): GET and POST /v1/customers/{id}/tracking/webhooks `{url,
-description?, types?: [type] | null, positionMinutes?: 15|30|60|120|240 | null}` (201 with `secret`, shown once;
+description?, types?: [type] | null, positionMinutes?: 15|30|60|120|240 | null}` (positions off unless set) (201 with `secret`, shown once;
 Idempotency-Key refused; 409 `too-many-webhooks`), PATCH and DELETE .../webhooks/{webhookId} (`{enabled}` switches
 it), POST .../webhooks/{webhookId}/rotate-secret (the new `secret`; the old one signs for a day), GET
 .../webhooks/{webhookId}/deliveries. Each delivery is a Standard Webhooks signed POST `{id, type: tracking.<type>,

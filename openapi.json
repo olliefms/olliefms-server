@@ -1421,7 +1421,7 @@
           },
           "positionMinutes": {
             "type": ["integer", "null"],
-            "description": "Left out: 60. null: no position updates"
+            "description": "Left out or null: no timed position updates (the default)"
           }
         },
         "required": ["url"],
@@ -1458,7 +1458,7 @@
           },
           "positionMinutes": {
             "type": ["integer", "null"],
-            "description": "Left out: 60. null: no position updates"
+            "description": "Left out or null: no timed position updates (the default)"
           },
           "enabled": {
             "type": "boolean",

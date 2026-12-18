@@ -88,3 +88,9 @@ export async function revokeUserCredentials(
     ...(consents ? { consents: consents.length } : {}),
   };
 }
+
+// A built-in user changes their own display name (PATCH /v1/me): the account
+// keeps the same name its principal shows. The caller holds the user's lock.
+export async function renameBuiltinUser(tx: Tx, userId: string, name: string): Promise<void> {
+  await tx.update(userTable).set({ name }).where(eq(userTable.id, userId));
+}

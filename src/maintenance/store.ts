@@ -10,6 +10,7 @@ import {
   type MaintenanceCategory,
   type MaintenanceStatus,
   maintenanceAssignment,
+  maintenanceDefect,
   maintenanceProgram,
   maintenanceRecord,
   maintenanceService,
@@ -37,6 +38,8 @@ export type MaintenanceRow = typeof maintenanceRecord.$inferSelect;
 export type MaintenanceCosts = { approved: number; submitted: number; expenseIds: string[] };
 export type MaintenanceRecordView = MaintenanceRow & {
   documentIds: string[];
+  // The defects this job repairs (MA6).
+  defectIds: string[];
   costs: MaintenanceCosts;
   unitNumber: string;
 };
@@ -61,6 +64,8 @@ export type MaintenanceFields = {
   annualInspection?: boolean | undefined;
   outOfService?: boolean | undefined;
   documentIds?: string[] | undefined;
+  // The drivers' defects this job repairs; replaces the list.
+  defectIds?: string[] | undefined;
 };
 
 export type MaintenanceInput = MaintenanceFields & {
@@ -183,8 +188,8 @@ async function setDocuments(tx: Tx, w: MaintenanceWriter, id: string, ids: strin
 
 // ---- the unit's out-of-service flag (MA4) ----
 
-const outReason = (description: string) => {
-  const text = `Maintenance: ${description}`;
+const outReason = (description: string, prefix = "Maintenance") => {
+  const text = `${prefix}: ${description}`;
   return text.length > 500 ? `${text.slice(0, 497)}...` : text;
 };
 
@@ -193,30 +198,142 @@ const setUnit = (tx: Tx, actor: SignedIn, unit: Unit, patch: Parameters<typeof u
     ? updateTruck(tx, actor, unit.id, patch, now)
     : updateTrailer(tx, actor, unit.id, patch as Parameters<typeof updateTrailer>[3], now);
 
-// Puts the unit out of service for this record, unless it already is. Returns
-// the moment the record set it, or null when it was out already.
-async function holdOutOfService(tx: Tx, actor: SignedIn, unit: Unit, description: string, now: Date) {
+// Puts the unit out of service for this record (or defect), unless it
+// already is. Returns the moment it set it, or null when it was out already.
+export async function holdOutOfService(
+  tx: Tx,
+  actor: SignedIn,
+  unit: Unit,
+  description: string,
+  now: Date,
+  prefix = "Maintenance",
+) {
   const u = await unitRow(tx, unit);
   if (!u || u.outOfServiceAt !== null) return null;
   const after = await setUnit(
     tx,
     actor,
     unit,
-    { outOfService: true, outOfServiceReason: outReason(description) },
+    { outOfService: true, outOfServiceReason: outReason(description, prefix) },
     now,
   );
   return after?.outOfServiceAt ?? null;
 }
 
-// Puts the unit back in service if this record took it out and nobody has
-// changed the flag since.
-async function releaseOutOfService(tx: Tx, actor: SignedIn, row: MaintenanceRow, now: Date) {
+// Puts the unit back in service if this record (or defect) took it out and
+// nobody has changed the flag since.
+export async function releaseOutOfService(
+  tx: Tx,
+  actor: SignedIn,
+  row: Pick<MaintenanceRow, "truckId" | "trailerId" | "outOfServiceSetAt">,
+  now: Date,
+) {
   if (!row.outOfServiceSetAt) return;
   const unit = unitOf(row);
   const u = await unitRow(tx, unit);
   if (u?.outOfServiceAt && u.outOfServiceAt.getTime() === row.outOfServiceSetAt.getTime()) {
     await setUnit(tx, actor, unit, { outOfService: false }, now);
   }
+}
+
+// ---- the defects a job repairs (MA6) ----
+
+const DEFECT_EVENT = "maintenance_defect" as const;
+
+const defectEvent = (tx: Tx, actor: SignedIn, type: string, id: string, payload: Record<string, unknown>) =>
+  writeEvent(tx, {
+    type: `${DEFECT_EVENT}.${type}`,
+    entityKind: DEFECT_EVENT,
+    entityId: id,
+    actor,
+    payload,
+  });
+
+// Points these defects (on the record's unit, not resolved) at the record and
+// the others it named back to open. Returns whether anything changed.
+async function setDefects(tx: Tx, actor: SignedIn, row: MaintenanceRow, ids: string[], now: Date) {
+  const wanted = [...new Set(ids)];
+  const unitCol = row.truckId ? maintenanceDefect.truckId : maintenanceDefect.trailerId;
+  const unitId = (row.truckId ?? row.trailerId) as string;
+  if (wanted.length) {
+    const found = await tx
+      .select({ id: maintenanceDefect.id, unit: unitCol, status: maintenanceDefect.status })
+      .from(maintenanceDefect)
+      .where(inArray(maintenanceDefect.id, wanted))
+      .for("update");
+    for (const id of wanted) {
+      const d = found.find((f) => f.id === id);
+      if (!d || d.unit !== unitId) throw unavailable("defectIds", `No defect ${id} on this unit`);
+      if (d.status === "resolved") throw unavailable("defectIds", `The defect ${id} is resolved`);
+    }
+  }
+  const current = await tx
+    .select({ id: maintenanceDefect.id })
+    .from(maintenanceDefect)
+    .where(and(eq(maintenanceDefect.maintenanceId, row.id), ne(maintenanceDefect.status, "resolved")));
+  const gone = current.map((d) => d.id).filter((id) => !wanted.includes(id));
+  const have = new Set(current.map((d) => d.id));
+  const added = wanted.filter((id) => !have.has(id));
+  if (gone.length) {
+    await tx
+      .update(maintenanceDefect)
+      .set({ maintenanceId: null, updatedAt: now })
+      .where(inArray(maintenanceDefect.id, gone));
+  }
+  if (added.length) {
+    await tx
+      .update(maintenanceDefect)
+      .set({ maintenanceId: row.id, updatedAt: now })
+      .where(inArray(maintenanceDefect.id, added));
+  }
+  for (const id of added) defectEvent(tx, actor, "scheduled", id, { maintenanceId: row.id });
+  for (const id of gone) defectEvent(tx, actor, "unscheduled", id, { maintenanceId: row.id });
+  return gone.length + added.length > 0;
+}
+
+// The record was completed: its defects are repaired, and any unit a defect
+// took out of service goes back (unless someone changed the flag since).
+async function resolveDefects(tx: Tx, actor: SignedIn, id: string, now: Date) {
+  const open = await tx
+    .select()
+    .from(maintenanceDefect)
+    .where(and(eq(maintenanceDefect.maintenanceId, id), ne(maintenanceDefect.status, "resolved")))
+    .for("update");
+  for (const d of open) {
+    await releaseOutOfService(tx, actor, d, now);
+    await tx
+      .update(maintenanceDefect)
+      .set({
+        resolvedAt: now,
+        resolvedBy: actor.principalId,
+        resolution: "repaired",
+        outOfServiceSetAt: null,
+        updatedAt: now,
+      })
+      .where(eq(maintenanceDefect.id, d.id));
+    defectEvent(tx, actor, "resolved", d.id, { resolution: "repaired", maintenanceId: id });
+  }
+}
+
+// The record was cancelled: its defects are open again.
+async function releaseDefects(tx: Tx, actor: SignedIn, id: string, now: Date) {
+  const open = await tx
+    .update(maintenanceDefect)
+    .set({ maintenanceId: null, updatedAt: now })
+    .where(and(eq(maintenanceDefect.maintenanceId, id), ne(maintenanceDefect.status, "resolved")))
+    .returning({ id: maintenanceDefect.id });
+  for (const d of open) defectEvent(tx, actor, "unscheduled", d.id, { maintenanceId: id });
+}
+
+// The record was reopened after completion: the defects it repaired are
+// scheduled again. A unit they took out of service stays in.
+async function unresolveDefects(tx: Tx, actor: SignedIn, id: string, now: Date) {
+  const back = await tx
+    .update(maintenanceDefect)
+    .set({ resolvedAt: null, resolvedBy: null, resolution: null, updatedAt: now })
+    .where(and(eq(maintenanceDefect.maintenanceId, id), eq(maintenanceDefect.resolution, "repaired")))
+    .returning({ id: maintenanceDefect.id });
+  for (const d of back) defectEvent(tx, actor, "reopened", d.id, { maintenanceId: id });
 }
 
 // ---- writes ----
@@ -290,6 +407,10 @@ export async function createMaintenance(
     .returning({ id: maintenanceRecord.id });
   if (!created) throw new Error("createMaintenance: insert returned no row");
   if (input.documentIds?.length) await setDocuments(tx, w, created.id, input.documentIds);
+  if (input.defectIds?.length) {
+    const [row] = await tx.select().from(maintenanceRecord).where(eq(maintenanceRecord.id, created.id));
+    await setDefects(tx, w.actor, row as MaintenanceRow, input.defectIds, now);
+  }
   if (input.outOfService) {
     const setAt = await holdOutOfService(tx, w.actor, unit, input.description, now);
     if (setAt) {
@@ -305,6 +426,7 @@ export async function createMaintenance(
     category: input.category,
     serviceId: input.serviceId ?? null,
     outOfService: input.outOfService === true,
+    defectIds: input.defectIds ? [...new Set(input.defectIds)] : [],
   });
   if (input.completion) {
     return (await completeMaintenance(
@@ -375,16 +497,24 @@ export async function updateMaintenance(
     set.outOfServiceSetAt = null;
     outChanged = true;
   }
-  if (!Object.keys(set).length && !docsChanged) return was;
-  if (Object.keys(set).length) {
+  if (patch.defectIds !== undefined && finished) {
+    throw maintenanceState(`A ${before.status} record takes no defects; reopen it first`);
+  }
+  const defectsChanged =
+    patch.defectIds !== undefined &&
+    [...new Set(patch.defectIds)].sort().join() !== [...was.defectIds].sort().join();
+  if (!Object.keys(set).length && !docsChanged && !defectsChanged) return was;
+  if (Object.keys(set).length || defectsChanged) {
     set.updatedAt = now;
     await tx.update(maintenanceRecord).set(set).where(eq(maintenanceRecord.id, id));
   }
   if (docsChanged && patch.documentIds) await setDocuments(tx, w, id, patch.documentIds);
+  if (defectsChanged && patch.defectIds) await setDefects(tx, w.actor, before, patch.defectIds, now);
   const record = (await findMaintenance(tx, id)) as MaintenanceRecordView;
   const names = [
     ...changed,
     ...(docsChanged ? ["documentIds"] : []),
+    ...(defectsChanged ? ["defectIds"] : []),
     ...(outChanged ? ["outOfService"] : []),
     ...(changed.includes("startedAt") ? ["status"] : []),
   ];
@@ -449,6 +579,7 @@ export async function completeMaintenance(
     await setUnit(tx, actor, unitOf(before), { inspectionDueOn: due }, now);
   }
   await tx.update(maintenanceRecord).set(set).where(eq(maintenanceRecord.id, id));
+  await resolveDefects(tx, actor, id, now);
   const record = (await findMaintenance(tx, id)) as MaintenanceRecordView;
   event(tx, actor, "completed", id, changePayload(MAINTENANCE_KIND, was, record, names));
   return record;
@@ -481,8 +612,14 @@ export async function cancelMaintenance(
       updatedAt: now,
     })
     .where(eq(maintenanceRecord.id, id));
+  await releaseDefects(tx, actor, id, now);
   const record = (await findMaintenance(tx, id)) as MaintenanceRecordView;
-  const names = ["status", "cancelled", ...(before.outOfServiceSetAt ? ["outOfService"] : [])];
+  const names = [
+    "status",
+    "cancelled",
+    ...(before.outOfServiceSetAt ? ["outOfService"] : []),
+    ...(was.defectIds.length ? ["defectIds"] : []),
+  ];
   event(tx, actor, "cancelled", id, changePayload(MAINTENANCE_KIND, was, record, names));
   return record;
 }
@@ -511,6 +648,7 @@ export async function reopenMaintenance(
       updatedAt: now,
     })
     .where(eq(maintenanceRecord.id, id));
+  if (before.status === "completed") await unresolveDefects(tx, actor, id, now);
   const record = (await findMaintenance(tx, id)) as MaintenanceRecordView;
   event(
     tx,
@@ -578,6 +716,11 @@ async function decorate(db: Pick<Tx, "select">, rows: MaintenanceRow[]): Promise
     .from(expense)
     .where(and(inArray(expense.maintenanceId, ids), ne(expense.status, "voided")))
     .orderBy(asc(expense.id));
+  const defects = await db
+    .select({ id: maintenanceDefect.id, maintenanceId: maintenanceDefect.maintenanceId })
+    .from(maintenanceDefect)
+    .where(inArray(maintenanceDefect.maintenanceId, ids))
+    .orderBy(asc(maintenanceDefect.id));
   const truckIds = rows.flatMap((r) => (r.truckId ? [r.truckId] : []));
   const trailerIds = rows.flatMap((r) => (r.trailerId ? [r.trailerId] : []));
   const units = new Map<string, string>();
@@ -605,6 +748,7 @@ async function decorate(db: Pick<Tx, "select">, rows: MaintenanceRow[]): Promise
       ...r,
       unitNumber: units.get((r.truckId ?? r.trailerId) as string) ?? "",
       documentIds: links.filter((l) => l.maintenanceId === r.id).map((l) => l.documentId),
+      defectIds: defects.filter((d) => d.maintenanceId === r.id).map((d) => d.id),
       costs: { approved: approved / 100, submitted: submitted / 100, expenseIds: mine.map((c) => c.id) },
     };
   });

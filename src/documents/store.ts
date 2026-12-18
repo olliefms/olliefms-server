@@ -35,6 +35,7 @@ import {
   type LinkKind,
   load,
   loadStop,
+  maintenanceDefect,
   maintenanceRecord,
   terminal,
   trailer,
@@ -155,6 +156,7 @@ const COLUMN: Record<LinkKind, keyof typeof documentLink.$inferInsert> = {
   customer: "customerId",
   expense: "expenseId",
   maintenance: "maintenanceId",
+  defect: "defectId",
 };
 
 const badLink = (detail: string) =>
@@ -194,6 +196,7 @@ async function checkLinks(tx: Tx, links: LinkRef[]) {
     customer: [customer, customer.id],
     expense: [expense, expense.id],
     maintenance: [maintenanceRecord, maintenanceRecord.id],
+    defect: [maintenanceDefect, maintenanceDefect.id],
   } as const;
   for (const kind of LINK_KINDS) {
     const ids = links.filter((l) => l.kind === kind).map((l) => l.id);

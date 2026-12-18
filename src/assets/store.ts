@@ -66,7 +66,7 @@ const COMMON = [
   "registrationExpiresOn",
 ] as const;
 const TRUCK_ONLY = ["model", "ownership", "ownerName"] as const;
-const TRAILER_ONLY = ["type", "lengthFeet", "ownership", "ownerName"] as const;
+const TRAILER_ONLY = ["type", "lengthFeet", "ownership", "ownerName", "needsReview"] as const;
 
 export type AssetInput = {
   unitNumber: string;
@@ -93,6 +93,8 @@ export type TrailerInput = AssetInput & {
   lengthFeet?: number | null | undefined;
   ownership?: string | undefined;
   ownerName?: string | null | undefined;
+  // A driver added it (ME3): false once the office has checked it.
+  needsReview?: boolean | undefined;
 };
 type Patch<T> = { [K in keyof T]?: T[K] | undefined } & { archived?: boolean | undefined };
 export type TruckPatch = Patch<TruckInput>;

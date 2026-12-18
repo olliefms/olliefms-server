@@ -2,6 +2,12 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { DriverClassification } from "../db/schema/index.js";
+import {
+  type EmergencyContact,
+  emergencyContactOf,
+  type MailingAddress,
+  mailingAddressOf,
+} from "../drivers/contact.js";
 import type { DriverWithSeat } from "../drivers/store.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
@@ -37,6 +43,8 @@ export type DriverView = {
   notes: string | null;
   hasPet: boolean | null;
   smokes: boolean | null;
+  emergencyContact: EmergencyContact | null;
+  mailingAddress: MailingAddress | null;
   declaredAt: string | null;
   payRates: PayRates;
   archived: boolean;
@@ -65,6 +73,8 @@ const BASE = fields<DriverView>()(
   "notes",
   "hasPet",
   "smokes",
+  "emergencyContact",
+  "mailingAddress",
   "declaredAt",
   "archived",
   "archivedAt",
@@ -112,6 +122,8 @@ function viewOf(row: DriverWithSeat): DriverView {
     notes: row.notes,
     hasPet: row.hasPet,
     smokes: row.smokes,
+    emergencyContact: emergencyContactOf(row),
+    mailingAddress: mailingAddressOf(row),
     declaredAt: row.declaredAt?.toISOString() ?? null,
     payRates: payRatesOf(row),
     archived: row.archivedAt !== null,

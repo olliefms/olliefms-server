@@ -3,7 +3,13 @@ import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachFilter, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { Tx } from "../db/client.js";
-import { type DocumentType, DRIVER_UPLOAD_TYPES, expense, MONEY_DOCUMENT_TYPES } from "../db/schema/index.js";
+import {
+  type DocumentType,
+  DRIVER_UPLOAD_TYPES,
+  expense,
+  MONEY_DOCUMENT_TYPES,
+  maintenanceDefect,
+} from "../db/schema/index.js";
 import {
   type AudienceRef,
   DOCUMENT_KIND,
@@ -23,7 +29,8 @@ import { fields, internal, present } from "./present.js";
 // - Money documents (rate confirmation, accessorial, invoice backup) need
 //   rates:read as well, whatever the reach: without it they are not there.
 // - blobs:write uploads and changes any document; blobs:write:self uploads a
-//   driver's paper types to its own trips and expenses, and changes its own upload for a
+//   driver's paper types to its own trips and expenses (and photos to defects it
+//   reported), and changes its own upload for a
 //   day after.
 // - blobs:delete archives any document; an uploader archives its own for a
 //   day after (src/documents/store.ts refuses one that backs a live invoice).
@@ -75,6 +82,15 @@ async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]
         .from(expense)
         .where(eq(expense.id, link.id));
       if (!row || !inReach(reach, { driverProfileIds: [row.driverId], truckId: null })) return false;
+      continue;
+    }
+    // A photo of a defect the caller reported (MA6).
+    if (link.kind === "defect") {
+      const [row] = await db
+        .select({ reportedBy: maintenanceDefect.reportedBy })
+        .from(maintenanceDefect)
+        .where(eq(maintenanceDefect.id, link.id));
+      if (!row || row.reportedBy !== p.principalId) return false;
       continue;
     }
     if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;

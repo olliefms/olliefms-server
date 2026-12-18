@@ -29,6 +29,12 @@ export const principal = pgTable(
     email: text("email"),
     emailVerified: boolean("email_verified").notNull().default(false),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    // Own preferences (decision ME1, PATCH /v1/me). Null: not set. A time
+    // zone is an IANA name; the server falls back to the home terminal's zone,
+    // then the company's. The API itself always answers in UTC and miles.
+    timeZone: text("time_zone"),
+    distanceUnit: text("distance_unit").$type<"mi" | "km">(),
+    language: text("language"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -39,5 +45,9 @@ export const principal = pgTable(
     uniqueIndex("principal_issuer_subject_unique").on(TENANT_COLUMN, table.issuer, table.subject),
     check("principal_kind", sql`${table.kind} in ('user', 'service', 'device')`),
     check("principal_status", sql`${table.status} in ('active', 'disabled')`),
+    check(
+      "principal_distance_unit",
+      sql`${table.distanceUnit} is null or ${table.distanceUnit} in ('mi', 'km')`,
+    ),
   ],
 );

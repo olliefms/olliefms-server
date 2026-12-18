@@ -9,6 +9,7 @@ import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fiel
 import { driverInUse, Problem, principalUnavailable } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { openTripOf } from "../trips/inUse.js";
+import { contactChanges, type EmergencyContactInput, type MailingAddressInput } from "./contact.js";
 
 // Every write to the driver table. Each runs in its caller's transaction,
 // takes the fleet lock first, and queues its events, written at commit. Seats are written by
@@ -37,6 +38,8 @@ export type DriverInput = {
   notes?: string | null | undefined;
   hasPet?: boolean | null | undefined;
   smokes?: boolean | null | undefined;
+  emergencyContact?: EmergencyContactInput | null | undefined;
+  mailingAddress?: MailingAddressInput | null | undefined;
   payRates?: PayRatesPatch | undefined;
 };
 
@@ -163,6 +166,7 @@ export async function createDriver(
         dateOfBirth: input.dateOfBirth ?? null,
         notes: input.notes ?? null,
         ...declarations(null, input, actor, now),
+        ...contactChanges(null, input).set,
         ...rates,
         createdBy: actor.principalId,
       })
@@ -229,11 +233,14 @@ export async function updateDriver(
   Object.assign(next, declarations(before, patch, actor, now));
   const rates = payRateChanges(before, patch.payRates);
   Object.assign(next, rates.set);
+  const contact = contactChanges(before, patch);
   const changed = Object.keys(next)
     .filter(
       (key) => !(rates.changed as string[]).includes(key) && key !== "declaredAt" && key !== "declaredBy",
     )
     .map((key) => (key === "archivedAt" ? "archived" : key));
+  Object.assign(next, contact.set);
+  changed.push(...contact.changed);
   if (rates.changed.length) changed.push("payRates");
   if (!changed.length) return { ...before, truckId };
   const [row] = await guardLink(tx.update(driver).set(next).where(eq(driver.id, id)).returning());

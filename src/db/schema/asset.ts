@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   date,
   doublePrecision,
@@ -118,6 +119,10 @@ export const trailer = pgTable(
     ownership: text("ownership").notNull().default("fleet"),
     // Whose it is, when it is not the fleet's.
     ownerName: text("owner_name"),
+    // Added by a driver while hooking it (decision ME3): who, and whether the
+    // office has looked at it since.
+    addedBy: uuid("added_by").references(() => principal.id),
+    needsReview: boolean("needs_review").notNull().default(false),
   },
   (table) => [
     uniqueIndex("trailer_unit_number_active")

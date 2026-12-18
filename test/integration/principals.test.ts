@@ -40,15 +40,18 @@ describe("the principal table", () => {
     expect(Object.keys(getTableColumns(principalTable)).sort()).toEqual([
       "createdAt",
       "displayName",
+      "distanceUnit",
       "email",
       "emailVerified",
       "id",
       "issuer",
       "kind",
+      "language",
       "lastSeenAt",
       "name",
       "status",
       "subject",
+      "timeZone",
       "updatedAt",
       "username",
     ]);

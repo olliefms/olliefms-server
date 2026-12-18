@@ -21,6 +21,7 @@ import {
 import { Provisioner } from "./core/auth/provisioning.js";
 import { allScopes, hasScope } from "./core/auth/scopes.js";
 import { RemoteUserinfo } from "./core/auth/userinfo.js";
+import { mountMeRoutes, Preferences, preferencesOf } from "./me/routes.js";
 import "./core/http/builtinRoutes.js";
 import { mountAssetRoutes } from "./assets/routes.js";
 import { rosterAt } from "./assets/store.js";
@@ -235,6 +236,9 @@ const Me = z.object({
         "The identity provider that issued the access token presented: the external issuer, or the built-in " +
         "one (IDP_ISSUER). Null for a device.",
     }),
+  preferences: Preferences.openapi({
+    description: "Your time zone, distance unit and language (PATCH /v1/me), and the zone the server uses",
+  }),
 });
 
 const meRoute = classifyRoute(
@@ -374,6 +378,7 @@ export function buildApp(given: AppDeps) {
       expiresAt: caller.expiresAt.toISOString(),
       // The issuer's URL: a built-in token's principal stores a marker instead.
       issuer: p.kind === "token" ? (p.issuer === BUILTIN_ISSUER ? builtinIssuerOf(bound) : p.issuer) : null,
+      preferences: await preferencesOf(bound.db, p),
       ...(p.kind === "device"
         ? {
             truck: { id: p.truckId },
@@ -397,6 +402,7 @@ export function buildApp(given: AppDeps) {
   mountTerminalRoutes(app, bound);
   mountFacilityRoutes(app, bound);
   mountDriverRoutes(app, bound);
+  mountMeRoutes(app, bound);
   mountAssetRoutes(app, bound);
   mountCustomerRoutes(app, bound);
   mountLoadRoutes(app, bound);

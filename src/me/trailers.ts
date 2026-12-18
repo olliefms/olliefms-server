@@ -1,0 +1,253 @@
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { createTrailer, crewOf, setTrailers } from "../assets/store.js";
+import type { SignedIn } from "../core/auth/principal.js";
+import type { Tx } from "../db/client.js";
+import { type TrailerOwnership, trailer, trailerHitch, trip, truck } from "../db/schema/index.js";
+import { lockFleet } from "../fleet/common.js";
+import { assetUnavailable, nameTaken, Problem } from "../http/problems.js";
+import { ownEquipment } from "../maintenance/defects.js";
+import { raiseNotification } from "../notifications/raise.js";
+import { updateTrip } from "../trips/store.js";
+
+// A driver or truck device hooks and drops trailers on its own truck (decision
+// ME3). It writes the same hitch history the office writes (setTrailers),
+// credited to the caller, and the truck's dispatched or in-transit trip takes
+// the new trailers. A trailer the fleet has never recorded is added while
+// hooking it (a Landstar BCO hooking a Landstar trailer), marked for the
+// office to check. A trailer the records place on another truck is hooked
+// anyway (records lag the yard); dispatch is told it moved.
+
+export type HookItem =
+  | { trailerId: string }
+  | {
+      unitNumber: string;
+      ownerName?: string | null | undefined;
+      ownership?: Exclude<TrailerOwnership, "fleet"> | undefined;
+      type?: string | undefined;
+      plate?: string | null | undefined;
+      plateState?: string | null | undefined;
+    };
+
+const noTruck = () =>
+  new Problem(
+    409,
+    "no-equipment",
+    "Conflict",
+    "You are not seated in a truck; ask dispatch to seat you first",
+  );
+
+const badInput = (path: string, message: string) =>
+  new Problem(400, "validation", "Validation Failed", "One or more fields are invalid", {
+    errors: [{ path, message }],
+  });
+
+const notOwnerMatch = (unit: string, owner: string | null) =>
+  nameTaken(
+    `Trailer ${unit} is already recorded${owner ? ` as ${owner}'s` : " as the fleet's"}; name it by its id, or ask the office`,
+  );
+
+// The trailer an item names: by id, or by unit number (with the owner when
+// it is not the fleet's), created when nothing matches.
+async function resolveItem(
+  tx: Tx,
+  actor: SignedIn,
+  item: HookItem,
+  i: number,
+  added: Array<{ id: string; unitNumber: string; ownerName: string | null }>,
+  now: Date,
+): Promise<string> {
+  if ("trailerId" in item) return item.trailerId;
+  const unit = item.unitNumber.trim();
+  const [found] = await tx
+    .select({
+      id: trailer.id,
+      ownership: trailer.ownership,
+      ownerName: trailer.ownerName,
+    })
+    .from(trailer)
+    .where(and(eq(sql`lower(${trailer.unitNumber})`, unit.toLowerCase()), isNull(trailer.archivedAt)));
+  const owner = item.ownerName?.trim() || null;
+  if (found) {
+    // The same trailer: the fleet's own by number, or the named owner's.
+    if (owner === null || (found.ownerName ?? "").toLowerCase() === owner.toLowerCase()) return found.id;
+    throw notOwnerMatch(unit, found.ownerName);
+  }
+  if (!owner || !item.ownership || !item.type) {
+    throw badInput(
+      `trailers.${i}`,
+      `No trailer ${unit} is recorded: give ownerName, ownership and type to add it`,
+    );
+  }
+  const created = await createTrailer(
+    tx,
+    actor,
+    {
+      unitNumber: unit,
+      type: item.type,
+      ownership: item.ownership,
+      ownerName: owner,
+      plate: item.plate ?? null,
+      plateState: item.plateState ?? null,
+    },
+    now,
+  );
+  await tx
+    .update(trailer)
+    .set({ addedBy: actor.principalId, needsReview: true })
+    .where(eq(trailer.id, created.id));
+  added.push({ id: created.id, unitNumber: created.unitNumber, ownerName: owner });
+  return created.id;
+}
+
+// Sets the trailers on the caller's truck, front to back.
+export async function hookOwnTrailers(
+  tx: Tx,
+  actor: SignedIn,
+  items: HookItem[],
+  dropFacilityId: string | undefined,
+  now = new Date(),
+) {
+  await lockFleet(tx);
+  const own = await ownEquipment(tx, actor);
+  if (!own.truckId) throw noTruck();
+  const truckId = own.truckId;
+  const added: Array<{ id: string; unitNumber: string; ownerName: string | null }> = [];
+  const ids: string[] = [];
+  for (const [i, item] of items.entries()) ids.push(await resolveItem(tx, actor, item, i, added, now));
+  const wanted = [...new Set(ids)];
+  // A driver never hooks a trailer that is out of service (an archived one
+  // setTrailers refuses).
+  if (wanted.length) {
+    const out = await tx
+      .select({ unitNumber: trailer.unitNumber })
+      .from(trailer)
+      .where(and(inArray(trailer.id, wanted), sql`${trailer.outOfServiceAt} is not null`));
+    if (out[0]) throw assetUnavailable(`Trailer ${out[0].unitNumber} is out of service`);
+  }
+  // Where each wanted trailer is hooked now, to tell dispatch of a move.
+  const elsewhere = wanted.length
+    ? await tx
+        .select({ trailerId: trailerHitch.trailerId, truckId: trailerHitch.truckId })
+        .from(trailerHitch)
+        .where(
+          and(
+            inArray(trailerHitch.trailerId, wanted),
+            isNull(trailerHitch.droppedAt),
+            ne(trailerHitch.truckId, truckId),
+          ),
+        )
+    : [];
+  const before = (await crewOf(tx, [truckId])).get(truckId)?.trailerIds ?? [];
+  const after = await setTrailers(tx, actor, truckId, wanted, { dropFacilityId }, now);
+  if (!after) throw noTruck();
+  // The truck's trip under way takes the same trailers.
+  if (before.join() !== after.trailerIds.join()) {
+    const [live] = await tx
+      .select({ id: trip.id })
+      .from(trip)
+      .where(and(eq(trip.truckId, truckId), inArray(trip.status, ["dispatched", "in_transit"])))
+      .orderBy(asc(trip.id))
+      .limit(1);
+    if (live) await updateTrip(tx, actor, live.id, { trailerIds: after.trailerIds }, now);
+  }
+  const numbers = new Map<string, string>();
+  const truckIds = [truckId, ...elsewhere.map((e) => e.truckId)];
+  for (const t of await tx
+    .select({ id: truck.id, n: truck.unitNumber })
+    .from(truck)
+    .where(inArray(truck.id, truckIds)))
+    numbers.set(t.id, t.n);
+  const trailerNumbers = new Map<string, string>();
+  if (wanted.length)
+    for (const t of await tx
+      .select({ id: trailer.id, n: trailer.unitNumber })
+      .from(trailer)
+      .where(inArray(trailer.id, wanted)))
+      trailerNumbers.set(t.id, t.n);
+  for (const a of added) {
+    raiseNotification(tx, {
+      type: "trailer.added_by_driver",
+      entity: { kind: "trailer", id: a.id },
+      data: {
+        trailerId: a.id,
+        unitNumber: a.unitNumber,
+        ownerName: a.ownerName,
+        truckNumber: numbers.get(truckId),
+      },
+      target: { kind: "holders" },
+      key: `trailer.added_by_driver:${a.id}`,
+    });
+  }
+  for (const e of elsewhere) {
+    raiseNotification(tx, {
+      type: "trailer.moved_by_driver",
+      entity: { kind: "trailer", id: e.trailerId },
+      data: {
+        trailerId: e.trailerId,
+        unitNumber: trailerNumbers.get(e.trailerId),
+        truckNumber: numbers.get(truckId),
+        fromTruckNumber: numbers.get(e.truckId),
+      },
+      target: { kind: "holders" },
+      key: `trailer.moved_by_driver:${e.trailerId}:${now.getTime()}`,
+    });
+  }
+  return { truckId, trailerIds: after.trailerIds, added: added.map((a) => a.id) };
+}
+
+// Trailers a driver may hook, by unit number (prefix, case ignored): the
+// fleet's own that are not hooked, and other owners' trailers the fleet has
+// recorded before. Each with where it was last dropped. Archived and
+// out-of-service trailers are left out.
+export async function availableTrailers(db: Pick<Tx, "select">, unit: string | undefined, limit: number) {
+  const prefix = (unit ?? "").trim().toLowerCase();
+  const rows = await db
+    .select({
+      id: trailer.id,
+      unitNumber: trailer.unitNumber,
+      type: trailer.type,
+      ownership: trailer.ownership,
+      ownerName: trailer.ownerName,
+      plate: trailer.plate,
+      plateState: trailer.plateState,
+    })
+    .from(trailer)
+    .where(
+      and(
+        isNull(trailer.archivedAt),
+        sql`${trailer.outOfServiceAt} is null`,
+        prefix
+          ? sql`lower(${trailer.unitNumber}) like ${`${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`
+          : undefined,
+        sql`not exists (select 1 from trailer_hitch h where h.trailer_id = ${trailer.id} and h.dropped_at is null)`,
+      ),
+    )
+    .orderBy(asc(sql`lower(${trailer.unitNumber})`), asc(trailer.id))
+    .limit(limit);
+  if (!rows.length) return [];
+  const last = await db
+    .select({
+      trailerId: trailerHitch.trailerId,
+      droppedAt: trailerHitch.droppedAt,
+      droppedFacilityId: trailerHitch.droppedFacilityId,
+    })
+    .from(trailerHitch)
+    .where(
+      and(
+        inArray(
+          trailerHitch.trailerId,
+          rows.map((r) => r.id),
+        ),
+        sql`${trailerHitch.id} = (select h.id from trailer_hitch h where h.trailer_id = "trailer_hitch"."trailer_id"
+          order by h.hooked_at desc, h.id desc limit 1)`,
+      ),
+    );
+  return rows.map((r) => {
+    const h = last.find((x) => x.trailerId === r.id);
+    return {
+      ...r,
+      droppedAt: h?.droppedAt ?? null,
+      droppedFacilityId: h?.droppedFacilityId ?? null,
+    };
+  });
+}

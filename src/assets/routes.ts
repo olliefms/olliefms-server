@@ -102,6 +102,12 @@ const Trailer = z
         "shipper's pool trailer. other: anyone else's.",
     }),
     ownerName: z.string().nullable().openapi({ description: "Whose it is, when it is not the fleet's" }),
+    addedBy: z.string().nullable().openapi({
+      description: "The driver or truck device that added it while hooking it; null: the office",
+    }),
+    needsReview: z.boolean().openapi({
+      description: "Added by a driver and not yet checked by the office; PATCH false once checked",
+    }),
     truckId: z.string().nullable().openapi({ description: "The truck it is hooked to now" }),
     droppedAt: z
       .string()
@@ -202,7 +208,16 @@ const TrailerCreate = z
   .strict()
   .openapi("TrailerCreate");
 
-const TrailerPatch = TrailerCreate.partial().extend({ archived }).strict().openapi("TrailerPatch");
+const TrailerPatch = TrailerCreate.partial()
+  .extend({
+    archived,
+    needsReview: z
+      .boolean()
+      .optional()
+      .openapi({ description: "false: the office has checked a driver's trailer" }),
+  })
+  .strict()
+  .openapi("TrailerPatch");
 
 const effectiveAt = z
   .string()

@@ -62,6 +62,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `drivers:delete` | `olliefms:drivers:delete` | all | O F | in use | Hard-delete a driver profile that has no history |
 | `assets:read` | `olliefms:assets:read` | all | O F D S | in use | Read trucks and trailers |
 | `assets:write` | `olliefms:assets:write` | all | O F D S | in use | Create and update trucks and trailers; set a truck's seated roster and hooked trailers |
+| `assets:write:self` | `olliefms:assets:write:self` | own | O F V T | in use | Hook and drop trailers on own truck (the one seated in, or a device's), adding a trailer the fleet has never recorded |
 | `assets:delete` | `olliefms:assets:delete` | all | O F | in use | Hard-delete a truck or trailer that has no history |
 | `positions:read` | `olliefms:positions:read` | all | O F D | in use | Read vehicle and driver positions |
 | `positions:write` | `olliefms:positions:write` | all | - | in use; service accounts only | Ingest positions from a telematics integration |
@@ -85,6 +86,8 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `maintenance:read` | `olliefms:maintenance:read` | all | O F D S | in use | Read maintenance records, programs, what is due and maintenance costs (costs need expenses:read too) |
 | `maintenance:write` | `olliefms:maintenance:write` | all | O F D S | in use | Create, work, complete and cancel maintenance records; manage maintenance programs |
 | `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | in use | Delete a maintenance record entered by mistake (one with no expenses or documents) |
+| `maintenance:read:self` | `olliefms:maintenance:read:self` | own | O F V T | in use | Read open defects and maintenance due on own equipment, without costs |
+| `maintenance:write:self` | `olliefms:maintenance:write:self` | own | O F V T | in use | Report a defect on own truck or a trailer hooked to it, and acknowledge open ones |
 | `compliance:read` | `olliefms:compliance:read` | all | O F D S | in use | Unmask a driver's date of birth and licence number; read permits and insurance records |
 | `compliance:write` | `olliefms:compliance:write` | all | O F S | reserved: BACKFILL #399 | Create and update permits and insurance records |
 | `hos:read` | `olliefms:hos:read` | all | - | backlog | Deferred: read hours-of-service records |

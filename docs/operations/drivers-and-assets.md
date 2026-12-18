@@ -49,6 +49,15 @@ environment variable. It also adds two built-in roles, `billing` and `safety`
 external identity provider, add the two roles there if you want them; nothing
 changes for accounts that do not hold them.
 
+Migration 0053 adds, all nullable or with a default: the driver's emergency
+contact and mailing address columns on `driver`; `added_by` and
+`needs_review` (default false) on `trailer`; and `time_zone`,
+`distance_unit` and `language` on `principal` (a person's preferences, set
+with `PATCH /v1/me`). It adds no environment variable. It adds the
+`assets:write:self` scope (drivers hooking trailers, below) to the `driver`
+role and the truck device bundle; a device keeps the scopes it was enrolled
+with, so enrol existing devices again to give them it.
+
 ## Roles
 
 | Role | Can do here |
@@ -95,6 +104,7 @@ Who may change each field of a driver profile:
 |---|---|
 | `phone`, `email` | the driver, or the fleet |
 | `hasPet`, `smokes` (the driver's declarations) | the driver, or the fleet |
+| `emergencyContact` (`name`, `phone`, `relationship`), `mailingAddress` (`line1`, `line2`, `city`, `state`, `postalCode`, `country`, US when left out) | the driver, or the fleet |
 | `name`, `terminalId`, `principalId`, `notes` | the fleet |
 | `licenseNumber`, `licenseState`, `licenseExpiresOn` | the fleet |
 | `cdlClass` (A, B or C), `cdlEndorsements` (H, N, P, S, T, X) | the fleet |
@@ -217,6 +227,38 @@ owner-operators and local drivers come with settlements, after R25 (see
   `driver-in-use` or `asset-in-use`: archive it instead.
 - **Retiring a terminal**: move or archive the drivers, trucks and trailers
   based there first; otherwise 409 `terminal-in-use`.
+
+## Drivers hooking trailers
+
+Since migration 0053 a driver (and a truck device) hooks and drops trailers on
+their own truck, as v2's driver portal allowed. Seats stay the office's.
+
+- `GET /v1/me/equipment` shows the truck the driver is seated in (a device:
+  its truck), its trailers front to back, open defects and maintenance due. No
+  costs, owners or pay rates.
+- `GET /v1/me/equipment/trailers/available?unit=` finds trailers to hook: the
+  fleet's own not hooked to a truck, and other owners' trailers recorded
+  before, with where each was last dropped.
+- `PUT /v1/me/equipment/trailers` sets the whole list, by `trailerId` or by
+  `unitNumber` (with `ownerName` for another owner's trailer), and
+  `dropFacilityId` for where the ones taken off were left. It writes the same
+  hitch history as `PUT /v1/trucks/{id}/trailers`, credited to the driver, and
+  the truck's dispatched or in-transit trip takes the new trailers.
+- **A trailer nobody recorded** (a Landstar BCO hooking a Landstar trailer) is
+  added on the spot when the driver gives `ownerName`, `ownership` (`carrier`,
+  `customer` or `other`; never `fleet`) and `type`, plus the plate if they
+  have it. It is marked `needsReview: true` with `addedBy`, and the office is
+  told (`trailer.added_by_driver`). Check it and `PATCH /v1/trailers/{id}`
+  with `needsReview: false`; a mistyped duplicate is archived. The same unit
+  number and owner again is the same trailer; the same number under another
+  owner is refused (409 `name-taken`).
+- **A trailer the records place on another truck** is hooked anyway (records
+  lag the yard): that truck's hitch ends and dispatch is told
+  (`trailer.moved_by_driver`). Only an archived or out-of-service trailer is
+  refused (409 `asset-unavailable`).
+- It needs `assets:write:self`, in the `driver` role and the truck device
+  bundle. A device enrolled before migration 0053 keeps its old scopes: enrol
+  it again.
 
 ## Truck devices
 

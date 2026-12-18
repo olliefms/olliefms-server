@@ -253,7 +253,14 @@ describe("the driver's own profile", () => {
   it("lets a linked driver read their profile and change only the driver-editable fields", async () => {
     const mine = await ok(send(driverUser, "GET", "/v1/me/driver"));
     expect(mine.name).toBe("Linked Lou");
-    expect(mine.editableFields).toEqual(["phone", "email", "hasPet", "smokes"]);
+    expect(mine.editableFields).toEqual([
+      "phone",
+      "email",
+      "hasPet",
+      "smokes",
+      "emergencyContact",
+      "mailingAddress",
+    ]);
     expect(mine).not.toHaveProperty("payRates");
     // A driver sees their own identity details without compliance:read.
     expect(mine).toHaveProperty("dateOfBirth");

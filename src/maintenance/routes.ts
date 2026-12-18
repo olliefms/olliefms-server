@@ -25,6 +25,7 @@ import { canReadDocument } from "../policy/documents.js";
 import { presentMaintenance, presentProgram } from "../policy/maintenance.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { COST_GROUPS, maintenanceCosts } from "./costs.js";
+import { mountDefectRoutes } from "./defectRoutes.js";
 import { DUE_STATES, dueItems } from "./due.js";
 import {
   addProgramUnits,
@@ -104,6 +105,7 @@ const Maintenance = z
       description: "This record holds its unit out of service until it is completed or cancelled",
     }),
     documentIds: z.array(z.string()),
+    defectIds: z.array(z.string()).openapi({ description: "The drivers' defects this job repairs" }),
     costs: z
       .object({
         approved: z.number().openapi({ description: "US dollars, approved expenses naming this record" }),
@@ -151,6 +153,10 @@ const fieldShapes = {
     .array(idField)
     .max(20)
     .openapi({ description: "Documents the caller can read; replaces the list" }),
+  defectIds: z.array(idField).max(50).openapi({
+    description:
+      "Defects on the same unit, not resolved, that this job repairs; replaces the list. Completing the job resolves them",
+  }),
 };
 
 const CompleteFields = {
@@ -179,6 +185,7 @@ const CreateBody = z
     annualInspection: fieldShapes.annualInspection.optional(),
     outOfService: fieldShapes.outOfService.optional(),
     documentIds: fieldShapes.documentIds.optional(),
+    defectIds: fieldShapes.defectIds.optional(),
     complete: z.object(CompleteFields).strict().optional().openapi({
       description: "Record work already done, completed at once",
     }),
@@ -222,7 +229,7 @@ const Intervals = z.object({
   everyDays: z.number().int().nullable(),
 });
 
-const Due = z
+export const Due = z
   .object({
     unitKind: z.enum(MAINTENANCE_UNIT_KINDS),
     unitId: z.string(),
@@ -972,7 +979,8 @@ export function mountMaintenanceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: App
     }, authority.config);
     return c.body(null, 204);
   });
-  // Last: /v1/maintenance/{id} would otherwise take /due, /costs and /programs.
+  mountDefectRoutes(app, deps);
+  // Last: /v1/maintenance/{id} would otherwise take /due, /costs, /programs and /defects.
   app.openapi(getRoute, async (c) => {
     const p = caller(c);
     const id = idOf(c.req.valid("param").id);

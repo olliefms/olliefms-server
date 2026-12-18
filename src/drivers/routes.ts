@@ -49,6 +49,41 @@ const TERMINATED =
   "The last day of employment, YYYY-MM-DD, kept apart from archiving (driver files are kept three years after " +
   "it). On and after it the driver cannot be seated in a truck.";
 
+const EmergencyContactSchema = z
+  .object({ name: z.string(), phone: z.string(), relationship: z.string().nullable() })
+  .openapi("EmergencyContact");
+const MailingAddressSchema = z
+  .object({
+    line1: z.string(),
+    line2: z.string().nullable(),
+    city: z.string(),
+    state: z.string(),
+    postalCode: z.string(),
+    country: z.string().openapi({ description: "ISO 3166-1 alpha-2" }),
+  })
+  .openapi("MailingAddress");
+const EmergencyContactIn = z
+  .object({
+    name: singleLine(200),
+    phone: singleLine(40),
+    relationship: optionalLine(60).optional(),
+  })
+  .strict();
+const MailingAddressIn = z
+  .object({
+    line1: singleLine(200),
+    line2: optionalLine(200).optional(),
+    city: singleLine(100),
+    state: singleLine(60),
+    postalCode: singleLine(20),
+    country: z
+      .string()
+      .regex(/^[A-Z]{2}$/)
+      .optional()
+      .openapi({ description: "ISO 3166-1 alpha-2; US when left out" }),
+  })
+  .strict();
+
 const Driver = z
   .object({
     id: z.string(),
@@ -94,6 +129,12 @@ const Driver = z
       .boolean()
       .nullable()
       .openapi({ description: "Smokes or vapes. Null: not declared yet. Driver-editable." }),
+    emergencyContact: EmergencyContactSchema.nullable().openapi({
+      description: "Whom to call in an emergency. Driver-editable.",
+    }),
+    mailingAddress: MailingAddressSchema.nullable().openapi({
+      description: "Where to send the driver's mail. Driver-editable.",
+    }),
     declaredAt: z.string().datetime().nullable().openapi({
       description: "When hasPet or smokes last changed, by the driver or the fleet",
     }),
@@ -110,6 +151,12 @@ const Driver = z
   .openapi("Driver");
 
 const fieldsIn = {
+  emergencyContact: EmergencyContactIn.nullable().openapi({
+    description: "Replaces the whole contact; null clears it",
+  }),
+  mailingAddress: MailingAddressIn.nullable().openapi({
+    description: "Replaces the whole address; null clears it",
+  }),
   principalId: idField.nullable().openapi({
     description:
       "A user's principal id (409 principal-unavailable for a missing one, a device or service account, or one " +
@@ -174,6 +221,8 @@ const CreateBody = z
     notes: fieldsIn.notes.optional(),
     hasPet: fieldsIn.hasPet.optional(),
     smokes: fieldsIn.smokes.optional(),
+    emergencyContact: fieldsIn.emergencyContact.optional(),
+    mailingAddress: fieldsIn.mailingAddress.optional(),
     payRates: fieldsIn.payRates,
   })
   .strict()
@@ -199,6 +248,8 @@ const PatchBody = z
     notes: fieldsIn.notes.optional(),
     hasPet: fieldsIn.hasPet.optional(),
     smokes: fieldsIn.smokes.optional(),
+    emergencyContact: fieldsIn.emergencyContact.optional(),
+    mailingAddress: fieldsIn.mailingAddress.optional(),
     payRates: fieldsIn.payRates,
     archived: z
       .boolean()
@@ -345,6 +396,8 @@ const OwnPatch = z
     email: fieldsIn.email.optional(),
     hasPet: fieldsIn.hasPet.optional(),
     smokes: fieldsIn.smokes.optional(),
+    emergencyContact: fieldsIn.emergencyContact.optional(),
+    mailingAddress: fieldsIn.mailingAddress.optional(),
   } satisfies Record<DriverEditableField, z.ZodTypeAny>)
   .strict()
   .openapi("DriverOwnPatch");

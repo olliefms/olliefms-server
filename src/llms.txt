@@ -528,7 +528,7 @@ newest first; `type`, `loadId`, `loadStopId`, `tripId`, `tripStopId`, `driverId`
 `customerId`, `tag`, `q`,
 `archived`) and GET /v1/documents/{id} need `blobs:read` (every document) or `blobs:read:self`. PATCH
 /v1/documents/{id} changes only what it names (`links` and `audience` are whole lists). DELETE archives (204): an
-archived document leaves the lists unless `archived=true`, and a `:self` caller no longer reads it; one backing a live invoice is 409 `document-in-use`.
+archived document leaves the lists unless `archived=true`, and a `:self` caller no longer reads it; one backing a live invoice is 409 `document-in-use`, as is a PATCH whose links no longer reach that invoice's load.
 `blobs:write` changes any document and `blobs:delete` archives any; others change and archive their own upload for
 24 hours. Money documents (rate_confirmation, accessorial, invoice_backup) also need `rates:read`, else they are
 absent. A `:self` caller (driver, truck device) sees what it uploaded, what is linked to its own trips not

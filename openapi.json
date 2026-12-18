@@ -38497,7 +38497,7 @@
         "tags": ["documents"],
         "operationId": "documents.update",
         "summary": "Change a document's type, title, notes, expiry, tags or links",
-        "description": "Changes only the fields named; links replace the whole list. blobs:write:self changes only its own upload, for a day after it was made, and keeps it on its own trips. Accepts Idempotency-Key.",
+        "description": "Changes only the fields named; links replace the whole list. New links for a document that backs a live invoice must still reach that invoice's load. blobs:write:self changes only its own upload, for a day after it was made, and keeps it on its own trips. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -38655,7 +38655,7 @@
             }
           },
           "409": {
-            "description": "An archived document (document-archived), or idempotency-in-progress",
+            "description": "An archived document (document-archived), links that would take the document off a load it backs a live invoice for (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

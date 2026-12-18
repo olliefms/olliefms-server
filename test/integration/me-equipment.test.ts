@@ -1,0 +1,437 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { principal } from "../../src/db/schema/index.js";
+import { type TestApp, testApp } from "../helpers/app.js";
+import { enrol, unlock } from "../helpers/devices.js";
+import { createUser } from "../helpers/fixtures.js";
+import { accessTokenFor } from "../helpers/tokens.js";
+
+// The rest of /v1/me (decisions ME1-ME5) and driver defect reports (MA6).
+
+const PASSWORD = "correct horse battery";
+const PROBLEM = "https://olliefms.org/problems/";
+
+type H = Record<string, string>;
+type Rec = { id: string; [k: string]: unknown };
+
+let t: TestApp;
+let owner: H;
+let dispatcher: H;
+let customerId: string;
+let pickup: string;
+let delivery: string;
+let n = 0;
+
+function send(h: H, method: string, path: string, body?: unknown) {
+  return t.app.request(path, {
+    method,
+    headers: { ...h, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function ok(res: Response | Promise<Response>, status = 200): Promise<Rec> {
+  const r = await res;
+  expect(r.status, await r.clone().text()).toBe(status);
+  return r.status === 204 ? ({} as Rec) : ((await r.json()) as Rec);
+}
+
+async function refused(res: Response | Promise<Response>, status: number, slug: string) {
+  const r = await res;
+  expect(r.status, await r.clone().text()).toBe(status);
+  expect(((await r.json()) as { type: string }).type).toBe(`${PROBLEM}${slug}`);
+}
+
+const newTruck = async () => {
+  n += 1;
+  return ok(send(owner, "POST", "/v1/trucks", { unitNumber: `ME-${n}` }), 201);
+};
+const newTrailer = async (extra: Record<string, unknown> = {}) => {
+  n += 1;
+  return ok(send(owner, "POST", "/v1/trailers", { unitNumber: `MER-${n}`, type: "dry_van", ...extra }), 201);
+};
+
+// A driver with their own sign-in, linked to a driver profile, seated in a
+// fresh truck unless seat is false.
+async function crew(seat = true) {
+  n += 1;
+  const username = `me-drv-${n}`;
+  await createUser(t, { username, password: PASSWORD, roles: ["driver"] });
+  const [pr] = await t.db
+    .select({ id: principal.id })
+    .from(principal)
+    .where(eq(principal.username, username));
+  const driver = await ok(
+    send(owner, "POST", "/v1/drivers", { name: `Me Driver ${n}`, principalId: pr?.id }),
+    201,
+  );
+  const truck = seat ? await newTruck() : null;
+  if (truck) await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [driver.id] }));
+  const headers = (await accessTokenFor(t, username)).headers;
+  return { headers, driver, truck, principalId: pr?.id as string };
+}
+
+beforeAll(async () => {
+  t = await testApp();
+  await createUser(t, { username: "me-owner", password: PASSWORD, roles: ["owner"] });
+  await createUser(t, { username: "me-dispatcher", password: PASSWORD, roles: ["dispatcher"] });
+  owner = (await accessTokenFor(t, "me-owner")).headers;
+  dispatcher = (await accessTokenFor(t, "me-dispatcher")).headers;
+  customerId = (await ok(send(owner, "POST", "/v1/customers", { name: "Me Shipper" }), 201)).id;
+  const place = async (name: string) =>
+    (
+      await ok(
+        send(owner, "POST", "/v1/facilities", {
+          name,
+          address: { line1: "1 Main St", city: "Memphis", state: "TN" },
+          lat: 35.1,
+          lng: -90,
+          timezone: "America/Chicago",
+        }),
+        201,
+      )
+    ).id;
+  pickup = await place("Me pickup");
+  delivery = await place("Me delivery");
+});
+afterAll(async () => {
+  await t?.stop();
+});
+
+describe("preferences (ME1)", () => {
+  it("keeps an optional time zone, distance unit and language, with the zone the server uses", async () => {
+    const me = await crew(false);
+    const before = await ok(send(me.headers, "GET", "/v1/me"));
+    expect(before.preferences).toMatchObject({ timeZone: null, distanceUnit: null, language: null });
+    expect(["terminal", "company", "default"]).toContain((before.preferences as Rec).effectiveTimeZoneSource);
+
+    await refused(send(me.headers, "PATCH", "/v1/me", { timeZone: "Mars/Olympus" }), 400, "validation");
+    await refused(send(me.headers, "PATCH", "/v1/me", { distanceUnit: "furlong" }), 400, "validation");
+    await refused(send(me.headers, "PATCH", "/v1/me", { nickname: "x" }), 400, "validation");
+
+    const set = await ok(
+      send(me.headers, "PATCH", "/v1/me", {
+        timeZone: "America/Denver",
+        distanceUnit: "km",
+        language: "es-MX",
+        displayName: "Juan on the road",
+      }),
+    );
+    expect(set).toMatchObject({
+      displayName: "Juan on the road",
+      preferences: {
+        timeZone: "America/Denver",
+        distanceUnit: "km",
+        language: "es-MX",
+        effectiveTimeZone: "America/Denver",
+        effectiveTimeZoneSource: "user",
+      },
+    });
+    const after = await ok(send(me.headers, "GET", "/v1/me"));
+    expect(after.displayName).toBe("Juan on the road");
+    const cleared = await ok(send(me.headers, "PATCH", "/v1/me", { timeZone: null }));
+    expect((cleared.preferences as Rec).timeZone).toBeNull();
+    expect((cleared.preferences as Rec).effectiveTimeZoneSource).not.toBe("user");
+    expect((cleared.preferences as Rec).distanceUnit).toBe("km");
+  });
+
+  it("refuses a truck device", async () => {
+    const truck = await newTruck();
+    const enrolled = await enrol(t, owner, { truckId: truck.id, name: "Cab tablet" });
+    const device = await unlock(t.app, enrolled.device.id, enrolled.secret);
+    await refused(send(device.headers, "PATCH", "/v1/me", { distanceUnit: "km" }), 403, "insufficient_scope");
+    const me = await ok(send(device.headers, "GET", "/v1/me"));
+    expect((me.preferences as Rec).timeZone).toBeNull();
+  });
+});
+
+describe("emergency contact and mailing address (ME4)", () => {
+  it("lets a driver keep them and the office read them", async () => {
+    const me = await crew(false);
+    const own = await ok(
+      send(me.headers, "PATCH", "/v1/me/driver", {
+        emergencyContact: { name: "Maria", phone: "+1 901 555 0100", relationship: "spouse" },
+        mailingAddress: { line1: "12 Oak St", city: "Memphis", state: "TN", postalCode: "38103" },
+      }),
+    );
+    expect(own.emergencyContact).toEqual({ name: "Maria", phone: "+1 901 555 0100", relationship: "spouse" });
+    expect(own.mailingAddress).toEqual({
+      line1: "12 Oak St",
+      line2: null,
+      city: "Memphis",
+      state: "TN",
+      postalCode: "38103",
+      country: "US",
+    });
+    expect(own.editableFields).toContain("emergencyContact");
+    await refused(
+      send(me.headers, "PATCH", "/v1/me/driver", { emergencyContact: { name: "Maria" } }),
+      400,
+      "validation",
+    );
+    const office = await ok(send(dispatcher, "GET", `/v1/drivers/${me.driver.id}`));
+    expect((office.emergencyContact as Rec).name).toBe("Maria");
+    const gone = await ok(send(me.headers, "PATCH", "/v1/me/driver", { mailingAddress: null }));
+    expect(gone.mailingAddress).toBeNull();
+  });
+});
+
+describe("equipment and trailers (ME2, ME3)", () => {
+  it("shows nothing and hooks nothing for a driver not seated", async () => {
+    const me = await crew(false);
+    const eq0 = await ok(send(me.headers, "GET", "/v1/me/equipment"));
+    expect(eq0).toMatchObject({ truck: null, trailers: [] });
+    await refused(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", { trailers: [] }),
+      409,
+      "no-equipment",
+    );
+  });
+
+  it("hooks, drops and adds trailers, and the live trip follows", async () => {
+    const me = await crew();
+    const truck = me.truck as Rec;
+    const fleetTrailer = await newTrailer();
+
+    // A live trip on the truck.
+    const load = await ok(
+      send(owner, "POST", "/v1/loads", {
+        customerId,
+        stops: [
+          { type: "pickup", facilityId: pickup, appointmentStart: "2026-12-20T08:00" },
+          { type: "delivery", facilityId: delivery, appointmentStart: "2026-12-21T09:00" },
+        ],
+        rateItems: [{ type: "linehaul", amount: 1000 }],
+      }),
+      201,
+    );
+    const trip = await ok(
+      send(dispatcher, "POST", "/v1/trips", {
+        truckId: truck.id,
+        driverId: me.driver.id,
+        stops: (load.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+      }),
+      201,
+    );
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+
+    const found = await ok(
+      send(me.headers, "GET", `/v1/me/equipment/trailers/available?unit=${fleetTrailer.unitNumber}`),
+    );
+    expect((found.items as Rec[]).map((i) => i.id)).toEqual([fleetTrailer.id]);
+
+    const hooked = await ok(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", { trailers: [{ trailerId: fleetTrailer.id }] }),
+    );
+    expect(hooked).toMatchObject({ truckId: truck.id, trailerIds: [fleetTrailer.id], added: [] });
+    const liveTrip = await ok(send(dispatcher, "GET", `/v1/trips/${trip.id}`));
+    expect((liveTrip.trailers as Rec[]).map((r) => r.id)).toEqual([fleetTrailer.id]);
+    const equipment = await ok(send(me.headers, "GET", "/v1/me/equipment"));
+    expect((equipment.truck as Rec).id).toBe(truck.id);
+    expect((equipment.trailers as Rec[]).map((r) => r.id)).toEqual([fleetTrailer.id]);
+    expect(equipment).not.toHaveProperty("trailers.0.ownerName");
+
+    // A third party's trailer nobody recorded: owner and type are needed.
+    n += 1;
+    const unit = `LS-${n}`;
+    await refused(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", { trailers: [{ unitNumber: unit }] }),
+      400,
+      "validation",
+    );
+    const added = await ok(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", {
+        trailers: [{ unitNumber: unit, ownerName: "Landstar", ownership: "carrier", type: "dry_van" }],
+        dropFacilityId: pickup,
+      }),
+    );
+    expect(added.trailerIds).toHaveLength(1);
+    expect(added.added).toEqual(added.trailerIds);
+    const newOne = await ok(send(owner, "GET", `/v1/trailers/${(added.added as string[])[0]}`));
+    expect(newOne).toMatchObject({
+      unitNumber: unit,
+      ownerName: "Landstar",
+      ownership: "carrier",
+      needsReview: true,
+      addedBy: me.principalId,
+    });
+    // The fleet trailer was dropped at the pickup, and is free to find again.
+    const free = await ok(
+      send(me.headers, "GET", `/v1/me/equipment/trailers/available?unit=${fleetTrailer.unitNumber}`),
+    );
+    expect((free.items as Rec[])[0]).toMatchObject({ id: fleetTrailer.id, droppedFacilityId: pickup });
+
+    // The same unit and owner again is the same trailer, not a second one.
+    const again = await ok(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", {
+        trailers: [{ unitNumber: unit.toLowerCase(), ownerName: "landstar" }],
+      }),
+    );
+    expect(again).toMatchObject({ trailerIds: added.trailerIds, added: [] });
+    // Another owner by the same number is refused.
+    await refused(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", {
+        trailers: [{ unitNumber: unit, ownerName: "Schneider", ownership: "carrier", type: "dry_van" }],
+      }),
+      409,
+      "name-taken",
+    );
+  });
+
+  it("hooks a trailer the records place on another truck, and refuses one out of service", async () => {
+    const a = await crew();
+    const b = await crew();
+    const shared = await newTrailer();
+    await ok(send(a.headers, "PUT", "/v1/me/equipment/trailers", { trailers: [{ trailerId: shared.id }] }));
+    const moved = await ok(
+      send(b.headers, "PUT", "/v1/me/equipment/trailers", { trailers: [{ trailerId: shared.id }] }),
+    );
+    expect(moved.trailerIds).toEqual([shared.id]);
+    const aNow = await ok(send(a.headers, "GET", "/v1/me/equipment"));
+    expect(aNow.trailers).toEqual([]);
+
+    const broken = await newTrailer();
+    await ok(
+      send(owner, "PATCH", `/v1/trailers/${broken.id}`, { outOfService: true, outOfServiceReason: "Axle" }),
+    );
+    await refused(
+      send(b.headers, "PUT", "/v1/me/equipment/trailers", { trailers: [{ trailerId: broken.id }] }),
+      409,
+      "asset-unavailable",
+    );
+  });
+});
+
+describe("defects (MA6)", () => {
+  it("lets a driver report a defect on their own equipment, and an unsafe one takes the unit out of service", async () => {
+    const me = await crew();
+    const truck = me.truck as Rec;
+    const other = await newTruck();
+    await refused(
+      send(me.headers, "POST", "/v1/me/defects", {
+        truckId: other.id,
+        category: "brakes",
+        description: "Soft",
+      }),
+      422,
+      "link-unavailable",
+    );
+    await refused(
+      send(me.headers, "POST", "/v1/me/defects", { category: "brakes", description: "Soft" }),
+      400,
+      "validation",
+    );
+    const d = await ok(
+      send(me.headers, "POST", "/v1/me/defects", {
+        truckId: truck.id,
+        category: "brakes",
+        description: "Brake pedal goes soft",
+        unsafe: true,
+        odometer: 401_000,
+      }),
+      201,
+    );
+    expect(d).toMatchObject({
+      truckId: truck.id,
+      unitNumber: truck.unitNumber,
+      status: "open",
+      unsafe: true,
+      outOfService: true,
+      reportedByDriverIds: [me.driver.id],
+    });
+    const t1 = await ok(send(owner, "GET", `/v1/trucks/${truck.id}`));
+    expect(t1.outOfService).toBe(true);
+    const mine = await ok(send(me.headers, "GET", "/v1/me/equipment"));
+    expect((mine.defects as Rec[]).map((x) => x.id)).toEqual([d.id]);
+    expect(mine.due).toEqual([]);
+    await ok(send(me.headers, "GET", `/v1/me/defects/${d.id}`));
+    // The office reads every defect; a driver not on that equipment does not.
+    const listed = await ok(send(owner, "GET", `/v1/maintenance/defects?truckId=${truck.id}`));
+    expect((listed.items as Rec[]).map((x) => x.id)).toEqual([d.id]);
+    const stranger = await crew();
+    await refused(send(stranger.headers, "GET", `/v1/me/defects/${d.id}`), 404, "not-found");
+    await refused(send(me.headers, "GET", "/v1/maintenance/defects"), 403, "insufficient_scope");
+
+    // A work order repairs it: scheduled while open, resolved when completed,
+    // and the truck goes back in service.
+    const m = await ok(
+      send(owner, "POST", "/v1/maintenance", {
+        truckId: truck.id,
+        category: "brakes",
+        description: "Brake repair",
+        defectIds: [d.id],
+      }),
+      201,
+    );
+    expect(m.defectIds).toEqual([d.id]);
+    expect((await ok(send(owner, "GET", `/v1/maintenance/defects/${d.id}`))).status).toBe("scheduled");
+    await refused(
+      send(owner, "POST", `/v1/maintenance/defects/${d.id}/close`, { note: "Fine" }),
+      409,
+      "defect-state",
+    );
+    await ok(send(owner, "POST", `/v1/maintenance/${m.id}/complete`, {}));
+    const fixed = await ok(send(owner, "GET", `/v1/maintenance/defects/${d.id}`));
+    expect(fixed).toMatchObject({ status: "resolved", outOfService: false });
+    expect((fixed.resolved as Rec).resolution).toBe("repaired");
+    const t2 = await ok(send(owner, "GET", `/v1/trucks/${truck.id}`));
+    expect(t2.outOfService).toBe(false);
+  });
+
+  it("carries open defects to the next driver, who acknowledges them, and the office can close one", async () => {
+    const first = await crew();
+    const truck = first.truck as Rec;
+    const d = await ok(
+      send(first.headers, "POST", "/v1/me/defects", {
+        truckId: truck.id,
+        category: "body",
+        description: "Mirror cracked",
+      }),
+      201,
+    );
+    expect(d.outOfService).toBe(false);
+    // The next driver takes the truck over.
+    const next = await crew(false);
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [next.driver.id] }));
+    const theirs = await ok(send(next.headers, "GET", "/v1/me/equipment"));
+    expect((theirs.defects as Rec[]).map((x) => x.id)).toEqual([d.id]);
+    const ack = await ok(send(next.headers, "POST", `/v1/me/defects/${d.id}/acknowledge`));
+    expect(ack.acknowledgements).toHaveLength(1);
+    expect((ack.acknowledgements as Rec[])[0]).toMatchObject({ driverId: next.driver.id });
+    const twice = await ok(send(next.headers, "POST", `/v1/me/defects/${d.id}/acknowledge`));
+    expect(twice.acknowledgements).toHaveLength(1);
+    // The first driver is off the truck now.
+    await refused(send(first.headers, "POST", `/v1/me/defects/${d.id}/acknowledge`), 404, "not-found");
+
+    const closed = await ok(
+      send(owner, "POST", `/v1/maintenance/defects/${d.id}/close`, { note: "Cosmetic; safe to drive" }),
+    );
+    expect(closed).toMatchObject({
+      status: "resolved",
+      resolved: { resolution: "no_repair_needed", note: "Cosmetic; safe to drive" },
+    });
+  });
+
+  it("lets a truck device report a defect on its truck", async () => {
+    const truck = await newTruck();
+    const enrolled = await enrol(t, owner, { truckId: truck.id, name: "Cab tablet" });
+    const device = await unlock(t.app, enrolled.device.id, enrolled.secret);
+    const d = await ok(
+      send(device.headers, "POST", "/v1/me/defects", {
+        truckId: truck.id,
+        category: "tires",
+        description: "Steer tyre worn",
+      }),
+      201,
+    );
+    expect(d.truckId).toBe(truck.id);
+  });
+});
+
+describe("sign out everywhere (ME5)", () => {
+  it("ends the caller's own sessions and refresh tokens in built-in mode", async () => {
+    const me = await crew(false);
+    const res = await ok(send(me.headers, "POST", "/v1/me/sign-out-everywhere"));
+    expect(res).toMatchObject({ sessions: expect.any(Number), refreshTokens: expect.any(Number) });
+  });
+});

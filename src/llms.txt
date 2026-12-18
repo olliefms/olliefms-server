@@ -62,7 +62,12 @@ disabling one. Principals are not created or relinked over HTTP.
 ## Callers
 
 GET /v1/me answers any signed-in caller with its id, display name, kind, scopes, scope prefix, linked driver
-profile and expiry; a truck device also gets `truck` and `roster` (the drivers seated in its truck now). Use it to decide what to show. It is a convenience for clients and never a check: the server
+profile, expiry and `preferences` (`timeZone`, `distanceUnit` mi|km, `language`, each null until set, and
+`effectiveTimeZone` with its source user|terminal|company|default); a truck device also gets `truck` and `roster`
+(the drivers seated in its truck now). PATCH /v1/me (`me:write`, not a device) sets the preferences, null clears one,
+and `displayName` with the built-in sign-in only (409 `managed-by-issuer` otherwise). The API itself always answers in
+UTC and miles. POST /v1/me/sign-out-everywhere (built-in sign-in only; absent with an external issuer) ends the
+caller's sessions and refresh tokens. Use it to decide what to show. It is a convenience for clients and never a check: the server
 enforces every request.
 
 ## Signing in
@@ -148,7 +153,9 @@ cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLe
 `compliance:read` holders and the driver for their own licence and medical card); `expense.reviewed`
 (`disposition`, `approvedAmount`, `note`; to whoever submitted it, when someone else reviewed); `maintenance.due`
 (`unitId`, `serviceName`, `state` due_soon|overdue, `dueOn`, `dueAtMiles`; once a day to `maintenance:read`
-holders); `webhook.disabled` (to the
+holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`
+holders); `trailer.added_by_driver` (`trailerId`, `unitNumber`, `ownerName`; to `assets:write` holders);
+`trailer.moved_by_driver` (`trailerId`, `truckNumber`, `fromTruckNumber`; to `trips:read` holders); `webhook.disabled` (to the
 webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
 principal's scopes as last seen on these routes or GET /v1/me, so a client should call one of them at sign-in.
 Every path shows the caller's own notifications only.
@@ -300,7 +307,16 @@ until it is disabled (POST /v1/principals/{id}/disable). DELETE /v1/drivers/{id}
 
 A driver signed in with their own account uses GET /v1/me/driver (`me:read`) to see their profile, with
 `editableFields`, the fields they may change, and PATCH /v1/me/driver (`me:write`) to change those only: `phone`,
-`email`, `hasPet`, `smokes`. Any other field there is 400. A caller with no linked active driver profile gets 404.
+`email`, `hasPet`, `smokes`, `emergencyContact` `{name, phone, relationship}` and `mailingAddress` `{line1, line2,
+city, state, postalCode, country}` (each replaced whole, null clears it). Any other field there is 400.
+
+GET /v1/me/equipment (`me:read`): `{truck, trailers}` the caller drives now (a driver's seat, a device's truck), with
+`defects` and `due` under `maintenance:read:self`; no costs or owners. PUT /v1/me/equipment/trailers
+(`assets:write:self`) `{trailers: [{trailerId} | {unitNumber, ownerName?, ownership?, type?, plate?, plateState?}],
+dropFacilityId?}` sets the truck's trailers front to back; an unknown unit number with ownerName, ownership
+(carrier|customer|other) and type is added (`needsReview`, `addedBy`); a trailer on another truck is moved; the live
+trip takes the trailers. 409 `no-equipment` when not seated, `asset-unavailable` out of service or archived,
+`name-taken` another owner's number. GET /v1/me/equipment/trailers/available?unit= lists trailers free to hook. A caller with no linked active driver profile gets 404.
 The change writes `driver.updated` like a fleet edit. Pay rates are shown there only with `pay:read`.
 
 Pay rates `payRates` are `{loadedRatePerMile, deadheadRatePerMile, extraStopFee, detentionRatePerHour,
@@ -669,3 +685,12 @@ version). An administrator (`system:admin`) manages them through GET /v1/modules
 /v1/modules/{name} (`{"enabled": true}`), GET and PUT /v1/modules/{name}/settings (JSON Schema plus values; secrets
 are write-only: left out keeps, null clears), POST /v1/modules/{name}/connect (answers the outside system's URL for
 the browser) and DELETE /v1/modules/{name}/connect.
+
+
+Defects: POST /v1/me/defects (`maintenance:write:self`) `{truckId | trailerId, category, description, unsafe?, odometer?,
+documentIds? (type photo)}` on own equipment (any unit with `maintenance:write`; 422 `link-unavailable` otherwise);
+unsafe puts the unit out of service. GET /v1/me/defects/{id} (`maintenance:read:self`, own equipment) and POST
+/v1/me/defects/{id}/acknowledge (once per person). Office: GET /v1/maintenance/defects (filters `status`
+open|scheduled|resolved, `unresolved`, `unsafe`, `truckId`, `trailerId`, `maintenanceId`), GET
+/v1/maintenance/defects/{id}, POST /v1/maintenance/defects/{id}/close `{note}` (no repair needed; 409 `defect-state`
+when a record repairs it). A record's `defectIds` schedules them; completing it resolves them.

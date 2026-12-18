@@ -24,6 +24,10 @@ import { firstPartyClient } from "../helpers/tokens.js";
 // kind. A populated database keeps its IdP sessions, their refresh tokens,
 // passwords, passkeys and the username limiter rows.
 const TARGET = 29;
+const LATER_PRINCIPAL_COLUMNS = {
+  add: "alter table principal add column time_zone text, add column distance_unit text, add column language text",
+  drop: "alter table principal drop column time_zone, drop column distance_unit, drop column language",
+};
 
 let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;
@@ -110,6 +114,9 @@ beforeAll(async () => {
       )
     ).map((r) => r.c),
   ).toContain("scopes");
+  // Today's code writes principal columns added since (migration 0053): lend
+  // them for the seeding, and take them away before migrating on.
+  await pool.query(LATER_PRINCIPAL_COLUMNS.add);
 
   // Today's code on yesterday's schema issues real grants, as the server did.
   const config = loadConfig(cliEnv(container.getConnectionUri(), { RATE_LIMIT: "off" }));
@@ -207,6 +214,7 @@ beforeAll(async () => {
     [seeded.userId],
   );
 
+  await pool.query(LATER_PRINCIPAL_COLUMNS.drop);
   await runMigrations(pool);
 });
 

@@ -48,6 +48,7 @@ export const SCOPE = {
   driversDelete: "drivers:delete",
   assetsRead: "assets:read",
   assetsWrite: "assets:write",
+  assetsWriteSelf: "assets:write:self",
   assetsDelete: "assets:delete",
   positionsRead: "positions:read",
   positionsWrite: "positions:write",
@@ -71,6 +72,8 @@ export const SCOPE = {
   maintenanceRead: "maintenance:read",
   maintenanceWrite: "maintenance:write",
   maintenanceDelete: "maintenance:delete",
+  maintenanceReadSelf: "maintenance:read:self",
+  maintenanceWriteSelf: "maintenance:write:self",
   complianceRead: "compliance:read",
   complianceWrite: "compliance:write",
   hosRead: "hos:read",
@@ -278,6 +281,11 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     description: "Create and update trucks and trailers; set a truck's seated roster and hooked trailers",
     reach: "all",
   },
+  [SCOPE.assetsWriteSelf]: {
+    description:
+      "Hook and drop trailers on own truck (the one seated in, or a device's), adding a trailer the fleet has never recorded",
+    reach: "own",
+  },
   [SCOPE.assetsDelete]: {
     description: "Hard-delete a truck or trailer that has no history",
     reach: "all",
@@ -356,6 +364,14 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   [SCOPE.maintenanceDelete]: {
     description: "Delete a maintenance record entered by mistake (one with no expenses or documents)",
     reach: "all",
+  },
+  [SCOPE.maintenanceReadSelf]: {
+    description: "Read open defects and maintenance due on own equipment, without costs",
+    reach: "own",
+  },
+  [SCOPE.maintenanceWriteSelf]: {
+    description: "Report a defect on own truck or a trailer hooked to it, and acknowledge open ones",
+    reach: "own",
   },
   [SCOPE.complianceRead]: {
     description: "Unmask a driver's date of birth and licence number; read permits and insurance records",

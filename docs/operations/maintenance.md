@@ -11,6 +11,11 @@ Upgrading runs migration 0052 (`0052_maintenance`), which adds four tables
 `maintenance` link kind on `document_link`. Nothing needs backfilling. It adds
 three settings (below) and one notification type, `maintenance.due`.
 
+Migration 0053 (`0053_me_and_defects`) adds driver defect reports: the
+`maintenance_defect` and `maintenance_defect_ack` tables, a `defect` link kind
+and a `photo` document type. It adds no setting and one notification type,
+`maintenance.defect_reported`, and three scopes (below).
+
 ## What there is
 
 - **Records** (`/v1/maintenance`) are work orders on exactly one truck or one
@@ -62,6 +67,35 @@ three settings (below) and one notification type, `maintenance.due`.
   from its readings, and cost per mile) or by category. Needs `expenses:read`
   as well as `maintenance:read`.
 
+## Defects from the road
+
+- **Reporting.** A driver reports a defect on the truck they are seated in, or
+  a trailer hooked to it, with `POST /v1/me/defects` (`truckId` or
+  `trailerId`, `category`, `description`, optional `unsafe`, `odometer` and
+  photos as `documentIds`: upload them first as documents of type `photo`).
+  A truck device does the same for its truck. That is the defect part of a
+  driver vehicle inspection report (49 CFR 396.11). The office (holding
+  `maintenance:write`) may report on any unit through the same route.
+- **Unsafe** defects take the unit out of service at once (reason
+  "Defect: <description>") and the office is told urgently
+  (`maintenance.defect_reported`, to every `maintenance:read` holder). Every
+  defect raises that notice; only the push urgency is fixed at high.
+- **Repairing.** Name defects in `defectIds` when opening a maintenance record
+  (or `PATCH` them onto one): they become `scheduled`. Completing the record
+  resolves them (`repaired`) and puts the unit back in service if a defect
+  took it out. Cancelling the record, or taking a defect off it, opens the
+  defect again.
+- **No repair needed.** `POST /v1/maintenance/defects/{id}/close` with a
+  `note` records who decided and why (396.11(a)(3)). A scheduled defect is
+  closed by its record instead (409 `defect-state`).
+- **The next driver.** Open defects show on `GET /v1/me/equipment` to whoever
+  drives the unit next, who confirms each with
+  `POST /v1/me/defects/{id}/acknowledge` (396.13). Acknowledgements are
+  listed on the defect.
+- **The office's view**: `GET /v1/maintenance/defects` (filters `status`,
+  `unresolved`, `unsafe`, `truckId`, `trailerId`, `maintenanceId`) and
+  `GET /v1/maintenance/defects/{id}`. Defects are never deleted.
+
 ## Reminders and dispatch
 
 - The hourly `compliance.scan` job also raises `maintenance.due`, once a day
@@ -84,6 +118,9 @@ three settings (below) and one notification type, `maintenance.due`.
 | Delete a record entered by mistake (`maintenance:delete`) | yes | yes | no | no | no | no |
 | See a record's costs and the cost totals (`expenses:read` too) | yes | yes | yes | no | no | no |
 | Link an expense to a record (`expenses:write`) | yes | yes | yes | no | no | no |
+| Report a defect on own equipment, acknowledge one (`maintenance:write:self`) | yes | yes | yes | no | yes | yes |
+| See defects and maintenance due on own equipment (`maintenance:read:self`) | yes | yes | yes | no | yes | yes |
+| Close a defect as needing no repair (`maintenance:write`) | yes | yes | yes | no | yes | no |
 
 - Delete only takes a record no expense or document names (409
   `maintenance-in-use`). Records are kept (49 CFR 396.3 asks for a year, and
@@ -91,8 +128,14 @@ three settings (below) and one notification type, `maintenance.due`.
 - Events `maintenance.created`, `.updated`, `.completed`, `.cancelled`,
   `.reopened`, `.deleted` and `maintenance_program.created`, `.updated` go to
   `maintenance:read` holders; costs in them need `expenses:read`.
-- Drivers reporting defects from the road come with the next change (the
-  `me` endpoints).
+- `maintenance:read:self` and `maintenance:write:self` are in the `driver`
+  role and the truck device bundle. A device enrolled before migration 0053
+  keeps the scopes it was enrolled with: rotate is not enough, enrol it again
+  to give it defects and trailer hooking. With an external identity provider,
+  map the new scopes to your driver role ([identity providers](../identity-providers.md)).
+- Events `maintenance_defect.reported`, `.acknowledged`, `.scheduled`,
+  `.unscheduled`, `.resolved` and `.reopened` go to `maintenance:read`
+  holders.
 
 ## Settings
 
@@ -121,6 +164,8 @@ one instance only: the scan is part of the existing `compliance.scan` job.
   `outOfServiceAt` is still the moment the record set it. If someone changed
   it, clear it on the truck or trailer (`PATCH /v1/trucks/{id}`
   `{outOfService: false}`).
+- **A unit is out of service for a defect.** `GET /v1/maintenance/defects?unsafe=true&unresolved=true`
+  lists them; repair it through a record, or close it with a note.
 - **Costs look wrong.** Only approved expenses count in the totals; voided
   ones count nowhere. `GET /v1/expenses?maintenanceId=<id>` lists every
   expense naming a record.

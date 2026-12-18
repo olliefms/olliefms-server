@@ -113,11 +113,14 @@ const DRIVER: Scope[] = [
   "stops:write:self",
   "check-calls:read:self",
   "check-calls:write:self",
+  "assets:write:self",
   "positions:write:self",
   "blobs:read:self",
   "blobs:write:self",
   "expenses:read:self",
   "expenses:write:self",
+  "maintenance:read:self",
+  "maintenance:write:self",
   "scale-tickets:read:self",
   "scale-tickets:write:self",
 ];
@@ -130,9 +133,12 @@ const TRUCK: Scope[] = [
   "stops:write:self",
   "check-calls:read:self",
   "check-calls:write:self",
+  "assets:write:self",
   "positions:write:self",
   "blobs:read:self",
   "blobs:write:self",
+  "maintenance:read:self",
+  "maintenance:write:self",
 ];
 
 const sorted = (scopes: readonly string[]) => [...scopes].sort();
@@ -148,12 +154,12 @@ describe("role bundles", () => {
   it("owner holds every scope a person can hold, :self forms included", () => {
     const withheld: Scope[] = ["positions:write", "hos:read", "hos:write", "hos:read:self"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
-    expect(roleScopes("owner")).toHaveLength(74);
+    expect(roleScopes("owner")).toHaveLength(77);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
 
   it("fleet_manager is owner without system:admin", () => {
-    expect(roleScopes("fleet_manager")).toHaveLength(73);
+    expect(roleScopes("fleet_manager")).toHaveLength(76);
     expect(sorted(roleScopes("fleet_manager"))).toEqual(
       sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin)),
     );
@@ -195,7 +201,7 @@ describe("role bundles", () => {
   );
 
   it("driver bundle is fixed", () => {
-    expect(roleScopes("driver")).toHaveLength(20);
+    expect(roleScopes("driver")).toHaveLength(23);
     expect(sorted(roleScopes("driver"))).toEqual(sorted(DRIVER));
   });
 
@@ -211,7 +217,7 @@ describe("role bundles", () => {
   });
 
   it("truck device bundle is fixed", () => {
-    expect(TRUCK_DEVICE_SCOPES).toHaveLength(10);
+    expect(TRUCK_DEVICE_SCOPES).toHaveLength(13);
     expect(sorted(TRUCK_DEVICE_SCOPES)).toEqual(sorted(TRUCK));
   });
 

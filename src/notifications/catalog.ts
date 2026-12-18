@@ -134,6 +134,34 @@ export const NOTIFICATION_TYPES = {
     },
     path: (_e, d) => `/maintenance/due?unit=${str(d.unitId)}`,
   },
+  "maintenance.defect_reported": {
+    scopes: [SCOPE.maintenanceRead],
+    webhook: true,
+    urgency: "high",
+    title: (d) =>
+      d.unsafe === true
+        ? `Unsafe: ${str(d.subject, "a unit")} reported out of order`
+        : `Defect reported on ${str(d.subject, "a unit")}`,
+    body: (d) => `${str(d.category).replaceAll("_", " ")}: ${str(d.description)}`.replace(/^: /, ""),
+    path: (_e, d) => `/maintenance/defects/${str(d.defectId)}`,
+  },
+  "trailer.added_by_driver": {
+    scopes: [SCOPE.assetsWrite],
+    webhook: true,
+    urgency: "normal",
+    title: (d) => `A driver added trailer ${str(d.unitNumber)}`,
+    body: (d) =>
+      `${str(d.ownerName, "Owner not given")}, hooked to truck ${str(d.truckNumber)}. Check the details or merge it.`,
+    path: (_e, d) => `/trailers/${str(d.trailerId)}`,
+  },
+  "trailer.moved_by_driver": {
+    scopes: [SCOPE.tripsRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) => `Trailer ${str(d.unitNumber)} moved to truck ${str(d.truckNumber)}`,
+    body: (d) => `A driver hooked it; the records had it on truck ${str(d.fromTruckNumber)}.`,
+    path: (_e, d) => `/trailers/${str(d.trailerId)}`,
+  },
   "webhook.disabled": {
     scopes: [SCOPE.notificationsRead],
     webhook: false,

@@ -123,6 +123,13 @@ describe("a real provider's tokens", () => {
       driverProfileId: null,
       expiresAt: new Date(exp * 1000).toISOString(),
       issuer: provider.issuer,
+      preferences: {
+        timeZone: null,
+        distanceUnit: null,
+        language: null,
+        effectiveTimeZone: "UTC",
+        effectiveTimeZoneSource: "default",
+      },
     });
     expect((await ext.request("/v1/events", { headers: bearer(token) })).status).toBe(200);
   });

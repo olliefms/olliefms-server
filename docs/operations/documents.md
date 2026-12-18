@@ -14,10 +14,11 @@ live, and how to look into one.
   `scale_ticket`, `fuel_receipt`, `toll_receipt`, `parking_receipt`,
   `receipt` (repairs, parts and supplies bought on the road), `accessorial`,
   `invoice_backup`, `permit`, `registration`, `insurance`, `inspection`,
-  `ifta`, `license`, `medical_card`, `manual`, `policy`, `other`.
+  `ifta`, `license`, `medical_card`, `manual`, `policy`, `photo` (a picture
+  of a defect or damage), `other`.
 - **Links** say what a document is about: any number of loads, load stops,
-  trips, trip stops, drivers, trucks, trailers, customers, expenses and
-  maintenance records. One BOL that
+  trips, trip stops, drivers, trucks, trailers, customers, expenses,
+  maintenance records and defects. One BOL that
   covers two loads is stored once and linked to both. Each link is a real
   foreign key, so a link never names a record that is gone.
 - **Pages** are PDF, JPEG, PNG, HEIC, WebP or TIFF, told by the file's own
@@ -53,8 +54,9 @@ live, and how to look into one.
   device's truck) or to the loads and load stops those trips carry, trips not
   cancelled and stops not skipped. It never sees a money document. It uploads
   `bol`, `pod`, `lumper_receipt`, `scale_ticket`, `fuel_receipt`,
-  `toll_receipt`, `parking_receipt`, `receipt` and `other`, linked only to its
-  own trips, trip stops, or the loads and load stops they carry, and changes
+  `toll_receipt`, `parking_receipt`, `receipt`, `photo` and `other`, linked only to its
+  own trips, trip stops, the loads and load stops they carry, or a defect it
+  reported, and changes
   its own upload for a day after. It also sees the driver resources whose
   audience reaches it (below), and can't set an audience. A device's upload records the drivers seated
   in its truck at that moment (`onBehalfOf`).

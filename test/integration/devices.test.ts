@@ -194,9 +194,12 @@ describe("enrolling a device", () => {
       SCOPE.stopsWrite,
       SCOPE.checkCallsRead,
       SCOPE.checkCallsWrite,
+      SCOPE.assetsWrite,
       SCOPE.positionsWrite,
       SCOPE.blobsRead,
       SCOPE.blobsWrite,
+      SCOPE.maintenanceRead,
+      SCOPE.maintenanceWrite,
     ];
     const caller = await person([], plain);
     const res = await enrolRequest(t, caller.headers);
@@ -363,6 +366,13 @@ describe("unlocking a device", () => {
       issuer: null,
       truck: { id: truckId },
       roster: [],
+      preferences: {
+        timeZone: null,
+        distanceUnit: null,
+        language: null,
+        effectiveTimeZone: "UTC",
+        effectiveTimeZoneSource: "default",
+      },
     });
   });
 

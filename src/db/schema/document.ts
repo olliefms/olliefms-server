@@ -21,7 +21,7 @@ import { customer } from "./customer.js";
 import { driver } from "./driver.js";
 import { expense } from "./expense.js";
 import { load, loadStop } from "./load.js";
-import { maintenanceRecord } from "./maintenance.js";
+import { maintenanceDefect, maintenanceRecord } from "./maintenance.js";
 import { principal } from "./principal.js";
 import { tenantId } from "./tenant.js";
 import { terminal } from "./terminal.js";
@@ -54,12 +54,14 @@ export const DOCUMENT_TYPES = [
   "medical_card",
   "manual",
   "policy",
+  // A picture: a defect, damage, a seal, a load as loaded.
+  "photo",
   "other",
 ] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
 // What a customer may require before invoicing: every type but other.
-export const REQUIRABLE_TYPES = DOCUMENT_TYPES.filter((t) => t !== "other") as [
+export const REQUIRABLE_TYPES = DOCUMENT_TYPES.filter((t) => t !== "other" && t !== "photo") as [
   DocumentType,
   ...DocumentType[],
 ];
@@ -81,6 +83,7 @@ export const DRIVER_UPLOAD_TYPES: readonly DocumentType[] = [
   "toll_receipt",
   "parking_receipt",
   "receipt",
+  "photo",
   "other",
 ];
 
@@ -207,6 +210,8 @@ export const documentLink = pgTable(
     // A paper behind a maintenance job: the shop's work order, an inspection
     // report. A record is deleted only with nothing linked to it.
     maintenanceId: uuid("maintenance_id").references(() => maintenanceRecord.id, { onDelete: "cascade" }),
+    // A photo of a defect a driver reported (MA6).
+    defectId: uuid("defect_id").references(() => maintenanceDefect.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -220,16 +225,17 @@ export const documentLink = pgTable(
     index("document_link_trailer_idx").on(table.trailerId).where(sql`${table.trailerId} is not null`),
     index("document_link_customer_idx").on(table.customerId).where(sql`${table.customerId} is not null`),
     index("document_link_expense_idx").on(table.expenseId).where(sql`${table.expenseId} is not null`),
+    index("document_link_defect_idx").on(table.defectId).where(sql`${table.defectId} is not null`),
     index("document_link_maintenance_idx")
       .on(table.maintenanceId)
       .where(sql`${table.maintenanceId} is not null`),
     uniqueIndex("document_link_once").on(
       table.documentId,
-      sql`coalesce(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId})`,
+      sql`coalesce(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId})`,
     ),
     check(
       "document_link_one_record",
-      sql`num_nonnulls(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}) = 1`,
+      sql`num_nonnulls(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}) = 1`,
     ),
   ],
 );
@@ -245,6 +251,7 @@ export const LINK_KINDS = [
   "customer",
   "expense",
   "maintenance",
+  "defect",
 ] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 

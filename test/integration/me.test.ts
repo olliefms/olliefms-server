@@ -15,6 +15,15 @@ const ISSUER = "http://localhost:3000/idp";
 
 type Me = { scopes: string[]; expiresAt: string | null; displayName: string };
 
+// Nothing set, and no terminal: the server's zone is UTC.
+const NO_PREFERENCES = {
+  timeZone: null,
+  distanceUnit: null,
+  language: null,
+  effectiveTimeZone: "UTC",
+  effectiveTimeZoneSource: "default",
+};
+
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 async function me(t: TestApp, headers: Record<string, string>): Promise<Me> {
@@ -61,6 +70,7 @@ describe.each([
       driverProfileId: null,
       expiresAt: expiryOf(token),
       issuer: ISSUER,
+      preferences: NO_PREFERENCES,
     });
   });
 
@@ -85,6 +95,7 @@ describe.each([
       driverProfileId: null,
       expiresAt: expiryOf(narrowed.token),
       issuer: ISSUER,
+      preferences: NO_PREFERENCES,
     });
   });
 
@@ -206,6 +217,7 @@ describe("/v1/me details", () => {
       issuer: null,
       truck: { id: truckId },
       roster: [],
+      preferences: NO_PREFERENCES,
     });
     // A person's answer has neither field.
     const person = await me(t, user.headers);

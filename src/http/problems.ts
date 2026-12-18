@@ -259,6 +259,8 @@ export const maintenanceInUse = (detail: string) =>
   new Problem(409, "maintenance-in-use", "Conflict", detail);
 // A unit already in the program, or one of the wrong kind for it.
 export const maintenanceUnit = (detail: string) => new Problem(409, "maintenance-unit", "Conflict", detail);
+// A defect a maintenance record repairs is not closed by hand (MA6).
+export const defectState = (detail: string) => new Problem(409, "defect-state", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

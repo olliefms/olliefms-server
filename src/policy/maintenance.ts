@@ -1,7 +1,8 @@
 import type { SignedIn } from "../core/auth/principal.js";
-import { hasScope, SCOPE } from "../core/auth/scopes.js";
+import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
+import { DEFECT_KIND, type DefectRecord } from "../maintenance/defects.js";
 import { PROGRAM_KIND, type ProgramRecord } from "../maintenance/programs.js";
 import { MAINTENANCE_KIND, type MaintenanceRecordView } from "../maintenance/store.js";
 import { fields, internal, present } from "./present.js";
@@ -44,6 +45,7 @@ export type MaintenanceView = {
   annualInspection: boolean;
   outOfService: boolean;
   documentIds: string[];
+  defectIds: string[];
   costs: { approved: number; submitted: number; expenseIds: string[] };
   createdBy: string;
   createdAt: string;
@@ -73,6 +75,7 @@ const BASE = fields<MaintenanceView>()(
   "annualInspection",
   "outOfService",
   "documentIds",
+  "defectIds",
   "createdBy",
   "createdAt",
   "updatedAt",
@@ -114,6 +117,7 @@ function viewOf(row: MaintenanceRecordView): MaintenanceView {
     annualInspection: row.annualInspection,
     outOfService: row.outOfServiceSetAt !== null,
     documentIds: row.documentIds,
+    defectIds: row.defectIds,
     costs: row.costs,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
@@ -198,4 +202,104 @@ registerChangeView<MaintenanceRecordView>(MAINTENANCE_KIND, {
 registerChangeView<ProgramRecord>(PROGRAM_KIND, {
   view: programViewOf,
   mask: (p) => programFieldMask(p as SignedIn),
+});
+
+// Defects (MA6). maintenance:read reads every defect; maintenance:read:self
+// (drivers, truck devices) those on equipment it drives now, through
+// /v1/me/equipment and /v1/me/defects/{id}. Reporting needs
+// maintenance:write:self on own equipment, or maintenance:write on any unit.
+
+export const mayReadOwnDefects = (p: SignedIn) => covers(p.scopes, SCOPE.maintenanceReadSelf);
+export const mayReportOnAnyUnit = (p: SignedIn) => hasScope(p.scopes, SCOPE.maintenanceWrite);
+
+export type DefectView = {
+  id: string;
+  truckId: string | null;
+  trailerId: string | null;
+  unitNumber: string;
+  category: string;
+  description: string;
+  unsafe: boolean;
+  odometer: number | null;
+  status: string;
+  reportedAt: string;
+  reportedBy: string;
+  reportedByDriverIds: string[];
+  maintenanceId: string | null;
+  resolved: { at: string; by: string; resolution: string; note: string | null } | null;
+  outOfService: boolean;
+  documentIds: string[];
+  acknowledgements: Array<{ principalId: string; driverId: string | null; at: string }>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const DEFECT = fields<DefectView>()(
+  "id",
+  "truckId",
+  "trailerId",
+  "unitNumber",
+  "category",
+  "description",
+  "unsafe",
+  "odometer",
+  "status",
+  "reportedAt",
+  "reportedBy",
+  "reportedByDriverIds",
+  "maintenanceId",
+  "resolved",
+  "outOfService",
+  "documentIds",
+  "acknowledgements",
+  "createdAt",
+  "updatedAt",
+);
+
+function defectViewOf(row: DefectRecord): DefectView {
+  return {
+    id: row.id,
+    truckId: row.truckId,
+    trailerId: row.trailerId,
+    unitNumber: row.unitNumber,
+    category: row.category,
+    description: row.description,
+    unsafe: row.unsafe,
+    odometer: row.odometer,
+    status: row.status,
+    reportedAt: row.reportedAt.toISOString(),
+    reportedBy: row.reportedBy,
+    reportedByDriverIds: row.reportedByDriverIds,
+    maintenanceId: row.maintenanceId,
+    resolved:
+      row.resolvedAt && row.resolvedBy && row.resolution
+        ? {
+            at: row.resolvedAt.toISOString(),
+            by: row.resolvedBy,
+            resolution: row.resolution,
+            note: row.resolutionNote,
+          }
+        : null,
+    outOfService: row.outOfServiceSetAt !== null,
+    documentIds: row.documentIds,
+    acknowledgements: row.acknowledgements.map((a) => ({
+      principalId: a.principalId,
+      driverId: a.driverId,
+      at: a.at.toISOString(),
+    })),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export const defectFieldMask = (p: SignedIn): FieldSet<DefectView> =>
+  covers(p.scopes, SCOPE.maintenanceReadSelf) ? DEFECT : fields<DefectView>()();
+
+export const presentDefect = (p: SignedIn, row: DefectRecord) =>
+  present(internal(defectViewOf(row)), defectFieldMask(p));
+
+registerEventVisibility(DEFECT_KIND, readsMaintenance);
+registerChangeView<DefectRecord>(DEFECT_KIND, {
+  view: defectViewOf,
+  mask: (p) => defectFieldMask(p as SignedIn),
 });

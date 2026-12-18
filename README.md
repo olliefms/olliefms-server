@@ -467,11 +467,23 @@ owner-operator or lease-purchase), hire and termination dates and date of
 birth, and two things
 the driver declares: whether they travel with a pet and whether they smoke.
 The driver, signed in with their own account, may change only the
-driver-editable fields (phone, email, pet, smoking) through
-`PATCH /v1/me/driver`; everything else is the fleet's. `GET /v1/me/driver`
+driver-editable fields (phone, email, pet, smoking, emergency contact,
+mailing address) through `PATCH /v1/me/driver`; everything else is the fleet's. `GET /v1/me/driver`
 shows the driver their profile and lists the fields they may edit in
 `editableFields`, so an app can tell which to offer. The list is one constant
 in the code (`src/drivers/editable.ts`) and is not a setting.
+
+Drivers and truck devices also hook and drop trailers on their own truck
+(`PUT /v1/me/equipment/trailers`), adding a third party's trailer the fleet
+has never recorded on the spot for the office to check, and see their truck,
+its trailers, open defects and maintenance due at `GET /v1/me/equipment`.
+Each person may set an optional time zone, distance unit and language
+(`PATCH /v1/me`); apps use the device's own otherwise, and the server uses
+the person's zone, then their home terminal's, then the company's for what it
+writes them. With the built-in sign-in, `POST /v1/me/sign-out-everywhere`
+signs a person out of OllieFMS on every device; with an external identity
+provider that route does not exist. Migration 0053 adds this; no setting.
+Guide: [docs/operations/drivers-and-assets.md](docs/operations/drivers-and-assets.md#drivers-hooking-trailers).
 
 A driver's date of birth and licence number are shown only to callers holding
 `compliance:read` (owners, fleet managers, dispatchers and safety), and to the driver
@@ -660,6 +672,9 @@ notifications as signed JSON ([Standard Webhooks](https://www.standardwebhooks.c
 | Trip dispatched or changed | no | no | no | no | no | own trips |
 | Compliance expiring | yes | yes | yes | no | yes | own licence and medical card |
 | Maintenance due soon or overdue | yes | yes | yes | no | yes | no |
+| A driver reported a defect | yes | yes | yes | no | yes | no |
+| A driver added a trailer nobody recorded | yes | yes | yes | no | yes | no |
+| A driver hooked a trailer recorded on another truck | yes | yes | yes | yes | no | no |
 | Own webhooks | yes | yes | yes | yes | yes | yes |
 | Every webhook (list, turn off) | yes (`system:admin`) | no | no | no | no | no |
 
@@ -816,7 +831,11 @@ trailer, with cost per mile, or by category. Programs
 many units, each service due every so many miles, engine hours or days;
 `/v1/maintenance/due` lists what is due soon or overdue, the office is told
 once a day (`maintenance.due`), and dispatch warns of an overdue service
-without blocking.
+without blocking. Drivers and truck devices report defects from the road
+(`POST /v1/me/defects`, with photos); an unsafe one takes the unit out of
+service at once and the office is told. A work order naming the defect
+resolves it, the office can close one that needs no repair, and the next
+driver acknowledges open defects before driving.
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|
@@ -824,6 +843,7 @@ without blocking.
 | Open, work, complete, cancel; manage programs | yes | yes | yes | no | yes | no |
 | Delete a record entered by mistake | yes | yes | no | no | no | no |
 | See costs (`expenses:read` too) | yes | yes | yes | no | no | no |
+| Report a defect on own equipment; see its defects and what is due | yes | yes | yes | no | yes | yes |
 
 Settings: `MAINTENANCE_DUE_SOON_DAYS` (14), `MAINTENANCE_DUE_SOON_MILES`
 (1000) and `MAINTENANCE_DUE_SOON_ENGINE_HOURS` (50) say how early a service

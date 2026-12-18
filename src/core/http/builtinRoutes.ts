@@ -28,6 +28,9 @@ export const BUILTIN_ROUTES: readonly BuiltinRoute[] = [
   { method: "PUT", path: "/v1/idp/users/{id}/scopes", auth: USERS_WRITE },
   { method: "POST", path: "/v1/idp/users/{id}/password", auth: USERS_WRITE },
   { method: "POST", path: "/v1/idp/users/{id}/links", auth: USERS_WRITE },
+  // A user's own sign-out everywhere (src/me/routes.ts, decision ME5): only
+  // the built-in identity provider keeps sessions to end.
+  { method: "POST", path: "/v1/me/sign-out-everywhere", auth: { kind: "scoped", scopes: [SCOPE.meWrite] } },
   // The admin API's clients (src/idp/admin/clients.ts).
   { method: "GET", path: "/v1/idp/clients", auth: SYSTEM_ADMIN },
   { method: "GET", path: "/v1/idp/clients/{clientId}", auth: SYSTEM_ADMIN },

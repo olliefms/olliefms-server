@@ -45,6 +45,8 @@ export type TrailerView = AssetCommon & {
   lengthFeet: number | null;
   ownership: TrailerOwnership;
   ownerName: string | null;
+  addedBy: string | null;
+  needsReview: boolean;
   truckId: string | null;
   droppedAt: string | null;
   droppedFacilityId: string | null;
@@ -86,6 +88,8 @@ const TRAILER_SHOWN = fields<TrailerView>()(
   "lengthFeet",
   "ownership",
   "ownerName",
+  "addedBy",
+  "needsReview",
   "truckId",
   "droppedAt",
   "droppedFacilityId",
@@ -137,6 +141,8 @@ const trailerViewOf = (row: TrailerWithTruck): TrailerView => ({
   lengthFeet: row.lengthFeet,
   ownership: row.ownership as TrailerOwnership,
   ownerName: row.ownerName,
+  addedBy: row.addedBy,
+  needsReview: row.needsReview,
   truckId: row.truckId,
   droppedAt: row.droppedAt?.toISOString() ?? null,
   droppedFacilityId: row.droppedFacilityId,

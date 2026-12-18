@@ -232,3 +232,103 @@ export const maintenanceRecord = pgTable(
     check("maintenance_record_done_once", sql`${t.completedOn} is null or ${t.cancelledAt} is null`),
   ],
 );
+
+// How a defect ended (MA6): repaired by a completed maintenance record, or
+// judged to need no repair (49 CFR 396.11(a)(3): who decided and why).
+export const DEFECT_RESOLUTIONS = ["repaired", "no_repair_needed"] as const;
+export type DefectResolution = (typeof DEFECT_RESOLUTIONS)[number];
+// Where a defect is: open (reported), scheduled (a maintenance record names
+// it and is not done), resolved. Generated, never stored as a copy.
+export const DEFECT_STATUSES = ["open", "scheduled", "resolved"] as const;
+export type DefectStatus = (typeof DEFECT_STATUSES)[number];
+
+// A defect a driver or truck device reported on a truck or a trailer hooked
+// to it (decision MA6): the defect half of a driver vehicle inspection
+// report. Resolved by the maintenance record that names it when that record
+// is completed, or closed as needing no repair. src/maintenance/defects.ts
+// writes it.
+export const maintenanceDefect = pgTable(
+  "maintenance_defect",
+  {
+    tenantId: tenantId(),
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    truckId: uuid("truck_id").references(() => truck.id),
+    trailerId: uuid("trailer_id").references(() => trailer.id),
+    category: text("category", { enum: MAINTENANCE_CATEGORIES }).notNull(),
+    description: text("description").notNull(),
+    // Not safe to drive: the unit goes out of service at once.
+    unsafe: boolean("unsafe").notNull().default(false),
+    odometer: integer("odometer"),
+    reportedAt: timestamp("reported_at", { withTimezone: true }).notNull().defaultNow(),
+    reportedBy: uuid("reported_by")
+      .notNull()
+      .references(() => principal.id),
+    // The drivers it is credited to: the reporter, or the drivers seated in
+    // the reporting device's truck.
+    reportedByDriverIds: uuid("reported_by_driver_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    // The maintenance record that repairs it.
+    maintenanceId: uuid("maintenance_id").references(() => maintenanceRecord.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: uuid("resolved_by").references(() => principal.id),
+    resolution: text("resolution", { enum: DEFECT_RESOLUTIONS }),
+    resolutionNote: text("resolution_note"),
+    // When this defect put its unit out of service, so resolving it puts the
+    // unit back only if nobody changed the flag since (as MA4).
+    outOfServiceSetAt: timestamp("out_of_service_set_at", { withTimezone: true }),
+    status: text("status", { enum: DEFECT_STATUSES })
+      .notNull()
+      .generatedAlwaysAs(
+        sql`case when resolved_at is not null then 'resolved'
+          when maintenance_id is not null then 'scheduled' else 'open' end`,
+      ),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("maintenance_defect_truck_idx").on(t.truckId, t.status).where(sql`${t.truckId} is not null`),
+    index("maintenance_defect_trailer_idx").on(t.trailerId, t.status).where(sql`${t.trailerId} is not null`),
+    index("maintenance_defect_status_idx").on(t.tenantId, t.status, t.id),
+    index("maintenance_defect_maintenance_idx")
+      .on(t.maintenanceId)
+      .where(sql`${t.maintenanceId} is not null`),
+    check("maintenance_defect_one_unit", sql`num_nonnulls(${t.truckId}, ${t.trailerId}) = 1`),
+    check("maintenance_defect_category_known", sql`${t.category} in (${listOf(MAINTENANCE_CATEGORIES)})`),
+    check("maintenance_defect_odometer", sql`${t.odometer} is null or ${t.odometer} >= 0`),
+    check(
+      "maintenance_defect_resolved_whole",
+      sql`(${t.resolvedAt} is null) = (${t.resolvedBy} is null)
+        and (${t.resolvedAt} is null) = (${t.resolution} is null)`,
+    ),
+    check(
+      "maintenance_defect_no_repair_reason",
+      sql`${t.resolution} is distinct from 'no_repair_needed' or ${t.resolutionNote} is not null`,
+    ),
+    check(
+      "maintenance_defect_resolution_known",
+      sql`${t.resolution} is null or ${t.resolution} in (${listOf(DEFECT_RESOLUTIONS)})`,
+    ),
+  ],
+);
+
+// A driver saw an open defect on equipment they took over (49 CFR 396.13(b)):
+// once per principal per defect.
+export const maintenanceDefectAck = pgTable(
+  "maintenance_defect_ack",
+  {
+    tenantId: tenantId(),
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    defectId: uuid("defect_id")
+      .notNull()
+      .references(() => maintenanceDefect.id, { onDelete: "cascade" }),
+    principalId: uuid("principal_id")
+      .notNull()
+      .references(() => principal.id),
+    driverId: uuid("driver_id"),
+    acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("maintenance_defect_ack_once").on(t.tenantId, t.defectId, t.principalId)],
+);

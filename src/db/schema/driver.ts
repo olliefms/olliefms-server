@@ -61,6 +61,17 @@ export const driver = pgTable(
     // What the driver declares about themselves (the fleet may set them too):
     // a pet in the truck, and smoking or vaping. Null: not declared yet. The
     // fleet decides truck assignments from them; the server only keeps them.
+    // Whom to call in an emergency, and where to send mail (decision ME4):
+    // the driver keeps them up to date.
+    emergencyContactName: text("emergency_contact_name"),
+    emergencyContactPhone: text("emergency_contact_phone"),
+    emergencyContactRelationship: text("emergency_contact_relationship"),
+    mailingLine1: text("mailing_line1"),
+    mailingLine2: text("mailing_line2"),
+    mailingCity: text("mailing_city"),
+    mailingState: text("mailing_state"),
+    mailingPostalCode: text("mailing_postal_code"),
+    mailingCountry: text("mailing_country"),
     hasPet: boolean("has_pet"),
     smokes: boolean("smokes"),
     // When either declaration last changed, and who changed it.

@@ -1,9 +1,12 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
+  bigserial,
   boolean,
   check,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -112,6 +115,16 @@ export const trackingLink = pgTable(
     openCount: integer("open_count").notNull().default(0),
     lastOpenedAt: timestamp("last_opened_at", { withTimezone: true }),
     lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    // Pushed updates by email (B13, B14, B16), for kind email. Null types:
+    // every type but position. Null position_minutes: no position emails.
+    updateTypes: text("update_types").array(),
+    positionMinutes: integer("position_minutes"),
+    // The last tracking_update emailed, and when update email last went.
+    updatesThrough: bigint("updates_through", { mode: "number" }),
+    lastUpdateEmailAt: timestamp("last_update_email_at", { withTimezone: true }),
+    lastPositionAt: timestamp("last_position_at", { withTimezone: true }),
+    // The customer webhook this link was made for, to carry in its payloads.
+    webhookId: uuid("webhook_id"),
   },
   (t) => [
     uniqueIndex("tracking_link_token").on(t.tenantId, t.token),
@@ -120,5 +133,148 @@ export const trackingLink = pgTable(
     check("tracking_link_email", sql`(${t.kind} = 'email') = (${t.email} is not null)`),
     check("tracking_link_token_format", sql`${t.token} ~ '^olltr_[A-Za-z0-9_-]{43}$'`),
     check("tracking_link_revoked_whole", sql`(${t.revokedAt} is null) = (${t.revokedBy} is null)`),
+    check(
+      "tracking_link_position_minutes",
+      sql`${t.positionMinutes} is null or (${t.kind} = 'email' and ${t.positionMinutes} in (120, 240))`,
+    ),
+  ],
+);
+
+// What pushed updates carry (B13).
+export const TRACKING_UPDATE_TYPES = [
+  "dispatched",
+  "arrived",
+  "departed",
+  "eta_changed",
+  "check_call",
+  "delivered",
+  "cancelled",
+  "position",
+] as const;
+export type TrackingUpdateType = (typeof TRACKING_UPDATE_TYPES)[number];
+
+// Position intervals a recipient may choose, in minutes (B14). Email: 120 or 240.
+export const POSITION_MINUTES = [15, 30, 60, 120, 240] as const;
+
+// What the follower last saw of a load (src/tracking/updates.ts), to tell
+// what changed; and the follower's own place in the journal is a tenant
+// setting. One row per load with tracking on.
+export const trackingSnapshot = pgTable("tracking_snapshot", {
+  tenantId: tenantId(),
+  loadId: uuid("load_id")
+    .primaryKey()
+    .references(() => load.id, { onDelete: "cascade" }),
+  snapshot: jsonb("snapshot").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// One change to one load, as recipients are told it (B12, B13). Never
+// changed; deleted with the load, or by tracking.prune after 30 days.
+export const trackingUpdate = pgTable(
+  "tracking_update",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    loadId: uuid("load_id")
+      .notNull()
+      .references(() => load.id, { onDelete: "cascade" }),
+    type: text("type").$type<TrackingUpdateType>().notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    // What changed, from an allow-list: the stop, the ETA, the status words.
+    detail: jsonb("detail").notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("tracking_update_load_idx").on(t.loadId, t.id),
+    index("tracking_update_created_idx").on(t.createdAt),
+    check("tracking_update_type", sql`${t.type} in (${listOf(TRACKING_UPDATE_TYPES)})`),
+  ],
+);
+
+export const TRACKING_WEBHOOK_STATUSES = ["active", "disabled"] as const;
+export type TrackingWebhookStatus = (typeof TRACKING_WEBHOOK_STATUSES)[number];
+
+// A customer's own system, told of every update to its loads whose tracking
+// is on (B15). Not an R25 webhook: no principal owns it.
+export const trackingWebhook = pgTable(
+  "tracking_webhook",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id),
+    url: text("url").notNull(),
+    description: text("description"),
+    // Null: every type.
+    types: text("types").array(),
+    // Null: no position updates.
+    positionMinutes: integer("position_minutes"),
+    // whsec_ secrets; the previous one still signs until previous_expires_at.
+    secret: text("secret").notNull(),
+    previousSecret: text("previous_secret"),
+    previousExpiresAt: timestamp("previous_expires_at", { withTimezone: true }),
+    status: text("status").$type<TrackingWebhookStatus>().notNull().default("active"),
+    disabledReason: text("disabled_reason"),
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+    failedInRow: integer("failed_in_row").notNull().default(0),
+    createdBy: uuid("created_by").references(() => principal.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("tracking_webhook_customer_idx").on(t.customerId),
+    check("tracking_webhook_status", sql`${t.status} in (${listOf(TRACKING_WEBHOOK_STATUSES)})`),
+    check(
+      "tracking_webhook_position_minutes",
+      sql`${t.positionMinutes} is null or ${t.positionMinutes} in (${sql.raw(POSITION_MINUTES.join(", "))})`,
+    ),
+  ],
+);
+
+// One update (or position) sent to one tracking webhook: the delivery log.
+export const trackingWebhookDelivery = pgTable(
+  "tracking_webhook_delivery",
+  {
+    tenantId: tenantId(),
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    webhookId: uuid("webhook_id")
+      .notNull()
+      .references(() => trackingWebhook.id),
+    loadId: uuid("load_id").notNull(),
+    type: text("type").$type<TrackingUpdateType>().notNull(),
+    // Once per webhook: the update's id, or position:<load>:<minute>.
+    key: text("key").notNull(),
+    // The body, fixed when queued.
+    body: jsonb("body").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    lastStatusCode: integer("last_status_code"),
+    lastLatencyMs: integer("last_latency_ms"),
+    lastError: text("last_error"),
+    responseSnippet: text("response_snippet"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("tracking_webhook_delivery_once").on(t.tenantId, t.webhookId, t.key),
+    index("tracking_webhook_delivery_list_idx").on(t.webhookId, t.createdAt),
+    index("tracking_webhook_delivery_position_idx").on(t.webhookId, t.loadId, t.type, t.createdAt),
+    index("tracking_webhook_delivery_created_idx").on(t.createdAt),
+    check(
+      "tracking_webhook_delivery_status",
+      sql`${t.status} in ('pending', 'succeeded', 'failed', 'skipped')`,
+    ),
   ],
 );

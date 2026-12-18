@@ -227,6 +227,17 @@ onto each new load: GET and PATCH /v1/customers/{id}/tracking `{share, precise, 
 /v1/customers/{id}/tracking/contacts/{contactId}. A link stops working when revoked, when the load is cancelled,
 TRACKING_EXPIRE_AFTER_DELIVERY_DAYS after final delivery or TRACKING_MAX_DAYS after it was made.
 
+Pushed updates (types dispatched, arrived, departed, eta_changed, check_call, delivered, cancelled, position).
+An email link's choices: PATCH /v1/loads/{id}/tracking/links/{linkId} `{updateTypes?: [type] | null,
+positionMinutes?: 120 | 240 | null}` (`loads:write`; 409 `link-not-email`); each link shows `updateTypes` and
+`positionMinutes`. Email updates go at most every 10 minutes, combined. A customer's webhooks (at most 5;
+`customers:read` to list, `customers:write` to change): GET and POST /v1/customers/{id}/tracking/webhooks `{url,
+description?, types?: [type] | null, positionMinutes?: 15|30|60|120|240 | null}` (positions off unless set) (201 with `secret`, shown once;
+Idempotency-Key refused; 409 `too-many-webhooks`), PATCH and DELETE .../webhooks/{webhookId} (`{enabled}` switches
+it), POST .../webhooks/{webhookId}/rotate-secret (the new `secret`; the old one signs for a day), GET
+.../webhooks/{webhookId}/deliveries. Each delivery is a Standard Webhooks signed POST `{id, type: tracking.<type>,
+version: 1, occurredAt, update, load: tracking.v1, link, position?}`; `id` is stable across retries.
+
 Public, no credential: GET /v1/tracking/{token} answers `tracking.v1` `{version, state: active|paused, carrier:
 {name, logoUrl}, load: {number, customerRef}, status: booked|dispatched|in_transit|delivered|cancelled, stops:
 [{position, type, name, city, state, timezone, appointment: {kind, start, end}, eta, arrivedAt, departedAt}],

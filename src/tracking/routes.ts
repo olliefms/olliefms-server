@@ -7,7 +7,7 @@ import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { findCustomer } from "../customers/store.js";
 import type { Db, Tx } from "../db/client.js";
-import { TRACKING_LINK_KINDS } from "../db/schema/index.js";
+import { POSITION_MINUTES, TRACKING_LINK_KINDS, TRACKING_UPDATE_TYPES } from "../db/schema/index.js";
 import { getBrand } from "../email/brand.js";
 import { renderEmail } from "../email/render.js";
 import { presentMessage } from "../email/routes.js";
@@ -15,10 +15,12 @@ import { emailAvailable, emailDomain } from "../email/send.js";
 import { queueEmail } from "../email/store.js";
 import { authorityFor, caller, IDEMPOTENT, idOf, keyResponses } from "../fleet/http.js";
 import { problemResponse } from "../http/fields.js";
-import { replayOrRun } from "../http/idempotency.js";
+import { refuseIdempotencyKey, replayOrRun } from "../http/idempotency.js";
+import { decodeIdCursor, encodeCursor, listParamsSchema } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { findLoad, lockLoad } from "../loads/store.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { resolveTarget, WebhookTargetError } from "../webhooks/ssrf.js";
 import { gonePage, pausedPage, STYLE_TEXT, trackingPage, unsubscribePage } from "./page.js";
 import {
   addContact,
@@ -42,10 +44,22 @@ import {
   noteSent,
   revokeLink,
   setCustomerDefaults,
+  setLinkPreferences,
   setLoadSwitches,
   unsubscribe,
 } from "./store.js";
 import { carrierOf, pausedView, trackingView } from "./view.js";
+import {
+  createTrackingWebhook,
+  deleteTrackingWebhook,
+  findTrackingWebhook,
+  listTrackingDeliveries,
+  listTrackingWebhooks,
+  rotateTrackingSecret,
+  type TrackingDeliveryRow,
+  type TrackingWebhookRow,
+  updateTrackingWebhook,
+} from "./webhooks.js";
 
 // Broker tracking over HTTP (R26, decisions B5 to B11, B17;
 // docs/operations/tracking.md). The office manages a load's tracking with
@@ -79,8 +93,81 @@ const Link = z
     openCount: z.number().int().openapi({ description: "Opens, counted at most once a minute" }),
     lastOpenedAt: z.string().datetime().nullable(),
     lastSentAt: z.string().datetime().nullable(),
+    updateTypes: z.array(z.enum(TRACKING_UPDATE_TYPES)).nullable().openapi({
+      description: "Email links: the update types emailed. Null: every type but position",
+    }),
+    positionMinutes: z.number().int().nullable().openapi({
+      description: "Email links: a position every 120 or 240 minutes while under way. Null: none",
+    }),
   })
   .openapi("TrackingLink");
+
+const LinkPatch = z
+  .object({
+    updateTypes: z.array(z.enum(TRACKING_UPDATE_TYPES)).max(8).nullable().optional(),
+    positionMinutes: z
+      .union([z.literal(120), z.literal(240)])
+      .nullable()
+      .optional(),
+  })
+  .strict()
+  .openapi("TrackingLinkPatch");
+
+const WebhookOut = z
+  .object({
+    id: z.string(),
+    url: z.string(),
+    description: z.string().nullable(),
+    types: z.array(z.enum(TRACKING_UPDATE_TYPES)).nullable().openapi({ description: "Null: every type" }),
+    positionMinutes: z.number().int().nullable().openapi({ description: "Null: no position updates" }),
+    status: z.enum(["active", "disabled"]),
+    disabledReason: z.string().nullable(),
+    lastSuccessAt: z.string().datetime().nullable(),
+    failedInRow: z.number().int(),
+    createdAt: z.string().datetime(),
+  })
+  .openapi("TrackingWebhook");
+
+const WebhookWithSecret = WebhookOut.extend({
+  secret: z
+    .string()
+    .openapi({ description: "whsec_…: shown only now. Verify the webhook-signature header with it" }),
+}).openapi("TrackingWebhookWithSecret");
+
+const WebhookIn = z
+  .object({
+    url: z.string().max(2000),
+    description: z.string().max(200).nullable().optional(),
+    types: z.array(z.enum(TRACKING_UPDATE_TYPES)).min(1).max(8).nullable().optional(),
+    positionMinutes: z
+      .number()
+      .int()
+      .refine((n) => (POSITION_MINUTES as readonly number[]).includes(n), "must be 15, 30, 60, 120 or 240")
+      .nullable()
+      .optional()
+      .openapi({ description: "Left out or null: no timed position updates (the default)" }),
+  })
+  .strict()
+  .openapi("TrackingWebhookCreate");
+
+const WebhookPatch = WebhookIn.partial()
+  .extend({ enabled: z.boolean().optional().openapi({ description: "On again resets its failure count" }) })
+  .strict()
+  .openapi("TrackingWebhookPatch");
+
+const Delivery = z
+  .object({
+    id: z.string(),
+    type: z.enum(TRACKING_UPDATE_TYPES),
+    loadId: z.string(),
+    status: z.enum(["pending", "succeeded", "failed", "skipped"]),
+    attempts: z.number().int(),
+    lastStatusCode: z.number().int().nullable(),
+    lastError: z.string().nullable(),
+    createdAt: z.string().datetime(),
+    finishedAt: z.string().datetime().nullable(),
+  })
+  .openapi("TrackingWebhookDelivery");
 
 const LoadTracking = z
   .object({
@@ -313,6 +400,134 @@ const archiveContactRoute = classifyRoute(
   custWrite,
 );
 
+const patchLinkRoute = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/loads/{id}/tracking/links/{linkId}",
+    tags,
+    operationId: "tracking.linkUpdate",
+    summary: "Choose what an email link is sent",
+    description: `Which update types it is emailed, and a position every 120 or 240 minutes. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsWrite)],
+    request: { params: linkParams, body: { content: json(LinkPatch), required: true } },
+    responses: {
+      200: { description: "The link", content: json(Link) },
+      404: problemResponse("No such load or link (not-found)"),
+      409: problemResponse("Not an email link (link-not-email)"),
+      ...keyResponses,
+    },
+  }),
+  loadWrite,
+);
+const hookParams = z.object({ id: z.string(), webhookId: z.string() });
+const listHooksRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/customers/{id}/tracking/webhooks",
+    tags,
+    operationId: "tracking.webhooks",
+    summary: "A customer's tracking webhooks",
+    middleware: [requireScope(SCOPE.customersRead)],
+    request: { params: idParams },
+    responses: {
+      200: { description: "Oldest first", content: json(z.object({ items: z.array(WebhookOut) })) },
+      404: problemResponse("No such customer (not-found)"),
+    },
+  }),
+  custRead,
+);
+const createHookRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/customers/{id}/tracking/webhooks",
+    tags,
+    operationId: "tracking.webhookCreate",
+    summary: "Send the customer's tracking updates to its own system",
+    description:
+      "Every update to the customer's loads whose tracking is on, signed with Standard Webhooks. The URL must " +
+      "be https on a public address. The secret is shown only in this answer. Refuses Idempotency-Key.",
+    middleware: [requireScope(SCOPE.customersWrite), refuseIdempotencyKey("The answer carries a secret.")],
+    request: { params: idParams, body: { content: json(WebhookIn), required: true } },
+    responses: {
+      201: { description: "The webhook and its secret", content: json(WebhookWithSecret) },
+      400: problemResponse("A URL that is not allowed, or another invalid field (validation)"),
+      404: problemResponse("No such customer (not-found)"),
+      409: problemResponse("At most 5 per customer (too-many-webhooks)"),
+    },
+  }),
+  custWrite,
+);
+const patchHookRoute = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/customers/{id}/tracking/webhooks/{webhookId}",
+    tags,
+    operationId: "tracking.webhookUpdate",
+    summary: "Change or switch a tracking webhook on or off",
+    middleware: [requireScope(SCOPE.customersWrite)],
+    request: { params: hookParams, body: { content: json(WebhookPatch), required: true } },
+    responses: {
+      200: { description: "The webhook", content: json(WebhookOut) },
+      400: problemResponse("A URL that is not allowed, or another invalid field (validation)"),
+      404: problemResponse("No such customer or webhook (not-found)"),
+    },
+  }),
+  custWrite,
+);
+const deleteHookRoute = classifyRoute(
+  createRoute({
+    method: "delete",
+    path: "/v1/customers/{id}/tracking/webhooks/{webhookId}",
+    tags,
+    operationId: "tracking.webhookDelete",
+    summary: "Remove a tracking webhook",
+    description: "Nothing more is sent; its log stays until pruned.",
+    middleware: [requireScope(SCOPE.customersWrite)],
+    request: { params: hookParams },
+    responses: {
+      204: { description: "Removed" },
+      404: problemResponse("No such customer or webhook (not-found)"),
+    },
+  }),
+  custWrite,
+);
+const rotateHookRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/customers/{id}/tracking/webhooks/{webhookId}/rotate-secret",
+    tags,
+    operationId: "tracking.webhookRotate",
+    summary: "Give a tracking webhook a new secret",
+    description: "The old secret also signs for 24 hours. Refuses Idempotency-Key.",
+    middleware: [requireScope(SCOPE.customersWrite), refuseIdempotencyKey("The answer carries a secret.")],
+    request: { params: hookParams },
+    responses: {
+      200: { description: "The webhook and its new secret", content: json(WebhookWithSecret) },
+      404: problemResponse("No such customer or webhook (not-found)"),
+    },
+  }),
+  custWrite,
+);
+const hookDeliveriesRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/customers/{id}/tracking/webhooks/{webhookId}/deliveries",
+    tags,
+    operationId: "tracking.webhookDeliveries",
+    summary: "A tracking webhook's delivery log",
+    middleware: [requireScope(SCOPE.customersRead)],
+    request: { params: hookParams, query: listParamsSchema },
+    responses: {
+      200: {
+        description: "Newest first",
+        content: json(z.object({ items: z.array(Delivery), nextCursor: z.string().nullable() })),
+      },
+      404: problemResponse("No such customer or webhook (not-found)"),
+    },
+  }),
+  custRead,
+);
+
 const PublicView = z
   .object({
     version: z.literal("tracking.v1"),
@@ -429,6 +644,8 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       openCount: l.openCount,
       lastOpenedAt: iso(l.lastOpenedAt),
       lastSentAt: iso(l.lastSentAt),
+      updateTypes: l.kind === "email" ? ((l.updateTypes as LinkRow["updateTypes"]) ?? null) : null,
+      positionMinutes: l.positionMinutes,
     }));
   }
 
@@ -622,6 +839,154 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       return null;
     });
     return c.body(null, 204);
+  });
+
+  app.openapi(patchLinkRoute, async (c) => {
+    const params = c.req.valid("param");
+    const patch = c.req.valid("json") as z.infer<typeof LinkPatch>;
+    const { body } = await write(c, SCOPE.loadsWrite, "PATCH", 200, async (tx) => {
+      const row = await lockedLoad(tx, params.id);
+      const linkId = idOf(params.linkId);
+      const link = linkId ? await findLink(tx, row.id, linkId) : undefined;
+      if (!link) throw notFound("No such link on this load");
+      if (link.kind !== "email") throw conflict("link-not-email", "Only an email link has email choices");
+      const updated = await setLinkPreferences(tx, link.id, {
+        updateTypes:
+          patch.updateTypes === undefined
+            ? undefined
+            : patch.updateTypes
+              ? [...new Set(patch.updateTypes)]
+              : null,
+        positionMinutes: patch.positionMinutes,
+      });
+      return (await presentLinks(tx, row.id, [updated]))[0];
+    });
+    return c.json(body as z.infer<typeof Link>, 200);
+  });
+
+  const allow = () => ({
+    allowHttp: deps.config.notifications.webhookAllowHttp,
+    allowedCidrs: deps.config.notifications.webhookAllowedCidrs,
+  });
+  const checkUrl = async (url: string) => {
+    try {
+      await resolveTarget(url, allow());
+    } catch (err) {
+      if (err instanceof WebhookTargetError) throw badInput(`url: ${err.message}`);
+      throw err;
+    }
+  };
+  const presentHook = (h: TrackingWebhookRow) => ({
+    id: h.id,
+    url: h.url,
+    description: h.description,
+    types: (h.types as z.infer<typeof WebhookOut>["types"]) ?? null,
+    positionMinutes: h.positionMinutes,
+    status: h.status,
+    disabledReason: h.disabledReason,
+    lastSuccessAt: iso(h.lastSuccessAt),
+    failedInRow: h.failedInRow,
+    createdAt: h.createdAt.toISOString(),
+  });
+  const presentDelivery = (d: TrackingDeliveryRow) => ({
+    id: d.id,
+    type: d.type,
+    loadId: d.loadId,
+    status: d.status as "pending" | "succeeded" | "failed" | "skipped",
+    attempts: d.attempts,
+    lastStatusCode: d.lastStatusCode,
+    lastError: d.lastError,
+    createdAt: d.createdAt.toISOString(),
+    finishedAt: iso(d.finishedAt),
+  });
+  const hookOf = async (db: Pick<Db, "select">, params: { id: string; webhookId: string }) => {
+    const row = await customerOf(db, params.id);
+    const hookId = idOf(params.webhookId);
+    const hook = hookId ? await findTrackingWebhook(db, row.id, hookId) : undefined;
+    if (!hook) throw notFound("No such webhook on this customer");
+    return hook;
+  };
+  // A secret-bearing write: no Idempotency-Key, the caller's authority now.
+  async function secretWrite<T>(
+    c: Context<PrincipalEnv>,
+    run: (tx: Tx, actor: ReturnType<typeof caller>) => Promise<T>,
+  ) {
+    const p = caller(c);
+    const authority = authorityFor(deps, c, p, SCOPE.customersWrite);
+    return deps.db.transaction(async (tx) => run(tx, await authority.current(tx)), authority.config);
+  }
+
+  app.openapi(listHooksRoute, async (c) => {
+    caller(c);
+    const row = await customerOf(deps.db, c.req.valid("param").id);
+    return c.json({ items: (await listTrackingWebhooks(deps.db, row.id)).map(presentHook) }, 200);
+  });
+
+  app.openapi(createHookRoute, async (c) => {
+    const input = c.req.valid("json") as z.infer<typeof WebhookIn>;
+    await checkUrl(input.url);
+    const out = await secretWrite(c, async (tx, actor) => {
+      const row = await customerOf(tx, c.req.valid("param").id);
+      const hook = await createTrackingWebhook(tx, actor, row.id, {
+        url: input.url,
+        description: input.description?.trim() || null,
+        types: input.types ? [...new Set(input.types)] : null,
+        positionMinutes: input.positionMinutes ?? null,
+      });
+      return { ...presentHook(hook), secret: hook.secret };
+    });
+    return c.json(out, 201);
+  });
+
+  app.openapi(patchHookRoute, async (c) => {
+    const patch = c.req.valid("json") as z.infer<typeof WebhookPatch>;
+    if (patch.url !== undefined) await checkUrl(patch.url);
+    const out = await secretWrite(c, async (tx) => {
+      const hook = await hookOf(tx, c.req.valid("param"));
+      const updated = await updateTrackingWebhook(tx, hook, {
+        url: patch.url,
+        description: patch.description === undefined ? undefined : patch.description?.trim() || null,
+        types: patch.types === undefined ? undefined : patch.types ? [...new Set(patch.types)] : null,
+        positionMinutes: patch.positionMinutes,
+        enabled: patch.enabled,
+      });
+      return presentHook(updated);
+    });
+    return c.json(out, 200);
+  });
+
+  app.openapi(deleteHookRoute, async (c) => {
+    await secretWrite(c, async (tx) => deleteTrackingWebhook(tx, await hookOf(tx, c.req.valid("param"))));
+    return c.body(null, 204);
+  });
+
+  app.openapi(rotateHookRoute, async (c) => {
+    const out = await secretWrite(c, async (tx) => {
+      const hook = await rotateTrackingSecret(tx, await hookOf(tx, c.req.valid("param")));
+      return { ...presentHook(hook), secret: hook.secret };
+    });
+    return c.json(out, 200);
+  });
+
+  app.openapi(hookDeliveriesRoute, async (c) => {
+    caller(c);
+    const hook = await hookOf(deps.db, c.req.valid("param"));
+    const { limit, cursor } = c.req.valid("query");
+    const rows = await listTrackingDeliveries(
+      deps.db,
+      hook.id,
+      limit,
+      cursor ? decodeIdCursor(cursor).id : undefined,
+    );
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    return c.json(
+      {
+        items: items.map(presentDelivery),
+        nextCursor: rows.length > limit && last ? encodeCursor({ id: last.id }) : null,
+      },
+      200,
+    );
   });
 
   // ---- public ----

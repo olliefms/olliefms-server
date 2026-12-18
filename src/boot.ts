@@ -32,6 +32,8 @@ import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/con
 import { moduleTenancy, singleTenant } from "./tenancy/provider.js";
 import { BYPASS_REFUSAL, BYPASS_WARNING, rowSecurityBypassed } from "./tenancy/rls.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
+import { queueTrackingTick, trackingTickHandler } from "./tracking/updates.js";
+import { trackingWebhookHandler } from "./tracking/webhooks.js";
 import { webhookHandler } from "./webhooks/deliver.js";
 
 // Every kind of background job this server runs. A kind left out (geocoding
@@ -61,6 +63,8 @@ export function jobHandlers(
     webhookHandler(db, { config: n }),
     emailHandler(db, { config }),
     emailPruneHandler(db, config),
+    trackingTickHandler(db, { config, ...(opts.wake ? { wake: opts.wake } : {}) }),
+    trackingWebhookHandler(db, { config }),
   );
   // The modules' own jobs and their event delivery, after the core's. A kind
   // claimed twice fails boot rather than leaving one handler unreachable.
@@ -158,6 +162,8 @@ export async function boot(
   await queueNotificationsPrune(db);
   // Daily: the email log's prune (EMAIL_LOG_RETENTION_DAYS).
   await queueEmailPrune(db);
+  // Every minute: broker tracking updates (the journal, webhooks, email).
+  await queueTrackingTick(db);
   const jobs = createJobRunner({
     db,
     handlers: jobHandlers(db, config, version, {

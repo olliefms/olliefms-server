@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { emailMessage, trackingUpdate, trackingWebhook } from "../../src/db/schema/index.js";
+import type { JobRow } from "../../src/jobs/queue.js";
 import { RetryableJobError } from "../../src/jobs/runner.js";
 import { trackingVerifyHandler, verifySignupWebhook } from "../../src/tracking/signup.js";
 import { tickTenant } from "../../src/tracking/updates.js";
@@ -324,7 +325,7 @@ describe("webhook sign-up", () => {
     });
     answer = () => ({ status: 500, snippet: "", latencyMs: 2 });
     await expect(verifySignupWebhook(t.db, verifyDeps(), hook.id)).rejects.toBeInstanceOf(RetryableJobError);
-    await trackingVerifyHandler(t.db, verifyDeps()).giveUp?.({ webhookId: hook.id }, new Error("x"));
+    await trackingVerifyHandler(t.db, verifyDeps()).giveUp?.({ webhookId: hook.id }, "x", {} as JobRow);
     expect((await trackingOf(load.id)).webhooks).toEqual([]);
     // It no longer counts against the link.
     await ok(send({}, "POST", `/v1/tracking/${token}/webhooks`, { url: HOOK_URL }), 201);

@@ -25,6 +25,15 @@ function builtin(dcr: boolean) {
   });
 }
 
+// Signing up for a load's updates on its tracking page (src/tracking/routes.ts).
+const SIGNUP = [
+  "POST /track/:token/updates/email tracking-signup",
+  "POST /track/:token/updates/webhook tracking-signup",
+  "POST /track/:token/confirm/:code tracking-signup",
+  "POST /v1/tracking/:token/subscriptions tracking-signup",
+  "POST /v1/tracking/:token/webhooks tracking-signup",
+];
+
 const table = (dcr: boolean) =>
   limitedRoutesFor(stub, builtin(dcr)).map(
     (r) => `${r.method} ${r.path} ${r.limitClass}${r.failure ? `+${r.failure.limitClass}` : ""}`,
@@ -36,6 +45,7 @@ describe("limited routes", () => {
       "POST /v1/devices/:id/unlock unlock",
       "GET /track/:token tracking+tracking-failure",
       "GET /v1/tracking/:token tracking+tracking-failure",
+      ...SIGNUP,
       "POST /idp/oauth2/token token+token-failure",
       "POST /idp/oauth2/revoke token+token-failure",
       "GET /idp/oauth2/authorize authorize",
@@ -58,11 +68,13 @@ describe("limited routes", () => {
       "unlock",
       "tracking",
       "tracking",
+      ...SIGNUP.map(() => "tracking-signup"),
     ]);
     expect(coreLimitedRoutes(stub).map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /v1/devices/:id/unlock",
       "GET /track/:token",
       "GET /v1/tracking/:token",
+      ...SIGNUP.map((s) => s.replace(/ tracking-signup$/, "")),
     ]);
   });
 
@@ -93,7 +105,11 @@ describe("limited routes", () => {
       expect(spends(post("https://evil.example.com")), route.path).toBe(false);
       expect(spends(post("null")), route.path).toBe(false);
       expect(spends(post("https://fleet.example.com")), route.path).toBe(true);
-      if (["/idp/oauth2/token", "/idp/oauth2/revoke", "/v1/devices/:id/unlock"].includes(route.path)) {
+      if (route.limitClass === "tracking-signup") {
+        // A broker's system sends no Origin; only the tracking page's own posts carry one.
+        expect(spends(post(null)), route.path).toBe(true);
+        expect(spends(post("https://app.example.com")), route.path).toBe(false);
+      } else if (["/idp/oauth2/token", "/idp/oauth2/revoke", "/v1/devices/:id/unlock"].includes(route.path)) {
         // Server and device clients send no Origin; a listed browser client may call them.
         expect(spends(post(null)), route.path).toBe(true);
         expect(spends(post("https://app.example.com")), route.path).toBe(true);

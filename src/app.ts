@@ -71,7 +71,12 @@ import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
-import { mountTrackingRoutes, TRACKING_JSON_PATH, TRACKING_PAGE_PATH } from "./tracking/routes.js";
+import {
+  mountTrackingRoutes,
+  TRACKING_JSON_PATH,
+  TRACKING_PAGE_PATH,
+  TRACKING_SIGNUP_PATHS,
+} from "./tracking/routes.js";
 import { mountTripRoutes } from "./trips/routes.js";
 import { mountWebhookRoutes } from "./webhooks/routes.js";
 
@@ -118,6 +123,18 @@ export function coreLimitedRoutes(config: Config): LimitedRoute[] {
           tooManyRequests("Too many requests from this client network", retryAfterSeconds).toResponse(),
       }),
     ),
+    // Signing up for a load's updates: a few an hour per network.
+    ...TRACKING_SIGNUP_PATHS.map(
+      (path): LimitedRoute => ({
+        method: "POST",
+        path,
+        limitClass: "tracking-signup",
+        // A page on another site is refused before any work, charged nothing.
+        spends: (req) => !foreignOrigin(req.headers, [new URL(config.publicBaseUrl).origin]),
+        refusal: (retryAfterSeconds) =>
+          tooManyRequests("Too many sign-ups from this client network", retryAfterSeconds).toResponse(),
+      }),
+    ),
   ];
 }
 
@@ -131,6 +148,7 @@ export function limitedRoutesFor(
 
 // Body-limit middleware is registered as ALL. Declared open so boot accepts it.
 declareRoute("ALL", DEVICE_UNLOCK_PATH);
+declareRoute("ALL", "/track/:token/*");
 declareRoute("ALL", "/v1/*");
 // The tenant middleware, before everything (src/tenancy/provider.ts).
 declareRoute("ALL", "/*");
@@ -316,6 +334,9 @@ export function buildApp(given: AppDeps) {
   // The smaller unauthenticated cap is registered first, so an anonymous unlock
   // body never reaches the wider limit that covers the authenticated routes.
   app.use(DEVICE_UNLOCK_PATH, limitUnauthenticatedAuthBody());
+  // The public tracking page's forms (sign-up, confirm, unsubscribe) read
+  // their bodies with no credential too.
+  app.use(`${TRACKING_PAGE_PATH}/*`, limitUnauthenticatedAuthBody());
   app.use("/v1/*", limitAuthenticatedBody());
   app.post(DOCUMENT_UPLOAD_PATH, limitDocumentUpload(deps.config.documents.maxBytes));
   app.use("/v1/*", resolvePrincipal(bound, issuerMode, builtinVerifier));

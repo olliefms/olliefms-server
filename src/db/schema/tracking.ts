@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   bigserial,
   boolean,
@@ -125,10 +126,22 @@ export const trackingLink = pgTable(
     lastPositionAt: timestamp("last_position_at", { withTimezone: true }),
     // The customer webhook this link was made for, to carry in its payloads.
     webhookId: uuid("webhook_id"),
+    // Made by someone holding another link of the load, signing up on its
+    // page (src/tracking/signup.ts): revoking that link revokes this one.
+    sourceLinkId: uuid("source_link_id").references((): AnyPgColumn => trackingLink.id, {
+      onDelete: "cascade",
+    }),
+    // A sign-up's email address is used only once its holder confirms: the
+    // SHA-256 of the code mailed to it, until confirmed_at.
+    confirmHash: text("confirm_hash"),
+    confirmExpiresAt: timestamp("confirm_expires_at", { withTimezone: true }),
+    confirmSentAt: timestamp("confirm_sent_at", { withTimezone: true }),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
   },
   (t) => [
     uniqueIndex("tracking_link_token").on(t.tenantId, t.token),
     index("tracking_link_load_idx").on(t.loadId),
+    index("tracking_link_source_idx").on(t.sourceLinkId),
     check("tracking_link_kind", sql`${t.kind} in (${listOf(TRACKING_LINK_KINDS)})`),
     check("tracking_link_email", sql`(${t.kind} = 'email') = (${t.email} is not null)`),
     check("tracking_link_token_format", sql`${t.token} ~ '^olltr_[A-Za-z0-9_-]{43}$'`),
@@ -137,6 +150,7 @@ export const trackingLink = pgTable(
       "tracking_link_position_minutes",
       sql`${t.positionMinutes} is null or (${t.kind} = 'email' and ${t.positionMinutes} in (120, 240))`,
     ),
+    check("tracking_link_confirm_email", sql`${t.confirmHash} is null or ${t.kind} = 'email'`),
   ],
 );
 
@@ -190,20 +204,25 @@ export const trackingUpdate = pgTable(
   ],
 );
 
-export const TRACKING_WEBHOOK_STATUSES = ["active", "disabled"] as const;
+// pending: signed up on a page, waiting for its receiver to pass the check.
+export const TRACKING_WEBHOOK_STATUSES = ["pending", "active", "disabled"] as const;
 export type TrackingWebhookStatus = (typeof TRACKING_WEBHOOK_STATUSES)[number];
 
 // A customer's own system, told of every update to its loads whose tracking
-// is on (B15). Not an R25 webhook: no principal owns it.
+// is on (B15); or, signed up on a link's page, one load's (load_id). Not an
+// R25 webhook: no principal owns it.
 export const trackingWebhook = pgTable(
   "tracking_webhook",
   {
     id: uuid("id")
       .primaryKey()
       .$defaultFn(() => uuidv7()),
-    customerId: uuid("customer_id")
-      .notNull()
-      .references(() => customer.id),
+    customerId: uuid("customer_id").references(() => customer.id),
+    loadId: uuid("load_id").references(() => load.id, { onDelete: "cascade" }),
+    // The link whose page it was signed up on: revoking that link deletes it.
+    sourceLinkId: uuid("source_link_id").references(() => trackingLink.id, { onDelete: "cascade" }),
+    // When its receiver answered the sign-up check (page sign-ups only).
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
     url: text("url").notNull(),
     description: text("description"),
     // Null: every type.
@@ -229,6 +248,8 @@ export const trackingWebhook = pgTable(
   },
   (t) => [
     index("tracking_webhook_customer_idx").on(t.customerId),
+    index("tracking_webhook_load_idx").on(t.loadId),
+    check("tracking_webhook_owner", sql`(${t.customerId} is null) <> (${t.loadId} is null)`),
     check("tracking_webhook_status", sql`${t.status} in (${listOf(TRACKING_WEBHOOK_STATUSES)})`),
     check(
       "tracking_webhook_position_minutes",
@@ -247,7 +268,7 @@ export const trackingWebhookDelivery = pgTable(
       .$defaultFn(() => uuidv7()),
     webhookId: uuid("webhook_id")
       .notNull()
-      .references(() => trackingWebhook.id),
+      .references(() => trackingWebhook.id, { onDelete: "cascade" }),
     loadId: uuid("load_id").notNull(),
     type: text("type").$type<TrackingUpdateType>().notNull(),
     // Once per webhook: the update's id, or position:<load>:<minute>.

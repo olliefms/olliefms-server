@@ -60,7 +60,13 @@ describe("tracking page", () => {
         departedAt: null,
       },
     ],
-    position: { lat: 35.71, lng: -88.46, precise: false, recordedAt: "2026-12-01T15:00:00Z" },
+    position: {
+      lat: 35.71,
+      lng: -88.46,
+      precise: false,
+      recordedAt: "2026-12-01T15:00:00Z",
+      timezone: "America/Chicago",
+    },
     generatedAt: "2026-12-01T15:01:00Z",
   };
 
@@ -72,6 +78,9 @@ describe("tracking page", () => {
     expect(page).toContain("Near 35.71, -88.46");
     expect(page).toContain('http-equiv="refresh"');
     expect(page).toContain("Dec 1, 8:05 AM CST");
+    // The position's time, and the page's, in the position's zone.
+    expect(page).toContain("As of Dec 1, 9:00 AM CST");
+    expect(page).toContain("Updated Dec 1, 9:01 AM CST");
   });
 
   it("does not refresh a page for a gone link", () => {

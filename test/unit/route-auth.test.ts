@@ -22,6 +22,8 @@ const PUBLIC_OPERATIONS = [
   "GET /v1/modules/{name}/connect/callback",
   // The link's token is the credential (src/tracking/routes.ts).
   "GET /v1/tracking/{token}",
+  "POST /v1/tracking/{token}/subscriptions",
+  "POST /v1/tracking/{token}/webhooks",
 ];
 
 const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions"];
@@ -55,6 +57,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "DELETE /v1/loads/{id}/tracking/links/{linkId}": any(SCOPE.loadsWrite),
   "POST /v1/loads/{id}/tracking/links/{linkId}/send": any(SCOPE.loadsWrite),
   "PATCH /v1/loads/{id}/tracking/links/{linkId}": any(SCOPE.loadsWrite),
+  "DELETE /v1/loads/{id}/tracking/webhooks/{webhookId}": any(SCOPE.loadsWrite),
   "GET /v1/customers/{id}/tracking": any(SCOPE.customersRead),
   "PATCH /v1/customers/{id}/tracking": any(SCOPE.customersWrite),
   "POST /v1/customers/{id}/tracking/contacts": any(SCOPE.customersWrite),
@@ -214,6 +217,12 @@ const PUBLIC_UNDOCUMENTED = [
   "GET /track/:token",
   "GET /track/:token/unsubscribe",
   "POST /track/:token/unsubscribe",
+  // Signing up for updates on the page, and confirming an email sign-up.
+  "GET /track/:token/updates",
+  "POST /track/:token/updates/email",
+  "POST /track/:token/updates/webhook",
+  "GET /track/:token/confirm/:code",
+  "POST /track/:token/confirm/:code",
   "GET /openapi.json",
 ];
 

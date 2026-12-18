@@ -126,6 +126,8 @@ export async function sendEmailUpdates(db: Db, deps: TickDeps, now = new Date())
         eq(trackingLink.kind, "email"),
         isNull(trackingLink.revokedAt),
         isNull(trackingLink.unsubscribedAt),
+        // A page sign-up waiting for its holder to confirm gets nothing.
+        isNull(trackingLink.confirmHash),
         eq(loadTracking.enabled, true),
       ),
     );

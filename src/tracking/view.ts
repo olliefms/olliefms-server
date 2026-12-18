@@ -2,6 +2,7 @@ import { and, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { loadStop, position, trip, tripStop } from "../db/schema/index.js";
 import { type Brand, logoPath } from "../email/brand.js";
+import { timeZoneAt } from "../geocoding/timezone.js";
 import { findLoad, type LoadRecord } from "../loads/store.js";
 import { formatInZone } from "../loads/time.js";
 
@@ -39,6 +40,8 @@ export type TrackingPosition = {
   lng: number;
   precise: boolean;
   recordedAt: string;
+  // The IANA zone the point lies in (bundled data), for showing its time.
+  timezone: string | null;
 };
 
 export type TrackingView = {
@@ -154,12 +157,9 @@ export async function positionFor(
     .orderBy(desc(position.recordedAt))
     .limit(1);
   if (!p) return null;
-  return {
-    lat: precise ? p.lat : fixed(round(p.lat)),
-    lng: precise ? p.lng : fixed(round(p.lng)),
-    precise,
-    recordedAt: p.recordedAt.toISOString(),
-  };
+  const lat = precise ? p.lat : fixed(round(p.lat));
+  const lng = precise ? p.lng : fixed(round(p.lng));
+  return { lat, lng, precise, recordedAt: p.recordedAt.toISOString(), timezone: timeZoneAt(lat, lng) };
 }
 
 async function statusOf(db: Pick<Db, "select">, record: LoadRecord): Promise<TrackingStatus> {

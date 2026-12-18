@@ -1493,3 +1493,18 @@ Invariants:
 - **U3.** A tracking webhook's URL is checked by the R25 SSRF guard on create, change and every attempt; its secret is shown only by create and rotate (both refuse Idempotency-Key) and never logged or audited.
 - **U4.** An email link gets updates made after it was, of the types it chose (default every type but position), at most one message every 10 minutes (`last_update_email_at`) and none when there is nothing new, only while active and not unsubscribed. `updates_through` moves in the same transaction that queues the message, only if unchanged, so two ticks never send twice.
 - **U5.** Timed positions are off unless the recipient sets `position_minutes`. A position goes out only when the view would show one, the point is newer than the last one sent, and the recipient's interval (webhook 15 to 240 minutes, email 120 or 240) has passed.
+
+Page sign-ups (since migration 0051, `src/tracking/signup.ts`):
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | an email posted on an active link's page or `/v1/tracking/{token}/subscriptions` | an email link, unconfirmed (`confirm_hash`; a `tracking.confirm` message) |
+| unconfirmed | its owner POSTs the mailed code within 48 hours | confirmed (`confirmed_at`): gets updates as any email link |
+| unconfirmed | a day after its code expired | deleted (by the tick) |
+| (none) | a URL posted on an active link's page or `/v1/tracking/{token}/webhooks` | a webhook, `pending` (one `tracking.verify` job) |
+| pending | its receiver answers the signed check with a 2xx and the challenge | `active` (`verified_at`) |
+| pending | the fourth failed check | deleted |
+| any | the link it was signed up from is revoked | revoked (email link) or deleted (webhook) |
+
+- **U6.** A page sign-up is sent nothing until its owner proves it: an email link only once confirmed, a webhook only once active. The check, like every delivery, runs in a delivery-lane job, never in the request.
+- **U7.** At most 10 email sign-ups and 2 webhooks per link, made only from an active link, and limited per client network (`tracking-signup`); a sign-up from another site's page is refused. Revoking a link ends everything signed up from it (`revokeSignups`).

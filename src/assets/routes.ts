@@ -145,7 +145,9 @@ const assetIn = {
   }),
 };
 const unitNumber = singleLine(50).openapi({
-  description: "Unique among active trucks (or trailers), ignoring case (409 name-taken)",
+  description:
+    "Unique among active trucks, ignoring case; a trailer's among active trailers of the same owner (the fleet's " +
+    "own, or by ownerName) (409 name-taken)",
 });
 
 const TruckCreate = z

@@ -11,7 +11,11 @@ For whoever sets up and administers an olliefms server. The rules are in
   a link to their user account.
 - **Trucks** and **trailers** (`/v1/trucks`, `/v1/trailers`): the equipment,
   each with a unit number, a home terminal, identification (VIN, plate) and an
-  out-of-service flag.
+  out-of-service flag. A truck's unit number is unique among active trucks; a
+  trailer's among active trailers of the same owner (since migration 0054), so
+  your trailer 1234 and a Landstar trailer 1234 can both be on record. Your own
+  trailers (`ownership: fleet`) share one set of numbers whatever `ownerName`
+  says; another owner's are told apart by `ownerName`, case ignored.
 - **Seats**: who is seated in which truck. A truck seats nobody, one driver, or
   a team of two, and a driver sits in one truck at a time.
 - **Hitches**: which trailers a truck pulls, front to back, up to three.
@@ -251,7 +255,10 @@ their own truck, as v2's driver portal allowed. Seats stay the office's.
   told (`trailer.added_by_driver`). Check it and `PATCH /v1/trailers/{id}`
   with `needsReview: false`; a mistyped duplicate is archived. The same unit
   number and owner again is the same trailer; the same number under another
-  owner is refused (409 `name-taken`).
+  owner is another trailer (since migration 0054). A bare `unitNumber` with no
+  `ownerName` means the fleet's own by that number, else the only trailer
+  recorded by it; when several owners have one, the driver is asked to name
+  the owner (400 `validation`).
 - **A trailer the records place on another truck** is hooked anyway (records
   lag the yard): that truck's hitch ends and dispatch is told
   (`trailer.moved_by_driver`). Only an archived or out-of-service trailer is

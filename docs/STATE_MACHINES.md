@@ -1048,7 +1048,7 @@ Since R20 (migration 0033). One `truck` or `trailer` row per unit; `created_by` 
 | Active | `PATCH` `archived: true` | Archived |
 | Active truck | `PATCH` `archived: true` with drivers seated or trailers hooked, or on a trip not completed or cancelled | refused, 409 `asset-in-use` |
 | Active trailer | `PATCH` `archived: true` while hooked, or on a trip not completed or cancelled | refused, 409 `asset-in-use` |
-| Archived | `PATCH` `archived: false` | Active (409 `name-taken` if an active unit has its number now) |
+| Archived | `PATCH` `archived: false` | Active (409 `name-taken` if an active unit has its number now; for a trailer, one of the same owner) |
 | In service | `PATCH` `outOfService: true` | Out of service (`out_of_service_at` = now, reason optional) |
 | Out of service | `PATCH` `outOfService: false` | In service (reason cleared) |
 | Active or Archived | `DELETE` (`assets:delete`) | Deleted |
@@ -1056,7 +1056,7 @@ Since R20 (migration 0033). One `truck` or `trailer` row per unit; `created_by` 
 
 Invariants:
 
-- **A1.** Unit numbers are unique among active trucks, and separately among active trailers, ignoring case (partial unique indexes `truck_unit_number_active`, `trailer_unit_number_active`): 409 `name-taken`.
+- **A1.** Unit numbers are unique among active trucks, and separately among active trailers of the same owner, ignoring case (partial unique indexes `truck_unit_number_active`, `trailer_unit_number_active`): 409 `name-taken`. Since migration 0054 (issue #88) a trailer's owner key is `''` for `ownership = 'fleet'` and `lower(coalesce(owner_name, ''))` otherwise, so the fleet's trailer 1234 and a Landstar trailer 1234 are both active. The fleet's own share one key whatever their `owner_name` (a lessor).
 - **A2.** `out_of_service_reason` is set only while `out_of_service_at` is (CHECK `*_out_of_service_reason`).
 - **A3.** `terminal_id` follows D2.
 - **A4.** A trailer's `type` and `ownership` are from fixed lists (CHECKs `trailer_type_known`, `trailer_ownership_known`); so is a truck's `ownership`, `fleet` (the default), `leased` or `owner_operator` (CHECK `truck_ownership_known`, since migration 0039). `owner_name` is free text and is not tied to the ownership.

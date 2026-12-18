@@ -102,7 +102,22 @@ export type TrailerPatch = Patch<TrailerInput>;
 
 const label = (kind: Kind) => (kind === "truck" ? "truck" : "trailer");
 
-const unitTaken = (kind: Kind) => nameTaken(`Another active ${label(kind)} has this unit number`);
+const unitTaken = (kind: Kind) =>
+  nameTaken(
+    kind === "truck"
+      ? "Another active truck has this unit number"
+      : "Another active trailer of the same owner has this unit number",
+  );
+
+// Whose trailers a unit number is unique among (issue #88): the fleet's own
+// share one key; another owner's are keyed by owner name, case ignored, so
+// the fleet's trailer 1234 and Landstar's trailer 1234 are two trailers. Kept
+// in step with the trailer_unit_number_active index (src/db/schema/asset.ts).
+export const trailerOwnerKey = (
+  ownership: string | null | undefined,
+  ownerName: string | null | undefined,
+) => ((ownership ?? "fleet") === "fleet" ? "" : (ownerName ?? "").toLowerCase());
+export const trailerOwnerKeySql = sql<string>`(case when ${trailer.ownership} = 'fleet' then '' else lower(coalesce(${trailer.ownerName}, '')) end)`;
 
 async function guardUnit<T>(kind: Kind, write: Promise<T>): Promise<T> {
   try {
@@ -116,7 +131,8 @@ async function guardUnit<T>(kind: Kind, write: Promise<T>): Promise<T> {
 
 // Checked before the write so the transaction is not spoiled; the partial
 // unique index still decides a race. Only active records hold their number.
-async function assertUnitFree(tx: Tx, kind: Kind, unitNumber: string, except?: string) {
+// A trailer's number is free when no active trailer of the same owner holds it.
+async function assertUnitFree(tx: Tx, kind: Kind, unitNumber: string, except?: string, ownerKey?: string) {
   const t = tableOf(kind);
   const [clash] = await tx
     .select({ id: t.id })
@@ -126,6 +142,7 @@ async function assertUnitFree(tx: Tx, kind: Kind, unitNumber: string, except?: s
         eq(sql`lower(${t.unitNumber})`, unitNumber.toLowerCase()),
         isNull(t.archivedAt),
         except ? ne(t.id, except) : undefined,
+        kind === "trailer" ? eq(trailerOwnerKeySql, ownerKey ?? "") : undefined,
       ),
     )
     .limit(1);
@@ -150,7 +167,14 @@ async function createAsset(
   now: Date,
 ): Promise<TruckRow | TrailerRow> {
   await lockFleet(tx);
-  await assertUnitFree(tx, kind, input.unitNumber);
+  const trailerIn = input as TrailerInput;
+  await assertUnitFree(
+    tx,
+    kind,
+    input.unitNumber,
+    undefined,
+    kind === "trailer" ? trailerOwnerKey(trailerIn.ownership, trailerIn.ownerName) : undefined,
+  );
   const terminalId =
     input.terminalId === undefined
       ? await defaultTerminalId(tx)
@@ -226,8 +250,19 @@ async function updateAsset(
     .map((key) => (key === "archivedAt" ? "archived" : key === "outOfServiceAt" ? "outOfService" : key))
     .filter((key, i, all) => all.indexOf(key) === i);
   if (!changed.length) return before;
-  const unitNumber = (next.unitNumber as string | undefined) ?? (restoring ? before.unitNumber : undefined);
-  if (unitNumber !== undefined && !archived) await assertUnitFree(tx, kind, unitNumber, id);
+  // The number is checked again when it, or (for a trailer) its owner, changes,
+  // and when the record comes back from the archive.
+  const ownerChanged = kind === "trailer" && ("ownership" in next || "ownerName" in next);
+  if (!archived && (next.unitNumber !== undefined || restoring || ownerChanged)) {
+    const merged = { ...before, ...next } as TrailerRow;
+    await assertUnitFree(
+      tx,
+      kind,
+      merged.unitNumber,
+      id,
+      kind === "trailer" ? trailerOwnerKey(merged.ownership, merged.ownerName) : undefined,
+    );
+  }
   const [row] = (await guardUnit(kind, tx.update(t).set(next).where(eq(t.id, id)).returning())) as (
     | TruckRow
     | TrailerRow

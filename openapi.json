@@ -3483,7 +3483,7 @@
                     "ownerName": {
                       "type": ["string", "null"],
                       "maxLength": 200,
-                      "description": "Whose trailer it is, such as Landstar. Needed when the fleet has no trailer by that number."
+                      "description": "Whose trailer it is, such as Landstar. Unit numbers are unique per owner, so the fleet's trailer 1234 and Landstar's trailer 1234 are two trailers. Left out: the fleet's own by that number, else the only trailer recorded by it."
                     },
                     "ownership": {
                       "type": "string",
@@ -3525,7 +3525,7 @@
               ]
             },
             "maxItems": 3,
-            "description": "Every trailer on the truck after this, front to back; [] drops them all. Name one by trailerId, or by unitNumber (with ownerName when it is not the fleet's). A unit number nobody recorded is added, with ownerName, ownership and type, for the office to check."
+            "description": "Every trailer on the truck after this, front to back; [] drops them all. Name one by trailerId, or by unitNumber (with ownerName when it is not the fleet's). A unit number and owner nobody recorded is added, with ownerName, ownership and type, for the office to check."
           },
           "dropFacilityId": {
             "type": "string",
@@ -3711,7 +3711,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 50,
-            "description": "Unique among active trucks (or trailers), ignoring case (409 name-taken)"
+            "description": "Unique among active trucks, ignoring case; a trailer's among active trailers of the same owner (the fleet's own, or by ownerName) (409 name-taken)"
           },
           "model": {
             "type": ["string", "null"],
@@ -3789,7 +3789,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 50,
-            "description": "Unique among active trucks (or trailers), ignoring case (409 name-taken)"
+            "description": "Unique among active trucks, ignoring case; a trailer's among active trailers of the same owner (the fleet's own, or by ownerName) (409 name-taken)"
           },
           "model": {
             "type": ["string", "null"],
@@ -4069,7 +4069,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 50,
-            "description": "Unique among active trucks (or trailers), ignoring case (409 name-taken)"
+            "description": "Unique among active trucks, ignoring case; a trailer's among active trailers of the same owner (the fleet's own, or by ownerName) (409 name-taken)"
           },
           "type": {
             "type": "string",
@@ -4165,7 +4165,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 50,
-            "description": "Unique among active trucks (or trailers), ignoring case (409 name-taken)"
+            "description": "Unique among active trucks, ignoring case; a trailer's among active trailers of the same owner (the fleet's own, or by ownerName) (409 name-taken)"
           },
           "type": {
             "type": "string",
@@ -28193,7 +28193,7 @@
             }
           },
           "400": {
-            "description": "An invalid field, or a new trailer without its owner and type (validation)",
+            "description": "An invalid field, a new trailer without its owner and type, or a bare unit number that more than one owner's trailer has (validation)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -28293,7 +28293,7 @@
             }
           },
           "409": {
-            "description": "Not seated in a truck (no-equipment); an archived or out-of-service trailer (asset-unavailable); the unit number is another owner's (name-taken); or idempotency-in-progress",
+            "description": "Not seated in a truck (no-equipment); an archived or out-of-service trailer (asset-unavailable); or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

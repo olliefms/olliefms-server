@@ -379,6 +379,13 @@
       "when": 1797616666610,
       "tag": "0053_me_and_defects",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797631096847,
+      "tag": "0054_trailer_unit_per_owner",
+      "breakpoints": true
     }
   ]
 }

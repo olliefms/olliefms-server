@@ -320,6 +320,51 @@ describe("trucks and trailers", () => {
     await ok(send(owner, "PATCH", `/v1/trucks/${a.id}`, { archived: false }));
   });
 
+  it("keeps trailer numbers unique per owner (issue #88)", async () => {
+    const own = (await ok(
+      send(owner, "POST", "/v1/trailers", { unitNumber: "OW-1", type: "dry_van" }),
+      201,
+    )) as Rec;
+    // Another owner's trailer may carry the fleet's number.
+    const landstar = (await ok(
+      send(owner, "POST", "/v1/trailers", {
+        unitNumber: "ow-1",
+        type: "dry_van",
+        ownership: "carrier",
+        ownerName: "Landstar",
+      }),
+      201,
+    )) as Rec;
+    // The same owner twice is refused, owner name case ignored.
+    await refused(
+      send(owner, "POST", "/v1/trailers", {
+        unitNumber: "OW-1",
+        type: "reefer",
+        ownership: "customer",
+        ownerName: "LANDSTAR",
+      }),
+      409,
+      "name-taken",
+    );
+    // The fleet's own share one key, whatever the lessor's name.
+    await refused(
+      send(owner, "POST", "/v1/trailers", { unitNumber: "OW-1", type: "dry_van", ownerName: "Penske" }),
+      409,
+      "name-taken",
+    );
+    // Changing the owner is checked too.
+    await refused(
+      send(owner, "PATCH", `/v1/trailers/${landstar.id}`, { ownership: "fleet" }),
+      409,
+      "name-taken",
+    );
+    await ok(send(owner, "PATCH", `/v1/trailers/${landstar.id}`, { ownerName: "Schneider" }));
+    await ok(send(owner, "PATCH", `/v1/trailers/${own.id}`, { archived: true }));
+    await ok(send(owner, "PATCH", `/v1/trailers/${landstar.id}`, { ownership: "fleet" }));
+    // Restoring the archived one would clash with the fleet's own now.
+    await refused(send(owner, "PATCH", `/v1/trailers/${own.id}`, { archived: false }), 409, "name-taken");
+  });
+
   it("marks out of service with a reason, and clears the reason back in service", async () => {
     const tr = await newTruck("T-OOS");
     const out = await ok(

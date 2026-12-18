@@ -483,6 +483,8 @@ the person's zone, then their home terminal's, then the company's for what it
 writes them. With the built-in sign-in, `POST /v1/me/sign-out-everywhere`
 signs a person out of OllieFMS on every device; with an external identity
 provider that route does not exist. Migration 0053 adds this; no setting.
+Since migration 0054 a trailer's unit number is unique per owner, so a
+Landstar trailer may share a number with one of your own; no setting.
 Guide: [docs/operations/drivers-and-assets.md](docs/operations/drivers-and-assets.md#drivers-hooking-trailers).
 
 A driver's date of birth and licence number are shown only to callers holding

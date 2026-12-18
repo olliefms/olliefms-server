@@ -1,10 +1,10 @@
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import { createTrailer, crewOf, setTrailers } from "../assets/store.js";
+import { createTrailer, crewOf, setTrailers, trailerOwnerKeySql } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { type TrailerOwnership, trailer, trailerHitch, trip, truck } from "../db/schema/index.js";
 import { lockFleet } from "../fleet/common.js";
-import { assetUnavailable, nameTaken, Problem } from "../http/problems.js";
+import { assetUnavailable, Problem } from "../http/problems.js";
 import { ownEquipment } from "../maintenance/defects.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { updateTrip } from "../trips/store.js";
@@ -41,13 +41,11 @@ const badInput = (path: string, message: string) =>
     errors: [{ path, message }],
   });
 
-const notOwnerMatch = (unit: string, owner: string | null) =>
-  nameTaken(
-    `Trailer ${unit} is already recorded${owner ? ` as ${owner}'s` : " as the fleet's"}; name it by its id, or ask the office`,
-  );
-
-// The trailer an item names: by id, or by unit number (with the owner when
-// it is not the fleet's), created when nothing matches.
+// The trailer an item names: by id, or by unit number and owner, created
+// when nothing matches. A unit number is unique per owner (issue #88), so the
+// fleet's trailer 1234 and Landstar's trailer 1234 are two trailers. With no
+// owner given the number means the fleet's own, or the only trailer recorded
+// by that number; when several owners have one, the driver names the owner.
 async function resolveItem(
   tx: Tx,
   actor: SignedIn,
@@ -58,19 +56,31 @@ async function resolveItem(
 ): Promise<string> {
   if ("trailerId" in item) return item.trailerId;
   const unit = item.unitNumber.trim();
-  const [found] = await tx
-    .select({
-      id: trailer.id,
-      ownership: trailer.ownership,
-      ownerName: trailer.ownerName,
-    })
-    .from(trailer)
-    .where(and(eq(sql`lower(${trailer.unitNumber})`, unit.toLowerCase()), isNull(trailer.archivedAt)));
   const owner = item.ownerName?.trim() || null;
-  if (found) {
-    // The same trailer: the fleet's own by number, or the named owner's.
-    if (owner === null || (found.ownerName ?? "").toLowerCase() === owner.toLowerCase()) return found.id;
-    throw notOwnerMatch(unit, found.ownerName);
+  const found = await tx
+    .select({ id: trailer.id, ownerKey: trailerOwnerKeySql, ownerName: trailer.ownerName })
+    .from(trailer)
+    .where(
+      and(
+        eq(sql`lower(${trailer.unitNumber})`, unit.toLowerCase()),
+        isNull(trailer.archivedAt),
+        owner === null ? undefined : eq(trailerOwnerKeySql, owner.toLowerCase()),
+      ),
+    )
+    .orderBy(asc(trailer.id));
+  if (owner !== null) {
+    if (found[0]) return found[0].id;
+  } else {
+    const fleetOwn = found.find((f) => f.ownerKey === "");
+    if (fleetOwn) return fleetOwn.id;
+    if (found.length === 1 && found[0]) return found[0].id;
+    if (found.length > 1) {
+      const owners = found.map((f) => f.ownerName ?? "unnamed").join(", ");
+      throw badInput(
+        `trailers.${i}`,
+        `Trailer ${unit} is recorded for more than one owner (${owners}): give ownerName or trailerId`,
+      );
+    }
   }
   if (!owner || !item.ownership || !item.type) {
     throw badInput(
@@ -222,7 +232,7 @@ export async function availableTrailers(db: Pick<Tx, "select">, unit: string | u
         sql`not exists (select 1 from trailer_hitch h where h.trailer_id = ${trailer.id} and h.dropped_at is null)`,
       ),
     )
-    .orderBy(asc(sql`lower(${trailer.unitNumber})`), asc(trailer.id))
+    .orderBy(asc(sql`lower(${trailer.unitNumber})`), asc(trailerOwnerKeySql), asc(trailer.id))
     .limit(limit);
   if (!rows.length) return [];
   const last = await db

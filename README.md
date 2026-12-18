@@ -646,7 +646,8 @@ look into a stop that did not arrive by itself:
 The server tells people what they need to know: the office when a stop is
 running late or a check call reports a delay or an issue, a driver when a
 trip is dispatched to them or changes, and safety staff (and each driver, for
-their own licence and medical card) when a compliance date is coming up.
+their own licence and medical card) when a compliance date is coming up, and
+whoever keeps the maintenance when a truck or trailer's service falls due.
 Each person reads theirs in the app (`/v1/notifications`), chooses per type
 whether it also comes by push or webhook (`/v1/me/notification-settings`),
 can register browsers and phones for Web Push (`/v1/push/subscriptions`), and
@@ -658,6 +659,7 @@ notifications as signed JSON ([Standard Webhooks](https://www.standardwebhooks.c
 | Running late, check call delayed or issue | yes | yes | yes | yes | no | no |
 | Trip dispatched or changed | no | no | no | no | no | own trips |
 | Compliance expiring | yes | yes | yes | no | yes | own licence and medical card |
+| Maintenance due soon or overdue | yes | yes | yes | no | yes | no |
 | Own webhooks | yes | yes | yes | yes | yes | yes |
 | Every webhook (list, turn off) | yes (`system:admin`) | no | no | no | no | no |
 
@@ -800,6 +802,34 @@ document link to it. The `fuel:*` and `tolls:*` scopes are gone from the
 catalog (fuel and tolls are expense categories); remove them from an external
 identity provider's role mappings. The admin guide:
 [docs/operations/expenses.md](docs/operations/expenses.md).
+
+## Maintenance
+
+Maintenance (`/v1/maintenance`) keeps work orders on trucks and trailers: open
+one, start it, complete or cancel it, or record work already done. A record
+can hold its unit out of service until the work is done, and completing an
+annual inspection moves the unit's inspection due date on a year. What the
+work cost is the expenses that name the record (parts, labour, a tow), so
+money stays in one ledger; `/v1/maintenance/costs` adds it up by truck or
+trailer, with cost per mile, or by category. Programs
+(`/v1/maintenance/programs`) are preventive maintenance schedules shared by
+many units, each service due every so many miles, engine hours or days;
+`/v1/maintenance/due` lists what is due soon or overdue, the office is told
+once a day (`maintenance.due`), and dispatch warns of an overdue service
+without blocking.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read records, programs, what is due | yes | yes | yes | no | yes | no |
+| Open, work, complete, cancel; manage programs | yes | yes | yes | no | yes | no |
+| Delete a record entered by mistake | yes | yes | no | no | no | no |
+| See costs (`expenses:read` too) | yes | yes | yes | no | no | no |
+
+Settings: `MAINTENANCE_DUE_SOON_DAYS` (14), `MAINTENANCE_DUE_SOON_MILES`
+(1000) and `MAINTENANCE_DUE_SOON_ENGINE_HOURS` (50) say how early a service
+is due soon; a tenant may set its own. Migration 0052 adds the maintenance
+tables and an expense and document link to records. The admin guide:
+[docs/operations/maintenance.md](docs/operations/maintenance.md).
 
 ## Modules
 

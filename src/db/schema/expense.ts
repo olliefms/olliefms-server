@@ -17,6 +17,7 @@ import { uuidv7 } from "../../ids.js";
 import { trailer, truck } from "./asset.js";
 import { driver } from "./driver.js";
 import { load } from "./load.js";
+import { maintenanceRecord } from "./maintenance.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN } from "./tenant.js";
 import { trip } from "./trip.js";
@@ -105,6 +106,9 @@ export const expense = pgTable(
     trailerId: uuid("trailer_id").references(() => trailer.id, { onDelete: "set null" }),
     tripId: uuid("trip_id").references(() => trip.id, { onDelete: "set null" }),
     loadId: uuid("load_id").references(() => load.id, { onDelete: "set null" }),
+    // The maintenance job this cost belongs to (decision MA3): one job can
+    // carry several (the shop invoice, parts, the tow).
+    maintenanceId: uuid("maintenance_id").references(() => maintenanceRecord.id, { onDelete: "set null" }),
     // A US state, Canadian province or Mexican state code, uppercase.
     jurisdiction: text("jurisdiction"),
     fuelType: text("fuel_type", { enum: FUEL_TYPES }),
@@ -146,6 +150,7 @@ export const expense = pgTable(
     index("expense_driver_idx").on(table.driverId).where(sql`${table.driverId} is not null`),
     index("expense_truck_idx").on(table.truckId).where(sql`${table.truckId} is not null`),
     index("expense_trailer_idx").on(table.trailerId).where(sql`${table.trailerId} is not null`),
+    index("expense_maintenance_idx").on(table.maintenanceId).where(sql`${table.maintenanceId} is not null`),
     index("expense_trip_idx").on(table.tripId).where(sql`${table.tripId} is not null`),
     index("expense_load_idx").on(table.loadId).where(sql`${table.loadId} is not null`),
     index("expense_submitted_by_idx").on(table.submittedBy),

@@ -16,7 +16,8 @@ live, and how to look into one.
   `invoice_backup`, `permit`, `registration`, `insurance`, `inspection`,
   `ifta`, `license`, `medical_card`, `manual`, `policy`, `other`.
 - **Links** say what a document is about: any number of loads, load stops,
-  trips, trip stops, drivers, trucks, trailers and customers. One BOL that
+  trips, trip stops, drivers, trucks, trailers, customers, expenses and
+  maintenance records. One BOL that
   covers two loads is stored once and linked to both. Each link is a real
   foreign key, so a link never names a record that is gone.
 - **Pages** are PDF, JPEG, PNG, HEIC, WebP or TIFF, told by the file's own

@@ -99,7 +99,6 @@ export type ReservedRef =
   | "R23"
   | "R24"
   | "R25"
-  | "Maintenance"
   | "post-parity"
   | "BACKFILL #396"
   | "BACKFILL #399"
@@ -345,16 +344,18 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     description: "Record own expenses, edit them until approved, resubmit a rejected one",
     reach: "own",
   },
-  [SCOPE.maintenanceRead]: { description: "Read maintenance records", reach: "all", reserved: "Maintenance" },
-  [SCOPE.maintenanceWrite]: {
-    description: "Create and update maintenance records",
+  [SCOPE.maintenanceRead]: {
+    description:
+      "Read maintenance records, programs, what is due and maintenance costs (costs need expenses:read too)",
     reach: "all",
-    reserved: "Maintenance",
+  },
+  [SCOPE.maintenanceWrite]: {
+    description: "Create, work, complete and cancel maintenance records; manage maintenance programs",
+    reach: "all",
   },
   [SCOPE.maintenanceDelete]: {
-    description: "Delete a maintenance record",
+    description: "Delete a maintenance record entered by mistake (one with no expenses or documents)",
     reach: "all",
-    reserved: "Maintenance",
   },
   [SCOPE.complianceRead]: {
     description: "Unmask a driver's date of birth and licence number; read permits and insurance records",

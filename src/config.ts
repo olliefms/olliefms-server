@@ -857,6 +857,23 @@ function trackingConfig(env: NodeJS.ProcessEnv) {
   };
 }
 
+// Maintenance (src/maintenance/, docs/operations/maintenance.md): how close a
+// program service must be to count as due soon. All three are tunables a
+// tenant may override.
+function maintenanceConfig(env: NodeJS.ProcessEnv) {
+  return {
+    dueSoonDays: wholeIn("MAINTENANCE_DUE_SOON_DAYS", env.MAINTENANCE_DUE_SOON_DAYS, 0, 365, 14),
+    dueSoonMiles: wholeIn("MAINTENANCE_DUE_SOON_MILES", env.MAINTENANCE_DUE_SOON_MILES, 0, 100_000, 1000),
+    dueSoonEngineHours: wholeIn(
+      "MAINTENANCE_DUE_SOON_ENGINE_HOURS",
+      env.MAINTENANCE_DUE_SOON_ENGINE_HOURS,
+      0,
+      10_000,
+      50,
+    ),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv) {
   const parsed = schema.safeParse(env);
   if (!parsed.success) {
@@ -914,6 +931,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     notifications: notificationsConfig(env),
     email: emailConfig(env),
     tracking: trackingConfig(env),
+    maintenance: maintenanceConfig(env),
     modules: modulesConfig(env),
   };
 }

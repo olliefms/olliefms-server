@@ -19,6 +19,9 @@ export type Tunables = {
   complianceNoticeDays: number[];
   trackingExpireAfterDeliveryDays: number;
   trackingMaxDays: number;
+  maintenanceDueSoonDays: number;
+  maintenanceDueSoonMiles: number;
+  maintenanceDueSoonEngineHours: number;
 };
 
 type Def = {
@@ -95,6 +98,24 @@ export const TENANT_TUNABLES = {
     parse: whole(1, 365),
     show: String,
   },
+  MAINTENANCE_DUE_SOON_DAYS: {
+    field: "maintenanceDueSoonDays",
+    summary: "days before a maintenance service falls due that it counts as due soon",
+    parse: whole(0, 365),
+    show: String,
+  },
+  MAINTENANCE_DUE_SOON_MILES: {
+    field: "maintenanceDueSoonMiles",
+    summary: "miles before a maintenance service falls due that it counts as due soon",
+    parse: whole(0, 100000),
+    show: String,
+  },
+  MAINTENANCE_DUE_SOON_ENGINE_HOURS: {
+    field: "maintenanceDueSoonEngineHours",
+    summary: "engine hours before a maintenance service falls due that it counts as due soon",
+    parse: whole(0, 10000),
+    show: String,
+  },
 } as const satisfies { [name: string]: Def };
 
 export type TunableName = keyof typeof TENANT_TUNABLES;
@@ -112,6 +133,9 @@ let instance: Tunables = {
   complianceNoticeDays: [30, 7, 0],
   trackingExpireAfterDeliveryDays: 7,
   trackingMaxDays: 60,
+  maintenanceDueSoonDays: 14,
+  maintenanceDueSoonMiles: 1000,
+  maintenanceDueSoonEngineHours: 50,
 };
 export function setInstanceTunables(values: Tunables): void {
   instance = { ...values, complianceNoticeDays: [...values.complianceNoticeDays] };
@@ -122,10 +146,12 @@ export function setInstanceTunablesFrom(config: {
   positions?: Partial<Config["positions"]>;
   notifications?: Partial<Config["notifications"]>;
   tracking?: Partial<Config["tracking"]>;
+  maintenance?: Partial<Config["maintenance"]>;
 }): void {
   const p = config.positions ?? {};
   const n = config.notifications ?? {};
   const t = config.tracking ?? {};
+  const m = config.maintenance ?? {};
   setInstanceTunables({
     geofence: p.geofence ?? instance.geofence,
     geofenceRadiusMeters: p.geofenceRadiusMeters ?? instance.geofenceRadiusMeters,
@@ -134,6 +160,9 @@ export function setInstanceTunablesFrom(config: {
     complianceNoticeDays: n.complianceNoticeDays ?? instance.complianceNoticeDays,
     trackingExpireAfterDeliveryDays: t.expireAfterDeliveryDays ?? instance.trackingExpireAfterDeliveryDays,
     trackingMaxDays: t.maxDays ?? instance.trackingMaxDays,
+    maintenanceDueSoonDays: m.dueSoonDays ?? instance.maintenanceDueSoonDays,
+    maintenanceDueSoonMiles: m.dueSoonMiles ?? instance.maintenanceDueSoonMiles,
+    maintenanceDueSoonEngineHours: m.dueSoonEngineHours ?? instance.maintenanceDueSoonEngineHours,
   });
 }
 export function instanceTunables(): Tunables {

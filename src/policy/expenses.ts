@@ -57,7 +57,14 @@ export function expenseListFilter(p: SignedIn): string | "none" | undefined {
 }
 
 // Fields a :self writer may not set.
-export const OFFICE_FIELDS = ["driverId", "chargeTo", "billable", "loadId", "externalRef"] as const;
+export const OFFICE_FIELDS = [
+  "driverId",
+  "chargeTo",
+  "billable",
+  "loadId",
+  "maintenanceId",
+  "externalRef",
+] as const;
 
 // Whether the caller reads every expense (the summaries on trips and loads).
 export const mayReadAllExpenses = (p: SignedIn) => expenseReadReach(p).kind === "all";
@@ -89,6 +96,7 @@ export type ExpenseView = {
   trailerId: string | null;
   tripId: string | null;
   loadId: string | null;
+  maintenanceId: string | null;
   jurisdiction: string | null;
   fuelType: string | null;
   quantity: number | null;
@@ -127,6 +135,7 @@ const BASE = fields<ExpenseView>()(
   "trailerId",
   "tripId",
   "loadId",
+  "maintenanceId",
   "jurisdiction",
   "fuelType",
   "quantity",
@@ -178,6 +187,7 @@ function viewOf(row: ExpenseRecord): ExpenseView {
     trailerId: row.trailerId,
     tripId: row.tripId,
     loadId: row.loadId,
+    maintenanceId: row.maintenanceId,
     jurisdiction: row.jurisdiction,
     fuelType: row.fuelType,
     quantity: num(row.quantity),

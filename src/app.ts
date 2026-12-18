@@ -53,6 +53,7 @@ import {
 } from "./http/problems.js";
 import { mountInvoiceRoutes } from "./invoices/routes.js";
 import { mountLoadRoutes } from "./loads/routes.js";
+import { mountMaintenanceRoutes } from "./maintenance/routes.js";
 import { mountModuleRoutes } from "./modules/routes.js";
 import { refreshAudience } from "./notifications/audience.js";
 import { mountNotificationRoutes } from "./notifications/routes.js";
@@ -401,6 +402,7 @@ export function buildApp(given: AppDeps) {
   mountLoadRoutes(app, bound);
   mountInvoiceRoutes(app, bound);
   mountExpenseRoutes(app, bound);
+  mountMaintenanceRoutes(app, bound);
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

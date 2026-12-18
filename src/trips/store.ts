@@ -60,6 +60,7 @@ import {
   tripState,
 } from "../http/problems.js";
 import { parseAppointment, wallClockIn } from "../loads/time.js";
+import { overdueWarnings } from "../maintenance/due.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { loadDeliveredAt } from "./coverage.js";
 import { tripNotices } from "./notices.js";
@@ -677,9 +678,16 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
     row.truckId,
     row.trailers.map((t) => t.id),
   );
-  return dates
+  const expiring = dates
     .filter((c) => c.expiresOn <= lastDay)
     .map((c) => `${c.subject}: ${c.item} runs out on ${c.expiresOn}, before the last appointment`);
+  // Overdue preventive maintenance warns; only out of service blocks (MA5).
+  const overdue = await overdueWarnings(
+    tx,
+    row.truckId,
+    row.trailers.map((t) => t.id),
+  );
+  return [...expiring, ...overdue];
 }
 
 // Refuses a previous trip that is this trip, a cancelled one, or one whose

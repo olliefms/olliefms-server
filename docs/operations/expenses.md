@@ -39,6 +39,10 @@ needs backfilling.
   Kept for IFTA reports, which are not built yet.
 - **`source`** is `manual` for everything today; `externalRef` is unique per
   source, ready for a later fuel card or toll transponder import.
+- **`maintenanceId`** (office only) names the [maintenance](maintenance.md)
+  record the expense pays for. The expense must be on that record's truck or
+  trailer (filled in when left out); the record shows what it cost from these
+  expenses. Linking does not send an approved expense back for review.
 - **Receipts** are [documents](documents.md) linked to the expense
   (`documentIds` on the expense, or a link of kind `expense` on the document).
   One expense can have several documents, and one truck stop ticket can back

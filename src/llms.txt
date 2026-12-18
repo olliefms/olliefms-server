@@ -146,7 +146,9 @@ a service, never a truck device. The server raises these types, each naming the 
 `check_call.issue` (to whoever reads every trip); `trip.dispatched` and `trip.changed` (`change`: undispatched,
 cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLeft`; to
 `compliance:read` holders and the driver for their own licence and medical card); `expense.reviewed`
-(`disposition`, `approvedAmount`, `note`; to whoever submitted it, when someone else reviewed); `webhook.disabled` (to the
+(`disposition`, `approvedAmount`, `note`; to whoever submitted it, when someone else reviewed); `maintenance.due`
+(`unitId`, `serviceName`, `state` due_soon|overdue, `dueOn`, `dueAtMiles`; once a day to `maintenance:read`
+holders); `webhook.disabled` (to the
 webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
 principal's scopes as last seen on these routes or GET /v1/me, so a client should call one of them at sign-in.
 Every path shows the caller's own notifications only.
@@ -528,7 +530,7 @@ GET /v1/check-calls `{tripId?, since?, cursor?, limit?}` (oldest first) and GET 
 A document is one paper (`type`: rate_confirmation, bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
 toll_receipt, parking_receipt, receipt, accessorial, invoice_backup, permit, registration, insurance, inspection,
 ifta, license, medical_card, manual, policy, other) with ordered `pages` and `links` to what it is about
-(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer). POST /v1/documents is
+(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer, expense, maintenance). POST /v1/documents is
 multipart: a `metadata` part (JSON `{type, title?, notes?, tags?, expiresOn?, links?, audience?}`) and one `file`
 part per page, in order (PDF, JPEG, PNG, HEIC, WebP, TIFF, judged by their bytes, else 415
 `unsupported-media-type`; at most 50 pages and DOCUMENT_MAX_MB in all, else 413). GET /v1/documents (cursor pages,
@@ -612,7 +614,36 @@ company-paid and fleet-carried deducts the denied part; submitted and voided hav
 /v1/trips/{id} and GET /v1/loads/{id} carry `expenses: {total, byCategory}` (approved) for `expenses:read`
 holders, and the load `billableExpenses: [{id, category, amount, billed}]`. Events `expense.created`,
 `expense.updated`, `expense.reviewed`, `expense.voided`, `expense.deleted`, shown to `expenses:read`. A review by
-someone else raises `expense.reviewed` to the submitter.
+someone else raises `expense.reviewed` to the submitter. `maintenanceId` (`expenses:write`) names the maintenance
+record an expense pays for; the expense must be on its truck or trailer (filled in when left out; 422
+`link-unavailable` otherwise); filter `maintenanceId`.
+
+## Maintenance
+
+GET /v1/maintenance (cursor pages, oldest first; filters `status` open|in_progress|completed|cancelled, `open=true`,
+`category`, `truckId`, `trailerId`, `serviceId`, `from`/`to` on the completion day) and GET /v1/maintenance/{id} need
+`maintenance:read`. A record: `{id, truckId|trailerId (exactly one, fixed), unitNumber, category
+(preventive_maintenance|inspection|oil_change|tires|brakes|engine|electrical|body|reefer|recall|repair|other),
+systemCode (3-digit VMRS)?, description, notes?, status, serviceId?, vendor?, facilityId?, workOrderRef?, odometer?,
+engineHours?, scheduledFor?, startedAt?, completed: {on, by}?, cancelled: {at, by, reason}?, annualInspection,
+outOfService, documentIds, costs: {approved, submitted, expenseIds} (with expenses:read)}`. POST /v1/maintenance
+(`maintenance:write`, Idempotency-Key) opens one; `complete: {completedOn?, odometer?, engineHours?}` records it
+done. PATCH changes what it names (`startedAt` starts it). POST /v1/maintenance/{id}/complete `{completedOn?,
+odometer?, engineHours?, nextInspectionDueOn?}`, /cancel `{reason}`, /reopen. `outOfService: true` takes the unit out
+of service until the record is completed or cancelled (unless the unit's flag changed meanwhile). Completing an
+`annualInspection` (category inspection) sets the unit's `inspectionDueOn` a year on. DELETE (`maintenance:delete`)
+only a record no expense or document names (409 `maintenance-in-use`). Programs: GET|POST /v1/maintenance/programs,
+GET|PATCH /v1/maintenance/programs/{id} `{name, appliesTo: truck|trailer, notes?, archived?, services: [{id?, name,
+category, everyMiles?, everyEngineHours?, everyDays?}]}` (services replaced as a list, kept by id; 409 `name-taken`),
+POST /v1/maintenance/programs/{id}/units `{units: [{unitId, startedOn?, startOdometer?, startEngineHours?,
+overrides?: {serviceId: {everyMiles?, ...}}}]}` (409 `maintenance-unit` if already in it or archived), PATCH|DELETE
+/v1/maintenance/programs/{id}/units/{unitId}. GET /v1/maintenance/due?unitKind&unit&programId&state=due|ok|due_soon|overdue
+lists each unit's services with `lastDone`, `dueOn`, `dueAtMiles`, `dueAtEngineHours`, what is left, `needsReading`,
+`state` and `openMaintenanceId` (due soon within MAINTENANCE_DUE_SOON_DAYS/_MILES/_ENGINE_HOURS). GET
+/v1/maintenance/costs?from&to&groupBy=unit|category&truckId&trailerId (also needs `expenses:read`): approved expenses
+naming records, with a truck's `miles` over the period and `costPerMile`. Dispatch warns of overdue services. Events
+`maintenance.created|updated|completed|cancelled|reopened|deleted` and `maintenance_program.created|updated`, shown to
+`maintenance:read`.
 
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,

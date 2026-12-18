@@ -14,6 +14,7 @@ import {
   type FuelUnit,
   load,
   loadRateItem,
+  maintenanceRecord,
   type RateItemType,
   trailer,
   trailerHitch,
@@ -62,6 +63,8 @@ export type ExpenseFields = {
   trailerId?: string | null | undefined;
   tripId?: string | null | undefined;
   loadId?: string | null | undefined;
+  // The maintenance record this pays for (MA3); its unit is the expense's.
+  maintenanceId?: string | null | undefined;
   jurisdiction?: string | null | undefined;
   fuelType?: FuelType | null | undefined;
   quantity?: number | null | undefined;
@@ -258,6 +261,7 @@ async function checkLinks(tx: Tx, w: ExpenseWriter, row: ExpenseFields & { incur
     const id = row[field] as string | null | undefined;
     if (id && !(await exists(table, id))) throw unavailable(field, `No ${field.slice(0, -2)} ${id}`);
   }
+  if (row.maintenanceId) await checkMaintenance(tx, row);
   const own = w.ownDriverId;
   if (own === null) return;
   if (row.tripId) {
@@ -275,6 +279,31 @@ async function checkLinks(tx: Tx, w: ExpenseWriter, row: ExpenseFields & { incur
   if (row.trailerId && !(await pulledNear(tx, own, row.trailerId, row.incurredOn))) {
     throw unavailable("trailerId", "Your truck did not pull that trailer around that day");
   }
+}
+
+// A maintenance record named exists, and the expense is on its unit (MA3):
+// a truck's record, the same truck; a trailer's, the same trailer.
+async function checkMaintenance(tx: Tx, row: Pick<ExpenseFields, "maintenanceId" | "truckId" | "trailerId">) {
+  const [m] = await tx
+    .select({ truckId: maintenanceRecord.truckId, trailerId: maintenanceRecord.trailerId })
+    .from(maintenanceRecord)
+    .where(eq(maintenanceRecord.id, row.maintenanceId as string));
+  if (!m) throw unavailable("maintenanceId", `No maintenance record ${row.maintenanceId}`);
+  if (m.truckId && row.truckId !== m.truckId) {
+    throw unavailable("truckId", "The expense is not on the maintenance record's truck");
+  }
+  if (m.trailerId && row.trailerId !== m.trailerId) {
+    throw unavailable("trailerId", "The expense is not on the maintenance record's trailer");
+  }
+}
+
+// A maintenance record's unit, to fill an expense's truck or trailer left out.
+async function maintenanceUnit(tx: Tx, id: string) {
+  const [m] = await tx
+    .select({ truckId: maintenanceRecord.truckId, trailerId: maintenanceRecord.trailerId })
+    .from(maintenanceRecord)
+    .where(eq(maintenanceRecord.id, id));
+  return m;
 }
 
 // Fuel detail goes only on fuel, and a quantity needs its unit.
@@ -357,6 +386,7 @@ const COLUMNS = [
   "trailerId",
   "tripId",
   "loadId",
+  "maintenanceId",
   "jurisdiction",
   "fuelType",
   "unit",
@@ -400,6 +430,11 @@ export async function createExpense(
   if (driverId && moment) {
     if (fields.tripId === undefined) fields.tripId = await tripAt(tx, driverId, moment);
     if (fields.truckId === undefined) fields.truckId = await truckAt(tx, driverId, moment);
+  }
+  if (fields.maintenanceId) {
+    const m = await maintenanceUnit(tx, fields.maintenanceId);
+    if (m?.truckId && fields.truckId === undefined) fields.truckId = m.truckId;
+    if (m?.trailerId && fields.trailerId === undefined) fields.trailerId = m.trailerId;
   }
   await checkLinks(tx, w, fields);
   const chargeTo = input.chargeTo ?? (await defaultChargeTo(tx, driverId, input.category));
@@ -449,7 +484,7 @@ export async function createExpense(
 }
 
 // Changes that never send a reviewed expense back for review.
-const KEEPS_REVIEW = new Set(["notes", "documentIds"]);
+const KEEPS_REVIEW = new Set(["notes", "documentIds", "maintenanceId"]);
 
 export type UpdateOutcome = { record: ExpenseRecord; reopened: boolean };
 
@@ -488,7 +523,11 @@ export async function updateExpense(
   await checkLinks(tx, w, {
     ...Object.fromEntries(changed.map((k) => [k, next[k]])),
     incurredOn: merged.incurredOn,
+    maintenanceId: undefined,
   } as ExpenseFields & { incurredOn: string });
+  if (merged.maintenanceId && ["maintenanceId", "truckId", "trailerId"].some((k) => changed.includes(k))) {
+    await checkMaintenance(tx, merged);
+  }
   if ((merged.amount !== before.amount || changed.includes("amount")) && cents(merged.amount) <= 0) {
     throw badInput("amount", "must be above zero");
   }
@@ -693,6 +732,7 @@ export type ExpenseQuery = {
   trailerId?: string | undefined;
   tripId?: string | undefined;
   loadId?: string | undefined;
+  maintenanceId?: string | undefined;
   paidBy?: ExpensePayer | undefined;
   chargeTo?: ExpenseChargeTo | undefined;
   billable?: boolean | undefined;
@@ -716,6 +756,7 @@ export async function listExpenses(db: Pick<Tx, "select">, q: ExpenseQuery): Pro
         q.trailerId ? eq(expense.trailerId, q.trailerId) : undefined,
         q.tripId ? eq(expense.tripId, q.tripId) : undefined,
         q.loadId ? eq(expense.loadId, q.loadId) : undefined,
+        q.maintenanceId ? eq(expense.maintenanceId, q.maintenanceId) : undefined,
         q.paidBy ? eq(expense.paidBy, q.paidBy) : undefined,
         q.chargeTo ? eq(expense.chargeTo, q.chargeTo) : undefined,
         q.billable === undefined ? undefined : eq(expense.billable, q.billable),

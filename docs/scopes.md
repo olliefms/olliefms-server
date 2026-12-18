@@ -82,9 +82,9 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `expenses:delete` | `olliefms:expenses:delete` | all | O F | in use | Delete an expense that has not been reviewed |
 | `expenses:read:self` | `olliefms:expenses:read:self` | own | O F V | in use | Read own expenses and what they do to own pay |
 | `expenses:write:self` | `olliefms:expenses:write:self` | own | O F V | in use | Record own expenses, edit them until approved, resubmit a rejected one |
-| `maintenance:read` | `olliefms:maintenance:read` | all | O F D S | reserved: Maintenance | Read maintenance records |
-| `maintenance:write` | `olliefms:maintenance:write` | all | O F D S | reserved: Maintenance | Create and update maintenance records |
-| `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | reserved: Maintenance | Delete a maintenance record |
+| `maintenance:read` | `olliefms:maintenance:read` | all | O F D S | in use | Read maintenance records, programs, what is due and maintenance costs (costs need expenses:read too) |
+| `maintenance:write` | `olliefms:maintenance:write` | all | O F D S | in use | Create, work, complete and cancel maintenance records; manage maintenance programs |
+| `maintenance:delete` | `olliefms:maintenance:delete` | all | O F | in use | Delete a maintenance record entered by mistake (one with no expenses or documents) |
 | `compliance:read` | `olliefms:compliance:read` | all | O F D S | in use | Unmask a driver's date of birth and licence number; read permits and insurance records |
 | `compliance:write` | `olliefms:compliance:write` | all | O F S | reserved: BACKFILL #399 | Create and update permits and insurance records |
 | `hos:read` | `olliefms:hos:read` | all | - | backlog | Deferred: read hours-of-service records |

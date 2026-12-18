@@ -251,6 +251,14 @@ export const onAnotherTrip = (detail: string) => new Problem(409, "on-another-tr
 export const stopOrder = (detail: string) => new Problem(409, "stop-order", "Conflict", detail);
 // A trip whose first stop has no booked appointment yet is not dispatched (R22, D4).
 export const stopUnscheduled = (detail: string) => new Problem(409, "stop-unscheduled", "Conflict", detail);
+// The maintenance record is not in a state that allows this (completing a
+// cancelled one, putting a completed one's unit out of service).
+export const maintenanceState = (detail: string) => new Problem(409, "maintenance-state", "Conflict", detail);
+// Expenses or documents name the maintenance record: cancel it instead.
+export const maintenanceInUse = (detail: string) =>
+  new Problem(409, "maintenance-in-use", "Conflict", detail);
+// A unit already in the program, or one of the wrong kind for it.
+export const maintenanceUnit = (detail: string) => new Problem(409, "maintenance-unit", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

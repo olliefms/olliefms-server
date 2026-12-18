@@ -52,6 +52,9 @@ describe("tenant settings", () => {
       "COMPLIANCE_NOTICE_DAYS",
       "TRACKING_EXPIRE_AFTER_DELIVERY_DAYS",
       "TRACKING_MAX_DAYS",
+      "MAINTENANCE_DUE_SOON_DAYS",
+      "MAINTENANCE_DUE_SOON_MILES",
+      "MAINTENANCE_DUE_SOON_ENGINE_HOURS",
     ]);
     expect(rows.find((r) => r.name === "GEOFENCE_RADIUS_METERS")).toMatchObject({
       value: null,

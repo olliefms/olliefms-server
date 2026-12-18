@@ -115,6 +115,25 @@ export const NOTIFICATION_TYPES = {
     },
     path: (e) => `/expenses/${e.id}`,
   },
+  "maintenance.due": {
+    scopes: [SCOPE.maintenanceRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) =>
+      d.state === "overdue"
+        ? `${str(d.serviceName, "Maintenance")} is overdue on ${str(d.subject, "a unit")}`
+        : `${str(d.serviceName, "Maintenance")} is due soon on ${str(d.subject, "a unit")}`,
+    body: (d) => {
+      const parts: string[] = [];
+      if (typeof d.dueOn === "string") parts.push(`due ${d.dueOn}`);
+      if (typeof d.dueAtMiles === "number") parts.push(`at ${d.dueAtMiles.toLocaleString("en-US")} miles`);
+      if (typeof d.dueAtEngineHours === "number") parts.push(`at ${d.dueAtEngineHours} engine hours`);
+      return parts.length
+        ? `${str(d.programName)}: ${parts.join(", ")}`.replace(/^: /, "")
+        : str(d.programName);
+    },
+    path: (_e, d) => `/maintenance/due?unit=${str(d.unitId)}`,
+  },
   "webhook.disabled": {
     scopes: [SCOPE.notificationsRead],
     webhook: false,

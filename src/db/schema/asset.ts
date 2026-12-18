@@ -125,8 +125,14 @@ export const trailer = pgTable(
     needsReview: boolean("needs_review").notNull().default(false),
   },
   (table) => [
+    // A unit number is unique per owner (issue #88): the fleet's own trailer
+    // 1234 and a Landstar trailer 1234 are two trailers. See trailerOwnerKey.
     uniqueIndex("trailer_unit_number_active")
-      .on(TENANT_COLUMN, sql`lower(${table.unitNumber})`)
+      .on(
+        TENANT_COLUMN,
+        sql`lower(${table.unitNumber})`,
+        sql`(case when ${table.ownership} = 'fleet' then '' else lower(coalesce(${table.ownerName}, '')) end)`,
+      )
       .where(sql`${table.archivedAt} is null`),
     index("trailer_terminal_idx").on(table.terminalId),
     check("trailer_year_range", sql`${table.year} between 1900 and 2100`),

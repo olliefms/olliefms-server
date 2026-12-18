@@ -159,7 +159,8 @@ export const NOTIFICATION_TYPES = {
     webhook: true,
     urgency: "normal",
     title: (d) => `Trailer ${str(d.unitNumber)} moved to truck ${str(d.truckNumber)}`,
-    body: (d) => `A driver hooked it; the records had it on truck ${str(d.fromTruckNumber)}.`,
+    body: (d) =>
+      `${d.ownerName ? `${str(d.ownerName)}'s trailer. ` : ""}A driver hooked it; the records had it on truck ${str(d.fromTruckNumber)}.`,
     path: (_e, d) => `/trailers/${str(d.trailerId)}`,
   },
   "webhook.disabled": {

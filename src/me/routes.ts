@@ -209,10 +209,14 @@ const HookById = z.object({ trailerId: idField }).strict();
 const HookByUnit = z
   .object({
     unitNumber: singleLine(40),
-    ownerName: optionalLine(200).optional().openapi({
-      description:
-        "Whose trailer it is, such as Landstar. Needed when the fleet has no trailer by that number.",
-    }),
+    ownerName: optionalLine(200)
+      .optional()
+      .openapi({
+        description:
+          "Whose trailer it is, such as Landstar. Unit numbers are unique per owner, so the fleet's trailer 1234 " +
+          "and Landstar's trailer 1234 are two trailers. Left out: the fleet's own by that number, else the only " +
+          "trailer recorded by it.",
+      }),
     ownership: z
       .enum(["carrier", "customer", "other"] satisfies (typeof TRAILER_OWNERSHIPS)[number][])
       .optional()
@@ -230,8 +234,8 @@ const HookBody = z
       .openapi({
         description:
           "Every trailer on the truck after this, front to back; [] drops them all. Name one by trailerId, or by " +
-          "unitNumber (with ownerName when it is not the fleet's). A unit number nobody recorded is added, with " +
-          "ownerName, ownership and type, for the office to check.",
+          "unitNumber (with ownerName when it is not the fleet's). A unit number and owner nobody recorded is added, " +
+          "with ownerName, ownership and type, for the office to check.",
       }),
     dropFacilityId: idField.optional().openapi({ description: "Where the trailers taken off were left" }),
   })
@@ -260,10 +264,13 @@ const hookRoute = route(
     request: { body: { content: json(HookBody), required: true } },
     responses: {
       200: { description: "The truck's trailers now", content: json(Hooked) },
-      400: problemResponse("An invalid field, or a new trailer without its owner and type (validation)"),
+      400: problemResponse(
+        "An invalid field, a new trailer without its owner and type, or a bare unit number that more than one " +
+          "owner's trailer has (validation)",
+      ),
       409: problemResponse(
-        "Not seated in a truck (no-equipment); an archived or out-of-service trailer (asset-unavailable); the " +
-          "unit number is another owner's (name-taken); or idempotency-in-progress",
+        "Not seated in a truck (no-equipment); an archived or out-of-service trailer (asset-unavailable); or " +
+          "idempotency-in-progress",
       ),
       ...keyResponses,
     },

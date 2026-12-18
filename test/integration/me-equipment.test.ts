@@ -268,14 +268,49 @@ describe("equipment and trailers (ME2, ME3)", () => {
       }),
     );
     expect(again).toMatchObject({ trailerIds: added.trailerIds, added: [] });
-    // Another owner by the same number is refused.
-    await refused(
+    // The bare number finds the only trailer recorded by it.
+    const bare = await ok(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", { trailers: [{ unitNumber: unit }] }),
+    );
+    expect(bare).toMatchObject({ trailerIds: added.trailerIds, added: [] });
+    // Another owner by the same number is another trailer (issue #88).
+    const schneider = await ok(
       send(me.headers, "PUT", "/v1/me/equipment/trailers", {
         trailers: [{ unitNumber: unit, ownerName: "Schneider", ownership: "carrier", type: "dry_van" }],
       }),
-      409,
-      "name-taken",
     );
+    expect(schneider.added).toHaveLength(1);
+    expect(schneider.trailerIds).not.toEqual(added.trailerIds);
+    // Now the bare number is ambiguous: the driver names the owner.
+    await refused(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", { trailers: [{ unitNumber: unit }] }),
+      400,
+      "validation",
+    );
+    const listed = await ok(send(me.headers, "GET", `/v1/me/equipment/trailers/available?unit=${unit}`));
+    expect((listed.items as Rec[]).map((r) => r.ownerName)).toEqual(["Landstar"]);
+    // The fleet's own number under a third party's name is that party's trailer.
+    const theirs = await ok(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", {
+        trailers: [
+          {
+            unitNumber: fleetTrailer.unitNumber,
+            ownerName: "Landstar",
+            ownership: "carrier",
+            type: "dry_van",
+          },
+        ],
+      }),
+    );
+    expect(theirs.added).toHaveLength(1);
+    expect(theirs.trailerIds).not.toEqual([fleetTrailer.id]);
+    // And the bare fleet number still means the fleet's own.
+    const fleetAgain = await ok(
+      send(me.headers, "PUT", "/v1/me/equipment/trailers", {
+        trailers: [{ unitNumber: fleetTrailer.unitNumber }],
+      }),
+    );
+    expect(fleetAgain.trailerIds).toEqual([fleetTrailer.id]);
   });
 
   it("hooks a trailer the records place on another truck, and refuses one out of service", async () => {

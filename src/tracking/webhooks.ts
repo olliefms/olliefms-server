@@ -1,4 +1,4 @@
-import { and, count, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { tenantLockPart } from "../db/locks.js";
@@ -78,6 +78,50 @@ export async function createTrackingWebhook(
   return row;
 }
 
+// A webhook signed up on a link's page, for that link's load (src/tracking/signup.ts),
+// pending until its receiver passes the check.
+export const MAX_SIGNUP_WEBHOOKS = 2;
+export async function createSignupWebhook(
+  tx: Tx,
+  source: { id: string; loadId: string },
+  input: Omit<WebhookInput, "description">,
+  secret: string,
+): Promise<TrackingWebhookRow> {
+  await tx.execute(sql`select pg_advisory_xact_lock(${tenantLockPart(`tracking.signup:${source.id}`)})`);
+  const [n] = await tx
+    .select({ n: count() })
+    .from(trackingWebhook)
+    .where(and(eq(trackingWebhook.sourceLinkId, source.id), isNull(trackingWebhook.deletedAt)));
+  if ((n?.n ?? 0) >= MAX_SIGNUP_WEBHOOKS)
+    throw new Problem(
+      409,
+      "too-many-webhooks",
+      "Too Many Webhooks",
+      `at most ${MAX_SIGNUP_WEBHOOKS} webhooks may be signed up from one tracking link`,
+    );
+  const [row] = await tx
+    .insert(trackingWebhook)
+    .values({
+      loadId: source.loadId,
+      sourceLinkId: source.id,
+      ...input,
+      description: "Signed up on the tracking page",
+      secret,
+      status: "pending",
+    })
+    .returning();
+  if (!row) throw new Error("createSignupWebhook: insert returned no row");
+  return row;
+}
+
+// A load's own webhooks, signed up on its links' pages.
+export const listLoadWebhooks = (db: Pick<Db, "select">, loadId: string) =>
+  db
+    .select()
+    .from(trackingWebhook)
+    .where(and(eq(trackingWebhook.loadId, loadId), isNull(trackingWebhook.deletedAt)))
+    .orderBy(trackingWebhook.createdAt);
+
 export const listTrackingWebhooks = (db: Pick<Db, "select">, customerId: string) =>
   db
     .select()
@@ -107,7 +151,7 @@ export async function updateTrackingWebhook(
   const { enabled, ...rest } = patch;
   const set: Partial<TrackingWebhookRow> = {};
   for (const [k, v] of Object.entries(rest)) if (v !== undefined) (set as Record<string, unknown>)[k] = v;
-  if (enabled === true && row.status !== "active")
+  if (enabled === true && row.status === "disabled")
     Object.assign(set, { status: "active", disabledAt: null, disabledReason: null, failedInRow: 0 });
   if (enabled === false && row.status === "active")
     Object.assign(set, {
@@ -189,6 +233,8 @@ async function linkFor(tx: Tx, loadId: string, hook: TrackingWebhookRow): Promis
     label: `Webhook ${host(hook.url)}`,
     token,
     webhookId: hook.id,
+    // A page sign-up's link goes when the link it was signed up from does.
+    sourceLinkId: hook.sourceLinkId,
   });
   return token;
 }
@@ -204,7 +250,7 @@ async function hooksOfLoad(db: Pick<Db, "select">, loadId: string) {
     .from(trackingWebhook)
     .where(
       and(
-        eq(trackingWebhook.customerId, row.customerId),
+        or(eq(trackingWebhook.customerId, row.customerId), eq(trackingWebhook.loadId, loadId)),
         eq(trackingWebhook.status, "active"),
         isNull(trackingWebhook.deletedAt),
       ),
@@ -309,7 +355,11 @@ export async function queueWebhookPositions(db: Db, deps: TickDeps, now: Date): 
       .from(load)
       .innerJoin(loadTracking, eq(loadTracking.loadId, load.id))
       .where(
-        and(eq(load.customerId, hook.customerId), eq(loadTracking.enabled, true), isNull(load.cancelledAt)),
+        and(
+          hook.customerId ? eq(load.customerId, hook.customerId) : eq(load.id, hook.loadId as string),
+          eq(loadTracking.enabled, true),
+          isNull(load.cancelledAt),
+        ),
       );
     for (const l of loads) {
       const [last] = await db

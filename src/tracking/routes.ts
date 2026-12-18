@@ -14,6 +14,7 @@ import { presentMessage } from "../email/routes.js";
 import { emailAvailable, emailDomain } from "../email/send.js";
 import { queueEmail } from "../email/store.js";
 import { authorityFor, caller, IDEMPOTENT, idOf, keyResponses } from "../fleet/http.js";
+import { foreignOrigin } from "../http/cors.js";
 import { problemResponse } from "../http/fields.js";
 import { refuseIdempotencyKey, replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, encodeCursor, listParamsSchema } from "../http/pagination.js";
@@ -21,7 +22,19 @@ import { notFound, Problem } from "../http/problems.js";
 import { findLoad, lockLoad } from "../loads/store.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { resolveTarget, WebhookTargetError } from "../webhooks/ssrf.js";
-import { gonePage, pausedPage, STYLE_TEXT, trackingPage, unsubscribePage } from "./page.js";
+import {
+  checkEmailPage,
+  confirmFailedPage,
+  confirmPage,
+  gonePage,
+  pausedPage,
+  STYLE_TEXT,
+  trackingPage,
+  unsubscribePage,
+  updatesPage,
+  webhookPendingPage,
+} from "./page.js";
+import { CODE_PATTERN, confirmEmail, SIGNUP_EMAILS_PER_LINK, signUpEmail, signUpWebhook } from "./signup.js";
 import {
   addContact,
   addLink,
@@ -53,8 +66,10 @@ import {
   createTrackingWebhook,
   deleteTrackingWebhook,
   findTrackingWebhook,
+  listLoadWebhooks,
   listTrackingDeliveries,
   listTrackingWebhooks,
+  MAX_SIGNUP_WEBHOOKS,
   rotateTrackingSecret,
   type TrackingDeliveryRow,
   type TrackingWebhookRow,
@@ -96,6 +111,14 @@ const Link = z
     updateTypes: z.array(z.enum(TRACKING_UPDATE_TYPES)).nullable().openapi({
       description: "Email links: the update types emailed. Null: every type but position",
     }),
+    signedUpFrom: z.string().nullable().openapi({
+      description:
+        "Signed up on the page of this link (decided by its holder, not the office). Revoking that link revokes this one",
+    }),
+    confirmed: z.boolean().openapi({
+      description:
+        "False while a page sign-up waits for its holder to confirm by email: nothing is sent until then",
+    }),
     positionMinutes: z.number().int().nullable().openapi({
       description: "Email links: a position every 120 or 240 minutes while under way. Null: none",
     }),
@@ -120,7 +143,9 @@ const WebhookOut = z
     description: z.string().nullable(),
     types: z.array(z.enum(TRACKING_UPDATE_TYPES)).nullable().openapi({ description: "Null: every type" }),
     positionMinutes: z.number().int().nullable().openapi({ description: "Null: no position updates" }),
-    status: z.enum(["active", "disabled"]),
+    status: z.enum(["pending", "active", "disabled"]).openapi({
+      description: "pending: signed up on a tracking page, waiting for its receiver to pass the check",
+    }),
     disabledReason: z.string().nullable(),
     lastSuccessAt: z.string().datetime().nullable(),
     failedInRow: z.number().int(),
@@ -169,11 +194,19 @@ const Delivery = z
   })
   .openapi("TrackingWebhookDelivery");
 
+const LoadWebhook = WebhookOut.extend({
+  signedUpFrom: z.string().nullable().openapi({ description: "The link whose page it was signed up on" }),
+}).openapi("LoadTrackingWebhook");
+
 const LoadTracking = z
   .object({
     enabled: z.boolean().openapi({ description: "Whether the load's links show it. Off: paused" }),
     precise: z.boolean().openapi({ description: "Exact position rather than one rounded to about 1 km" }),
     links: z.array(Link),
+    webhooks: z.array(LoadWebhook).openapi({
+      description:
+        "Webhooks signed up on this load's tracking pages (the customer's own are on the customer)",
+    }),
   })
   .openapi("LoadTracking");
 
@@ -322,7 +355,8 @@ const sendLinkRoute = classifyRoute(
       404: problemResponse("No such load or link (not-found)"),
       409: problemResponse(
         "Not an email link (link-not-email), tracking is off or the link is not active (link-inactive), its " +
-          "holder unsubscribed (link-unsubscribed), or this tenant cannot send email (email-off)",
+          "holder unsubscribed (link-unsubscribed), a page sign-up not yet confirmed (link-unconfirmed), or " +
+          "this tenant cannot send email (email-off)",
       ),
       ...keyResponses,
     },
@@ -588,8 +622,122 @@ const publicJsonRoute = classifyRoute(
   { kind: "public" },
 );
 
+const deleteLoadHookRoute = classifyRoute(
+  createRoute({
+    method: "delete",
+    path: "/v1/loads/{id}/tracking/webhooks/{webhookId}",
+    tags,
+    operationId: "tracking.loadWebhookDelete",
+    summary: "Remove a webhook signed up on one of the load's tracking pages",
+    description: "Nothing more is sent to it. Revoking the link it was signed up from does the same.",
+    middleware: [requireScope(SCOPE.loadsWrite)],
+    request: { params: z.object({ id: z.string(), webhookId: z.string() }) },
+    responses: {
+      204: { description: "Removed" },
+      404: problemResponse("No such load or webhook (not-found)"),
+    },
+  }),
+  loadWrite,
+);
+
+const tokenParams = z.object({ token: z.string() });
+const signupRefusals = {
+  400: problemResponse("An invalid field (validation)"),
+  403: problemResponse("A browser page on another site (forbidden)"),
+  404: problemResponse("No such link (not-found)"),
+  409: problemResponse(
+    "Tracking is paused (link-paused), too many sign-ups from this link (too-many-signups, " +
+      "too-many-webhooks), or the carrier does not offer it (email-off, webhooks-off)",
+  ),
+  410: problemResponse("Revoked or expired (link-gone)"),
+  429: problemResponse("Too many sign-ups from this client network (too-many-requests)"),
+};
+
+const SubscriptionIn = z
+  .object({ email: z.string().max(254).openapi({ description: "Where to send this load's updates" }) })
+  .strict()
+  .openapi("TrackingSubscriptionCreate");
+
+const publicSubscribeRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/tracking/{token}/subscriptions",
+    tags,
+    operationId: "tracking.subscribe",
+    summary: "Ask for this load's updates by email",
+    description:
+      "Public: the token is the credential. A confirmation email goes to the address; updates start only once " +
+      "its owner follows it (48 hours). The answer is the same whether or not a message was sent. At most " +
+      `${SIGNUP_EMAILS_PER_LINK} addresses per link.`,
+    request: { params: tokenParams, body: { content: json(SubscriptionIn), required: true } },
+    responses: {
+      202: { description: "Asked", content: json(z.object({ status: z.literal("confirmation-sent") })) },
+      ...signupRefusals,
+    },
+  }),
+  { kind: "public" },
+);
+
+const SignupWebhookIn = z
+  .object({
+    url: z.string().max(2048).openapi({ description: "HTTPS, on a public address" }),
+    types: z.array(z.enum(TRACKING_UPDATE_TYPES)).min(1).max(8).nullable().optional(),
+    positionMinutes: z
+      .number()
+      .int()
+      .refine((n) => (POSITION_MINUTES as readonly number[]).includes(n), "must be 15, 30, 60, 120 or 240")
+      .nullable()
+      .optional()
+      .openapi({ description: "Left out or null: no timed positions" }),
+  })
+  .strict()
+  .openapi("TrackingSignupWebhookCreate");
+
+const SignupWebhookOut = z
+  .object({
+    id: z.string(),
+    url: z.string(),
+    types: z.array(z.enum(TRACKING_UPDATE_TYPES)).nullable(),
+    positionMinutes: z.number().int().nullable(),
+    status: z.literal("pending"),
+    secret: z
+      .string()
+      .openapi({ description: "whsec_…: shown only now. Verify the webhook-signature header with it" }),
+  })
+  .openapi("TrackingSignupWebhook");
+
+const publicWebhookRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/tracking/{token}/webhooks",
+    tags,
+    operationId: "tracking.signupWebhook",
+    summary: "Send this load's updates to a webhook",
+    description:
+      "Public: the token is the credential. The webhook starts pending; the server POSTs it a signed " +
+      '`{"type": "tracking.verify", "challenge": "..."}`, and updates start once it answers with a 2xx and the ' +
+      "challenge in its body (tried 4 times over about half an hour). The secret is shown only here; an " +
+      `Idempotency-Key is refused. At most ${MAX_SIGNUP_WEBHOOKS} per link.`,
+    middleware: [refuseIdempotencyKey("The answer carries a secret, so it is never replayed")],
+    request: { params: tokenParams, body: { content: json(SignupWebhookIn), required: true } },
+    responses: {
+      201: { description: "Pending its check", content: json(SignupWebhookOut) },
+      ...signupRefusals,
+    },
+  }),
+  { kind: "public" },
+);
+
 export const TRACKING_PAGE_PATH = "/track/:token";
 export const TRACKING_JSON_PATH = "/v1/tracking/:token";
+// Sign-up writes: limited per client network (tracking-signup).
+export const TRACKING_SIGNUP_PATHS = [
+  "/track/:token/updates/email",
+  "/track/:token/updates/webhook",
+  "/track/:token/confirm/:code",
+  "/v1/tracking/:token/subscriptions",
+  "/v1/tracking/:token/webhooks",
+] as const;
 
 const STYLE_HASH = `sha256-${createHash("sha256").update(STYLE_TEXT).digest("base64")}`;
 const PAGE_HEADERS = {
@@ -645,6 +793,8 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       lastOpenedAt: iso(l.lastOpenedAt),
       lastSentAt: iso(l.lastSentAt),
       updateTypes: l.kind === "email" ? ((l.updateTypes as LinkRow["updateTypes"]) ?? null) : null,
+      signedUpFrom: l.sourceLinkId,
+      confirmed: l.confirmHash === null,
       positionMinutes: l.positionMinutes,
     }));
   }
@@ -655,6 +805,10 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       enabled: s.enabled,
       precise: s.precise,
       links: await presentLinks(db, loadId, await listLinks(db, loadId)),
+      webhooks: (await listLoadWebhooks(db, loadId)).map((h) => ({
+        ...presentHook(h),
+        signedUpFrom: h.sourceLinkId,
+      })),
     };
   }
 
@@ -756,6 +910,8 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
         throw conflict("link-not-email", "Only an email link is sent");
       if (link.unsubscribedAt)
         throw conflict("link-unsubscribed", "Its holder asked for no more email about this load");
+      if (link.confirmHash !== null)
+        throw conflict("link-unconfirmed", "A page sign-up is sent nothing until its holder confirms");
       const facts = await loadFacts(tx, row.id);
       const state = facts ? linkState(link, facts, await lifetime(tx)) : "expired";
       if (state !== "active")
@@ -1034,7 +1190,7 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     if (r.kind === "paused") return c.body(pausedPage(pausedView(brand)), 200, PAGE_HEADERS);
     const view = await trackingView(deps.db, r.link.loadId, brand, r.precise);
     if (!view) return c.body(gonePage(null, "unknown"), 404, PAGE_HEADERS);
-    return c.body(trackingPage(view), 200, PAGE_HEADERS);
+    return c.body(trackingPage(view, `/track/${c.req.param("token")}/updates`), 200, PAGE_HEADERS);
   });
 
   // One-click unsubscribe (RFC 8058): a mail app POSTs
@@ -1059,5 +1215,155 @@ export function mountTrackingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
     await unsubscribe(deps.db, link.id);
     const brand = await getBrand(deps.db);
     return c.body(unsubscribePage(carrierOf(brand), true, ""), 200, PAGE_HEADERS);
+  });
+
+  // ---- sign-up on the page (src/tracking/signup.ts) ----
+
+  const pageOrigin = () => new URL(deps.config.publicBaseUrl).origin;
+  const refuseForeign = (c: Context) => {
+    if (foreignOrigin(c.req.raw.headers, [pageOrigin()]))
+      throw new Problem(403, "forbidden", "Forbidden", "A page on another site may not sign up for updates");
+  };
+  // The link a sign-up is made from: active only.
+  async function activeSource(token: string): Promise<LinkRow> {
+    const r = await resolve(token);
+    if (r.kind === "unknown") throw notFound("No such tracking link");
+    if (r.kind === "gone")
+      throw new Problem(410, "link-gone", "Gone", "This tracking link was revoked or has expired");
+    if (r.kind === "paused") throw conflict("link-paused", "Tracking is paused for this load");
+    return r.link;
+  }
+  const offers = async () => ({
+    email: await emailAvailable(deps.db, deps.config),
+    webhook: deps.config.notifications.webhooks,
+  });
+  const presentSignupHook = (h: TrackingWebhookRow) => ({
+    id: h.id,
+    url: h.url,
+    types: (h.types as z.infer<typeof SignupWebhookOut>["types"]) ?? null,
+    positionMinutes: h.positionMinutes,
+    status: "pending" as const,
+    secret: h.secret,
+  });
+  const hookInput = (input: z.infer<typeof SignupWebhookIn>) => ({
+    url: input.url.trim(),
+    types: input.types ? [...new Set(input.types)] : null,
+    positionMinutes: input.positionMinutes ?? null,
+  });
+
+  app.openapi(deleteLoadHookRoute, async (c) => {
+    const { body } = await write(c, SCOPE.loadsWrite, "DELETE", 204, async (tx) => {
+      const params = c.req.valid("param");
+      const row = await lockedLoad(tx, params.id);
+      const id = idOf(params.webhookId);
+      const hook = id ? (await listLoadWebhooks(tx, row.id)).find((h) => h.id === id) : undefined;
+      if (!hook) throw notFound("No such webhook on this load");
+      await deleteTrackingWebhook(tx, hook);
+      return null;
+    });
+    void body;
+    return c.body(null, 204);
+  });
+
+  app.openapi(publicSubscribeRoute, async (c) => {
+    refuseForeign(c);
+    const source = await activeSource(c.req.valid("param").token);
+    await signUpEmail(deps, source, (c.req.valid("json") as z.infer<typeof SubscriptionIn>).email);
+    deps.jobs?.wake();
+    return c.json({ status: "confirmation-sent" as const }, 202);
+  });
+
+  app.openapi(publicWebhookRoute, async (c) => {
+    refuseForeign(c);
+    const source = await activeSource(c.req.valid("param").token);
+    const hook = await signUpWebhook(
+      deps,
+      source,
+      hookInput(c.req.valid("json") as z.infer<typeof SignupWebhookIn>),
+    );
+    return c.json(presentSignupHook(hook), 201);
+  });
+
+  // The page versions: the same, as forms.
+  const page = (c: Context, body: string, status: 200 | 400 | 403 | 404 | 409 | 410 = 200) =>
+    c.body(body, status, PAGE_HEADERS);
+  async function updatesFor(c: Context, token: string, error?: string, status: 200 | 400 | 409 = 200) {
+    const r = await resolve(token);
+    const brand = await getBrand(deps.db);
+    if (r.kind === "unknown") return page(c, gonePage(null, "unknown"), 404);
+    if (r.kind === "gone") return page(c, gonePage(carrierOf(brand), "gone"), 410);
+    if (r.kind === "paused") return page(c, pausedPage(pausedView(brand)));
+    const record = await findLoad(deps.db, r.link.loadId);
+    if (!record) return page(c, gonePage(null, "unknown"), 404);
+    const o = await offers();
+    return page(
+      c,
+      updatesPage(carrierOf(brand), record.loadNumber, {
+        email: o.email ? `/track/${token}/updates/email` : null,
+        webhook: o.webhook ? `/track/${token}/updates/webhook` : null,
+        back: `/track/${token}`,
+        ...(error ? { error } : {}),
+      }),
+      status,
+    );
+  }
+  // A refusal on a form post: the form again with the reason.
+  async function formPost(c: Context, run: (token: string) => Promise<Response>) {
+    const token = c.req.param("token") as string;
+    try {
+      refuseForeign(c);
+      return await run(token);
+    } catch (err) {
+      if (!(err instanceof Problem)) throw err;
+      if (err.status === 403) return page(c, gonePage(null, "unknown"), 403);
+      if (err.status === 404 || err.status === 410) return updatesFor(c, token);
+      return updatesFor(c, token, err.detail ?? err.title, err.status === 400 ? 400 : 409);
+    }
+  }
+  const field = async (c: Context, name: string) => {
+    const form = await c.req.parseBody();
+    const v = form[name];
+    return typeof v === "string" ? v : "";
+  };
+
+  classifyRoute({ method: "get", path: "/track/{token}/updates" }, { kind: "public" });
+  app.get(`${TRACKING_PAGE_PATH}/updates`, (c) => updatesFor(c, c.req.param("token")));
+
+  classifyRoute({ method: "post", path: "/track/{token}/updates/email" }, { kind: "public" });
+  app.post(`${TRACKING_PAGE_PATH}/updates/email`, (c) =>
+    formPost(c, async (token) => {
+      const source = await activeSource(token);
+      await signUpEmail(deps, source, await field(c, "email"));
+      deps.jobs?.wake();
+      return page(c, checkEmailPage(carrierOf(await getBrand(deps.db)), `/track/${token}`));
+    }),
+  );
+
+  classifyRoute({ method: "post", path: "/track/{token}/updates/webhook" }, { kind: "public" });
+  app.post(`${TRACKING_PAGE_PATH}/updates/webhook`, (c) =>
+    formPost(c, async (token) => {
+      const source = await activeSource(token);
+      const hook = await signUpWebhook(deps, source, hookInput({ url: await field(c, "url") }));
+      return page(c, webhookPendingPage(carrierOf(await getBrand(deps.db)), hook.secret, `/track/${token}`));
+    }),
+  );
+
+  // Confirming takes a POST, so a mail scanner that opens the link confirms nothing.
+  classifyRoute({ method: "get", path: "/track/{token}/confirm/{code}" }, { kind: "public" });
+  classifyRoute({ method: "post", path: "/track/{token}/confirm/{code}" }, { kind: "public" });
+  app.get(`${TRACKING_PAGE_PATH}/confirm/:code`, async (c) => {
+    const brand = carrierOf(await getBrand(deps.db));
+    const link = await linkByToken(deps.db, c.req.param("token"));
+    if (!link || link.confirmHash === null || !CODE_PATTERN.test(c.req.param("code")))
+      return page(c, confirmFailedPage(brand), 404);
+    return page(c, confirmPage(brand, c.req.path));
+  });
+  app.post(`${TRACKING_PAGE_PATH}/confirm/:code`, async (c) => {
+    if (foreignOrigin(c.req.raw.headers, [pageOrigin()])) return page(c, gonePage(null, "unknown"), 403);
+    const brand = carrierOf(await getBrand(deps.db));
+    const link = await linkByToken(deps.db, c.req.param("token"));
+    if (!link || !(await confirmEmail(deps.db, link, c.req.param("code"))))
+      return page(c, confirmFailedPage(brand), 404);
+    return page(c, confirmPage(brand, null));
   });
 }

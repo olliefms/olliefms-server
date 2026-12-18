@@ -26,7 +26,7 @@ export type EmailStatus = (typeof EMAIL_STATUSES)[number];
 
 // What a message is for: the caller names it, so the log can be read by
 // purpose and a later inbound path can file replies.
-export const EMAIL_PURPOSES = ["test", "tracking.link", "tracking.update"] as const;
+export const EMAIL_PURPOSES = ["test", "tracking.link", "tracking.update", "tracking.confirm"] as const;
 export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
 
 export type EmailAttachment = {

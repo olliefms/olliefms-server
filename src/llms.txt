@@ -238,6 +238,14 @@ it), POST .../webhooks/{webhookId}/rotate-secret (the new `secret`; the old one 
 .../webhooks/{webhookId}/deliveries. Each delivery is a Standard Webhooks signed POST `{id, type: tracking.<type>,
 version: 1, occurredAt, update, load: tracking.v1, link, position?}`; `id` is stable across retries.
 
+Sign-up with a link's token, no credential: POST /v1/tracking/{token}/subscriptions `{email}` (202; a confirmation
+email, updates only once confirmed within 48 hours) and POST /v1/tracking/{token}/webhooks `{url, types?,
+positionMinutes?}` (201 `{id, url, types, positionMinutes, status: pending, secret}`, secret shown once; active once
+the URL answers a signed `{"type": "tracking.verify", "challenge"}` POST with a 2xx containing the challenge). 409
+`link-paused`, `too-many-signups` (10 emails), `too-many-webhooks` (2), `email-off`, `webhooks-off`; 410 `link-gone`.
+The load's tracking shows each link's `signedUpFrom` and `confirmed`, and `webhooks` signed up on its pages; DELETE
+/v1/loads/{id}/tracking/webhooks/{webhookId} (`loads:write`) removes one. Revoking a link ends its sign-ups.
+
 Public, no credential: GET /v1/tracking/{token} answers `tracking.v1` `{version, state: active|paused, carrier:
 {name, logoUrl}, load: {number, customerRef}, status: booked|dispatched|in_transit|delivered|cancelled, stops:
 [{position, type, name, city, state, timezone, appointment: {kind, start, end}, eta, arrivedAt, departedAt}],

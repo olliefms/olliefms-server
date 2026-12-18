@@ -20,6 +20,7 @@ import type { JobHandler } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
 import { forEachTenant } from "../tenancy/store.js";
 import { sendEmailUpdates } from "./emailUpdates.js";
+import { pruneUnconfirmed } from "./store.js";
 import { type TrackingView, trackingView } from "./view.js";
 import { pruneTrackingDeliveries, queueWebhookPositions, queueWebhookUpdates } from "./webhooks.js";
 
@@ -278,6 +279,7 @@ export async function tickTenant(db: Db, deps: TickDeps, now = new Date()): Prom
     .where(lte(trackingUpdate.createdAt, new Date(now.getTime() - UPDATE_RETENTION_MS)));
   // The delivery log keeps the R25 webhook log's retention.
   const days = deps.config.notifications.webhookLogRetentionDays;
+  await pruneUnconfirmed(db, now);
   await pruneTrackingDeliveries(db, new Date(now.getTime() - days * 86_400_000));
 }
 

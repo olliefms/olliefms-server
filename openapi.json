@@ -1075,9 +1075,16 @@
             "items": {
               "$ref": "#/components/schemas/TrackingLink"
             }
+          },
+          "webhooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LoadTrackingWebhook"
+            },
+            "description": "Webhooks signed up on this load's tracking pages (the customer's own are on the customer)"
           }
         },
-        "required": ["enabled", "precise", "links"]
+        "required": ["enabled", "precise", "links", "webhooks"]
       },
       "TrackingLink": {
         "type": "object",
@@ -1156,6 +1163,14 @@
             },
             "description": "Email links: the update types emailed. Null: every type but position"
           },
+          "signedUpFrom": {
+            "type": ["string", "null"],
+            "description": "Signed up on the page of this link (decided by its holder, not the office). Revoking that link revokes this one"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "False while a page sign-up waits for its holder to confirm by email: nothing is sent until then"
+          },
           "positionMinutes": {
             "type": ["integer", "null"],
             "description": "Email links: a position every 120 or 240 minutes while under way. Null: none"
@@ -1177,7 +1192,92 @@
           "lastOpenedAt",
           "lastSentAt",
           "updateTypes",
+          "signedUpFrom",
+          "confirmed",
           "positionMinutes"
+        ]
+      },
+      "LoadTrackingWebhook": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TrackingWebhook"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "signedUpFrom": {
+                "type": ["string", "null"],
+                "description": "The link whose page it was signed up on"
+              }
+            },
+            "required": ["signedUpFrom"]
+          }
+        ]
+      },
+      "TrackingWebhook": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": ["string", "null"]
+          },
+          "types": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string",
+              "enum": [
+                "dispatched",
+                "arrived",
+                "departed",
+                "eta_changed",
+                "check_call",
+                "delivered",
+                "cancelled",
+                "position"
+              ]
+            },
+            "description": "Null: every type"
+          },
+          "positionMinutes": {
+            "type": ["integer", "null"],
+            "description": "Null: no position updates"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "active", "disabled"],
+            "description": "pending: signed up on a tracking page, waiting for its receiver to pass the check"
+          },
+          "disabledReason": {
+            "type": ["string", "null"]
+          },
+          "lastSuccessAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "failedInRow": {
+            "type": "integer"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "description",
+          "types",
+          "positionMinutes",
+          "status",
+          "disabledReason",
+          "lastSuccessAt",
+          "failedInRow",
+          "createdAt"
         ]
       },
       "LoadTrackingPatch": {
@@ -1307,71 +1407,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "TrackingWebhook": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "description": {
-            "type": ["string", "null"]
-          },
-          "types": {
-            "type": ["array", "null"],
-            "items": {
-              "type": "string",
-              "enum": [
-                "dispatched",
-                "arrived",
-                "departed",
-                "eta_changed",
-                "check_call",
-                "delivered",
-                "cancelled",
-                "position"
-              ]
-            },
-            "description": "Null: every type"
-          },
-          "positionMinutes": {
-            "type": ["integer", "null"],
-            "description": "Null: no position updates"
-          },
-          "status": {
-            "type": "string",
-            "enum": ["active", "disabled"]
-          },
-          "disabledReason": {
-            "type": ["string", "null"]
-          },
-          "lastSuccessAt": {
-            "type": ["string", "null"],
-            "format": "date-time"
-          },
-          "failedInRow": {
-            "type": "integer"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "url",
-          "description",
-          "types",
-          "positionMinutes",
-          "status",
-          "disabledReason",
-          "lastSuccessAt",
-          "failedInRow",
-          "createdAt"
-        ]
       },
       "TrackingWebhookWithSecret": {
         "allOf": [
@@ -1651,6 +1686,91 @@
           }
         },
         "required": ["version", "state", "carrier", "generatedAt"]
+      },
+      "TrackingSubscriptionCreate": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "description": "Where to send this load's updates"
+          }
+        },
+        "required": ["email"],
+        "additionalProperties": false
+      },
+      "TrackingSignupWebhook": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "types": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string",
+              "enum": [
+                "dispatched",
+                "arrived",
+                "departed",
+                "eta_changed",
+                "check_call",
+                "delivered",
+                "cancelled",
+                "position"
+              ]
+            }
+          },
+          "positionMinutes": {
+            "type": ["integer", "null"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending"]
+          },
+          "secret": {
+            "type": "string",
+            "description": "whsec_…: shown only now. Verify the webhook-signature header with it"
+          }
+        },
+        "required": ["id", "url", "types", "positionMinutes", "status", "secret"]
+      },
+      "TrackingSignupWebhookCreate": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "HTTPS, on a public address"
+          },
+          "types": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string",
+              "enum": [
+                "dispatched",
+                "arrived",
+                "departed",
+                "eta_changed",
+                "check_call",
+                "delivered",
+                "cancelled",
+                "position"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 8
+          },
+          "positionMinutes": {
+            "type": ["integer", "null"],
+            "description": "Left out or null: no timed positions"
+          }
+        },
+        "required": ["url"],
+        "additionalProperties": false
       },
       "Terminal": {
         "type": "object",
@@ -20141,7 +20261,7 @@
             }
           },
           "409": {
-            "description": "Not an email link (link-not-email), tracking is off or the link is not active (link-inactive), its holder unsubscribed (link-unsubscribed), or this tenant cannot send email (email-off)",
+            "description": "Not an email link (link-not-email), tracking is off or the link is not active (link-inactive), its holder unsubscribed (link-unsubscribed), a page sign-up not yet confirmed (link-unconfirmed), or this tenant cannot send email (email-off)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21998,6 +22118,533 @@
           },
           "429": {
             "description": "Too many requests from this client network (too-many-requests)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/loads/{id}/tracking/webhooks/{webhookId}": {
+      "delete": {
+        "tags": ["tracking"],
+        "operationId": "tracking.loadWebhookDelete",
+        "summary": "Remove a webhook signed up on one of the load's tracking pages",
+        "description": "Nothing more is sent to it. Revoking the link it was signed up from does the same.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "webhookId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such load or webhook (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:loads:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:loads:write"]
+      }
+    },
+    "/v1/tracking/{token}/subscriptions": {
+      "post": {
+        "tags": ["tracking"],
+        "operationId": "tracking.subscribe",
+        "summary": "Ask for this load's updates by email",
+        "description": "Public: the token is the credential. A confirmation email goes to the address; updates start only once its owner follows it (48 hours). The answer is the same whether or not a message was sent. At most 10 addresses per link.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackingSubscriptionCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": ["confirmation-sent"]
+                    }
+                  },
+                  "required": ["status"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser page on another site (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such link (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tracking is paused (link-paused), too many sign-ups from this link (too-many-signups, too-many-webhooks), or the carrier does not offer it (email-off, webhooks-off)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Revoked or expired (link-gone)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sign-ups from this client network (too-many-requests)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tracking/{token}/webhooks": {
+      "post": {
+        "tags": ["tracking"],
+        "operationId": "tracking.signupWebhook",
+        "summary": "Send this load's updates to a webhook",
+        "description": "Public: the token is the credential. The webhook starts pending; the server POSTs it a signed `{\"type\": \"tracking.verify\", \"challenge\": \"...\"}`, and updates start once it answers with a 2xx and the challenge in its body (tried 4 times over about half an hour). The secret is shown only here; an Idempotency-Key is refused. At most 2 per link.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackingSignupWebhookCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pending its check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingSignupWebhook"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser page on another site (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such link (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tracking is paused (link-paused), too many sign-ups from this link (too-many-signups, too-many-webhooks), or the carrier does not offer it (email-off, webhooks-off)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Revoked or expired (link-gone)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sign-ups from this client network (too-many-requests)",
             "content": {
               "application/problem+json": {
                 "schema": {

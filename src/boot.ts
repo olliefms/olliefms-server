@@ -32,6 +32,7 @@ import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/con
 import { moduleTenancy, singleTenant } from "./tenancy/provider.js";
 import { BYPASS_REFUSAL, BYPASS_WARNING, rowSecurityBypassed } from "./tenancy/rls.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
+import { trackingVerifyHandler } from "./tracking/signup.js";
 import { queueTrackingTick, trackingTickHandler } from "./tracking/updates.js";
 import { trackingWebhookHandler } from "./tracking/webhooks.js";
 import { webhookHandler } from "./webhooks/deliver.js";
@@ -65,6 +66,7 @@ export function jobHandlers(
     emailPruneHandler(db, config),
     trackingTickHandler(db, { config, ...(opts.wake ? { wake: opts.wake } : {}) }),
     trackingWebhookHandler(db, { config }),
+    trackingVerifyHandler(db, { config }),
   );
   // The modules' own jobs and their event delivery, after the core's. A kind
   // claimed twice fails boot rather than leaving one handler unreachable.

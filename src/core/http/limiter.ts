@@ -36,6 +36,9 @@ export const LIMITS = {
   tracking: { tokens: 60, windowMs: MINUTE, burst: 30 },
   // Their unknown, revoked and expired links: checked before, charged after.
   "tracking-failure": { tokens: 30, windowMs: MINUTE, burst: 10 },
+  // Signing up for a load's updates on its page: each may send a confirmation
+  // email or queue a webhook check.
+  "tracking-signup": { tokens: 10, windowMs: HOUR, burst: 5 },
   // Dynamic client registration.
   register: { tokens: 5, windowMs: HOUR, burst: 2 },
 } as const satisfies Record<string, { tokens: number; windowMs: number; burst: number }>;

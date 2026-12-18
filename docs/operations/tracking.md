@@ -137,6 +137,43 @@ only for a new update of a type the recipient takes, or a due position it
 asked for. The 10-minute email window only combines updates; it never sends
 on its own.
 
+## Sign-up on the tracking page
+
+The usual flow: the dispatcher makes a link (`POST /v1/loads/{id}/tracking/links`
+`{kind: "link"}`) and shares its URL any way they like (email, text, chat).
+Whoever opens it can choose **Get updates by email or webhook** at the foot of
+the page (`/track/{token}/updates`), or a system can do the same over JSON:
+
+- **Email**: `POST /v1/tracking/{token}/subscriptions` `{email}` (or the page
+  form). A confirmation email (purpose `tracking.confirm`) goes to the
+  address; nothing else is sent until its owner presses **Confirm** on the
+  page it links to (48 hours; opening the link alone confirms nothing, so a
+  mail scanner can't). The answer is the same whether or not a message went,
+  and asking again within 10 minutes sends nothing more. The address then
+  appears on the load as an email link with `signedUpFrom` set and
+  `confirmed: true`, and gets updates like any other email link. Unconfirmed
+  sign-ups are deleted a day after their code expires.
+- **Webhook**: `POST /v1/tracking/{token}/webhooks` `{url, types?,
+  positionMinutes?}` (or the page form). The answer shows the signing secret
+  once (an `Idempotency-Key` is refused). The webhook starts `pending`; the
+  `tracking.verify` job (delivery lane) POSTs it a signed
+  `{"type": "tracking.verify", "challenge": "..."}`, and it becomes `active`
+  only when it answers a 2xx with the challenge in its body. The check is
+  tried 4 times over about half an hour; a webhook that never passes is
+  removed. It carries updates for that one load only, signed and shaped like
+  a customer webhook, and appears under `webhooks` on the load.
+
+Limits: 10 email addresses and 2 webhooks per shared link, only while the
+link is active (a paused load answers 409 `link-paused`); 5 sign-ups at once
+and 10 an hour per client network (`tracking-signup`); a sign-up posted from a
+page on another site is refused (403). Revoking the shared link revokes every
+email link and deletes every webhook signed up from it. The office can also
+revoke one sign-up's link, or remove one webhook with
+`DELETE /v1/loads/{id}/tracking/webhooks/{webhookId}`.
+
+The page offers email only when the company can send email, and webhooks only
+when `WEBHOOKS` is on.
+
 ## How long a link lasts
 
 A link stops working, and answers 410, when the first of these happens:
@@ -171,6 +208,11 @@ the others (README, "Per-network limits"). Opens are counted on the link
 - Migration 0049 adds `customer_tracking`, `customer_tracking_contact`,
   `load_tracking` and `tracking_link`, all with row-level security. Nothing
   else changes for existing loads: they have no links and tracking off.
+- Migration 0051 lets a tracking link and a tracking webhook record the link
+  they were signed up from, adds confirmation fields to `tracking_link`, a
+  `load_id` and `pending` status to `tracking_webhook`, and the
+  `tracking.confirm` email purpose. The reverse proxy must pass POSTs to
+  `/track/*` (the page's forms) as it does GETs.
 - Migration 0050 adds `tracking_snapshot`, `tracking_update`,
   `tracking_webhook` and `tracking_webhook_delivery` (row-level security) and
   update preferences on `tracking_link`. The `tracking.tick` job is queued at
@@ -201,6 +243,12 @@ the others (README, "Per-network limits"). Opens are counted on the link
   `disabledReason` and its delivery log (`lastStatusCode`, `lastError`), and
   that the load's tracking is on. Switch it on again once their receiver
   works.
+- A page sign-up says it never got the confirmation: look for its
+  `tracking.confirm` message in `email_message` (suppressed, failed?). It can
+  sign up again after 10 minutes for a new one.
+- A signed-up webhook stays `pending`: its `disabledReason` says why the check
+  failed; the receiver must answer the `tracking.verify` POST with a 2xx whose
+  body contains the challenge.
 - A recipient gets no email updates: the link must be an active email link
   that has not unsubscribed, the types it chose must include the update, and
   the tenant's email must be working (`email_message` shows each one queued

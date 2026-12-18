@@ -153,7 +153,11 @@ they landed with R22 rather than waiting for a release.
     comparing each tracked load's view with a snapshot; customer webhooks
     (up to 5, own table and log, R25 signing and SSRF guard) choose types
     and, if they want positions (off by default), an interval; email links get combined updates at most every
-    10 minutes and may ask for a position every 2 or 4 hours.
+    10 minutes and may ask for a position every 2 or 4 hours. Jim
+    (2026-12-18): timed positions are off unless a recipient asks; and the
+    shared link is also the invite: its holder signs up on the page for
+    email (confirmed by the address's owner) or a webhook (checked with a
+    signed challenge), each for that load, ended by revoking the link.
   - *Outbound email* also lets R25's notifications add email as a channel,
     and is what settlements' invoice delivery sends with. It is a core
     service with its own log, not part of tracking, and keeps each message's

@@ -709,6 +709,9 @@ ETA moves of 30 minutes or more, delivery and cancellation (and, if asked, the
 truck's position at an interval), a customer's webhooks get a signed POST with
 the load's view and a link, and each email link gets a message, combining
 updates into at most one every 10 minutes and stopping on unsubscribe.
+Whoever holds a shared link can also sign up on the page for that load's
+updates by email (confirmed by the address's owner first) or webhook (which
+must pass a signed check first); revoking the link ends those sign-ups.
 
 | | Owner, dispatcher | Others |
 |---|---|---|
@@ -716,6 +719,7 @@ updates into at most one every 10 minutes and stopping on unsubscribe.
 | A customer's tracking defaults (`/v1/customers/{id}/tracking`) | read and change (`customers:read`, `customers:write`) | with those scopes |
 | A customer's tracking webhooks (`/v1/customers/{id}/tracking/webhooks`) | read and change (`customers:read`, `customers:write`) | with those scopes |
 | The page `/track/{token}` and `/v1/tracking/{token}` | anyone with the link | anyone with the link |
+| Sign-up for a load's updates (`/track/{token}/updates`, `/v1/tracking/{token}/subscriptions`, `/v1/tracking/{token}/webhooks`) | anyone with an active link | anyone with an active link |
 
 Settings (`TRACKING_EXPIRE_AFTER_DELIVERY_DAYS`, `TRACKING_MAX_DAYS`, both per
 tenant; webhooks follow `WEBHOOKS`, `WEBHOOK_ALLOW_HTTP`,

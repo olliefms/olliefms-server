@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import {
@@ -9,6 +9,7 @@ import {
   loadTracking,
   type TrackingLinkKind,
   trackingLink,
+  trackingWebhook,
 } from "../db/schema/index.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { loadDeliveredAt } from "../trips/coverage.js";
@@ -184,7 +185,7 @@ export async function seedFromCustomer(
   moved: boolean,
 ): Promise<void> {
   if (moved) {
-    await tx
+    const gone = await tx
       .update(trackingLink)
       .set({ revokedAt: new Date(), revokedBy: actor.principalId })
       .where(
@@ -193,7 +194,13 @@ export async function seedFromCustomer(
           isNull(trackingLink.revokedAt),
           sql`${trackingLink.contactId} is not null`,
         ),
-      );
+      )
+      .returning({ id: trackingLink.id });
+    await revokeSignups(
+      tx,
+      actor,
+      gone.map((g) => g.id),
+    );
   } else {
     const d = await customerDefaults(tx, customerId);
     if (d.share || d.precise)
@@ -230,7 +237,27 @@ export async function revokeLink(
     .set({ revokedAt: new Date(), revokedBy: actor.principalId })
     .where(and(eq(trackingLink.id, id), eq(trackingLink.loadId, loadId), isNull(trackingLink.revokedAt)))
     .returning();
+  if (row) await revokeSignups(tx, actor, [row.id]);
   return row ?? (await findLink(tx, loadId, id));
+}
+
+// What was signed up on revoked links' pages goes with them: their email
+// links are revoked and their webhooks deleted, and so on down.
+async function revokeSignups(tx: Tx, actor: SignedIn, ids: string[]): Promise<void> {
+  let from = ids;
+  while (from.length) {
+    const now = new Date();
+    await tx
+      .update(trackingWebhook)
+      .set({ deletedAt: now })
+      .where(and(inArray(trackingWebhook.sourceLinkId, from), isNull(trackingWebhook.deletedAt)));
+    const next = await tx
+      .update(trackingLink)
+      .set({ revokedAt: now, revokedBy: actor.principalId })
+      .where(and(inArray(trackingLink.sourceLinkId, from), isNull(trackingLink.revokedAt)))
+      .returning({ id: trackingLink.id });
+    from = next.map((n) => n.id);
+  }
 }
 
 export async function setLinkPreferences(
@@ -327,4 +354,93 @@ export async function loadFacts(db: Pick<Db, "select">, loadId: string): Promise
 export async function lifetime(db: Pick<Db, "select">): Promise<Lifetime> {
   const t = await tenantTunables(db);
   return { expireAfterDeliveryDays: t.trackingExpireAfterDeliveryDays, maxDays: t.trackingMaxDays };
+}
+
+// ---- page sign-ups (src/tracking/signup.ts) ----
+
+// An email link made by someone holding source: used once confirmed.
+export async function addSignupLink(
+  tx: Tx,
+  source: LinkRow,
+  email: string,
+  confirmHash: string,
+  expiresAt: Date,
+): Promise<LinkRow> {
+  const [row] = await tx
+    .insert(trackingLink)
+    .values({
+      loadId: source.loadId,
+      kind: "email",
+      label: "Signed up on the tracking page",
+      email,
+      token: newToken(),
+      sourceLinkId: source.id,
+      confirmHash,
+      confirmExpiresAt: expiresAt,
+      confirmSentAt: new Date(),
+    })
+    .returning();
+  if (!row) throw new Error("addSignupLink: insert returned no row");
+  return row;
+}
+
+// The sign-ups on source's page, not revoked: email links and webhooks.
+export async function signupsOf(db: Pick<Db, "select">, sourceId: string) {
+  const links = await db
+    .select()
+    .from(trackingLink)
+    .where(
+      and(
+        eq(trackingLink.sourceLinkId, sourceId),
+        eq(trackingLink.kind, "email"),
+        isNull(trackingLink.revokedAt),
+      ),
+    );
+  const hooks = await db
+    .select()
+    .from(trackingWebhook)
+    .where(and(eq(trackingWebhook.sourceLinkId, sourceId), isNull(trackingWebhook.deletedAt)));
+  return { links, hooks };
+}
+
+export async function renewConfirmation(tx: Tx, id: string, confirmHash: string, expiresAt: Date) {
+  await tx
+    .update(trackingLink)
+    .set({ confirmHash, confirmExpiresAt: expiresAt, confirmSentAt: new Date(), unsubscribedAt: null })
+    .where(eq(trackingLink.id, id));
+}
+
+// True when the code was this link's and still current; the link is used
+// from then on.
+export async function confirmSignup(
+  db: Pick<Db, "update">,
+  id: string,
+  confirmHash: string,
+): Promise<boolean> {
+  const done = await db
+    .update(trackingLink)
+    .set({ confirmHash: null, confirmExpiresAt: null, confirmedAt: new Date() })
+    .where(
+      and(
+        eq(trackingLink.id, id),
+        eq(trackingLink.confirmHash, confirmHash),
+        sql`${trackingLink.confirmExpiresAt} > now()`,
+        isNull(trackingLink.revokedAt),
+      ),
+    )
+    .returning({ id: trackingLink.id });
+  return done.length > 0;
+}
+
+// Sign-ups never confirmed: gone a day after their code expired.
+export async function pruneUnconfirmed(db: Pick<Db, "delete">, now: Date): Promise<void> {
+  await db
+    .delete(trackingLink)
+    .where(
+      and(
+        isNotNull(trackingLink.confirmHash),
+        isNull(trackingLink.confirmedAt),
+        lt(trackingLink.confirmExpiresAt, new Date(now.getTime() - DAY_MS)),
+      ),
+    );
 }

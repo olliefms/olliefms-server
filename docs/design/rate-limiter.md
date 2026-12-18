@@ -17,8 +17,9 @@ deployments.
 ## Placement
 `src/core/http/limiter.ts` (the buckets), applied only by `mountRateLimits` in
 `src/app.ts`, the composition root. Each route is declared either by the core
-(`CORE_LIMITED_ROUTES` in `src/app.ts`: device unlock and the public tracking page and
-JSON, both modes) or by the built-in
+(`CORE_LIMITED_ROUTES` in `src/app.ts`: device unlock, the public tracking page and
+JSON, and the tracking page's sign-ups (`tracking-signup`, a burst of 5 then 10 an hour),
+both modes) or by the built-in
 identity provider (`BuiltinAccounts.limitedRoutes`, built in `src/idp/limits.ts`, built-in
 mode only). `src/idp` names `LimitClass` and `LimitedRoute` only through
 `src/core/auth/public.ts` and never imports `limiter.ts`. better-auth's own `rateLimit`

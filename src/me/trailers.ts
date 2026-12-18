@@ -167,13 +167,19 @@ export async function hookOwnTrailers(
     .from(truck)
     .where(inArray(truck.id, truckIds)))
     numbers.set(t.id, t.n);
-  const trailerNumbers = new Map<string, string>();
+  // Number and owner: the same number may be on another owner's trailer.
+  const trailerNumbers = new Map<string, { n: string; owner: string | null }>();
   if (wanted.length)
     for (const t of await tx
-      .select({ id: trailer.id, n: trailer.unitNumber })
+      .select({
+        id: trailer.id,
+        n: trailer.unitNumber,
+        ownership: trailer.ownership,
+        owner: trailer.ownerName,
+      })
       .from(trailer)
       .where(inArray(trailer.id, wanted)))
-      trailerNumbers.set(t.id, t.n);
+      trailerNumbers.set(t.id, { n: t.n, owner: t.ownership === "fleet" ? null : t.owner });
   for (const a of added) {
     raiseNotification(tx, {
       type: "trailer.added_by_driver",
@@ -194,7 +200,8 @@ export async function hookOwnTrailers(
       entity: { kind: "trailer", id: e.trailerId },
       data: {
         trailerId: e.trailerId,
-        unitNumber: trailerNumbers.get(e.trailerId),
+        unitNumber: trailerNumbers.get(e.trailerId)?.n,
+        ownerName: trailerNumbers.get(e.trailerId)?.owner ?? null,
         truckNumber: numbers.get(truckId),
         fromTruckNumber: numbers.get(e.truckId),
       },

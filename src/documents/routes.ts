@@ -249,7 +249,8 @@ const patchRoute = classifyRoute(
     operationId: "documents.update",
     summary: "Change a document's type, title, notes, expiry, tags or links",
     description:
-      "Changes only the fields named; links replace the whole list. blobs:write:self changes only its own " +
+      "Changes only the fields named; links replace the whole list. New links for a document that backs a live " +
+      "invoice must still reach that invoice's load. blobs:write:self changes only its own " +
       `upload, for a day after it was made, and keeps it on its own trips. ${IDEMPOTENT}`,
     middleware: [requireScope(...writeScopes)],
     request: { params: DocId, body: { content: json(PatchBody), required: true } },
@@ -257,7 +258,9 @@ const patchRoute = classifyRoute(
       200: { description: "The document", content: json(Document) },
       400: problemResponse("A bad field (validation)"),
       404: missing,
-      409: problemResponse("An archived document (document-archived), or idempotency-in-progress"),
+      409: problemResponse(
+        "An archived document (document-archived), links that would take the document off a load it backs a live invoice for (document-in-use), or idempotency-in-progress",
+      ),
       422: problemResponse("A linked record that does not exist (link-unavailable), or idempotency-mismatch"),
     },
   }),

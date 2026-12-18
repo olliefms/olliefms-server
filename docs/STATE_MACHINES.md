@@ -1284,6 +1284,7 @@ Since R24 (migration 0042). One `document` row per paper, its pages in `document
 | --- | --- | --- |
 | (none) | `POST /v1/documents` (`blobs:write`, or `:self` within its rules) | Live |
 | Live | `PATCH /v1/documents/{id}` | Live, only the named fields changed |
+| Live | `PATCH` `links` [backs a live invoice, and the new links no longer reach that invoice's load] | refused, 409 `document-in-use` |
 | Live | `DELETE /v1/documents/{id}` [backs no live invoice] | Archived |
 | Live | `DELETE` [linked to an invoiced load, one of its stops, a trip stop serving one, or a trip carrying one] | refused, 409 `document-in-use` |
 | Archived | `DELETE` | Archived, unchanged (204) |
@@ -1298,6 +1299,7 @@ Invariants:
 - **DOC4.** `:self` reach is computed at read time from the trips, roster (`truck_seat` not unseated, `trailer_hitch` not dropped) and terminal as they are now.
 - **DOC5.** Every page served writes one `document_access` row; the `documents.access-prune` job deletes rows older than `DOCUMENT_ACCESS_LOG_RETENTION_DAYS` (not 0).
 - **DOC6.** Issuing an invoice for an open freight load (section 28) checks the customer's `required_documents` against the live documents linked to the load, its stops, trip stops serving them (not skipped, trip not cancelled), or a trip not cancelled that carries this load and no other; missing types are 409 `documents-missing` unless `waiveDocuments.reason` is given, which is stored as `invoice.documents_waived_reason`.
+- **DOC8.** A document that backs a live invoice (linked to the invoiced load, one of its stops, a trip stop serving one, or a trip carrying one) stays linked to that load until the invoice is voided: a `PATCH` of its links may move it among that load's records, but links that no longer reach the load are 409 `document-in-use`, so it can be neither archived nor purged. The patch, the archive and the purge read the load under a share lock taken after the document's row lock, so an invoice issued meanwhile (which locks the load before it counts the load's documents) is seen.
 
 ## 32. Webhook and delivery
 

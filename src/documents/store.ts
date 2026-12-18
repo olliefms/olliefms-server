@@ -409,6 +409,7 @@ export async function updateDocument(
     JSON.stringify(audience.map(audienceKey).sort()) !==
       JSON.stringify(before.audience.map(audienceKey).sort());
   if (changed.length === 0 && !linksChanged && !audienceChanged) return before;
+  if (linksChanged) await keepInvoiceEvidence(tx, before.links, links);
   if (changed.length) await tx.update(document).set(set).where(eq(document.id, id));
   else await tx.update(document).set({ updatedAt: new Date() }).where(eq(document.id, id));
   if (linksChanged) {
@@ -435,21 +436,57 @@ export async function updateDocument(
   return findDocument(tx, id);
 }
 
+const documentInUse = () =>
+  new Problem(
+    409,
+    "document-in-use",
+    "Conflict",
+    "The document backs a live invoice; void the invoice first",
+  );
+
 // Whether a document backs a live invoice: it is linked to a load, or one of
 // its stops, that has one.
 async function backsInvoice(tx: Tx, id: string): Promise<boolean> {
-  // Loads the document reaches through any link: the load, one of its stops,
-  // a trip stop serving one of its stops, or a trip carrying one of its stops.
-  const links = await tx.select().from(documentLink).where(eq(documentLink.documentId, id));
+  const rows = await tx.select().from(documentLink).where(eq(documentLink.documentId, id));
+  return (await invoicedLoads(tx, await loadsOfLinks(tx, rows.map(linkOf)))).length > 0;
+}
+
+// New links for a document must still reach every load it backs a live
+// invoice for: moving it within an invoiced load is a correction, taking it
+// off one would let it be archived and purged while the invoice stands.
+async function keepInvoiceEvidence(tx: Tx, before: LinkRef[], after: LinkRef[]): Promise<void> {
+  const invoiced = await invoicedLoads(tx, await loadsOfLinks(tx, before));
+  if (invoiced.length === 0) return;
+  const reached = new Set(await loadsOfLinks(tx, after));
+  if (invoiced.some((id) => !reached.has(id))) throw documentInUse();
+}
+
+// The loads with a live invoice among these, each share locked in id order.
+// Issuing an invoice locks its load for update before it counts the load's
+// documents, so under the lock an invoice issued meanwhile is seen.
+async function invoicedLoads(tx: Tx, loadIds: string[]): Promise<string[]> {
+  if (loadIds.length === 0) return [];
+  const rows = await tx
+    .select({ id: load.id, invoiceId: load.invoiceId })
+    .from(load)
+    .where(inArray(load.id, loadIds))
+    .orderBy(asc(load.id))
+    .for("share");
+  return rows.filter((r) => r.invoiceId !== null).map((r) => r.id);
+}
+
+// Loads the links reach: the load, one of its stops, a trip stop serving one
+// of its stops, or a trip carrying one of its stops.
+async function loadsOfLinks(tx: Tx, links: LinkRef[]): Promise<string[]> {
   const loadIds = new Set<string>();
   const loadStopIds: string[] = [];
   const tripStopIds: string[] = [];
   const tripIds: string[] = [];
   for (const l of links) {
-    if (l.loadId) loadIds.add(l.loadId);
-    if (l.loadStopId) loadStopIds.push(l.loadStopId);
-    if (l.tripStopId) tripStopIds.push(l.tripStopId);
-    if (l.tripId) tripIds.push(l.tripId);
+    if (l.kind === "load") loadIds.add(l.id);
+    if (l.kind === "loadStop") loadStopIds.push(l.id);
+    if (l.kind === "tripStop") tripStopIds.push(l.id);
+    if (l.kind === "trip") tripIds.push(l.id);
   }
   if (tripStopIds.length > 0 || tripIds.length > 0) {
     const served = await tx
@@ -470,13 +507,7 @@ async function backsInvoice(tx: Tx, id: string): Promise<boolean> {
       .where(inArray(loadStop.id, loadStopIds));
     for (const s of stops) loadIds.add(s.loadId);
   }
-  if (loadIds.size === 0) return false;
-  const rows = await tx
-    .select({ one: sql`1` })
-    .from(load)
-    .where(and(inArray(load.id, [...loadIds]), isNotNull(load.invoiceId)))
-    .limit(1);
-  return rows.length > 0;
+  return [...loadIds];
 }
 
 // Archives a document: it leaves the lists (office callers still read it by id
@@ -495,14 +526,7 @@ export async function archiveDocument(
   const record = await findDocument(tx, id);
   if (!record || !(await may(record))) return undefined;
   if (locked.archivedAt) return "already";
-  if (await backsInvoice(tx, id)) {
-    throw new Problem(
-      409,
-      "document-in-use",
-      "Conflict",
-      "The document backs a live invoice; void the invoice first",
-    );
-  }
+  if (await backsInvoice(tx, id)) throw documentInUse();
   await tx
     .update(document)
     .set({ archivedAt: new Date(), archivedBy: actor.principalId })

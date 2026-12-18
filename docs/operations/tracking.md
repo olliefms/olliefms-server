@@ -18,7 +18,10 @@ Decisions: issue #49; state machines: [STATE_MACHINES.md sections 37 and
   departure times.
 - Where the truck is, **only** from the trip's dispatch until the final
   delivery is departed, and only a point under two hours old. It is rounded to
-  0.01 degree (about 1 km) unless the load's **precise** switch is on.
+  0.01 degree (about 1 km) unless the load's **precise** switch is on. The
+  position's time, and the page's "Updated" line, are shown in the time zone
+  where the truck is (from bundled data, no lookup); stop times use each
+  stop's own zone.
 
 Never the driver, the truck or trailer, rates, documents, notes or special
 instructions. Pushed updates add only a check call's status and delay reason,

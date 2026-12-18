@@ -82,6 +82,10 @@ ${s.arrivedAt ? html`<dt>Arrived</dt><dd>${when(s.arrivedAt, s.timezone)}</dd>` 
 ${s.departedAt ? html`<dt>Departed</dt><dd>${when(s.departedAt, s.timezone)}</dd>` : ""}</dl></li>`;
 }
 
+// Where the truck is, else the next stop not yet left, else the last stop.
+const zoneOf = (v: TrackingView) =>
+  v.position?.timezone ?? (v.stops.find((s) => !s.departedAt) ?? v.stops.at(-1))?.timezone ?? "UTC";
+
 export function trackingPage(v: TrackingView, updatesPath: string | null = null): string {
   const title = `Load ${v.load.number}`;
   const pos = v.position;
@@ -92,11 +96,11 @@ ${
   pos
     ? html`<section><div class="kind">Last known position</div>
 <div>${pos.precise ? "" : "Near "}${pos.lat.toFixed(pos.precise ? 5 : 2)}, ${pos.lng.toFixed(pos.precise ? 5 : 2)}</div>
-<div class="muted">As of ${when(pos.recordedAt, "UTC")}</div></section>`
+<div class="muted">As of ${when(pos.recordedAt, pos.timezone ?? "UTC")}</div></section>`
     : ""
 }
 <section><ol>${v.stops.map(stopItem)}</ol></section>
-<footer>Updated ${when(v.generatedAt, "UTC")}. This page refreshes every minute.${
+<footer>Updated ${when(v.generatedAt, zoneOf(v))}. This page refreshes every minute.${
     updatesPath ? html` <a href="${updatesPath}">Get updates by email or webhook</a>.` : ""
   }</footer>`;
   return shell(title, v.carrier, body, v.status !== "delivered" && v.status !== "cancelled");

@@ -590,7 +590,13 @@ const PublicView = z
       )
       .optional(),
     position: z
-      .object({ lat: z.number(), lng: z.number(), precise: z.boolean(), recordedAt: z.string().datetime() })
+      .object({
+        lat: z.number(),
+        lng: z.number(),
+        precise: z.boolean(),
+        recordedAt: z.string().datetime(),
+        timezone: z.string().nullable().openapi({ description: "The IANA time zone the point lies in" }),
+      })
       .nullable()
       .optional()
       .openapi({

@@ -196,14 +196,12 @@ describe("email sign-up", () => {
 
     // Updates go to the confirmed address, never to one still waiting.
     await ok(send({}, "POST", `/v1/tracking/${token}/subscriptions`, { email: "later@broker.example" }), 202);
-    await t.db
-      .insert(trackingUpdate)
-      .values({
-        loadId: load.id,
-        type: "delivered",
-        occurredAt: new Date(),
-        detail: { status: "delivered" },
-      });
+    await t.db.insert(trackingUpdate).values({
+      loadId: load.id,
+      type: "delivered",
+      occurredAt: new Date(),
+      detail: { status: "delivered" },
+    });
     await tickTenant(t.db, { config: t.config });
     const updateMail = await t.db
       .select()

@@ -71,8 +71,11 @@ submitted ── delete ──▶ gone
 - **Void** keeps the expense, with a reason, and takes away its pay effect. Use
   it for duplicates and mistakes once reviewed. A voided expense is not
   changed again.
-- **Delete** only while submitted. Settlements will later lock the expenses
-  they count; nothing locks them yet.
+- **Delete** only while submitted.
+- **Settled.** Once an approved settlement statement counts an expense, only
+  its notes and receipts change; editing anything else, reviewing it again or
+  voiding it answers 409 `settled` until the statement is reopened
+  ([settlements](settlements.md#life-of-a-statement)).
 
 ## What it does to pay
 
@@ -86,9 +89,11 @@ totals, come from the review and are never stored:
 | company | fleet | nothing | deducted |
 | driver | driver | nothing | nothing |
 
-A submitted or voided expense has no effect. There are no settlements yet: run
-`GET /v1/expenses/totals?from=…&to=…&groupBy=driver` for a pay period to see
-what each driver is owed and owes.
+A submitted or voided expense has no effect. Reviewed expenses with a pay
+effect go on the driver's next settlement statement as reimbursement or
+deduction lines ([settlements](settlements.md)).
+`GET /v1/expenses/totals?from=…&to=…&groupBy=driver` still totals them by
+period.
 
 **Paper behind every pay change.** A review that reimburses or deducts needs
 at least one live (not archived) document linked, or `waiveDocuments` with a
@@ -177,5 +182,5 @@ select d.id, d.type, d.archived_at
 
 Not built yet: fuel card and toll transponder imports, IFTA reports,
 maintenance records (a repair will link to its expense, which stays the money
-record), settlements and the lock they put on expenses, recurring deductions
-(insurance, ELD, escrow), fuel and cash advances, other currencies, OCR.
+record), other currencies, OCR. Recurring deductions, advances and escrow are
+part of [settlements](settlements.md).

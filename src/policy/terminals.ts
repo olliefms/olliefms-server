@@ -22,6 +22,7 @@ export type TerminalView = {
   timezone: string;
   notes: string | null;
   payRates: PayRates;
+  paySchedule: { frequency: string; anchor: string | null; payDayOffsetDays: number } | null;
   isDefault: boolean;
   archived: boolean;
   archivedAt: string | null;
@@ -36,6 +37,7 @@ const BASE = fields<TerminalView>()(
   "facilityId",
   "timezone",
   "notes",
+  "paySchedule",
   "isDefault",
   "archived",
   "archivedAt",
@@ -64,6 +66,14 @@ function viewOf(row: TerminalRow): TerminalView {
     timezone: row.timezone,
     notes: row.notes,
     payRates: payRatesOf(row),
+    paySchedule:
+      row.payFrequency === null
+        ? null
+        : {
+            frequency: row.payFrequency,
+            anchor: row.payPeriodAnchor,
+            payDayOffsetDays: row.payDayOffsetDays ?? 0,
+          },
     isDefault: row.isDefault,
     archived: row.archivedAt !== null,
     archivedAt: row.archivedAt?.toISOString() ?? null,

@@ -155,8 +155,10 @@ cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLe
 (`unitId`, `serviceName`, `state` due_soon|overdue, `dueOn`, `dueAtMiles`; once a day to `maintenance:read`
 holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`
 holders); `trailer.added_by_driver` (`trailerId`, `unitNumber`, `ownerName`; to `assets:write` holders);
-`trailer.moved_by_driver` (`trailerId`, `truckNumber`, `fromTruckNumber`; to `trips:read` holders); `webhook.disabled` (to the
-webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
+`trailer.moved_by_driver` (`trailerId`, `truckNumber`, `fromTruckNumber`; to `trips:read` holders);
+`settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `settlement.pay_due` (`number`,
+`dueOn`, `netPay`, `driverName`), `escrow.interest_due` and `escrow.return_due` (`accountName`, `balance`, `dueOn`;
+once a day to `driver-settlements:read` holders); `webhook.disabled` (to the webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
 principal's scopes as last seen on these routes or GET /v1/me, so a client should call one of them at sign-in.
 Every path shows the caller's own notifications only.
 
@@ -645,6 +647,44 @@ holders, and the load `billableExpenses: [{id, category, amount, billed}]`. Even
 someone else raises `expense.reviewed` to the submitter. `maintenanceId` (`expenses:write`) names the maintenance
 record an expense pays for; the expense must be on its truck or trailer (filled in when left out; 422
 `link-unavailable` otherwise); filter `maintenanceId`.
+
+## Driver settlements
+
+A settlement statement is a driver's pay for a period. GET /v1/settlements (cursor pages, newest first; filters
+`driverId`, `status` draft|approved|paid) and GET /v1/settlements/{id} (`driver-settlements:read`; with
+`driver-settlements:read:self` only the caller's own approved and paid ones, without `internalNotes` and `held`).
+A statement: `number` (ST-YYYY-NNNN, from approval), `status`, `driverId`, `periodStart`, `periodEnd`, `payDate`,
+`driverNotes`, `internalNotes`, `earnings`, `deductions`, `netPay`, `carriedOut`, `lines`, `held`, `skipped`,
+`incompleteTripIds`, `escrow` balances, `approved`, `payment`. A line: `kind`
+trip_pay|reimbursement|expense_deduction|adjustment|deduction|carried_balance, `driverId` (a hired driver settling
+through this one), `occurredOn`, `description`, signed `amount` (null: the trip's pay can't be worked out yet),
+`due` (optional deductions), `itemKey` (drafts), the source id, and `detail` (trip pay: the trip's whole pay view).
+Writes need `driver-settlements:write`: POST /v1/settlements `{driverId, periodEnd?, periodStart?, payDate?,
+driverNotes?, internalNotes?}` starts a draft for the schedule's period holding periodEnd (or the latest ended; both
+dates: as given); POST /v1/settlements/run `{periodEnd?, terminalId?}` drafts every driver with something to settle;
+PATCH /v1/settlements/{id}; POST /v1/settlements/{id}/holds `{itemKey, held}`; POST …/approve (number, stored lines,
+escrow entries, lock, `settlement.approved`; 409 `pay-incomplete`, `escrow-balance`); POST …/reopen (same number;
+409 once paid or when a later statement is approved); POST …/payment `{paidOn, method ach|check|cash|card|other,
+reference?}`; DELETE (drafts only). A draft counts every trip completed or cancelled after dispatch, reviewed expense
+with a pay effect, adjustment and due recurring deduction dated on or before the period's end and on no approved
+statement. Required deductions are always taken and a shortfall carries to the next statement; `loan` and
+`escrow_deposit` are taken only as far as pay allows. While approved, its trips, expenses and adjustments refuse
+changes with 409 `settled`. Conflicts: `settlement-state`, `settlement-draft-exists`, `settlement-period`,
+`settles-through`, `pay-schedule-missing`, `documents-missing`.
+POST /v1/pay-adjustments `{driverId, kind bonus|other_earning|escrow_withdrawal|advance|chargeback|other_deduction,
+amount, note, occurredOn?, reference?, settlementId? (straight onto a draft), correctsSettlementId?, escrowAccountId?,
+documentId?, waiveDocuments?}` (a chargeback to an owner-operator or lease-purchase driver needs `documentId` or
+`waiveDocuments`); GET /v1/pay-adjustments?driverId&open, GET/PATCH /v1/pay-adjustments/{id}, POST …/void `{reason}`.
+POST /v1/pay-deductions `{driverId, kind insurance|eld|truck_lease|trailer_rent|plates_permits|loan|escrow_deposit|other,
+amount, frequency every_statement|monthly, startsOn, endsOn?, totalAmount?, startingPaid?, leaseReference?,
+escrowAccountId?}`, PATCH /v1/pay-deductions/{id} (`archived`), GET /v1/drivers/{id}/pay-deductions (`taken`,
+`remaining`). POST /v1/escrow-accounts `{driverId, name, targetAmount?, minimumAmount?}`, PATCH (`closedOn` at a zero
+balance), GET /v1/escrow-accounts/{id} (`balance`, `entries`), GET /v1/drivers/{id}/escrow-accounts, POST
+/v1/escrow-accounts/{id}/entries `{kind interest|opening, amount, occurredOn, note?}`. Pay schedule `{frequency
+weekly|biweekly|semimonthly|monthly, anchor (weekly, biweekly: a period's first day), payDayOffsetDays}`: a
+terminal's `paySchedule`, else GET/PUT /v1/settings/pay-schedule `{paySchedule}`. A driver's
+`settlesThroughDriverId` (`pay:write`) puts their pay on that driver's statement. Events `settlement.*`,
+`pay_adjustment.*`, `pay_deduction.*`, `escrow_account.*`, `pay_schedule.updated`, shown to `driver-settlements:read`.
 
 ## Maintenance
 

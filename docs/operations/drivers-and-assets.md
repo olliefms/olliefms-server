@@ -183,7 +183,14 @@ or `lease_purchase` (drives a truck they are buying from you). A truck's
 with `ownerName` for whose it is. Today both are records and list filters
 (`?classification=`, `?ownership=`). The pay method (above) is set on its own,
 not derived from the classification: an owner-operator is often paid by
-percent, but not always.
+percent, but not always. Settlements read the classification: a chargeback to
+an owner-operator or lease-purchase driver needs its paper, and their unpaid
+statements raise `settlement.pay_due` ([settlements](settlements.md)).
+
+A driver an owner-operator hired can be paid through them:
+`settlesThroughDriverId` (needs `pay:write`, shown with `pay:read`) names the
+owner-operator, and the hired driver's pay goes on that driver's settlement
+statement ([settlements](settlements.md#hired-drivers-settling-through-an-owner-operator)).
 
 ## Compliance dates
 

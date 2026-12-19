@@ -30,6 +30,7 @@ import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { Problem } from "../http/problems.js";
 import { cents } from "../loads/store.js";
 import { raiseNotification } from "../notifications/raise.js";
+import { assertNotSettled } from "../settlements/lock.js";
 
 // Every write to expenses (docs/STATE_MACHINES.md section 33). An expense is
 // submitted, then approved (in full or in part) or rejected by a reviewer; a
@@ -516,6 +517,9 @@ export async function updateExpense(
     patch.documentIds !== undefined &&
     [...new Set(patch.documentIds)].sort().join() !== [...was.documentIds].sort().join();
   if (!changed.length && !docsChanged) return { record: was, reopened: false };
+  // Its notes and receipts may change on a settled expense; nothing else.
+  if (changed.some((k) => k !== "notes"))
+    await assertNotSettled(tx, { expenseId: id }, "This expense can't change");
   const merged = { ...before, ...next } as ExpenseRow;
   const today = await dayOf(tx, now);
   if (merged.incurredOn > today) throw badInput("incurredOn", "an expense is not dated in the future");
@@ -575,6 +579,7 @@ export async function reviewExpense(
   const was = await findExpense(tx, id);
   if (!was) return undefined;
   if (before.status === "voided") throw expenseState("A voided expense is not reviewed");
+  await assertNotSettled(tx, { expenseId: id }, "This expense can't be reviewed again");
   const total = cents(before.amount);
   const approve = input.decision === "approve";
   const approved = approve
@@ -673,6 +678,7 @@ export async function voidExpense(
   const was = await findExpense(tx, id);
   if (!was) return undefined;
   if (before.status === "voided") return was;
+  await assertNotSettled(tx, { expenseId: id }, "This expense can't be voided");
   await tx
     .update(expense)
     .set({ voidedAt: now, voidedBy: actor.principalId, voidReason: reason, updatedAt: now })

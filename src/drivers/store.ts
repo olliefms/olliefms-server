@@ -1,7 +1,7 @@
-import { and, asc, eq, gt, ilike, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
-import { driver, principal, truckSeat } from "../db/schema/index.js";
+import { driver, principal, settlement, truckSeat } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { defaultTerminalId, fleetEvent, fleetToday, lockFleet, terminalFor } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
@@ -41,6 +41,7 @@ export type DriverInput = {
   emergencyContact?: EmergencyContactInput | null | undefined;
   mailingAddress?: MailingAddressInput | null | undefined;
   payRates?: PayRatesPatch | undefined;
+  settlesThroughDriverId?: string | null | undefined;
 };
 
 export type DriverPatch = { [K in keyof DriverInput]?: DriverInput[K] | undefined } & {
@@ -144,6 +145,7 @@ export async function createDriver(
       ? await defaultTerminalId(tx)
       : await terminalFor(tx, input.terminalId, true);
   assertEmploymentDates(input.hiredOn ?? null, input.terminatedOn ?? null);
+  if (input.settlesThroughDriverId) await assertSettlesThrough(tx, null, input.settlesThroughDriverId);
   const { set: rates } = payRateChanges(null, input.payRates);
   const [row] = await guardLink(
     tx
@@ -168,6 +170,7 @@ export async function createDriver(
         ...declarations(null, input, actor, now),
         ...contactChanges(null, input).set,
         ...rates,
+        settlesThroughDriverId: input.settlesThroughDriverId ?? null,
         createdBy: actor.principalId,
       })
       .returning(),
@@ -175,6 +178,49 @@ export async function createDriver(
   if (!row) throw new Error("createDriver: insert returned no row");
   fleetEvent(tx, actor, DRIVER_KIND, "created", row.id, { name: row.name });
   return { ...row, truckId: null };
+}
+
+// A hired driver settles through an owner-operator (ST7): one level only, and
+// not while a draft statement of either is open, whose lines would move.
+async function assertSettlesThrough(
+  tx: Tx,
+  id: string | null,
+  through: string | null,
+  was: string | null = null,
+) {
+  if (through !== null) {
+    if (through === id) throw invalid("A driver cannot settle through themselves");
+    const [owner] = await tx
+      .select({ id: driver.id, through: driver.settlesThroughDriverId })
+      .from(driver)
+      .where(eq(driver.id, through));
+    if (!owner) throw invalid("settlesThroughDriverId: no such driver");
+    if (owner.through) throw invalid("settlesThroughDriverId: that driver settles through another driver");
+    if (id) {
+      const [hires] = await tx
+        .select({ id: driver.id })
+        .from(driver)
+        .where(eq(driver.settlesThroughDriverId, id))
+        .limit(1);
+      if (hires) throw invalid("Other drivers settle through this one, so it cannot settle through another");
+    }
+  }
+  if (id === null) return;
+  const involved = [id, through, was].filter((x): x is string => x !== null);
+  const [draft] = await tx
+    .select({ id: settlement.id })
+    .from(settlement)
+    .where(and(inArray(settlement.driverId, involved), isNull(settlement.approvedAt)))
+    .limit(1);
+  if (draft) {
+    throw new Problem(
+      409,
+      "settlement-state",
+      "Conflict",
+      "A draft statement is open for this driver or the one they settle through; approve or delete it first",
+      { settlementId: draft.id },
+    );
+  }
 }
 
 // The driver as it is after the patch, or undefined when there is none. A
@@ -230,6 +276,13 @@ export async function updateDriver(
   // Moved to, or restored onto, a terminal: it must be active.
   if (terminalId !== null && (moving || restoring)) await terminalFor(tx, terminalId, true);
   if (moving) next.terminalId = terminalId;
+  if (
+    patch.settlesThroughDriverId !== undefined &&
+    patch.settlesThroughDriverId !== before.settlesThroughDriverId
+  ) {
+    await assertSettlesThrough(tx, id, patch.settlesThroughDriverId, before.settlesThroughDriverId);
+    next.settlesThroughDriverId = patch.settlesThroughDriverId;
+  }
   Object.assign(next, declarations(before, patch, actor, now));
   const rates = payRateChanges(before, patch.payRates);
   Object.assign(next, rates.set);

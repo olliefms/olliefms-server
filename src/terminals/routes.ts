@@ -14,6 +14,7 @@ import { UUID_RE } from "../ids.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadTerminal, presentTerminal } from "../policy/terminals.js";
+import { PaySchedule } from "../settlements/routes.js";
 import { createTerminal, findTerminal, listTerminals, updateTerminal } from "./store.js";
 
 // Terminals over HTTP: list, read, create and update. There is no delete: a
@@ -33,6 +34,10 @@ const Terminal = z
     payRates: PayRatesSchema.optional().openapi({
       description:
         "The pay rates of drivers based here, where a driver sets none of their own. Shown with pay:read only.",
+    }),
+    paySchedule: PaySchedule.nullable().openapi({
+      description:
+        "How often drivers based here are settled. Null: the fleet's (GET /v1/settings/pay-schedule)",
     }),
     isDefault: z.boolean().openapi({
       description: "The terminal a new driver or asset gets when none is named. Exactly one once any exists.",
@@ -70,6 +75,7 @@ const CreateBody = z
     payRates: PayRatesPatchSchema.optional().openapi({
       description: "Needs pay:write as well (403 insufficient_scope otherwise). Only the rates given change.",
     }),
+    paySchedule: PaySchedule.nullable().optional(),
   })
   .strict()
   .openapi("TerminalCreate");
@@ -101,6 +107,7 @@ const PatchBody = z
     payRates: PayRatesPatchSchema.optional().openapi({
       description: "Needs pay:write as well (403 insufficient_scope otherwise). Only the rates given change.",
     }),
+    paySchedule: PaySchedule.nullable().optional(),
   })
   .strict()
   .openapi("TerminalPatch");

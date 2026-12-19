@@ -15,6 +15,8 @@ import {
   timezoneMismatch,
 } from "../http/problems.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
+import type { PaySchedule } from "../settlements/schedule.js";
+import { checkSchedule } from "../settlements/store.js";
 
 // Every write to the terminal table, except the time zone a facility hands on
 // to the terminals at it (src/facilities/store.ts). Each runs in its caller's
@@ -29,6 +31,8 @@ export type TerminalInput = {
   notes?: string | null | undefined;
   isDefault?: boolean | undefined;
   payRates?: PayRatesPatch | undefined;
+  // Settlement periods for drivers based here (ST5); null: the fleet's.
+  paySchedule?: PaySchedule | null | undefined;
 };
 
 export type TerminalPatch = { [K in keyof TerminalInput]?: TerminalInput[K] | undefined } & {
@@ -168,6 +172,7 @@ export async function createTerminal(tx: Tx, actor: SignedIn, input: TerminalInp
         notes: input.notes ?? null,
         isDefault,
         ...rates,
+        ...scheduleColumns(input.paySchedule ?? null),
         createdBy: actor.principalId,
       })
       .returning(),
@@ -218,11 +223,22 @@ export async function updateTerminal(
     if (archived) await assertNothingBasedAt(tx, id);
     next.archivedAt = archived ? now : null;
   }
+  if (patch.paySchedule !== undefined) {
+    const cols = scheduleColumns(patch.paySchedule);
+    if (
+      cols.payFrequency !== before.payFrequency ||
+      cols.payPeriodAnchor !== before.payPeriodAnchor ||
+      cols.payDayOffsetDays !== before.payDayOffsetDays
+    )
+      Object.assign(next, cols);
+  }
   const rates = payRateChanges(before, patch.payRates);
   Object.assign(next, rates.set);
+  const scheduleKeys = ["payFrequency", "payPeriodAnchor", "payDayOffsetDays"];
   const changed = Object.keys(next)
-    .filter((key) => !(rates.changed as string[]).includes(key))
+    .filter((key) => !(rates.changed as string[]).includes(key) && !scheduleKeys.includes(key))
     .map((key) => (key === "archivedAt" ? "archived" : key));
+  if (scheduleKeys.some((k) => k in next)) changed.push("paySchedule");
   if (rates.changed.length) changed.push("payRates");
   if (!changed.length) return before;
   // A change of case alone is the same name to the index, and allowed.
@@ -233,6 +249,18 @@ export async function updateTerminal(
   if (replaced) defaultCleared(tx, actor, replaced);
   event(tx, actor, "terminal.updated", row.id, changePayload("terminal", before, row, changed));
   return row;
+}
+
+// The columns of a terminal's pay schedule; anchor only for weekly and
+// biweekly.
+function scheduleColumns(s: PaySchedule | null) {
+  checkSchedule(s);
+  if (s === null) return { payFrequency: null, payPeriodAnchor: null, payDayOffsetDays: null };
+  return {
+    payFrequency: s.frequency,
+    payPeriodAnchor: s.frequency === "weekly" || s.frequency === "biweekly" ? (s.anchor ?? null) : null,
+    payDayOffsetDays: s.payDayOffsetDays,
+  };
 }
 
 export const findTerminal = async (tx: Pick<Tx, "select">, id: string) =>

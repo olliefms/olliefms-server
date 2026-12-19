@@ -117,7 +117,10 @@ set its times.
   while an invoiced load depends on it (409 `load-invoiced`).
 - **Completing**: `PUT /v1/trips/{id}/completion` closes a delivered trip for
   pay and settlement; after that only its number and notes change.
-  `DELETE` on the same path reopens it.
+  `DELETE` on the same path reopens it, except while an approved settlement
+  statement counts the trip (409 `settled`; [settlements](settlements.md)).
+  Reinstating a cancelled trip, or changing its cancellation, is refused the
+  same way.
 - **Cancelling**: `PUT /v1/trips/{id}/cancellation` with a reason (the load
   reasons: tonu, customer_cancelled, no_driver_available, equipment_failure,
   weather, or other with a note), only before the truck has left any stop

@@ -1,5 +1,16 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { facility } from "./facility.js";
 import { payRateChecks, payRateColumns } from "./payRates.js";
@@ -26,6 +37,12 @@ export const terminal = pgTable(
     // The pay rates of the drivers based here, where a driver sets none of
     // their own. Null: not set, and a trip that needs it cannot be priced.
     ...payRateColumns(),
+    // How often its drivers are paid (settlements, ST5); null: the tenant's
+    // default schedule. The anchor is a period's first day (weekly and
+    // biweekly); the pay date is that many days after a period ends.
+    payFrequency: text("pay_frequency"),
+    payPeriodAnchor: date("pay_period_anchor", { mode: "string" }),
+    payDayOffsetDays: integer("pay_day_offset_days"),
     isDefault: boolean("is_default").notNull().default(false),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
@@ -44,6 +61,13 @@ export const terminal = pgTable(
     uniqueIndex("terminal_one_default").on(TENANT_COLUMN, table.isDefault).where(sql`${table.isDefault}`),
     check("terminal_default_not_archived", sql`not (${table.isDefault} and ${table.archivedAt} is not null)`),
     check("terminal_free_dwell_range", sql`${table.freeDwellMinutes} between 0 and 10080`),
+    check(
+      "terminal_pay_schedule",
+      sql`(${table.payFrequency} is null and ${table.payPeriodAnchor} is null and ${table.payDayOffsetDays} is null)
+        or (${table.payFrequency} in ('weekly', 'biweekly', 'semimonthly', 'monthly')
+          and ${table.payDayOffsetDays} between 0 and 31
+          and (${table.payFrequency} in ('semimonthly', 'monthly') or ${table.payPeriodAnchor} is not null))`,
+    ),
     check("terminal_late_grace_range", sql`${table.lateGraceMinutes} between 0 and 1440`),
   ],
 );

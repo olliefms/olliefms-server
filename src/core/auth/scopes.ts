@@ -221,20 +221,19 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reserved: "BACKFILL #396",
   },
   [SCOPE.driverSettlementsRead]: {
-    description: "List and read driver settlements and statements",
+    description:
+      "List and read driver settlement statements, pay adjustments, recurring deductions and escrow accounts",
     reach: "all",
-    reserved: "BACKFILL #396",
   },
   [SCOPE.driverSettlementsWrite]: {
     description:
-      "Create, adjust and close driver settlements; pay approved reimbursements and take deductions",
+      "Draft, approve, reopen and pay driver settlement statements; keep pay adjustments, recurring deductions, escrow accounts and pay schedules",
     reach: "all",
-    reserved: "BACKFILL #396",
   },
   [SCOPE.driverSettlementsReadSelf]: {
-    description: "Read own settlements and statements only, with no rate fields",
+    description:
+      "Read own approved settlement statements, with the pay rates and revenue lines they show, and own deductions and escrow balances",
     reach: "own",
-    reserved: "BACKFILL #396",
   },
 
   // Trips, stops and check calls

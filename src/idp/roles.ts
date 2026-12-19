@@ -135,7 +135,8 @@ const DISPATCHER_SCOPES: readonly Scope[] = [
 ];
 
 // Accounts receivable: reads loads and the trips that delivered them, invoices
-// them, sets their revenue lines and keeps customers. Dispatchers keep
+// them, sets their revenue lines and keeps customers, and runs driver
+// settlements (decision ST16). Dispatchers keep
 // invoicing too, since in a small fleet one person does both. Uploads
 // documents (invoice backup, lumper receipts) as it bills, and reads expenses
 // so it can bill lumpers and other costs back to customers.
@@ -155,6 +156,8 @@ const BILLING_SCOPES: readonly Scope[] = [
   SCOPE.customersWrite,
   SCOPE.revenueSettlementsRead,
   SCOPE.revenueSettlementsWrite,
+  SCOPE.driverSettlementsRead,
+  SCOPE.driverSettlementsWrite,
   SCOPE.tripsRead,
   SCOPE.stopsRead,
   SCOPE.facilitiesRead,

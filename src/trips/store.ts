@@ -67,6 +67,7 @@ import {
 import { parseAppointment, wallClockIn } from "../loads/time.js";
 import { overdueWarnings } from "../maintenance/due.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
+import { assertNotSettled } from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
 import { tripNotices } from "./notices.js";
 
@@ -504,6 +505,12 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
       })(),
     };
   });
+}
+
+// Whole trips by id, in no particular order (settlements read their pay).
+export async function findTrips(db: Pick<Tx, "select">, ids: string[]): Promise<TripRecord[]> {
+  if (!ids.length) return [];
+  return withChildren(db, await db.select().from(trip).where(inArray(trip.id, ids)));
 }
 
 export async function findTrip(db: Pick<Tx, "select">, id: string): Promise<TripRecord | undefined> {
@@ -1765,6 +1772,8 @@ export async function cancelTrip(tx: Tx, actor: SignedIn, id: string, c: TripCan
     throw tripState("A TONU is a truck dispatched and released unused; cancel with another reason");
   }
   const fresh = before.cancelledAt === null;
+  // A cancellation already settled (its TONU paid) stays as it was.
+  if (!fresh) await assertNotSettled(tx, { tripId: id }, "This trip's cancellation can't change");
   // A stop already departed (a relayed load dropped before the first pickup,
   // say) may be what an invoiced load's delivery rests on: a trip that has
   // left a stop is diverted by changing its stops, never cancelled.
@@ -1817,6 +1826,7 @@ export async function reinstateTrip(tx: Tx, actor: SignedIn, id: string) {
   const before = await lockTrip(tx, id);
   if (!before) return undefined;
   if (before.cancelledAt === null) return findTrip(tx, id);
+  await assertNotSettled(tx, { tripId: id }, "This trip can't be reinstated");
   const loads = await loadsOfStops(tx, id);
   const loadRows = await lockLoads(tx, loads);
   for (const l of loadRows)
@@ -1867,6 +1877,7 @@ export async function reopenTrip(tx: Tx, actor: SignedIn, id: string) {
   const before = await lockTrip(tx, id);
   if (!before) return undefined;
   if (before.completedAt === null) return findTrip(tx, id);
+  await assertNotSettled(tx, { tripId: id }, "This trip can't be reopened");
   const was = await lockedTrip(tx, id);
   await tx.update(trip).set({ completedAt: null, completedBy: null }).where(eq(trip.id, id));
   return tripUpdated(tx, actor, was, ["status", "completion"]);

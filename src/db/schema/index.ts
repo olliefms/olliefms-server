@@ -21,6 +21,7 @@ export * from "./payRates.js";
 export * from "./position.js";
 export * from "./principal.js";
 export * from "./settings.js";
+export * from "./settlement.js";
 export * from "./tenant.js";
 export * from "./terminal.js";
 export * from "./tracking.js";

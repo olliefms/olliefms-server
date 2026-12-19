@@ -23,6 +23,10 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | `trailer.added_by_driver` | `assets:write` holders | a driver added a trailer the fleet had not recorded while hooking it; check it and clear `needsReview` ([drivers and assets](drivers-and-assets.md#drivers-hooking-trailers)) |
   | `trailer.moved_by_driver` | `trips:read` holders | a driver hooked a trailer the records placed on another truck; that truck's hitch ended |
   | `expense.reviewed` | whoever submitted the expense (with `expenses:read:self` or `expenses:read`) | someone else approved, partly approved or rejected it ([expenses](expenses.md)) |
+  | `settlement.approved` | the statement's driver | their settlement statement was approved ([settlements](settlements.md)) |
+  | `settlement.pay_due` | `driver-settlements:read` holders (owner, fleet manager, billing) | once a day from 06:00 fleet time, an owner-operator's or lease-purchase driver's approved statement is unpaid 3 days before its pay date; high urgency |
+  | `escrow.interest_due` | `driver-settlements:read` holders | an escrow account held money through the last quarter with no interest posted |
+  | `escrow.return_due` | `driver-settlements:read` holders | a terminated driver's escrow account still holds money; due back 45 days after termination |
   | `webhook.disabled` | the webhook's owner (in-app and push only) | one of their webhooks was turned off for failing |
 
   A person reads theirs at `/v1/notifications` and its stream, and chooses

@@ -1,0 +1,443 @@
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import type { Tx } from "../db/client.js";
+import {
+  driver,
+  EARNING_ADJUSTMENTS,
+  expense,
+  OPTIONAL_DEDUCTIONS,
+  type PayAdjustmentKind,
+  type PayDeductionKind,
+  payAdjustment,
+  payDeduction,
+  type SettlementLineKind,
+  settlement,
+  settlementHold,
+  settlementLine,
+  terminal,
+  trip,
+} from "../db/schema/index.js";
+import { payEffectOf } from "../expenses/store.js";
+import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
+import { findTrips } from "../trips/store.js";
+
+// What a statement counts (ST6, ST10): everything payable for its driver (and
+// the hired drivers who settle through them, ST7) dated on or before its
+// period's end and on no approved statement, less what the office held over.
+// A draft shows this live; approval stores it as the statement's lines.
+
+type Db = Pick<Tx, "select">;
+
+export type DraftLine = {
+  kind: SettlementLineKind;
+  driverId: string;
+  occurredOn: string;
+  description: string;
+  // Signed; null for a trip whose pay can't be worked out yet.
+  amount: number | null;
+  // The key holds use: trip:<trip>:<driver>, expense:<id>, adjustment:<id>,
+  // deduction:<id>, carried:<settlement>.
+  itemKey: string;
+  tripId: string | null;
+  expenseId: string | null;
+  adjustmentId: string | null;
+  deductionId: string | null;
+  carriedFromId: string | null;
+  // Optional deductions (ST10): the amount due, of which `amount` was taken.
+  due?: number;
+  detail: Record<string, unknown> | null;
+};
+
+export type Worked = {
+  lines: DraftLine[];
+  // Items held over to the next statement.
+  held: DraftLine[];
+  // Optional deductions (ST10) the pay left couldn't cover at all.
+  skipped: DraftLine[];
+  earnings: number;
+  deductions: number;
+  netPay: number;
+  carriedOut: number;
+  // Trips whose pay can't be worked out yet: approval waits for them.
+  incomplete: string[];
+};
+
+const c = (n: number) => Math.round(n * 100);
+const money = (centsValue: number) => centsValue / 100;
+
+// The calendar day of an instant in a time zone.
+export const dayIn = (at: Date, zone: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(at);
+
+// The time zone a driver's pay days are counted in: their terminal's, else
+// the default terminal's, else UTC.
+export async function payZoneOf(db: Db, driverId: string): Promise<string> {
+  const [row] = await db
+    .select({ tz: terminal.timezone })
+    .from(driver)
+    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
+    .where(eq(driver.id, driverId));
+  if (row?.tz) return row.tz;
+  const [home] = await db
+    .select({ tz: terminal.timezone })
+    .from(terminal)
+    .where(eq(terminal.isDefault, true));
+  return home?.tz ?? "UTC";
+}
+
+// The statement's driver and the hired drivers who settle through them.
+export async function payeesOf(db: Db, driverId: string): Promise<Array<{ id: string; name: string }>> {
+  return db
+    .select({ id: driver.id, name: driver.name })
+    .from(driver)
+    .where(or(eq(driver.id, driverId), eq(driver.settlesThroughDriverId, driverId)))
+    .orderBy(sql`${driver.id} = ${driverId} desc`, driver.name);
+}
+
+const ADJUSTMENT_LABEL: Record<PayAdjustmentKind, string> = {
+  bonus: "Bonus",
+  other_earning: "Other pay",
+  escrow_withdrawal: "Escrow withdrawal",
+  advance: "Advance",
+  chargeback: "Chargeback",
+  other_deduction: "Deduction",
+};
+const DEDUCTION_LABEL: Record<PayDeductionKind, string> = {
+  insurance: "Insurance",
+  eld: "ELD",
+  truck_lease: "Truck lease",
+  trailer_rent: "Trailer rent",
+  plates_permits: "Plates and permits",
+  loan: "Loan",
+  escrow_deposit: "Escrow deposit",
+  other: "Deduction",
+};
+const METHOD_LABEL: Record<string, string> = {
+  per_mile: "per mile",
+  percent: "percent",
+  hourly: "hourly",
+  flat: "flat",
+};
+
+const blank = {
+  tripId: null,
+  expenseId: null,
+  adjustmentId: null,
+  deductionId: null,
+  carriedFromId: null,
+  detail: null,
+} as const;
+
+// The deduction's amount taken on approved statements so far.
+async function takenSoFar(db: Db, deductionIds: string[]) {
+  if (!deductionIds.length) return new Map<string, { total: number; months: string[] }>();
+  const rows = await db
+    .select({
+      id: settlementLine.deductionId,
+      amount: settlementLine.amount,
+      periodEnd: settlement.periodEnd,
+    })
+    .from(settlementLine)
+    .innerJoin(settlement, eq(settlement.id, settlementLine.settlementId))
+    .where(and(inArray(settlementLine.deductionId, deductionIds), isNotNull(settlement.approvedAt)));
+  const out = new Map<string, { total: number; months: string[] }>();
+  for (const r of rows) {
+    const e = out.get(r.id as string) ?? { total: 0, months: [] };
+    e.total += -c(Number(r.amount));
+    e.months.push(r.periodEnd.slice(0, 7));
+    out.set(r.id as string, e);
+  }
+  return out;
+}
+
+export type StatementFrame = { id: string; driverId: string; periodStart: string; periodEnd: string };
+
+export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
+  const payees = await payeesOf(db, s.driverId);
+  const ids = payees.map((p) => p.id);
+  const nameOf = (id: string) => payees.find((p) => p.id === id)?.name ?? "";
+  const team = ids.length > 1;
+  const zone = await payZoneOf(db, s.driverId);
+  const holds = new Set(
+    (
+      await db
+        .select({ key: settlementHold.itemKey })
+        .from(settlementHold)
+        .where(eq(settlementHold.settlementId, s.id))
+    ).map((h) => h.key),
+  );
+  const all: DraftLine[] = [];
+
+  // Trips: completed, or cancelled after dispatch, by the day they ended.
+  const tripRows = await db
+    .select({
+      id: trip.id,
+      driverId: trip.driverId,
+      coDriverId: trip.coDriverId,
+      deliveredAt: trip.deliveredAt,
+      completedAt: trip.completedAt,
+      cancelledAt: trip.cancelledAt,
+    })
+    .from(trip)
+    .where(
+      and(
+        or(inArray(trip.driverId, ids), inArray(trip.coDriverId, ids)),
+        or(isNotNull(trip.completedAt), and(isNotNull(trip.cancelledAt), isNotNull(trip.dispatchedAt))),
+      ),
+    );
+  const settled = new Set(
+    tripRows.length
+      ? (
+          await db
+            .select({ tripId: settlementLine.tripId, driverId: settlementLine.driverId })
+            .from(settlementLine)
+            .innerJoin(settlement, eq(settlement.id, settlementLine.settlementId))
+            .where(
+              and(
+                inArray(
+                  settlementLine.tripId,
+                  tripRows.map((t) => t.id),
+                ),
+                isNotNull(settlement.approvedAt),
+              ),
+            )
+        ).map((r) => `${r.tripId}:${r.driverId}`)
+      : [],
+  );
+  const due: Array<{ tripId: string; driverId: string; on: string }> = [];
+  for (const t of tripRows) {
+    const ended = t.cancelledAt ?? t.deliveredAt ?? t.completedAt;
+    if (!ended) continue;
+    const on = dayIn(ended, zone);
+    if (on > s.periodEnd) continue;
+    for (const d of [t.driverId, t.coDriverId]) {
+      if (d && ids.includes(d) && !settled.has(`${t.id}:${d}`)) due.push({ tripId: t.id, driverId: d, on });
+    }
+  }
+  const trips = await findTrips(db, [...new Set(due.map((d) => d.tripId))]);
+  for (const d of due) {
+    const record = trips.find((t) => t.id === d.tripId);
+    const crew = record?.drivers.find((x) => x.id === d.driverId);
+    if (!record || !crew) continue;
+    const pay: DriverPayView = payOf(record, crew);
+    const what = record.cancelledAt ? `Trip ${record.tripNumber} (cancelled)` : `Trip ${record.tripNumber}`;
+    all.push({
+      ...blank,
+      kind: "trip_pay",
+      driverId: d.driverId,
+      occurredOn: d.on,
+      description: `${what}, ${METHOD_LABEL[pay.method] ?? pay.method}${team ? `, ${nameOf(d.driverId)}` : ""}`,
+      amount: pay.total,
+      itemKey: `trip:${d.tripId}:${d.driverId}`,
+      tripId: d.tripId,
+      // The rated freight bill behind percent pay goes on the statement (ST15).
+      detail: (pay.method === "percent"
+        ? { ...pay, loadRevenue: loadRevenueOf(record) }
+        : pay) as unknown as Record<string, unknown>,
+    });
+  }
+
+  // Expenses with a pay effect (reimbursed or deducted).
+  const expenses = await db
+    .select()
+    .from(expense)
+    .where(
+      and(
+        inArray(expense.driverId, ids),
+        isNull(expense.voidedAt),
+        isNotNull(expense.decision),
+        lte(expense.incurredOn, s.periodEnd),
+        sql`not exists (select 1 from ${settlementLine} l join ${settlement} st on st.id = l.settlement_id
+          where l.expense_id = ${expense}.id and st.approved_at is not null)`,
+      ),
+    );
+  for (const e of expenses) {
+    const effect = payEffectOf(e);
+    if (!effect) continue;
+    const reimburse = effect.kind === "reimburse";
+    all.push({
+      ...blank,
+      kind: reimburse ? "reimbursement" : "expense_deduction",
+      driverId: e.driverId as string,
+      occurredOn: e.incurredOn,
+      description: `${e.category[0]?.toUpperCase()}${e.category.slice(1)}${e.vendor ? `, ${e.vendor}` : ""} (${reimburse ? "reimbursed" : "charged back"})${team ? `, ${nameOf(e.driverId as string)}` : ""}`,
+      amount: reimburse ? effect.amount : -effect.amount,
+      itemKey: `expense:${e.id}`,
+      expenseId: e.id,
+    });
+  }
+
+  // One-off adjustments: those put on this draft, and the rest up to the end.
+  const adjustments = await db
+    .select()
+    .from(payAdjustment)
+    .where(
+      and(
+        inArray(payAdjustment.driverId, ids),
+        isNull(payAdjustment.voidedAt),
+        or(
+          eq(payAdjustment.settlementId, s.id),
+          and(isNull(payAdjustment.settlementId), lte(payAdjustment.occurredOn, s.periodEnd)),
+        ),
+        sql`not exists (select 1 from ${settlementLine} l join ${settlement} st on st.id = l.settlement_id
+          where l.adjustment_id = ${payAdjustment}.id and st.approved_at is not null)`,
+      ),
+    );
+  for (const a of adjustments) {
+    const earning = EARNING_ADJUSTMENTS.includes(a.kind);
+    all.push({
+      ...blank,
+      kind: "adjustment",
+      driverId: a.driverId,
+      occurredOn: a.occurredOn,
+      description: `${ADJUSTMENT_LABEL[a.kind]}: ${a.note}${a.reference ? ` (${a.reference})` : ""}`,
+      amount: earning ? Number(a.amount) : -Number(a.amount),
+      itemKey: `adjustment:${a.id}`,
+      adjustmentId: a.id,
+      detail: {
+        adjustmentKind: a.kind,
+        correctsSettlementId: a.correctsSettlementId,
+        escrowAccountId: a.escrowAccountId,
+      },
+    });
+  }
+
+  // Balances earlier approved statements could not pay (ST10): every one not
+  // yet taken (one may have been held over), the payees' own included, so a
+  // driver who now settles through an owner still repays what they owed.
+  const carried = await db
+    .select({
+      id: settlement.id,
+      driverId: settlement.driverId,
+      number: settlement.settlementNumber,
+      carriedOut: settlement.carriedOut,
+    })
+    .from(settlement)
+    .where(
+      and(
+        inArray(settlement.driverId, ids),
+        isNotNull(settlement.approvedAt),
+        sql`${settlement.carriedOut} > 0`,
+        sql`not exists (select 1 from ${settlementLine} l where l.carried_from_id = ${settlement}.id)`,
+      ),
+    )
+    .orderBy(asc(settlement.periodEnd), asc(settlement.id));
+  for (const from of carried) {
+    all.push({
+      ...blank,
+      kind: "carried_balance",
+      driverId: from.driverId,
+      occurredOn: s.periodStart,
+      description: `Balance from statement ${from.number}`,
+      amount: -Number(from.carriedOut),
+      itemKey: `carried:${from.id}`,
+      carriedFromId: from.id,
+    });
+  }
+
+  // Recurring deductions due this statement (ST12).
+  const deductions = await db
+    .select()
+    .from(payDeduction)
+    .where(
+      and(
+        inArray(payDeduction.driverId, ids),
+        isNull(payDeduction.archivedAt),
+        lte(payDeduction.startsOn, s.periodEnd),
+        or(isNull(payDeduction.endsOn), sql`${payDeduction.endsOn} >= ${s.periodStart}`),
+      ),
+    )
+    .orderBy(payDeduction.createdAt);
+  const taken = await takenSoFar(
+    db,
+    deductions.map((d) => d.id),
+  );
+  for (const d of deductions) {
+    const so = taken.get(d.id) ?? { total: 0, months: [] };
+    if (d.frequency === "monthly" && so.months.includes(s.periodEnd.slice(0, 7))) continue;
+    let owed = c(Number(d.amount));
+    let remaining: number | null = null;
+    if (d.totalAmount !== null) {
+      remaining = c(Number(d.totalAmount)) - c(Number(d.startingPaid)) - so.total;
+      if (remaining <= 0) continue;
+      owed = Math.min(owed, remaining);
+    }
+    all.push({
+      ...blank,
+      kind: "deduction",
+      driverId: d.driverId,
+      occurredOn: s.periodEnd,
+      description: `${DEDUCTION_LABEL[d.kind]}${d.description ? `: ${d.description}` : ""}`,
+      amount: -money(owed),
+      itemKey: `deduction:${d.id}`,
+      deductionId: d.id,
+      detail: {
+        deductionKind: d.kind,
+        optional: OPTIONAL_DEDUCTIONS.includes(d.kind),
+        escrowAccountId: d.escrowAccountId,
+        remainingBefore: remaining === null ? null : money(remaining),
+      },
+    });
+  }
+
+  const held = all.filter((l) => holds.has(l.itemKey));
+  const kept = all.filter((l) => !holds.has(l.itemKey));
+  const rank = (l: DraftLine) =>
+    l.kind === "trip_pay"
+      ? 0
+      : l.kind === "reimbursement"
+        ? 1
+        : l.kind === "adjustment" && (l.amount ?? 0) > 0
+          ? 2
+          : l.kind === "deduction" && l.detail?.optional
+            ? 5
+            : l.kind === "deduction"
+              ? 4
+              : 3;
+  kept.sort((a, b) => rank(a) - rank(b) || a.occurredOn.localeCompare(b.occurredOn));
+
+  // Required items are always taken; optional deductions only as far as the
+  // pay left allows, and any shortfall is carried forward.
+  let earnings = 0;
+  let required = 0;
+  const incomplete: string[] = [];
+  for (const l of kept) {
+    if (l.amount === null) {
+      if (l.tripId) incomplete.push(l.tripId);
+      continue;
+    }
+    if (l.kind === "deduction" && l.detail?.optional) continue;
+    if (l.amount > 0) earnings += c(l.amount);
+    else required += -c(l.amount);
+  }
+  let left = earnings - required;
+  let optional = 0;
+  const lines: DraftLine[] = [];
+  const skipped: DraftLine[] = [];
+  for (const l of kept) {
+    if (l.kind === "deduction" && l.detail?.optional) {
+      const want = -c(l.amount as number);
+      const take = Math.max(0, Math.min(want, left));
+      left -= take;
+      optional += take;
+      if (take === 0) {
+        skipped.push({ ...l, due: money(want), amount: 0 });
+        continue;
+      }
+      lines.push({ ...l, due: money(want), amount: -money(take) });
+      continue;
+    }
+    lines.push(l);
+  }
+  const deductionsTotal = required + optional;
+  const net = earnings - deductionsTotal;
+  return {
+    lines,
+    held,
+    skipped,
+    earnings: money(earnings),
+    deductions: money(deductionsTotal),
+    netPay: money(Math.max(0, net)),
+    carriedOut: money(Math.max(0, -net)),
+    incomplete: [...new Set(incomplete)],
+  };
+}

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   boolean,
   check,
   date,
@@ -78,6 +79,9 @@ export const driver = pgTable(
     declaredAt: timestamp("declared_at", { withTimezone: true }),
     declaredBy: uuid("declared_by").references(() => principal.id),
     ...payRateColumns(),
+    // A hired driver on an owner-operator's truck whose pay goes on that
+    // owner-operator's statement (settlements, ST7); they get none of their own.
+    settlesThroughDriverId: uuid("settles_through_driver_id").references((): AnyPgColumn => driver.id),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
       .notNull()
@@ -90,6 +94,7 @@ export const driver = pgTable(
   },
   (table) => [
     ...payRateChecks(DRIVER_KIND, table),
+    check("driver_settles_through_other", sql`${table.settlesThroughDriverId} <> ${table.id}`),
     uniqueIndex("driver_principal_unique").on(table.principalId),
     index("driver_terminal_idx").on(table.terminalId),
     check("driver_cdl_class", sql`${table.cdlClass} in ('A', 'B', 'C')`),

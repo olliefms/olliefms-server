@@ -187,7 +187,7 @@ in `docs/scopes.md`.
 | `owner` | The account that owns the instance | Everything a person can hold, including `system:admin` |
 | `fleet_manager` | Running the fleet | The owner's bundle without `system:admin` |
 | `dispatcher` | Planning and running loads and trips | Loads, invoicing, customers, trips, drivers and equipment, expenses and their review; no delete, pay, user or settlement scope |
-| `billing` | Accounts receivable | Reading loads (and trips, to see deliveries), invoicing, revenue lines and customers, reading expenses to bill them back; nothing about drivers, equipment or pay |
+| `billing` | Accounts receivable and driver pay | Reading loads (and trips, to see deliveries), invoicing, revenue lines and customers, reading expenses to bill them back, and driver settlements; no driver, equipment or pay-rate changes |
 | `safety` | Safety and compliance | Drivers, trucks and trailers (read and write, including rosters), compliance and maintenance; no loads, rates or pay |
 | `driver` | A driver's own app | Only the driver's own records (`:self` scopes) |
 
@@ -682,6 +682,8 @@ notifications as signed JSON ([Standard Webhooks](https://www.standardwebhooks.c
 | A driver reported a defect | yes | yes | yes | no | yes | no |
 | A driver added a trailer nobody recorded | yes | yes | yes | no | yes | no |
 | A driver hooked a trailer recorded on another truck | yes | yes | yes | yes | no | no |
+| Settlement statement approved | no | no | no | no | no | own |
+| Settlement pay due, escrow interest or return due | yes | yes | no | yes | no | no |
 | Own webhooks | yes | yes | yes | yes | yes | yes |
 | Every webhook (list, turn off) | yes (`system:admin`) | no | no | no | no | no |
 
@@ -806,8 +808,8 @@ approves, partly approves or rejects each one, and a rejected one is fixed and
 resubmitted. What an expense does to the driver's pay (a reimbursement or a
 deduction) follows from that and is never typed in; a review that changes pay
 needs a receipt or a waiver with a reason. `/v1/expenses/totals` adds up a
-period by category, truck, trailer, trip, driver or load; until settlements
-exist, the driver totals are what to pay or take. Trips and loads show their
+period by category, truck, trailer, trip, driver or load; reviewed expenses
+with a pay effect go on the driver's settlement statement. Trips and loads show their
 approved expenses, and a load lists the billable ones (a lumper to bill back)
 with whether a revenue line bills each.
 
@@ -824,6 +826,35 @@ document link to it. The `fuel:*` and `tolls:*` scopes are gone from the
 catalog (fuel and tolls are expense categories); remove them from an external
 identity provider's role mappings. The admin guide:
 [docs/operations/expenses.md](docs/operations/expenses.md).
+
+## Driver settlements
+
+A settlement statement (`/v1/settlements`) is what a driver is paid for a pay
+period: their trips' pay (per mile, percent, hourly or flat, as worked out on
+each trip), reimbursed and charged-back expenses, one-off pay adjustments
+(`/v1/pay-adjustments`: bonuses, advances, chargebacks, escrow withdrawals) and
+recurring deductions (`/v1/pay-deductions`: insurance, ELD, truck lease,
+loans, escrow deposits), with escrow accounts (`/v1/escrow-accounts`) kept
+alongside. Pay periods come from each terminal's pay schedule, else the
+fleet's (`/v1/settings/pay-schedule`). The office starts drafts (one driver,
+or every driver at once), holds items over, and approves: the statement gets
+its number, its lines are stored, the driver is told, and what it counts is
+locked until it is reopened. A shortfall carries to the next statement; a paid
+statement is corrected by an adjustment on the next one. A driver an
+owner-operator hired can be paid on that owner-operator's statement.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read statements, adjustments, deductions, escrow | yes | yes | no | yes | no | own approved statements, deductions and escrow |
+| Draft, approve, reopen, pay; keep adjustments, deductions, escrow and the fleet pay schedule | yes | yes | no | yes | no | no |
+
+This feature adds one tenant setting (the fleet's pay schedule) and no
+environment variable. Migration 0056 adds the settlement, adjustment,
+deduction and escrow tables and the pay schedule columns on terminals. The
+`driver-settlements:*` scopes are now enforced and the `billing` role holds
+`driver-settlements:read` and `:write`; map them in an external identity
+provider's roles. The admin guide:
+[docs/operations/settlements.md](docs/operations/settlements.md).
 
 ## Maintenance
 

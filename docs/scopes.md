@@ -42,9 +42,9 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `pay:write` | `olliefms:pay:write` | field | O F | in use | Set driver-side pay rates and pay fields |
 | `revenue-settlements:read` | `olliefms:revenue-settlements:read` | all | O F B | reserved: BACKFILL #396 | List and read customer receivables and payments received |
 | `revenue-settlements:write` | `olliefms:revenue-settlements:write` | all | O F B | reserved: BACKFILL #396 | Create and adjust receivables; record and apply payments received |
-| `driver-settlements:read` | `olliefms:driver-settlements:read` | all | O F | reserved: BACKFILL #396 | List and read driver settlements and statements |
-| `driver-settlements:write` | `olliefms:driver-settlements:write` | all | O F | reserved: BACKFILL #396 | Create, adjust and close driver settlements; pay approved reimbursements and take deductions |
-| `driver-settlements:read:self` | `olliefms:driver-settlements:read:self` | own | O F V | reserved: BACKFILL #396 | Read own settlements and statements only, with no rate fields |
+| `driver-settlements:read` | `olliefms:driver-settlements:read` | all | O F B | in use | List and read driver settlement statements, pay adjustments, recurring deductions and escrow accounts |
+| `driver-settlements:write` | `olliefms:driver-settlements:write` | all | O F B | in use | Draft, approve, reopen and pay driver settlement statements; keep pay adjustments, recurring deductions, escrow accounts and pay schedules |
+| `driver-settlements:read:self` | `olliefms:driver-settlements:read:self` | own | O F V | in use | Read own approved settlement statements, with the pay rates and revenue lines they show, and own deductions and escrow balances |
 | `trips:read` | `olliefms:trips:read` | all | O F D B | in use | List and read every trip |
 | `trips:read:self` | `olliefms:trips:read:self` | own | O F V T | in use | List and read own trips |
 | `trips:write` | `olliefms:trips:write` | all | O F D | in use | Create and edit trips and run lifecycle actions |

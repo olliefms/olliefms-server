@@ -142,6 +142,10 @@ const Driver = z
       description:
         "The driver's own pay rates; null for one means the home terminal's. Shown with pay:read only.",
     }),
+    settlesThroughDriverId: z.string().nullable().optional().openapi({
+      description:
+        "A hired driver paid through an owner-operator: their pay goes on that driver's settlement statement. Shown with pay:read only.",
+    }),
     archived: z.boolean(),
     archivedAt: z.string().datetime().nullable(),
     createdBy: z.string().openapi({ description: "The principal that created it" }),
@@ -199,6 +203,10 @@ const fieldsIn = {
   payRates: PayRatesPatchSchema.optional().openapi({
     description: "Needs pay:write as well (403 insufficient_scope otherwise). Only the rates given change.",
   }),
+  settlesThroughDriverId: idField.nullable().optional().openapi({
+    description:
+      "The owner-operator whose statement this driver's pay goes on (they hired them). Needs pay:write as well. Neither may already settle through another, and it is fixed while a draft statement of either is open (409 settlement-state).",
+  }),
 };
 
 const CreateBody = z
@@ -224,6 +232,7 @@ const CreateBody = z
     emergencyContact: fieldsIn.emergencyContact.optional(),
     mailingAddress: fieldsIn.mailingAddress.optional(),
     payRates: fieldsIn.payRates,
+    settlesThroughDriverId: fieldsIn.settlesThroughDriverId,
   })
   .strict()
   .openapi("DriverCreate");
@@ -251,6 +260,7 @@ const PatchBody = z
     emergencyContact: fieldsIn.emergencyContact.optional(),
     mailingAddress: fieldsIn.mailingAddress.optional(),
     payRates: fieldsIn.payRates,
+    settlesThroughDriverId: fieldsIn.settlesThroughDriverId,
     archived: z
       .boolean()
       .optional()
@@ -333,7 +343,7 @@ const createDriverRoute = classifyRoute(
     responses: {
       201: { description: "The new driver", content: json(Driver) },
       400: problemResponse("An invalid field (validation)"),
-      403: problemResponse("payRates given without pay:write (insufficient_scope)"),
+      403: problemResponse("payRates or settlesThroughDriverId given without pay:write (insufficient_scope)"),
       409: problemResponse(conflicts),
       ...keyResponses,
     },
@@ -356,7 +366,7 @@ const updateRoute = classifyRoute(
     responses: {
       200: { description: "The driver as it is now", content: json(Driver) },
       400: problemResponse("An invalid field (validation)"),
-      403: problemResponse("payRates given without pay:write (insufficient_scope)"),
+      403: problemResponse("payRates or settlesThroughDriverId given without pay:write (insufficient_scope)"),
       404: missing,
       409: problemResponse(
         `The driver is seated in a truck and cannot be archived (driver-in-use), ${conflicts}`,
@@ -530,7 +540,8 @@ export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       "POST",
       "/v1/drivers",
       async (tx, current) => {
-        if (input.payRates) assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
+        if (input.payRates || input.settlesThroughDriverId !== undefined)
+          assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
         const row = await createDriver(tx, current, input);
         return { status: 201, body: presentDriver(current, row) };
       },
@@ -552,7 +563,8 @@ export function mountDriverRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps)
       "PATCH",
       id === null ? c.req.path : `/v1/drivers/${id}`,
       async (tx, current) => {
-        if (patch.payRates) assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
+        if (patch.payRates || patch.settlesThroughDriverId !== undefined)
+          assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
         const row = id === null ? undefined : await updateDriver(tx, current, id, patch);
         if (!row) throw noSuchDriver();
         return { status: 200, body: presentDriver(current, row) };

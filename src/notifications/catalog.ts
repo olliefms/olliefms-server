@@ -35,6 +35,8 @@ export type NotificationType = {
 
 const str = (v: unknown, fallback = "") => (typeof v === "string" && v ? v : fallback);
 
+const dollars = (v: unknown) => `$${(Number(v) || 0).toFixed(2)}`;
+
 const tripPath = (_e: { kind: string; id: string }, d: Record<string, unknown>) => `/trips/${str(d.tripId)}`;
 
 export const NOTIFICATION_TYPES = {
@@ -162,6 +164,42 @@ export const NOTIFICATION_TYPES = {
     body: (d) =>
       `${d.ownerName ? `${str(d.ownerName)}'s trailer. ` : ""}A driver hooked it; the records had it on truck ${str(d.fromTruckNumber)}.`,
     path: (_e, d) => `/trailers/${str(d.trailerId)}`,
+  },
+  "settlement.approved": {
+    scopes: [SCOPE.driverSettlementsReadSelf, SCOPE.driverSettlementsRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) => `Settlement ${str(d.number, "statement")} is ready`,
+    body: (d) => `Net pay ${dollars(d.netPay)}${d.payDate ? `, paid by ${str(d.payDate)}` : ""}`,
+    path: (e) => `/settlements/${e.id}`,
+  },
+  "settlement.pay_due": {
+    scopes: [SCOPE.driverSettlementsRead],
+    webhook: true,
+    urgency: "high",
+    title: (d) =>
+      `Pay ${str(d.driverName, "a driver")}: ${str(d.number, "a statement")} is due ${str(d.dueOn)}`,
+    body: (d) =>
+      `Net pay ${dollars(d.netPay)}. A leased driver is paid within 15 days of their paperwork (49 CFR 376.12(f)).`,
+    path: (e) => `/settlements/${e.id}`,
+  },
+  "escrow.interest_due": {
+    scopes: [SCOPE.driverSettlementsRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) => `Post escrow interest for ${str(d.driverName, "a driver")}`,
+    body: (d) =>
+      `${str(d.accountName, "Escrow")} holds ${dollars(d.balance)} with no interest posted since ${str(d.since, "it opened")} (49 CFR 376.12(k)).`,
+    path: (e) => `/escrow-accounts/${e.id}`,
+  },
+  "escrow.return_due": {
+    scopes: [SCOPE.driverSettlementsRead],
+    webhook: true,
+    urgency: "high",
+    title: (d) => `Return ${str(d.driverName, "a driver")}'s escrow by ${str(d.dueOn)}`,
+    body: (d) =>
+      `${str(d.accountName, "Escrow")} still holds ${dollars(d.balance)}. It is due back within 45 days of the lease ending (49 CFR 376.12(k)).`,
+    path: (e) => `/escrow-accounts/${e.id}`,
   },
   "webhook.disabled": {
     scopes: [SCOPE.notificationsRead],

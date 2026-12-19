@@ -133,17 +133,6 @@ async function rig(driverIds: string[]) {
   return { truck, trailer };
 }
 
-const loadTrip = (l: Rec, extra: Record<string, unknown> = {}) =>
-  ok(
-    send(dispatcher, "POST", "/v1/trips", {
-      internalNotes: "Broker is slow to pay.",
-      notes: "Gate code 1234.",
-      stops: stopsOf(l).map((s) => ({ loadStopId: s.id })),
-      ...extra,
-    }),
-    201,
-  );
-
 const stop = (h: H, trip: Rec, i: number, body: Record<string, unknown>) =>
   send(h, "PATCH", `/v1/trips/${trip.id}/stops/${stopsOf(trip)[i]?.id}`, body);
 
@@ -258,14 +247,25 @@ describe("pay methods (settlements ST2 to ST4)", () => {
       method: "percent",
       rates: { payMethod: { value: "percent", source: "driver" }, revenuePercent: { value: 75 } },
       loaded: { miles: 500, amount: 0 },
-      percent: {
-        loads: [
-          { loadId: l.id, source: "load", share: 1, revenue: 2000, fuelSurcharge: 300, accessorial: 100 },
-        ],
-        amount: 1850,
-      },
+      percent: { loads: [{ loadId: l.id, source: "load", share: 1 }], amount: 1850 },
       total: 1850,
     });
+    // The revenue behind it shows with rates:read, not in the pay view.
+    expect(payOf(trip).percent).not.toHaveProperty("loads.0.revenue");
+    expect(trip.loadRevenue).toEqual([
+      {
+        loadId: l.id,
+        loadNumber: l.loadNumber,
+        source: "load",
+        share: 1,
+        revenue: 2000,
+        fuelSurcharge: 300,
+        accessorial: 100,
+      },
+    ]);
+    const seen = await ok(send(dispatcher, "GET", `/v1/trips/${trip.id}`));
+    expect(seen).not.toHaveProperty("pay");
+    expect(seen.loadRevenue).toHaveLength(1);
     // Revenue changes follow until settlement.
     await ok(
       send(owner, "PATCH", `/v1/loads/${l.id}`, {
@@ -311,7 +311,8 @@ describe("pay methods (settlements ST2 to ST4)", () => {
       },
     );
     const leg1 = await ok(send(owner, "GET", `/v1/trips/${first.id}`));
-    expect(payOf(leg1)).toMatchObject({ percent: { loads: [{ share: 0.75, revenue: 1500 }], amount: 1500 } });
+    expect(payOf(leg1)).toMatchObject({ percent: { loads: [{ share: 0.75 }], amount: 1500 } });
+    expect(leg1.loadRevenue).toMatchObject([{ share: 0.75, revenue: 1500 }]);
     expect(payOf(second)).toMatchObject({ percent: { loads: [{ share: 0.25 }], amount: 500 } });
     // A leg with no miles leaves the share open.
     await ok(send(owner, "PATCH", `/v1/trips/${second.id}`, { loadedMiles: null }));
@@ -342,8 +343,9 @@ describe("pay methods (settlements ST2 to ST4)", () => {
     await ok(send(owner, "POST", "/v1/invoices", { loadId: l.id }), 201);
     trip = await ok(send(owner, "GET", `/v1/trips/${trip.id}`));
     expect(payOf(trip)).toMatchObject({
-      percent: { loads: [{ source: "invoice", revenue: 1200 }], amount: 600 },
+      percent: { loads: [{ source: "invoice" }], amount: 600 },
     });
+    expect(trip.loadRevenue).toMatchObject([{ source: "invoice", revenue: 1200 }]);
   });
 
   it("pays a TONU under percent pay from the load's TONU revenue only", async () => {
@@ -367,9 +369,31 @@ describe("pay methods (settlements ST2 to ST4)", () => {
     trip = await ok(send(owner, "PUT", `/v1/trips/${trip.id}/cancellation`, { reason: "tonu" }));
     expect(payOf(trip)).toMatchObject({
       tonu: { amount: 0 },
-      percent: { loads: [{ share: 1, revenue: 250 }], amount: 200 },
+      percent: { loads: [{ share: 1 }], amount: 200 },
       total: 200,
     });
+    expect(trip.loadRevenue).toMatchObject([{ share: 1, revenue: 250 }]);
+    // The trip that then carries the load doesn't share the TONU line again.
+    const next = await tripFor(
+      await newDriver({ payMethod: "percent", revenuePercent: 50 }),
+      stopsOf(l).map((s) => ({ loadStopId: s.id })),
+    );
+    expect(payOf(next)).toMatchObject({ percent: { amount: 1000 }, total: 1000 });
+    expect(next.loadRevenue).toMatchObject([{ share: 1, revenue: 2000 }]);
+  });
+
+  it("pays no hours on a trip cancelled before any were worked", async () => {
+    const driverId = await newDriver({ payMethod: "hourly", hourlyRate: 25 });
+    const l = await newLoad();
+    let trip = await tripFor(
+      driverId,
+      stopsOf(l).map((s) => ({ loadStopId: s.id })),
+    );
+    trip = await ok(send(owner, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    trip = await ok(
+      send(owner, "PUT", `/v1/trips/${trip.id}/cancellation`, { reason: "customer_cancelled" }),
+    );
+    expect(payOf(trip)).toMatchObject({ hourly: { hours: null, amount: 0 }, total: 0 });
   });
 
   it("pays by the hour from the trip's times, or the hours entered", async () => {
@@ -424,6 +448,39 @@ describe("pay methods (settlements ST2 to ST4)", () => {
     expect(last?.payload).toMatchObject({ changed: ["paidHours"] });
     trip = await ok(send(owner, "PATCH", `/v1/trips/${trip.id}`, { paidHours: [{ driverId, hours: null }] }));
     expect(payOf(trip)).toMatchObject({ hourly: { hours: 4, hoursFrom: "trip_times" } });
+  });
+
+  it("drops the hours entered for a driver taken off the trip", async () => {
+    const a = await newDriver({ payMethod: "hourly", hourlyRate: 20 });
+    const b = await newDriver({ payMethod: "hourly", hourlyRate: 20 });
+    const l = await newLoad();
+    let trip = await tripFor(
+      a,
+      stopsOf(l).map((s) => ({ loadStopId: s.id })),
+      { coDriverId: b },
+    );
+    trip = await ok(
+      send(owner, "PATCH", `/v1/trips/${trip.id}`, {
+        paidHours: [
+          { driverId: a, hours: 3 },
+          { driverId: b, hours: 2 },
+        ],
+      }),
+    );
+    // Hours for a co-driver being taken off in the same write are refused.
+    await refused(
+      send(owner, "PATCH", `/v1/trips/${trip.id}`, {
+        coDriverId: null,
+        paidHours: [{ driverId: b, hours: 4 }],
+      }),
+      400,
+      "validation",
+    );
+    await ok(send(owner, "PATCH", `/v1/trips/${trip.id}`, { coDriverId: null }));
+    trip = await ok(send(owner, "PATCH", `/v1/trips/${trip.id}`, { coDriverId: b }));
+    const pays = trip.pay as Array<Record<string, unknown>>;
+    expect(pays.find((p) => p.driverId === a)).toMatchObject({ hourly: { hours: 3, hoursFrom: "entered" } });
+    expect(pays.find((p) => p.driverId === b)).toMatchObject({ hourly: { hours: null, hoursFrom: null } });
   });
 
   it("pays a flat amount per trip plus extra stops and detention, none when cancelled", async () => {

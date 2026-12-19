@@ -177,8 +177,9 @@ means `per_mile`, so existing terminals and drivers keep their pay.
 | `hourly` | Hours times `hourlyRate`, plus TONU; no miles, extra stops or detention (the hours already pay the wait) | `hourlyRate`, `tonuPay` |
 | `percent` | A percentage of the trip's share of its loads' revenue; nothing else, since detention and TONU billed to the customer are shared through the revenue | `revenuePercent`, `fuelSurchargePercent`, `accessorialPercent` for each kind of line the loads carry |
 
-**Percent pay.** Each load the trip carries counts its revenue lines by type:
-linehaul, stop-off and TONU at `revenuePercent`; fuel surcharge at
+**Percent pay.** Each load the trip carries (on a stop not skipped) counts its
+revenue lines by type: linehaul, stop-off and (on a TONU) TONU at
+`revenuePercent`; fuel surcharge at
 `fuelSurchargePercent`; detention, layover, accessorial and other at
 `accessorialPercent`. Lumper lines never count: a driver who paid a lumper is
 reimbursed through expenses. The lines are the load's live invoice's once it
@@ -187,17 +188,22 @@ is invoiced, the load's own before, so a corrected rate con changes the pay
 than one live trip (a relay) is shared by loaded miles: 300 and 100 miles
 share it 75% and 25%. While a carrying trip has no loaded miles the share,
 and the total, read null. A trip cancelled as a TONU shares only the loads'
-`tonu` lines, wholly; any other cancelled trip shares nothing. Leased
-owner-operators paid by percent must get the rated freight bill with their
-settlement (49 CFR 376.12(g)); `pay.percent.loads` lists what each trip was
-paid from.
+`tonu` lines, wholly; a live trip never shares `tonu` lines, so a TONU is not
+paid twice when another trip then carries the load; any other cancelled trip
+shares nothing. `pay.percent.loads` lists each load and the trip's `share`
+(with `pay:read`); the revenue behind it is the trip's `loadRevenue`, shown
+with `rates:read` only, as a load's revenue lines are. Leased owner-operators
+paid by percent must get the rated freight bill with their settlement (49 CFR
+376.12(g)).
 
 **Hourly pay.** The hours are the time from the first arrival to the last
 departure of the trip's stops (skipped stops aside). Where that is wrong (a
 lunch break, a trip over two days), enter the hours for a driver with
 `PATCH /v1/trips/{id}` and `paidHours: [{driverId, hours}]` (`pay:write`,
 two decimals, up to 744; `null` clears it). `pay.hourly.hoursFrom` says which
-was used. Like other pay changes, hours are entered before the trip is
+was used. Hours entered for a driver taken off the trip are dropped. A
+trip cancelled before any hours were worked pays no hourly pay (a TONU still
+pays `tonuPay`). Like other pay changes, hours are entered before the trip is
 completed. An event names `paidHours` as changed.
 
 Teams: each of the two drivers is paid at their own resolved rates on the

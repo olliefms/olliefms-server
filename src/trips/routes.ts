@@ -139,15 +139,19 @@ const PercentLoad = z
     }),
     share: z.number().nullable().openapi({
       description:
-        "This trip's share of the load: 1 when it alone carries it, else by loaded miles (null while a carrying trip has none)",
-    }),
-    revenue: z.number().openapi({ description: "Linehaul, stop-off and TONU revenue, times the share" }),
-    fuelSurcharge: z.number().openapi({ description: "Fuel surcharge, times the share" }),
-    accessorial: z.number().openapi({
-      description: "Detention, layover, accessorial and other revenue (never lumper), times the share",
+        "This trip's share of the load: 1 when it alone carries it, else by loaded miles among the live trips carrying it (null while one has none). A trip cancelled as a TONU takes the load's TONU lines wholly",
     }),
   })
   .openapi("TripPercentLoad");
+const LoadRevenue = PercentLoad.extend({
+  revenue: z
+    .number()
+    .openapi({ description: "Linehaul, stop-off and (on a TONU) TONU revenue, times the share" }),
+  fuelSurcharge: z.number().openapi({ description: "Fuel surcharge, times the share" }),
+  accessorial: z.number().openapi({
+    description: "Detention, layover, accessorial and other revenue (never lumper), times the share",
+  }),
+}).openapi("TripLoadRevenue");
 const DriverPay = z
   .object({
     driverId: z.string(),
@@ -217,6 +221,10 @@ const Trip = z
       .array(DriverPay)
       .optional()
       .openapi({ description: "Each driver's pay for the trip. With pay:read only." }),
+    loadRevenue: z.array(LoadRevenue).optional().openapi({
+      description:
+        "The revenue of each load the trip carries, its share of it: what percent pay is worked from. With rates:read only.",
+    }),
     stops: z.array(TripStop).optional().openapi({
       description: "In order. With stops:read, or stops:read:self on the caller's own trip.",
     }),

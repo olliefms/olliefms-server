@@ -7647,6 +7647,13 @@
             },
             "description": "Each driver's pay for the trip. With pay:read only."
           },
+          "loadRevenue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripLoadRevenue"
+            },
+            "description": "The revenue of each load the trip carries, its share of it: what percent pay is worked from. With rates:read only."
+          },
           "stops": {
             "type": "array",
             "items": {
@@ -8254,22 +8261,35 @@
           },
           "share": {
             "type": ["number", "null"],
-            "description": "This trip's share of the load: 1 when it alone carries it, else by loaded miles (null while a carrying trip has none)"
-          },
-          "revenue": {
-            "type": "number",
-            "description": "Linehaul, stop-off and TONU revenue, times the share"
-          },
-          "fuelSurcharge": {
-            "type": "number",
-            "description": "Fuel surcharge, times the share"
-          },
-          "accessorial": {
-            "type": "number",
-            "description": "Detention, layover, accessorial and other revenue (never lumper), times the share"
+            "description": "This trip's share of the load: 1 when it alone carries it, else by loaded miles among the live trips carrying it (null while one has none). A trip cancelled as a TONU takes the load's TONU lines wholly"
           }
         },
-        "required": ["loadId", "loadNumber", "source", "share", "revenue", "fuelSurcharge", "accessorial"]
+        "required": ["loadId", "loadNumber", "source", "share"]
+      },
+      "TripLoadRevenue": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TripPercentLoad"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revenue": {
+                "type": "number",
+                "description": "Linehaul, stop-off and (on a TONU) TONU revenue, times the share"
+              },
+              "fuelSurcharge": {
+                "type": "number",
+                "description": "Fuel surcharge, times the share"
+              },
+              "accessorial": {
+                "type": "number",
+                "description": "Detention, layover, accessorial and other revenue (never lumper), times the share"
+              }
+            },
+            "required": ["revenue", "fuelSurcharge", "accessorial"]
+          }
+        ]
       },
       "TripStop": {
         "type": "object",

@@ -511,11 +511,12 @@ set), `tonu` (the flat `tonuPay` on a trip cancelled as a TONU), `percent`, `hou
 resolved `payMethod` (per_mile when unset). per_mile pays miles, extra stops, detention and TONU; flat pays
 `flatPerTrip` (0 when cancelled) plus extra stops, detention and TONU, no miles; hourly pays `hourly.hours` (the
 `paidHours` entered, else first arrival to last departure; `hoursFrom` entered|trip_times) times `hourlyRate`, plus
-TONU, nothing else; percent pays, per load the trip carries (`percent.loads`: `source` invoice when the load has a
-live invoice, else its own lines; `share` 1 when only this trip carries it, else by loaded miles, null while a
-carrying trip has none), `revenuePercent` of linehaul, stop-off and TONU lines, `fuelSurchargePercent` of fuel
+TONU, nothing else (0 on a trip cancelled with no hours worked); percent pays, per load the trip carries on a stop
+not skipped (`percent.loads`: `source` invoice when the load has a live invoice, else its own lines; `share` 1 when
+only this trip carries it, else by loaded miles, null while a carrying trip has none; the revenue itself is the
+trip's `loadRevenue` `[{loadId, share, revenue, fuelSurcharge, accessorial}]`, shown with `rates:read` only), `revenuePercent` of linehaul, stop-off and TONU lines, `fuelSurchargePercent` of fuel
 surcharge, `accessorialPercent` of detention, layover, accessorial and other (never lumper), and nothing else; a trip
-cancelled as a TONU shares only `tonu` lines, any other cancelled trip nothing. Parts not paid under the method read 0. Trip events are `trip.created`, `trip.updated` (`payload.changed` with `before` and `after` values masked like the
+cancelled as a TONU shares only `tonu` lines and a live trip never does, any other cancelled trip nothing. Parts not paid under the method read 0. Trip events are `trip.created`, `trip.updated` (`payload.changed` with `before` and `after` values masked like the
 trip; `truckId`, `driverId`/`coDriverId` and `trailerIds` values are the trip's `truck`, `drivers` and `trailers`; an
 auto-dispatch names the delivered trip as `afterTrip`; a stop write names `stopId`; a device's write carries `onBehalfOf`, the drivers seated at that moment, or `unattributed`)
 and `trip.deleted`, shown to `trips:read` and to `trips:read:self` holders the event's `payload.owners` names.

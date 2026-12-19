@@ -390,7 +390,7 @@ async function loadRevenue(db: Pick<Tx, "select">, loadIds: string[]): Promise<T
     .from(tripStop)
     .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
     .innerJoin(trip, eq(trip.id, tripStop.tripId))
-    .where(and(inArray(loadStop.loadId, loadIds), isNull(trip.cancelledAt)));
+    .where(and(inArray(loadStop.loadId, loadIds), isNull(trip.cancelledAt), isNull(tripStop.skippedAt)));
   const carriers = rows.filter(
     (r, i) => rows.findIndex((x) => x.loadId === r.loadId && x.tripId === r.tripId) === i,
   );
@@ -460,8 +460,10 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
     .select({ tripId: tripPaidHours.tripId, driverId: tripPaidHours.driverId, hours: tripPaidHours.hours })
     .from(tripPaidHours)
     .where(inArray(tripPaidHours.tripId, ids));
+  // A skipped stop carries nothing (TR4): its load is not this trip's to share.
+  const carried = stops.filter((s) => s.skippedAt === null);
   const loadIds = [
-    ...new Set(stops.map((s) => s.loadStop?.loadId).filter((v): v is string => v !== undefined)),
+    ...new Set(carried.map((s) => s.loadStop?.loadId).filter((v): v is string => v !== undefined)),
   ];
   const revenue = await loadRevenue(db, loadIds);
   const driverOf = (tripId: string, id: string | null): TripDriver[] => {
@@ -493,7 +495,7 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
       stops: stops.filter((s) => s.tripId === row.id),
       loads: (() => {
         const mine = new Set(
-          stops
+          carried
             .filter((s) => s.tripId === row.id)
             .map((s) => s.loadStop?.loadId)
             .filter((v): v is string => v !== undefined),
@@ -1362,9 +1364,26 @@ export async function updateTrip(
       changed.push("stops");
     }
   }
+  // The crew after this write; a driver cleared from the trip is null here.
+  const crew = [
+    "driverId" in next ? next.driverId : before.driverId,
+    "coDriverId" in next ? next.coDriverId : before.coDriverId,
+  ];
+  // Hours entered for a driver taken off the trip go with them, so they don't
+  // come back if the driver is put back on later.
+  if (changed.includes("driverId") || changed.includes("coDriverId")) {
+    const stay = crew.filter((d): d is string => d !== null && d !== undefined);
+    const gone = await tx
+      .delete(tripPaidHours)
+      .where(
+        and(eq(tripPaidHours.tripId, id), stay.length ? notInArray(tripPaidHours.driverId, stay) : undefined),
+      )
+      .returning({ driverId: tripPaidHours.driverId });
+    if (gone.length && !changed.includes("paidHours")) changed.push("paidHours");
+  }
   if (patch.paidHours !== undefined) {
-    const crew = [next.driverId ?? before.driverId, next.coDriverId ?? before.coDriverId];
-    if (await writePaidHours(tx, id, crew, patch.paidHours)) changed.push("paidHours");
+    if ((await writePaidHours(tx, id, crew, patch.paidHours)) && !changed.includes("paidHours"))
+      changed.push("paidHours");
   }
   if (!changed.length) return was;
   const changesHere = changed.filter((c) => !["notes", "internalNotes", "tripNumber"].includes(c));

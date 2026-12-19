@@ -63,6 +63,10 @@ export type PercentLoadView = {
   source: "invoice" | "load";
   // This trip's share of the load: 1 alone, else by loaded miles.
   share: number | null;
+};
+// The revenue behind percent pay, this trip's share of each load's: shown
+// with rates:read only, as the load's revenue lines are.
+export type LoadRevenueView = PercentLoadView & {
   revenue: number;
   fuelSurcharge: number;
   accessorial: number;
@@ -110,6 +114,7 @@ export type TripView = {
   internalNotes: string | null;
   payRates: PayRates;
   pay: DriverPayView[];
+  loadRevenue: LoadRevenueView[];
   stops: TripStopView[];
   unscheduledStops: number;
   dispatch: { dispatchedAt: string; dispatchedBy: string } | null;
@@ -145,6 +150,7 @@ const BASE = fields<TripView>()(
 );
 const OFFICE = fields<TripView>()("internalNotes");
 const PAY = fields<TripView>()("payRates", "pay");
+const REVENUE = fields<TripView>()("loadRevenue");
 
 export const ownersOfTrip = (row: Pick<TripRecord, "driverId" | "coDriverId" | "truckId">): RecordOwners => ({
   driverProfileIds: [row.driverId, row.coDriverId],
@@ -167,6 +173,7 @@ export function tripFieldMask(p: SignedIn, row: TripRecord, stopsOnly = false): 
     scopeMask(p.scopes, BASE, [
       { scope: SCOPE.tripsRead, fields: OFFICE },
       { scope: SCOPE.payRead, fields: PAY },
+      { scope: SCOPE.ratesRead, fields: REVENUE },
     ]),
   );
   if (stopsShown) mask.add("stops");
@@ -273,9 +280,9 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
   const tonu = { amount: isTonu && method !== "percent" ? r.tonuPay.value : 0 };
   const percent =
     method === "percent"
-      ? percentPay(row, r, cancelled, isTonu)
+      ? percentPay(row, r)
       : { loads: [] as PercentLoadView[], amount: 0 as number | null };
-  const hourly = hourlyPay(row, d, r, method === "hourly");
+  const hourly = hourlyPay(row, d, r, method === "hourly", cancelled);
   const flat = { amount: method === "flat" && !cancelled ? r.flatPerTrip.value : 0 };
   const parts = [
     loaded.amount,
@@ -306,23 +313,15 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
   };
 }
 
-// Percent pay (ST3): each load's revenue by group times this trip's share of
-// the load, at the group's percentage. A trip cancelled as a TONU shares only
-// its loads' TONU lines, wholly; any other cancelled trip shares nothing.
-function percentPay(
-  row: TripRecord,
-  r: DriverPayView["rates"],
-  cancelled: boolean,
-  isTonu: boolean,
-): DriverPayView["percent"] {
+// Each load's revenue by group and this trip's share of it (ST3). A live
+// trip shares its loads by loaded miles among the live trips carrying them,
+// never their TONU lines; a trip cancelled as a TONU takes its loads' TONU
+// lines wholly; any other cancelled trip shares nothing.
+function loadShares(row: TripRecord) {
+  const cancelled = row.cancelledAt !== null;
+  const isTonu = row.cancelReason === "tonu";
   const miles = row.loadedMiles === null ? null : Number(row.loadedMiles);
-  const pct = {
-    revenue: r.revenuePercent.value,
-    fuelSurcharge: r.fuelSurchargePercent.value,
-    accessorial: r.accessorialPercent.value,
-  };
-  let amount: number | null = 0;
-  const loads = (row.loads ?? []).map((l) => {
+  return (row.loads ?? []).map((l) => {
     let share: number | null;
     if (cancelled) share = isTonu ? 1 : 0;
     else {
@@ -336,26 +335,49 @@ function percentPay(
     }
     const sums = { revenue: 0, fuelSurcharge: 0, accessorial: 0 };
     for (const [type, value] of Object.entries(l.byType) as Array<[RateItemType, number]>) {
-      if (cancelled && type !== "tonu") continue;
+      if (cancelled ? type !== "tonu" : type === "tonu") continue;
       const group = PERCENT_GROUP[type];
       if (group) sums[group] += value;
     }
-    const cents = (n: number) => Math.round(n * 100) / 100;
-    const view: PercentLoadView = {
-      loadId: l.loadId,
-      loadNumber: l.loadNumber,
-      source: l.source,
-      share: share === null ? null : Math.round(share * 10_000) / 10_000,
-      revenue: cents(share === null ? sums.revenue : sums.revenue * share),
-      fuelSurcharge: cents(share === null ? sums.fuelSurcharge : sums.fuelSurcharge * share),
-      accessorial: cents(share === null ? sums.accessorial : sums.accessorial * share),
-    };
+    return { load: l, share, sums };
+  });
+}
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+export function loadRevenueOf(row: TripRecord): LoadRevenueView[] {
+  return loadShares(row).map(({ load: l, share, sums }) => ({
+    loadId: l.loadId,
+    loadNumber: l.loadNumber,
+    source: l.source,
+    share: share === null ? null : Math.round(share * 10_000) / 10_000,
+    revenue: cents(share === null ? sums.revenue : sums.revenue * share),
+    fuelSurcharge: cents(share === null ? sums.fuelSurcharge : sums.fuelSurcharge * share),
+    accessorial: cents(share === null ? sums.accessorial : sums.accessorial * share),
+  }));
+}
+
+// Percent pay (ST3): each load's revenue by group times this trip's share of
+// the load, at the group's percentage.
+function percentPay(row: TripRecord, r: DriverPayView["rates"]): DriverPayView["percent"] {
+  const pct = {
+    revenue: r.revenuePercent.value,
+    fuelSurcharge: r.fuelSurchargePercent.value,
+    accessorial: r.accessorialPercent.value,
+  };
+  let amount: number | null = 0;
+  const loads = loadShares(row).map(({ load: l, share, sums }) => {
     for (const group of ["revenue", "fuelSurcharge", "accessorial"] as const) {
       if (amount === null || sums[group] === 0 || share === 0) continue;
       const rate = pct[group];
       amount = share === null || rate === null ? null : amount + (sums[group] * share * rate) / 100;
     }
-    return view;
+    return {
+      loadId: l.loadId,
+      loadNumber: l.loadNumber,
+      source: l.source,
+      share: share === null ? null : Math.round(share * 10_000) / 10_000,
+    };
   });
   return { loads, amount: amount === null ? null : Math.round(amount * 100) / 100 };
 }
@@ -367,6 +389,7 @@ function hourlyPay(
   d: TripDriver,
   r: DriverPayView["rates"],
   applies: boolean,
+  cancelled: boolean,
 ): DriverPayView["hourly"] {
   let hours: number | null = d.paidHours;
   let hoursFrom: DriverPayView["hourly"]["hoursFrom"] = hours === null ? null : "entered";
@@ -380,6 +403,8 @@ function hourlyPay(
       hoursFrom = "trip_times";
     }
   }
+  // A cancelled trip with no hours worked pays none (a TONU still pays tonuPay).
+  if (cancelled && hours === null) return { hours, hoursFrom, amount: 0 };
   return { hours, hoursFrom, amount: applies ? money(hours, r.hourlyRate.value) : 0 };
 }
 
@@ -448,6 +473,7 @@ function viewOf(row: TripRecord, office: boolean): TripView {
     internalNotes: row.internalNotes,
     payRates: payRatesOf(row),
     pay: row.drivers.map((d) => payOf(row, d)),
+    loadRevenue: loadRevenueOf(row),
     stops: row.stops.map((s) => stopView(s, office)),
     unscheduledStops: row.stops.filter((s) => s.unscheduled && s.skippedAt === null).length,
     dispatch:

@@ -17,7 +17,7 @@ import {
   trip,
 } from "../db/schema/index.js";
 import { payEffectOf } from "../expenses/store.js";
-import { type DriverPayView, payOf } from "../policy/trips.js";
+import { type DriverPayView, loadRevenueOf, payOf } from "../policy/trips.js";
 import { findTrips } from "../trips/store.js";
 
 // What a statement counts (ST6, ST10): everything payable for its driver (and
@@ -229,7 +229,10 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
       amount: pay.total,
       itemKey: `trip:${d.tripId}:${d.driverId}`,
       tripId: d.tripId,
-      detail: pay as unknown as Record<string, unknown>,
+      // The rated freight bill behind percent pay goes on the statement (ST15).
+      detail: (pay.method === "percent"
+        ? { ...pay, loadRevenue: loadRevenueOf(record) }
+        : pay) as unknown as Record<string, unknown>,
     });
   }
 

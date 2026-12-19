@@ -74,6 +74,8 @@ const BILLING: Scope[] = [
   "blobs:read",
   "blobs:write",
   "expenses:read",
+  "driver-settlements:read",
+  "driver-settlements:write",
 ];
 
 const SAFETY: Scope[] = [
@@ -171,7 +173,7 @@ describe("role bundles", () => {
     expect(roleScopes("dispatcher")).not.toContain(SCOPE.devicesWrite);
   });
 
-  it("billing invoices loads and keeps customers, with no load write, pay, driver or asset scope", () => {
+  it("billing invoices loads, keeps customers and settles drivers, with no load write, pay, driver or asset scope", () => {
     expect(sorted(roleScopes("billing"))).toEqual(sorted(BILLING));
     for (const s of [
       SCOPE.loadsWrite,

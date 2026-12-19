@@ -341,6 +341,14 @@ describe("statements (ST6 to ST11)", () => {
     expect(account.balance, JSON.stringify(account)).toBe(100);
     const lease = (await ok(send(billing, "GET", `/v1/drivers/${d.id}/pay-deductions`))).items as Rec[];
     expect(lease.find((x) => x.kind === "truck_lease")).toMatchObject({ taken: 160, remaining: 840 });
+    // Still fed by the deposit deduction, and holding money.
+    await refused(
+      send(billing, "PATCH", `/v1/escrow-accounts/${escrow.id}`, { closedOn: day(0) }),
+      409,
+      "escrow-in-use",
+    );
+    const deposit = lease.find((x) => x.kind === "escrow_deposit") as Rec;
+    await ok(send(billing, "PATCH", `/v1/pay-deductions/${deposit.id}`, { endsOn: day(-1) }));
     await refused(
       send(billing, "PATCH", `/v1/escrow-accounts/${escrow.id}`, { closedOn: day(0) }),
       409,
@@ -480,5 +488,202 @@ describe("settlement notices (ST13, ST14)", () => {
     expect(keys.some((p) => p.type === "settlement.pay_due" && p.entity?.id === s.id)).toBe(true);
     // Once a day.
     expect(await scanSettlements(t.db, new Date(), 0)).toBe(0);
+  });
+});
+
+describe("statement edge cases", () => {
+  it("drafts every driver with pay due in one run", async () => {
+    const yard = await ok(
+      send(owner, "POST", "/v1/terminals", {
+        name: "Run yard",
+        timezone: "America/Chicago",
+        payRates: {
+          loadedRatePerMile: 0.5,
+          deadheadRatePerMile: 0,
+          extraStopFee: 0,
+          detentionRatePerHour: 0,
+          freeDwellMinutes: 120,
+          lateGraceMinutes: 60,
+        },
+        paySchedule: { frequency: "weekly", anchor: "2026-12-06", payDayOffsetDays: 5 },
+      }),
+      201,
+    );
+    const a = await newDriver({ terminalId: yard.id });
+    const b = await newDriver({ terminalId: yard.id });
+    await newDriver({ terminalId: yard.id }); // nothing payable: no draft
+    await completedTrip(a.id, 100);
+    await completedTrip(b.id, 200);
+    const run = await ok(
+      send(billing, "POST", "/v1/settlements/run", { terminalId: yard.id, periodEnd: day(0) }),
+    );
+    const made = run.created as Rec[];
+    expect(made.map((s) => [s.driverId, s.earnings]).sort()).toEqual(
+      [
+        [a.id, 50],
+        [b.id, 100],
+      ].sort(),
+    );
+    expect(run.skipped).toEqual([]);
+  });
+
+  it("keeps a draft's period after the last approved statement", async () => {
+    const d = await newDriver();
+    await completedTrip(d.id, 100);
+    const first = await ok(send(billing, "POST", "/v1/settlements", { driverId: d.id, ...period(0) }), 201);
+    await ok(send(billing, "POST", `/v1/settlements/${first.id}/approve`));
+    const next = await ok(send(billing, "POST", "/v1/settlements", { driverId: d.id, ...period(1) }), 201);
+    await refused(
+      send(billing, "PATCH", `/v1/settlements/${next.id}`, { periodStart: day(-30), periodEnd: day(-20) }),
+      409,
+      "settlement-period",
+    );
+  });
+
+  it("collects every balance carried out, a held one included", async () => {
+    const d = await newDriver();
+    const lease = { driverId: d.id, kind: "truck_lease", startsOn: day(-30) };
+    await ok(send(billing, "POST", "/v1/pay-deductions", { ...lease, amount: 200, endsOn: day(2) }), 201);
+    const a = await ok(send(billing, "POST", "/v1/settlements", { driverId: d.id, ...period(0) }), 201);
+    expect(a).toMatchObject({ carriedOut: 200 });
+    await ok(send(billing, "POST", `/v1/settlements/${a.id}/approve`));
+    await ok(
+      send(billing, "POST", "/v1/pay-adjustments", {
+        driverId: d.id,
+        kind: "other_deduction",
+        amount: 50,
+        note: "Fuel advance",
+        occurredOn: day(10),
+      }),
+      201,
+    );
+    let b = await ok(send(billing, "POST", "/v1/settlements", { driverId: d.id, ...period(1) }), 201);
+    b = await ok(
+      send(billing, "POST", `/v1/settlements/${b.id}/holds`, { itemKey: `carried:${a.id}`, held: true }),
+    );
+    expect(b).toMatchObject({ carriedOut: 50 });
+    await ok(send(billing, "POST", `/v1/settlements/${b.id}/approve`));
+    const c = await ok(send(billing, "POST", "/v1/settlements", { driverId: d.id, ...period(2) }), 201);
+    expect(kinds(c)).toEqual([
+      ["carried_balance", -200],
+      ["carried_balance", -50],
+    ]);
+  });
+
+  it("takes a hired driver's own carried balance on the owner-operator's statement", async () => {
+    const boss = await newDriver({ classification: "owner_operator" });
+    const hired = await newDriver();
+    await ok(
+      send(billing, "POST", "/v1/pay-adjustments", {
+        driverId: hired.id,
+        kind: "advance",
+        amount: 300,
+        note: "Cash advance",
+      }),
+      201,
+    );
+    const own = await ok(send(billing, "POST", "/v1/settlements", { driverId: hired.id, ...period(0) }), 201);
+    expect(own).toMatchObject({ carriedOut: 300 });
+    await ok(send(billing, "POST", `/v1/settlements/${own.id}/approve`));
+    await ok(send(owner, "PATCH", `/v1/drivers/${hired.id}`, { settlesThroughDriverId: boss.id }));
+    const s = await ok(send(billing, "POST", "/v1/settlements", { driverId: boss.id, ...period(1) }), 201);
+    expect(linesOf(s).map((l) => [l.kind, l.driverId, l.amount])).toEqual([
+      ["carried_balance", hired.id, -300],
+    ]);
+  });
+
+  it("posts a deposit and a withdrawal on one statement as two entries", async () => {
+    const d = await newDriver({ classification: "owner_operator" });
+    await completedTrip(d.id, 1000); // $500
+    const account = await ok(
+      send(billing, "POST", "/v1/escrow-accounts", { driverId: d.id, name: "Escrow" }),
+      201,
+    );
+    await ok(
+      send(billing, "POST", `/v1/escrow-accounts/${account.id}/entries`, {
+        kind: "opening",
+        amount: 100,
+        occurredOn: day(-20),
+      }),
+      201,
+    );
+    await ok(
+      send(billing, "POST", "/v1/pay-deductions", {
+        driverId: d.id,
+        kind: "escrow_deposit",
+        amount: 100,
+        startsOn: day(-30),
+        escrowAccountId: account.id,
+      }),
+      201,
+    );
+    await ok(
+      send(billing, "POST", "/v1/pay-adjustments", {
+        driverId: d.id,
+        kind: "escrow_withdrawal",
+        amount: 100,
+        note: "Tire repair",
+        escrowAccountId: account.id,
+      }),
+      201,
+    );
+    const s = await ok(send(billing, "POST", "/v1/settlements", { driverId: d.id, ...period(0) }), 201);
+    await ok(send(billing, "POST", `/v1/settlements/${s.id}/approve`));
+    const after = await ok(send(billing, "GET", `/v1/escrow-accounts/${account.id}`));
+    expect((after.entries as Rec[]).map((e) => [e.kind, e.amount]).sort()).toEqual(
+      [
+        ["deposit", 100],
+        ["opening", 100],
+        ["withdrawal", -100],
+      ].sort(),
+    );
+    expect(after.balance).toBe(100);
+  });
+
+  it("closes an escrow account only once nothing pays into it, then refuses moves", async () => {
+    const d = await newDriver({ classification: "owner_operator" });
+    const account = await ok(
+      send(billing, "POST", "/v1/escrow-accounts", { driverId: d.id, name: "Escrow" }),
+      201,
+    );
+    const deposit = await ok(
+      send(billing, "POST", "/v1/pay-deductions", {
+        driverId: d.id,
+        kind: "escrow_deposit",
+        amount: 100,
+        startsOn: day(-30),
+        escrowAccountId: account.id,
+      }),
+      201,
+    );
+    await refused(
+      send(billing, "PATCH", `/v1/escrow-accounts/${account.id}`, { closedOn: day(0) }),
+      409,
+      "escrow-in-use",
+    );
+    await ok(send(billing, "PATCH", `/v1/pay-deductions/${deposit.id}`, { endsOn: day(-1) }));
+    await ok(send(billing, "PATCH", `/v1/escrow-accounts/${account.id}`, { closedOn: day(0) }));
+    await refused(
+      send(billing, "POST", "/v1/pay-deductions", {
+        driverId: d.id,
+        kind: "escrow_deposit",
+        amount: 100,
+        startsOn: day(0),
+        escrowAccountId: account.id,
+      }),
+      409,
+      "escrow-closed",
+    );
+    await refused(
+      send(billing, "POST", "/v1/pay-adjustments", {
+        driverId: d.id,
+        kind: "escrow_withdrawal",
+        amount: 10,
+        note: "Return",
+        escrowAccountId: account.id,
+      }),
+      409,
+      "escrow-closed",
+    );
   });
 });

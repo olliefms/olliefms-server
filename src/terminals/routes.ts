@@ -75,7 +75,9 @@ const CreateBody = z
     payRates: PayRatesPatchSchema.optional().openapi({
       description: "Needs pay:write as well (403 insufficient_scope otherwise). Only the rates given change.",
     }),
-    paySchedule: PaySchedule.nullable().optional(),
+    paySchedule: PaySchedule.nullable().optional().openapi({
+      description: "Needs driver-settlements:write as well (403 insufficient_scope otherwise).",
+    }),
   })
   .strict()
   .openapi("TerminalCreate");
@@ -107,7 +109,9 @@ const PatchBody = z
     payRates: PayRatesPatchSchema.optional().openapi({
       description: "Needs pay:write as well (403 insufficient_scope otherwise). Only the rates given change.",
     }),
-    paySchedule: PaySchedule.nullable().optional(),
+    paySchedule: PaySchedule.nullable().optional().openapi({
+      description: "Needs driver-settlements:write as well (403 insufficient_scope otherwise).",
+    }),
   })
   .strict()
   .openapi("TerminalPatch");
@@ -278,6 +282,8 @@ export function mountTerminalRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       "/v1/terminals",
       async (tx, current) => {
         if (input.payRates) assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
+        if (input.paySchedule !== undefined)
+          assertStillHolds(current, SCOPE.driverSettlementsWrite, c.get("scopePrefix"));
         const row = await createTerminal(tx, current, input);
         return { status: 201, body: presentTerminal(current, row) };
       },
@@ -300,6 +306,8 @@ export function mountTerminalRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDep
       id === null ? c.req.path : `/v1/terminals/${id}`,
       async (tx, current) => {
         if (patch.payRates) assertStillHolds(current, SCOPE.payWrite, c.get("scopePrefix"));
+        if (patch.paySchedule !== undefined)
+          assertStillHolds(current, SCOPE.driverSettlementsWrite, c.get("scopePrefix"));
         const row = id === null ? undefined : await updateTerminal(tx, current, id, patch);
         if (!row) throw noSuchTerminal();
         return { status: 200, body: presentTerminal(current, row) };

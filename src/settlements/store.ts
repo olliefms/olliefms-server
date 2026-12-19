@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -59,6 +59,14 @@ export type SettlementRecord = SettlementRow & {
 const badInput = (detail: string, path = "body") =>
   new Problem(400, "validation", "Bad Request", detail, { errors: [{ path, message: detail }] });
 const settlementState = (detail: string) => new Problem(409, "settlement-state", "Conflict", detail);
+const escrowClosed = (escrowAccountId?: string) =>
+  new Problem(
+    409,
+    "escrow-closed",
+    "Conflict",
+    "This escrow account is closed: money no longer goes in or out through statements",
+    escrowAccountId ? { escrowAccountId } : undefined,
+  );
 const amountColumn = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
 const c = (v: number | string) => Math.round(Number(v) * 100);
 
@@ -190,7 +198,8 @@ export async function escrowBalances(db: Pick<Tx, "select">, driverIds: string[]
 async function recordOf(db: Pick<Tx, "select">, row: SettlementRow): Promise<SettlementRecord> {
   const [d] = await db.select({ name: driver.name }).from(driver).where(eq(driver.id, row.driverId));
   const worked = row.approvedAt ? await storedWorked(db, row) : await workOut(db, row);
-  const escrow = (await escrowBalances(db, [row.driverId]))
+  const payees = [...new Set([row.driverId, ...worked.lines.map((l) => l.driverId)])];
+  const escrow = (await escrowBalances(db, payees))
     .filter((a) => a.closedOn === null || Number(a.balance) !== 0)
     .map((a) => ({ id: a.id, name: a.name, balance: Number(a.balance) }));
   return { ...row, driverName: d?.name ?? "", worked, escrow };
@@ -265,6 +274,30 @@ export type CreateSettlementInput = {
 
 // A draft for a driver: the period that holds periodEnd (or the latest one
 // that has ended) on the driver's schedule, or the dates given.
+// A statement ends after the driver's last approved one, so statements stay
+// in periodEnd order (reopening and carried balances rely on it).
+async function lastApproved(db: Pick<Tx, "select">, driverId: string) {
+  const [last] = await db
+    .select({ end: settlement.periodEnd, number: settlement.settlementNumber })
+    .from(settlement)
+    .where(and(eq(settlement.driverId, driverId), isNotNull(settlement.approvedAt)))
+    .orderBy(desc(settlement.periodEnd))
+    .limit(1);
+  return last;
+}
+
+async function assertAfterLastApproved(db: Pick<Tx, "select">, driverId: string, end: string) {
+  const last = await lastApproved(db, driverId);
+  if (last && end <= last.end) {
+    throw new Problem(
+      409,
+      "settlement-period",
+      "Conflict",
+      `Statement ${last.number} already runs to ${last.end}; a new one ends after it`,
+    );
+  }
+}
+
 export async function createSettlement(
   tx: Tx,
   actor: SignedIn,
@@ -305,20 +338,7 @@ export async function createSettlement(
     period = input.periodEnd ? periodOf(schedule, input.periodEnd) : lastEndedPeriod(schedule, today);
     if (input.payDate) period.payDate = input.payDate;
   }
-  const [last] = await tx
-    .select({ end: settlement.periodEnd, number: settlement.settlementNumber })
-    .from(settlement)
-    .where(and(eq(settlement.driverId, d.id), isNotNull(settlement.approvedAt)))
-    .orderBy(desc(settlement.periodEnd))
-    .limit(1);
-  if (last && period.end <= last.end) {
-    throw new Problem(
-      409,
-      "settlement-period",
-      "Conflict",
-      `Statement ${last.number} already runs to ${last.end}; a new one ends after it`,
-    );
-  }
+  await assertAfterLastApproved(tx, d.id, period.end);
   let row: SettlementRow;
   try {
     [row] = (await tx
@@ -385,16 +405,14 @@ export async function runPayPeriod(
       periodEnd: period.end,
     });
     if (!probe.lines.some((l) => l.kind !== "deduction")) continue;
-    try {
-      created.push(
-        await tx.transaction(async (inner) =>
-          createSettlement(inner as Tx, actor, { driverId: d.id, periodEnd: period.end }, now),
-        ),
-      );
-    } catch (err) {
-      if (err instanceof Problem) skipped.push({ driverId: d.id, reason: err.slug });
-      else throw err;
+    // Checked here rather than caught: a failed insert would abort the whole
+    // run, and events can't be written from a savepoint.
+    const last = await lastApproved(tx, d.id);
+    if (last && period.end <= last.end) {
+      skipped.push({ driverId: d.id, reason: "settlement-period" });
+      continue;
     }
+    created.push(await createSettlement(tx, actor, { driverId: d.id, periodEnd: period.end }, now));
   }
   return { created, skipped };
 }
@@ -433,6 +451,7 @@ export async function updateSettlement(
   const start = next.periodStart ?? before.periodStart;
   const end = next.periodEnd ?? before.periodEnd;
   if (end < start) throw badInput("periodEnd is before periodStart", "periodEnd");
+  if (next.periodEnd) await assertAfterLastApproved(tx, before.driverId, end);
   const [row] = (await tx.update(settlement).set(next).where(eq(settlement.id, id)).returning()) as [
     SettlementRow,
   ];
@@ -515,6 +534,23 @@ export async function approveSettlement(
       .orderBy(asc(payAdjustment.id))
       .for("update");
   const worked = await workOut(tx, before);
+  // Anything that turned up between the two reads isn't locked: start again.
+  const lockedExpenses = new Set(expenseIds);
+  const lockedAdjustments = new Set(adjustmentIds);
+  if (
+    worked.lines.some(
+      (l) =>
+        (l.expenseId !== null && !lockedExpenses.has(l.expenseId)) ||
+        (l.adjustmentId !== null && !lockedAdjustments.has(l.adjustmentId)),
+    )
+  ) {
+    throw new Problem(
+      409,
+      "settlement-changed",
+      "Conflict",
+      "Items were added to this statement while it was being approved; review it and approve again",
+    );
+  }
   if (worked.incomplete.length) {
     throw new Problem(
       409,
@@ -524,14 +560,26 @@ export async function approveSettlement(
       { tripIds: worked.incomplete },
     );
   }
-  // An escrow withdrawal can't take more than the account holds.
-  const balances = await escrowBalances(tx, [before.driverId]);
-  const drawn = new Map<string, number>();
-  for (const l of worked.lines) {
+  // An escrow withdrawal can't take more than the account holds, and a
+  // closed account takes nothing. Accounts are locked so a close waits.
+  const moves = worked.lines.flatMap((l) => {
     const account = l.detail?.escrowAccountId as string | null | undefined;
-    if (!account) continue;
-    drawn.set(account, (drawn.get(account) ?? 0) + c(l.amount as number));
-  }
+    const cents = c(l.amount as number);
+    return account && cents !== 0 ? [{ account, cents }] : [];
+  });
+  const drawn = new Map<string, number>();
+  for (const m of moves) drawn.set(m.account, (drawn.get(m.account) ?? 0) + m.cents);
+  const accounts = drawn.size
+    ? await tx
+        .select({ id: escrowAccount.id, driverId: escrowAccount.driverId, closedOn: escrowAccount.closedOn })
+        .from(escrowAccount)
+        .where(inArray(escrowAccount.id, [...drawn.keys()].sort()))
+        .orderBy(asc(escrowAccount.id))
+        .for("update")
+    : [];
+  const closed = accounts.find((a) => a.closedOn !== null);
+  if (closed) throw escrowClosed(closed.id);
+  const balances = await escrowBalances(tx, [...new Set(accounts.map((a) => a.driverId))]);
   for (const [account, delta] of drawn) {
     // A deposit's line is negative pay and a positive escrow move; a withdrawal the reverse.
     const balance = c(balances.find((b) => b.id === account)?.balance ?? 0);
@@ -580,11 +628,12 @@ export async function approveSettlement(
     }
     throw err;
   }
-  for (const [account, delta] of drawn) {
+  // One entry per line, so a deposit and a withdrawal both show.
+  for (const { account, cents } of moves) {
     await tx.insert(escrowEntry).values({
       accountId: account,
-      kind: delta < 0 ? "deposit" : "withdrawal",
-      amount: amountColumn(-delta / 100),
+      kind: cents < 0 ? "deposit" : "withdrawal",
+      amount: amountColumn(-cents / 100),
       occurredOn: before.periodEnd,
       note: `Statement ${number}`,
       settlementId: id,
@@ -804,8 +853,10 @@ async function checkAdjustmentLinks(
     if (!row.escrowAccountId)
       throw badInput("An escrow withdrawal names its escrowAccountId", "escrowAccountId");
     const [a] = await tx.select().from(escrowAccount).where(eq(escrowAccount.id, row.escrowAccountId));
-    if (!a || a.driverId !== owner.id)
+    // The payee's own account, or the statement driver's (ST7).
+    if (!a || (a.driverId !== owner.id && a.driverId !== row.driverId))
       throw badInput("No such escrow account for this driver", "escrowAccountId");
+    if (a.closedOn) throw escrowClosed();
   } else if (row.escrowAccountId) {
     throw badInput("Only an escrow withdrawal names an escrow account", "escrowAccountId");
   }
@@ -869,6 +920,22 @@ export type AdjustmentPatch = {
 };
 
 export async function updateAdjustment(tx: Tx, actor: SignedIn, id: string, patch: AdjustmentPatch) {
+  // Statements before the adjustment, the order approval takes them in, so
+  // an edit and an approval wait on each other instead of deadlocking.
+  const [peek] = await tx
+    .select({ settlementId: payAdjustment.settlementId })
+    .from(payAdjustment)
+    .where(eq(payAdjustment.id, id));
+  const drafts = [
+    ...new Set([peek?.settlementId, patch.settlementId].filter((v): v is string => !!v)),
+  ].sort();
+  if (drafts.length)
+    await tx
+      .select({ id: settlement.id })
+      .from(settlement)
+      .where(inArray(settlement.id, drafts))
+      .orderBy(asc(settlement.id))
+      .for("update");
   const before = await lockAdjustment(tx, id);
   if (!before) return undefined;
   if (before.voidedAt)
@@ -1010,6 +1077,7 @@ async function checkDeduction(
     const [a] = await tx.select().from(escrowAccount).where(eq(escrowAccount.id, row.escrowAccountId));
     if (!a || a.driverId !== row.driverId)
       throw badInput("No such escrow account for this driver", "escrowAccountId");
+    if (a.closedOn) throw escrowClosed();
   } else if (row.escrowAccountId) {
     throw badInput("Only an escrow deposit names an escrow account", "escrowAccountId");
   }
@@ -1194,6 +1262,26 @@ export async function updateEscrowAccount(
   }
   if (patch.closedOn !== undefined && patch.closedOn !== before.closedOn) {
     if (patch.closedOn !== null) {
+      const [feeding] = await tx
+        .select({ id: payDeduction.id })
+        .from(payDeduction)
+        .where(
+          and(
+            eq(payDeduction.escrowAccountId, id),
+            isNull(payDeduction.archivedAt),
+            or(isNull(payDeduction.endsOn), gte(payDeduction.endsOn, patch.closedOn)),
+          ),
+        )
+        .limit(1);
+      if (feeding) {
+        throw new Problem(
+          409,
+          "escrow-in-use",
+          "Conflict",
+          "An escrow deposit deduction still pays into this account: end or archive it first",
+          { deductionId: feeding.id },
+        );
+      }
       const [b] = await escrowBalances(tx, [before.driverId]).then((all) => all.filter((a) => a.id === id));
       if (b && Number(b.balance) !== 0) {
         throw new Problem(

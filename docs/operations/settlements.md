@@ -32,7 +32,7 @@ time zone. The schedule says how long a period is and when it is paid:
 - `payDayOffsetDays`: days after a period ends that it is paid (0 to 31).
 
 Each terminal may have its own (`paySchedule` on `PATCH /v1/terminals/{id}`,
-`terminals:write`); a terminal with none uses the fleet's, kept as the tenant
+`terminals:write` plus `driver-settlements:write`); a terminal with none uses the fleet's, kept as the tenant
 setting `settlements.pay_schedule` and set with
 `PUT /v1/settings/pay-schedule` (`driver-settlements:write`; `null` clears
 it). With neither, a statement needs its dates given (`periodStart` and
@@ -78,7 +78,8 @@ expense approved after the draft was started appears on it. Its lines carry an
 `netPay` what is left. Required deductions (insurance, lease payments,
 chargebacks and so on) are always taken. If they come to more than the
 earnings, `netPay` is 0 and the shortfall is `carriedOut`: the driver's next
-statement starts with a `carried_balance` line for it.
+statement starts with a `carried_balance` line for it. A balance held over
+stays owed: every one not yet taken is on the next draft.
 
 Two kinds of recurring deduction are **optional**: `loan` and
 `escrow_deposit`. They are taken only as far as the pay left after required
@@ -91,7 +92,9 @@ forward.
 - **Draft** (`POST /v1/settlements`, or `POST /v1/settlements/run` for every
   driver at once). One open draft per driver (409
   `settlement-draft-exists`). A new statement ends after the driver's last
-  approved one (409 `settlement-period`). Dates and notes change with
+  approved one (409 `settlement-period`), on creation and when a draft's
+`periodEnd` is changed. `POST /v1/settlements/run` lists such drivers under
+`skipped`. Dates and notes change with
   `PATCH`; a draft can be deleted, and what it counted goes back to waiting.
   `driverNotes` print on the statement; `internalNotes` are never shown to the
   driver.
@@ -100,8 +103,10 @@ forward.
   escrow deposits and withdrawals are posted, and the driver is notified
   (`settlement.approved`). Approval waits until every trip's pay can be
   worked out (409 `pay-incomplete` names the trips: set the missing rate, or
-  hold the trip over), and refuses a withdrawal larger than the escrow
-  balance (409 `escrow-balance`).
+  hold the trip over), refuses a withdrawal larger than the escrow
+  balance (409 `escrow-balance`) or a move into or out of a closed account
+  (409 `escrow-closed`), and answers 409 `settlement-changed` if an item
+  turned up while it was approving (approve again).
 - **Reopened** (`POST /v1/settlements/{id}/reopen`): back to draft, keeping its
   number; its stored lines and escrow moves go. Not once paid, not while a
   later statement of the same driver is approved, and not while the driver
@@ -158,7 +163,12 @@ ledger when their statement is approved. Interest the fleet pays on the fund
 and a balance held before OllieFMS kept it are posted by hand
 (`POST /v1/escrow-accounts/{id}/entries`, kinds `interest` and `opening`).
 `GET /v1/escrow-accounts/{id}` shows the balance and every entry. An account
-closes (`closedOn`) only at a zero balance.
+closes (`closedOn`) only at a zero balance and once no escrow deposit
+deduction pays into it (409 `escrow-in-use`: end or archive the deduction).
+A closed account takes no deposit or withdrawal (409 `escrow-closed`). A hired
+driver's own escrow account is paid out by an `escrow_withdrawal` on their
+name, through the owner-operator's statement, which lists both drivers'
+accounts.
 
 ## Hired drivers (settling through an owner-operator)
 
@@ -168,7 +178,9 @@ hired driver's `settlesThroughDriverId` to the owner-operator
 adjustments then go on the owner-operator's statement, each line naming whose
 work it was; a statement for the hired driver themselves is refused (409
 `settles-through`). One level only. It can't change while a draft statement of
-either driver is open (409 `settlement-state`).
+either driver is open (409 `settlement-state`). A balance the hired driver
+still carries from their own statements is taken on the owner-operator's
+next statement.
 
 ## Who may do what
 

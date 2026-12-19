@@ -2034,7 +2034,27 @@
             "$ref": "#/components/schemas/PayRatesPatch"
           },
           "paySchedule": {
-            "$ref": "#/components/schemas/PaySchedule"
+            "type": ["object", "null"],
+            "properties": {
+              "frequency": {
+                "type": "string",
+                "enum": ["weekly", "biweekly", "semimonthly", "monthly"]
+              },
+              "anchor": {
+                "type": ["string", "null"],
+                "format": "date",
+                "description": "weekly and biweekly: the first day of any one period, YYYY-MM-DD"
+              },
+              "payDayOffsetDays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 31,
+                "description": "Days from a period's end to its pay date"
+              }
+            },
+            "required": ["frequency", "payDayOffsetDays"],
+            "additionalProperties": false,
+            "description": "Needs driver-settlements:write as well (403 insufficient_scope otherwise)."
           }
         },
         "required": ["name"],
@@ -2173,7 +2193,27 @@
             "$ref": "#/components/schemas/PayRatesPatch"
           },
           "paySchedule": {
-            "$ref": "#/components/schemas/PaySchedule"
+            "type": ["object", "null"],
+            "properties": {
+              "frequency": {
+                "type": "string",
+                "enum": ["weekly", "biweekly", "semimonthly", "monthly"]
+              },
+              "anchor": {
+                "type": ["string", "null"],
+                "format": "date",
+                "description": "weekly and biweekly: the first day of any one period, YYYY-MM-DD"
+              },
+              "payDayOffsetDays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 31,
+                "description": "Days from a period's end to its pay date"
+              }
+            },
+            "required": ["frequency", "payDayOffsetDays"],
+            "additionalProperties": false,
+            "description": "Needs driver-settlements:write as well (403 insufficient_scope otherwise)."
           }
         },
         "additionalProperties": false

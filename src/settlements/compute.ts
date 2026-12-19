@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
 import {
   driver,
@@ -301,30 +301,36 @@ export async function workOut(db: Db, s: StatementFrame): Promise<Worked> {
     });
   }
 
-  // A balance the last approved statement could not pay (ST10).
-  const [carried] = await db
-    .select({ id: settlement.id, number: settlement.settlementNumber, carriedOut: settlement.carriedOut })
+  // Balances earlier approved statements could not pay (ST10): every one not
+  // yet taken (one may have been held over), the payees' own included, so a
+  // driver who now settles through an owner still repays what they owed.
+  const carried = await db
+    .select({
+      id: settlement.id,
+      driverId: settlement.driverId,
+      number: settlement.settlementNumber,
+      carriedOut: settlement.carriedOut,
+    })
     .from(settlement)
     .where(
       and(
-        eq(settlement.driverId, s.driverId),
+        inArray(settlement.driverId, ids),
         isNotNull(settlement.approvedAt),
         sql`${settlement.carriedOut} > 0`,
         sql`not exists (select 1 from ${settlementLine} l where l.carried_from_id = ${settlement}.id)`,
       ),
     )
-    .orderBy(desc(settlement.periodEnd))
-    .limit(1);
-  if (carried) {
+    .orderBy(asc(settlement.periodEnd), asc(settlement.id));
+  for (const from of carried) {
     all.push({
       ...blank,
       kind: "carried_balance",
-      driverId: s.driverId,
+      driverId: from.driverId,
       occurredOn: s.periodStart,
-      description: `Balance from statement ${carried.number}`,
-      amount: -Number(carried.carriedOut),
-      itemKey: `carried:${carried.id}`,
-      carriedFromId: carried.id,
+      description: `Balance from statement ${from.number}`,
+      amount: -Number(from.carriedOut),
+      itemKey: `carried:${from.id}`,
+      carriedFromId: from.id,
     });
   }
 

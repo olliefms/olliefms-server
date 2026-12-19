@@ -12,7 +12,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { DRIVER_KIND } from "../../fleet/kinds.js";
 import { uuidv7 } from "../../ids.js";
-import { payRateColumns } from "./payRates.js";
+import { payRateChecks, payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 import { terminal } from "./terminal.js";
 
@@ -89,6 +89,7 @@ export const driver = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    ...payRateChecks(DRIVER_KIND, table),
     uniqueIndex("driver_principal_unique").on(table.principalId),
     index("driver_terminal_idx").on(table.terminalId),
     check("driver_cdl_class", sql`${table.cdlClass} in ('A', 'B', 'C')`),

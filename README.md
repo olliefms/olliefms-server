@@ -458,7 +458,9 @@ drivers seated at the time. Link a driver to the person's user account
 
 Pay rates (per loaded and empty mile, extra stop, detention per hour, free
 dwell minutes) are set on each terminal as defaults, and on a driver only
-where that driver is paid differently. They are hidden from anyone without
+where that driver is paid differently. So is the pay method: by the mile (the
+default), a percent of the loads' revenue, by the hour, or flat per trip
+(`docs/operations/trips.md`, "Pay methods"). They are hidden from anyone without
 `pay:read` (dispatchers and drivers), and only `pay:write` sets them.
 
 A driver profile holds contact and licence details, CDL class and
@@ -607,6 +609,9 @@ pays a flat `tonuPay` with no loaded miles. A truck later than
 `lateGraceMinutes` for its appointment earns no detention there. Set
 `tonuPay` and `lateGraceMinutes` on each terminal after upgrading. Rates are
 copied onto a trip when it is dispatched, so a later raise never reprices it.
+Drivers paid by percent share each load's revenue by line type (a relay by
+loaded miles), drivers paid hourly are paid the trip's hours or the hours
+the office enters, and flat pay is an amount per trip.
 A stop's appointment can be left to be scheduled; a trip is dispatched once
 its first stop is booked. A driver or truck
 on a dispatched or moving trip cannot go out on another, and one on any open

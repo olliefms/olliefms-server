@@ -164,9 +164,51 @@ rate it needs is not set, the total is null.
 - **TONU**: a trip cancelled as a TONU pays the flat `tonuPay`, plus its
   deadhead and the detention at the stop it waited at.
 
+### Pay methods
+
+`payMethod` (a rate like the others: the trip's, else the driver's, else the
+terminal's, copied at dispatch) picks how a driver is paid on a trip. Not set
+means `per_mile`, so existing terminals and drivers keep their pay.
+
+| Method | Pays | Rates it needs |
+| --- | --- | --- |
+| `per_mile` | Loaded and deadhead miles, extra stops, detention, TONU (above) | `loadedRatePerMile`, `deadheadRatePerMile`, `extraStopFee`, `detentionRatePerHour`, `freeDwellMinutes`, `lateGraceMinutes`, `tonuPay` |
+| `flat` | `flatPerTrip` on a trip that ran (none when cancelled), plus extra stops, detention and TONU; no miles | `flatPerTrip` and the extras' rates |
+| `hourly` | Hours times `hourlyRate`, plus TONU; no miles, extra stops or detention (the hours already pay the wait) | `hourlyRate`, `tonuPay` |
+| `percent` | A percentage of the trip's share of its loads' revenue; nothing else, since detention and TONU billed to the customer are shared through the revenue | `revenuePercent`, `fuelSurchargePercent`, `accessorialPercent` for each kind of line the loads carry |
+
+**Percent pay.** Each load the trip carries counts its revenue lines by type:
+linehaul, stop-off and TONU at `revenuePercent`; fuel surcharge at
+`fuelSurchargePercent`; detention, layover, accessorial and other at
+`accessorialPercent`. Lumper lines never count: a driver who paid a lumper is
+reimbursed through expenses. The lines are the load's live invoice's once it
+is invoiced, the load's own before, so a corrected rate con changes the pay
+(settlements freeze it when a statement is approved). A load carried by more
+than one live trip (a relay) is shared by loaded miles: 300 and 100 miles
+share it 75% and 25%. While a carrying trip has no loaded miles the share,
+and the total, read null. A trip cancelled as a TONU shares only the loads'
+`tonu` lines, wholly; any other cancelled trip shares nothing. Leased
+owner-operators paid by percent must get the rated freight bill with their
+settlement (49 CFR 376.12(g)); `pay.percent.loads` lists what each trip was
+paid from.
+
+**Hourly pay.** The hours are the time from the first arrival to the last
+departure of the trip's stops (skipped stops aside). Where that is wrong (a
+lunch break, a trip over two days), enter the hours for a driver with
+`PATCH /v1/trips/{id}` and `paidHours: [{driverId, hours}]` (`pay:write`,
+two decimals, up to 744; `null` clears it). `pay.hourly.hoursFrom` says which
+was used. Like other pay changes, hours are entered before the trip is
+completed. An event names `paidHours` as changed.
+
 Teams: each of the two drivers is paid at their own resolved rates on the
 whole trip. Set a team's per-mile rate as each driver's share (a $0.70 team
 rate split evenly is $0.35 on each driver), as carriers usually quote it.
+
+Upgrade: migration 0055 adds the pay method and its rates to terminals,
+drivers, trips and dispatch snapshots, all empty (paid by the mile as before),
+and the `trip_paid_hours` table. Nothing to do unless you pay by percent, by
+the hour or flat: then set `payMethod` and its rates on the terminal or the
+driver.
 
 Upgrade: migration 0037 adds `tonu_pay` and `late_grace_minutes` to
 terminals and drivers, empty. Set both on each terminal (for example a TONU

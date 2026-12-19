@@ -151,6 +151,14 @@ amount for a trip cancelled as a TONU (`tonuPay`). The last two came with R22
 and are null on existing terminals and drivers until set. Money keeps up to four decimal places exactly
 (0.525 a mile is stored as 0.5250).
 
+How a driver is paid is a rate too, `payMethod`: `per_mile` (the default when
+not set), `percent` (with `revenuePercent`, `fuelSurchargePercent` and
+`accessorialPercent`, each 0 to 100), `hourly` (with `hourlyRate`) or `flat`
+(with `flatPerTrip`). Set it on the terminal for everyone based there, or on a
+driver: an owner-operator on 75% of linehaul and 100% of fuel surcharge, a
+local driver by the hour. What each method pays is in
+`docs/operations/trips.md` ("Pay methods").
+
 A terminal's rates are the defaults for drivers based there. A driver's own rate
 replaces the terminal's for that one field only; a rate left null on the driver
 falls back to the terminal. A trip can override both (R22,
@@ -173,9 +181,9 @@ A driver's `classification` says how they work for the fleet: `company`
 or `lease_purchase` (drives a truck they are buying from you). A truck's
 `ownership` is `fleet`, `leased` (from a leasing company) or `owner_operator`,
 with `ownerName` for whose it is. Today both are records and list filters
-(`?classification=`, `?ownership=`). Percentage, hourly and flat pay for
-owner-operators and local drivers come with settlements, after R25 (see
-`docs/ROADMAP.md`); until then every driver is paid by the per-mile rates.
+(`?classification=`, `?ownership=`). The pay method (above) is set on its own,
+not derived from the classification: an owner-operator is often paid by
+percent, but not always.
 
 ## Compliance dates
 

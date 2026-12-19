@@ -9,6 +9,7 @@ import type { Tx } from "../db/client.js";
 import {
   ACTUAL_SOURCES,
   CANCEL_REASONS,
+  PAY_METHODS,
   PAY_RATE_FIELDS,
   TRIP_STATUSES,
   TRIP_STOP_KINDS,
@@ -121,16 +122,44 @@ const TripStop = z
   .openapi("TripStop");
 
 const Rate = z.object({
-  value: z.number().nullable(),
+  value: z
+    .union([z.number(), z.enum(PAY_METHODS)])
+    .nullable()
+    .openapi({
+      description: "A number, or for payMethod the method's name",
+    }),
   source: z.enum(["trip", DRIVER_KIND, "terminal"]).nullable(),
 });
+const PercentLoad = z
+  .object({
+    loadId: z.string(),
+    loadNumber: z.string(),
+    source: z.enum(["invoice", "load"]).openapi({
+      description: "The load's live invoice lines, or its own revenue lines before it is invoiced",
+    }),
+    share: z.number().nullable().openapi({
+      description:
+        "This trip's share of the load: 1 when it alone carries it, else by loaded miles among the live trips carrying it (null while one has none). A trip cancelled as a TONU takes the load's TONU lines wholly",
+    }),
+  })
+  .openapi("TripPercentLoad");
+const LoadRevenue = PercentLoad.extend({
+  revenue: z
+    .number()
+    .openapi({ description: "Linehaul, stop-off and (on a TONU) TONU revenue, times the share" }),
+  fuelSurcharge: z.number().openapi({ description: "Fuel surcharge, times the share" }),
+  accessorial: z.number().openapi({
+    description: "Detention, layover, accessorial and other revenue (never lumper), times the share",
+  }),
+}).openapi("TripLoadRevenue");
 const DriverPay = z
   .object({
     driverId: z.string(),
+    method: z.enum(PAY_METHODS).openapi({ description: "The pay method in force: payMethod, else per_mile" }),
     rates: z.object(Object.fromEntries(PAY_RATE_FIELDS.map((f) => [f, Rate]))),
-    loaded: z
-      .object({ miles: z.number().nullable(), amount: z.number().nullable() })
-      .openapi({ description: "Amount 0 on a cancelled trip: it moved no freight" }),
+    loaded: z.object({ miles: z.number().nullable(), amount: z.number().nullable() }).openapi({
+      description: "Amount 0 on a cancelled trip (it moved no freight) and unless paid per mile",
+    }),
     deadhead: z.object({ miles: z.number().nullable(), amount: z.number().nullable() }),
     extraStops: z.object({ count: z.number().int(), amount: z.number().nullable() }),
     detention: z.object({ minutes: z.number().int().nullable(), amount: z.number().nullable() }).openapi({
@@ -139,8 +168,23 @@ const DriverPay = z
         "departure, beyond the free dwell time",
     }),
     tonu: z.object({ amount: z.number().nullable() }).openapi({
-      description: "The tonuPay rate on a trip cancelled as a TONU, else 0",
+      description: "The tonuPay rate on a trip cancelled as a TONU, else 0; never under percent pay",
     }),
+    percent: z.object({ loads: z.array(PercentLoad), amount: z.number().nullable() }).openapi({
+      description: "Percent pay: each load's revenue this trip shares; amount 0 unless paid by percent",
+    }),
+    hourly: z
+      .object({
+        hours: z.number().nullable(),
+        hoursFrom: z.enum(["entered", "trip_times"]).nullable().openapi({
+          description: "Hours entered on the trip (paidHours), or the first arrival to the last departure",
+        }),
+        amount: z.number().nullable(),
+      })
+      .openapi({ description: "Hourly pay; amount 0 unless paid by the hour" }),
+    flat: z
+      .object({ amount: z.number().nullable() })
+      .openapi({ description: "flatPerTrip on a trip that ran; 0 unless paid flat" }),
     total: z.number().nullable().openapi({ description: "Null while a rate it needs is not set" }),
   })
   .openapi("TripDriverPay");
@@ -177,6 +221,10 @@ const Trip = z
       .array(DriverPay)
       .optional()
       .openapi({ description: "Each driver's pay for the trip. With pay:read only." }),
+    loadRevenue: z.array(LoadRevenue).optional().openapi({
+      description:
+        "The revenue of each load the trip carries, its share of it: what percent pay is worked from. With rates:read only.",
+    }),
     stops: z.array(TripStop).optional().openapi({
       description: "In order. With stops:read, or stops:read:self on the caller's own trip.",
     }),
@@ -324,7 +372,31 @@ const CreateBody = z
   .strict()
   .openapi("TripCreate");
 
-const PatchBody = CreateBody.extend({ tripNumber: tripFields.tripNumber.optional() }).openapi("TripPatch");
+const PatchBody = CreateBody.extend({
+  tripNumber: tripFields.tripNumber.optional(),
+  paidHours: z
+    .array(
+      z
+        .object({
+          driverId: z.string().uuid(),
+          hours: z
+            .number()
+            .min(0)
+            .max(744)
+            .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, "at most two decimal places")
+            .nullable()
+            .openapi({ description: "null clears the entry: the trip's own times count again" }),
+        })
+        .strict(),
+    )
+    .max(2)
+    .optional()
+    .openapi({
+      description:
+        "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last " +
+        "departure. Needs pay:write as well",
+    }),
+}).openapi("TripPatch");
 
 const CancelBody = z
   .object({
@@ -434,7 +506,9 @@ const createTripRoute = classifyRoute(
     responses: {
       201: tripAnswer("The new trip"),
       400: problemResponse("An invalid field, time or stop (validation)"),
-      403: problemResponse("stops without stops:write, or payRates without pay:write (insufficient_scope)"),
+      403: problemResponse(
+        "stops without stops:write, or payRates or paidHours without pay:write (insufficient_scope)",
+      ),
       409: problemResponse(writeConflicts),
       ...keyResponses,
     },
@@ -459,7 +533,9 @@ const updateRoute = classifyRoute(
     responses: {
       200: tripAnswer("The trip as it is now"),
       400: problemResponse("An invalid field, time or stop (validation)"),
-      403: problemResponse("stops without stops:write, or payRates without pay:write (insufficient_scope)"),
+      403: problemResponse(
+        "stops without stops:write, or payRates or paidHours without pay:write (insufficient_scope)",
+      ),
       404: missing,
       409: problemResponse(writeConflicts),
       ...keyResponses,
@@ -709,7 +785,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const patch = c.req.valid("json");
     const body = await write(c, SCOPE.tripsWrite, "PATCH", tripPath(c, id), async (tx, current) => {
       if (patch.stops) assertStillHolds(current, SCOPE.stopsWrite, prefix(c));
-      if (patch.payRates) assertStillHolds(current, SCOPE.payWrite, prefix(c));
+      if (patch.payRates || patch.paidHours) assertStillHolds(current, SCOPE.payWrite, prefix(c));
       return id === null ? undefined : updateTrip(tx, current, id, patch);
     });
     return c.json(body, 200);

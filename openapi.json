@@ -1867,6 +1867,12 @@
       "PayRates": {
         "type": "object",
         "properties": {
+          "payMethod": {
+            "type": ["string", "null"],
+            "enum": ["per_mile", "percent", "hourly", "flat", null],
+            "description": "How the driver is paid on a trip: per_mile (also when not set), percent of the trip's share of its loads' revenue, hourly, or flat per trip",
+            "example": "per_mile"
+          },
           "loadedRatePerMile": {
             "type": ["number", "null"],
             "minimum": 0,
@@ -1915,16 +1921,57 @@
             "maximum": 9999.9999,
             "description": "Flat pay for a trip cancelled as a TONU (truck ordered, not used)",
             "example": 0.55
+          },
+          "revenuePercent": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent pay: the percentage of the trip's share of its loads' linehaul, stop-off and TONU revenue",
+            "example": 75
+          },
+          "fuelSurchargePercent": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent pay: the percentage of the trip's share of its loads' fuel surcharge",
+            "example": 75
+          },
+          "accessorialPercent": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent pay: the percentage of the trip's share of its loads' detention, layover, accessorial and other revenue (never lumper)",
+            "example": 75
+          },
+          "hourlyRate": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999.9999,
+            "description": "Hourly pay: pay per hour on the trip",
+            "example": 0.55
+          },
+          "flatPerTrip": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999.9999,
+            "description": "Flat pay: the amount for each trip",
+            "example": 0.55
           }
         },
         "required": [
+          "payMethod",
           "loadedRatePerMile",
           "deadheadRatePerMile",
           "extraStopFee",
           "detentionRatePerHour",
           "freeDwellMinutes",
           "lateGraceMinutes",
-          "tonuPay"
+          "tonuPay",
+          "revenuePercent",
+          "fuelSurchargePercent",
+          "accessorialPercent",
+          "hourlyRate",
+          "flatPerTrip"
         ],
         "description": "The pay rates of drivers based here, where a driver sets none of their own. Shown with pay:read only."
       },
@@ -1966,6 +2013,12 @@
       "PayRatesPatch": {
         "type": "object",
         "properties": {
+          "payMethod": {
+            "type": ["string", "null"],
+            "enum": ["per_mile", "percent", "hourly", "flat", null],
+            "description": "How the driver is paid on a trip: per_mile (also when not set), percent of the trip's share of its loads' revenue, hourly, or flat per trip",
+            "example": "per_mile"
+          },
           "loadedRatePerMile": {
             "type": ["number", "null"],
             "minimum": 0,
@@ -2013,6 +2066,41 @@
             "minimum": 0,
             "maximum": 9999.9999,
             "description": "Flat pay for a trip cancelled as a TONU (truck ordered, not used)",
+            "example": 0.55
+          },
+          "revenuePercent": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent pay: the percentage of the trip's share of its loads' linehaul, stop-off and TONU revenue",
+            "example": 75
+          },
+          "fuelSurchargePercent": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent pay: the percentage of the trip's share of its loads' fuel surcharge",
+            "example": 75
+          },
+          "accessorialPercent": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent pay: the percentage of the trip's share of its loads' detention, layover, accessorial and other revenue (never lumper)",
+            "example": 75
+          },
+          "hourlyRate": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999.9999,
+            "description": "Hourly pay: pay per hour on the trip",
+            "example": 0.55
+          },
+          "flatPerTrip": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 9999.9999,
+            "description": "Flat pay: the amount for each trip",
             "example": 0.55
           }
         },
@@ -7559,6 +7647,13 @@
             },
             "description": "Each driver's pay for the trip. With pay:read only."
           },
+          "loadRevenue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TripLoadRevenue"
+            },
+            "description": "The revenue of each load the trip carries, its share of it: what percent pay is worked from. With rates:read only."
+          },
           "stops": {
             "type": "array",
             "items": {
@@ -7676,14 +7771,56 @@
           "driverId": {
             "type": "string"
           },
+          "method": {
+            "type": "string",
+            "enum": ["per_mile", "percent", "hourly", "flat"],
+            "description": "The pay method in force: payMethod, else per_mile"
+          },
           "rates": {
             "type": "object",
             "properties": {
+              "payMethod": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
               "loadedRatePerMile": {
                 "type": "object",
                 "properties": {
                   "value": {
-                    "type": ["number", "null"]
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
                   },
                   "source": {
                     "type": ["string", "null"],
@@ -7696,7 +7833,19 @@
                 "type": "object",
                 "properties": {
                   "value": {
-                    "type": ["number", "null"]
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
                   },
                   "source": {
                     "type": ["string", "null"],
@@ -7709,7 +7858,19 @@
                 "type": "object",
                 "properties": {
                   "value": {
-                    "type": ["number", "null"]
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
                   },
                   "source": {
                     "type": ["string", "null"],
@@ -7722,7 +7883,19 @@
                 "type": "object",
                 "properties": {
                   "value": {
-                    "type": ["number", "null"]
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
                   },
                   "source": {
                     "type": ["string", "null"],
@@ -7735,7 +7908,19 @@
                 "type": "object",
                 "properties": {
                   "value": {
-                    "type": ["number", "null"]
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
                   },
                   "source": {
                     "type": ["string", "null"],
@@ -7748,7 +7933,19 @@
                 "type": "object",
                 "properties": {
                   "value": {
-                    "type": ["number", "null"]
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
                   },
                   "source": {
                     "type": ["string", "null"],
@@ -7761,7 +7958,144 @@
                 "type": "object",
                 "properties": {
                   "value": {
-                    "type": ["number", "null"]
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "revenuePercent": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "fuelSurchargePercent": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "accessorialPercent": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "hourlyRate": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
+                  },
+                  "source": {
+                    "type": ["string", "null"],
+                    "enum": ["trip", "driver", "terminal", null]
+                  }
+                },
+                "required": ["value", "source"]
+              },
+              "flatPerTrip": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": ["per_mile", "percent", "hourly", "flat"]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "A number, or for payMethod the method's name"
                   },
                   "source": {
                     "type": ["string", "null"],
@@ -7772,13 +8106,19 @@
               }
             },
             "required": [
+              "payMethod",
               "loadedRatePerMile",
               "deadheadRatePerMile",
               "extraStopFee",
               "detentionRatePerHour",
               "freeDwellMinutes",
               "lateGraceMinutes",
-              "tonuPay"
+              "tonuPay",
+              "revenuePercent",
+              "fuelSurchargePercent",
+              "accessorialPercent",
+              "hourlyRate",
+              "flatPerTrip"
             ]
           },
           "loaded": {
@@ -7792,7 +8132,7 @@
               }
             },
             "required": ["miles", "amount"],
-            "description": "Amount 0 on a cancelled trip: it moved no freight"
+            "description": "Amount 0 on a cancelled trip (it moved no freight) and unless paid per mile"
           },
           "deadhead": {
             "type": "object",
@@ -7839,14 +8179,117 @@
               }
             },
             "required": ["amount"],
-            "description": "The tonuPay rate on a trip cancelled as a TONU, else 0"
+            "description": "The tonuPay rate on a trip cancelled as a TONU, else 0; never under percent pay"
+          },
+          "percent": {
+            "type": "object",
+            "properties": {
+              "loads": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TripPercentLoad"
+                }
+              },
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["loads", "amount"],
+            "description": "Percent pay: each load's revenue this trip shares; amount 0 unless paid by percent"
+          },
+          "hourly": {
+            "type": "object",
+            "properties": {
+              "hours": {
+                "type": ["number", "null"]
+              },
+              "hoursFrom": {
+                "type": ["string", "null"],
+                "enum": ["entered", "trip_times", null],
+                "description": "Hours entered on the trip (paidHours), or the first arrival to the last departure"
+              },
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["hours", "hoursFrom", "amount"],
+            "description": "Hourly pay; amount 0 unless paid by the hour"
+          },
+          "flat": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": ["amount"],
+            "description": "flatPerTrip on a trip that ran; 0 unless paid flat"
           },
           "total": {
             "type": ["number", "null"],
             "description": "Null while a rate it needs is not set"
           }
         },
-        "required": ["driverId", "rates", "loaded", "deadhead", "extraStops", "detention", "tonu", "total"]
+        "required": [
+          "driverId",
+          "method",
+          "rates",
+          "loaded",
+          "deadhead",
+          "extraStops",
+          "detention",
+          "tonu",
+          "percent",
+          "hourly",
+          "flat",
+          "total"
+        ]
+      },
+      "TripPercentLoad": {
+        "type": "object",
+        "properties": {
+          "loadId": {
+            "type": "string"
+          },
+          "loadNumber": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["invoice", "load"],
+            "description": "The load's live invoice lines, or its own revenue lines before it is invoiced"
+          },
+          "share": {
+            "type": ["number", "null"],
+            "description": "This trip's share of the load: 1 when it alone carries it, else by loaded miles among the live trips carrying it (null while one has none). A trip cancelled as a TONU takes the load's TONU lines wholly"
+          }
+        },
+        "required": ["loadId", "loadNumber", "source", "share"]
+      },
+      "TripLoadRevenue": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TripPercentLoad"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "revenue": {
+                "type": "number",
+                "description": "Linehaul, stop-off and (on a TONU) TONU revenue, times the share"
+              },
+              "fuelSurcharge": {
+                "type": "number",
+                "description": "Fuel surcharge, times the share"
+              },
+              "accessorial": {
+                "type": "number",
+                "description": "Detention, layover, accessorial and other revenue (never lumper), times the share"
+              }
+            },
+            "required": ["revenue", "fuelSurcharge", "accessorial"]
+          }
+        ]
       },
       "TripStop": {
         "type": "object",
@@ -8160,6 +8603,28 @@
                 "minLength": 1,
                 "maxLength": 64,
                 "description": "Unique, ignoring case (409 trip-number-taken)"
+              },
+              "paidHours": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "driverId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "hours": {
+                      "type": ["number", "null"],
+                      "minimum": 0,
+                      "maximum": 744,
+                      "description": "null clears the entry: the trip's own times count again"
+                    }
+                  },
+                  "required": ["driverId", "hours"],
+                  "additionalProperties": false
+                },
+                "maxItems": 2,
+                "description": "Hours a driver on the trip is paid for under hourly pay, in place of the first arrival to the last departure. Needs pay:write as well"
               }
             },
             "additionalProperties": false
@@ -42175,7 +42640,7 @@
             }
           },
           "403": {
-            "description": "stops without stops:write, or payRates without pay:write (insufficient_scope)",
+            "description": "stops without stops:write, or payRates or paidHours without pay:write (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -42523,7 +42988,7 @@
             }
           },
           "403": {
-            "description": "stops without stops:write, or payRates without pay:write (insufficient_scope)",
+            "description": "stops without stops:write, or payRates or paidHours without pay:write (insufficient_scope)",
             "content": {
               "application/problem+json": {
                 "schema": {

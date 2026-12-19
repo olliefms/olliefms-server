@@ -1,7 +1,13 @@
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, type RecordOwners, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
-import { PAY_RATE_FIELDS, type PayRateField, SERVICE_STOP_KINDS } from "../db/schema/index.js";
+import {
+  PAY_RATE_FIELDS,
+  type PayMethod,
+  type PayRateField,
+  type RateItemType,
+  SERVICE_STOP_KINDS,
+} from "../db/schema/index.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
@@ -48,16 +54,50 @@ export type TripStopView = {
   dwellMinutes: number | null;
 };
 
-type Rate = { value: number | null; source: "trip" | typeof DRIVER_KIND | "terminal" | null };
+type RateSource = "trip" | typeof DRIVER_KIND | "terminal" | null;
+type Rate<V> = { value: V | null; source: RateSource };
+export type PercentLoadView = {
+  loadId: string;
+  loadNumber: string;
+  // Where the revenue comes from: the load's live invoice, or its own lines.
+  source: "invoice" | "load";
+  // This trip's share of the load: 1 alone, else by loaded miles.
+  share: number | null;
+};
+// The revenue behind percent pay, this trip's share of each load's: shown
+// with rates:read only, as the load's revenue lines are.
+export type LoadRevenueView = PercentLoadView & {
+  revenue: number;
+  fuelSurcharge: number;
+  accessorial: number;
+};
 export type DriverPayView = {
   driverId: string;
-  rates: { [K in PayRateField]: Rate };
+  method: PayMethod;
+  rates: { [K in PayRateField]: Rate<PayRates[K]> };
   loaded: { miles: number | null; amount: number | null };
   deadhead: { miles: number | null; amount: number | null };
   extraStops: { count: number; amount: number | null };
   detention: { minutes: number | null; amount: number | null };
   tonu: { amount: number | null };
+  percent: { loads: PercentLoadView[]; amount: number | null };
+  hourly: { hours: number | null; hoursFrom: "entered" | "trip_times" | null; amount: number | null };
+  flat: { amount: number | null };
   total: number | null;
+};
+
+// Which percent rate pays each kind of revenue line (ST3). Lumper is never
+// shared: the driver's outlay for it comes back through expenses.
+const PERCENT_GROUP: Record<RateItemType, "revenue" | "fuelSurcharge" | "accessorial" | null> = {
+  linehaul: "revenue",
+  stop_off: "revenue",
+  tonu: "revenue",
+  fuel_surcharge: "fuelSurcharge",
+  detention: "accessorial",
+  layover: "accessorial",
+  accessorial: "accessorial",
+  other: "accessorial",
+  lumper: null,
 };
 
 export type TripView = {
@@ -74,6 +114,7 @@ export type TripView = {
   internalNotes: string | null;
   payRates: PayRates;
   pay: DriverPayView[];
+  loadRevenue: LoadRevenueView[];
   stops: TripStopView[];
   unscheduledStops: number;
   dispatch: { dispatchedAt: string; dispatchedBy: string } | null;
@@ -109,6 +150,7 @@ const BASE = fields<TripView>()(
 );
 const OFFICE = fields<TripView>()("internalNotes");
 const PAY = fields<TripView>()("payRates", "pay");
+const REVENUE = fields<TripView>()("loadRevenue");
 
 export const ownersOfTrip = (row: Pick<TripRecord, "driverId" | "coDriverId" | "truckId">): RecordOwners => ({
   driverProfileIds: [row.driverId, row.coDriverId],
@@ -131,6 +173,7 @@ export function tripFieldMask(p: SignedIn, row: TripRecord, stopsOnly = false): 
     scopeMask(p.scopes, BASE, [
       { scope: SCOPE.tripsRead, fields: OFFICE },
       { scope: SCOPE.payRead, fields: PAY },
+      { scope: SCOPE.ratesRead, fields: REVENUE },
     ]),
   );
   if (stopsShown) mask.add("stops");
@@ -161,7 +204,7 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
   // Once dispatched, the driver's and terminal's rates are the ones copied
   // onto the trip then; only the trip's own rates override them.
   const snapshot = d.snapshot ? payRatesOf(d.snapshot.rates) : null;
-  const rates = {} as DriverPayView["rates"];
+  const rates = {} as Record<PayRateField, Rate<number | PayMethod>>;
   for (const field of PAY_RATE_FIELDS) {
     rates[field] =
       tripRates[field] !== null
@@ -169,8 +212,7 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
         : snapshot && d.snapshot
           ? {
               value: snapshot[field],
-              source:
-                snapshot[field] === null ? null : ((d.snapshot.sources[field] ?? null) as Rate["source"]),
+              source: snapshot[field] === null ? null : ((d.snapshot.sources[field] ?? null) as RateSource),
             }
           : driverRates[field] !== null
             ? { value: driverRates[field], source: DRIVER_KIND }
@@ -178,19 +220,26 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
               ? { value: terminalRates[field], source: "terminal" }
               : { value: null, source: null };
   }
+  const r = rates as DriverPayView["rates"];
+  const method: PayMethod = r.payMethod.value ?? "per_mile";
+  const byMile = method === "per_mile";
+  // Extra stops, detention and TONU pay go with per-mile and flat pay; percent
+  // pay shares accessorial revenue instead, and hourly pay pays all the time
+  // (TONU still pays under it).
+  const extras = method === "per_mile" || method === "flat";
   const cancelled = row.cancelledAt !== null;
   const isTonu = cancelled && row.cancelReason === "tonu";
   const live = row.stops.filter((s) => s.skippedAt === null);
   const serviceStops = live.filter((s) => SERVICE_STOP_KINDS.includes(s.type));
   // A cancelled trip served no stops beyond the ones it waited at.
   const extra = cancelled ? 0 : Math.max(0, serviceStops.length - 2);
-  const free = rates.freeDwellMinutes.value;
+  const free = r.freeDwellMinutes.value;
   // Detention is paid at service stops only (not fuel, maintenance and the
   // like), and its clock starts at the appointment for a truck that came early.
   // A truck later than its appointment (the window's end) by more than the
   // late grace earns none at that stop; with no grace set, a late stop's
   // detention can't be told, so the total waits for the rate.
-  const grace = rates.lateGraceMinutes.value;
+  const grace = r.lateGraceMinutes.value;
   let unknown = false;
   const dwells = serviceStops
     .map((s) => {
@@ -208,29 +257,155 @@ export function payOf(row: TripRecord, d: TripDriver): DriverPayView {
     .filter((m): m is number => m !== null)
     .map((m) => Math.max(0, m));
   const detentionMinutes =
-    unknown || (free === null && dwells.length)
+    extras && (unknown || (free === null && dwells.length))
       ? null
       : dwells.reduce((sum, m) => sum + Math.max(0, m - (free ?? 0)), 0);
   const loadedMiles = row.loadedMiles === null ? null : Number(row.loadedMiles);
   const deadheadMiles = row.deadheadMiles === null ? null : Number(row.deadheadMiles);
-  const detentionRate = rates.detentionRatePerHour.value;
+  const detentionRate = r.detentionRatePerHour.value;
   // Loaded miles are paid only on a trip that ran: a cancelled one moved no freight.
   const loaded = {
     miles: loadedMiles,
-    amount: cancelled ? 0 : money(loadedMiles, rates.loadedRatePerMile.value),
+    amount: cancelled || !byMile ? 0 : money(loadedMiles, r.loadedRatePerMile.value),
   };
-  const deadhead = { miles: deadheadMiles, amount: money(deadheadMiles, rates.deadheadRatePerMile.value) };
-  const extraStops = { count: extra, amount: money(extra, rates.extraStopFee.value) };
+  const deadhead = {
+    miles: deadheadMiles,
+    amount: byMile ? money(deadheadMiles, r.deadheadRatePerMile.value) : 0,
+  };
+  const extraStops = { count: extra, amount: extras ? money(extra, r.extraStopFee.value) : 0 };
   const detention = {
     minutes: detentionMinutes,
-    amount: money(detentionMinutes === null ? null : detentionMinutes / 60, detentionRate),
+    amount: extras ? money(detentionMinutes === null ? null : detentionMinutes / 60, detentionRate) : 0,
   };
-  const tonu = { amount: isTonu ? rates.tonuPay.value : 0 };
-  const parts = [loaded.amount, deadhead.amount, extraStops.amount, detention.amount, tonu.amount];
+  const tonu = { amount: isTonu && method !== "percent" ? r.tonuPay.value : 0 };
+  const percent =
+    method === "percent"
+      ? percentPay(row, r)
+      : { loads: [] as PercentLoadView[], amount: 0 as number | null };
+  const hourly = hourlyPay(row, d, r, method === "hourly", cancelled);
+  const flat = { amount: method === "flat" && !cancelled ? r.flatPerTrip.value : 0 };
+  const parts = [
+    loaded.amount,
+    deadhead.amount,
+    extraStops.amount,
+    detention.amount,
+    tonu.amount,
+    percent.amount,
+    hourly.amount,
+    flat.amount,
+  ];
   const total = parts.some((a) => a === null)
     ? null
     : Math.round(parts.reduce((sum: number, a) => sum + (a as number), 0) * 100) / 100;
-  return { driverId: d.id, rates, loaded, deadhead, extraStops, detention, tonu, total };
+  return {
+    driverId: d.id,
+    method,
+    rates: r,
+    loaded,
+    deadhead,
+    extraStops,
+    detention,
+    tonu,
+    percent,
+    hourly,
+    flat,
+    total,
+  };
+}
+
+// Each load's revenue by group and this trip's share of it (ST3). A live
+// trip shares its loads by loaded miles among the live trips carrying them,
+// never their TONU lines; a trip cancelled as a TONU takes its loads' TONU
+// lines wholly; any other cancelled trip shares nothing.
+function loadShares(row: TripRecord) {
+  const cancelled = row.cancelledAt !== null;
+  const isTonu = row.cancelReason === "tonu";
+  const miles = row.loadedMiles === null ? null : Number(row.loadedMiles);
+  return (row.loads ?? []).map((l) => {
+    let share: number | null;
+    if (cancelled) share = isTonu ? 1 : 0;
+    else {
+      const others = l.carriers.filter((c) => c.tripId !== row.id);
+      if (!others.length) share = 1;
+      else {
+        const all = [miles, ...others.map((c) => c.loadedMiles)];
+        const sum = all.reduce<number | null>((a, m) => (a === null || m === null ? null : a + m), 0);
+        share = sum === null || sum === 0 || miles === null ? null : miles / sum;
+      }
+    }
+    const sums = { revenue: 0, fuelSurcharge: 0, accessorial: 0 };
+    for (const [type, value] of Object.entries(l.byType) as Array<[RateItemType, number]>) {
+      if (cancelled ? type !== "tonu" : type === "tonu") continue;
+      const group = PERCENT_GROUP[type];
+      if (group) sums[group] += value;
+    }
+    return { load: l, share, sums };
+  });
+}
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+export function loadRevenueOf(row: TripRecord): LoadRevenueView[] {
+  return loadShares(row).map(({ load: l, share, sums }) => ({
+    loadId: l.loadId,
+    loadNumber: l.loadNumber,
+    source: l.source,
+    share: share === null ? null : Math.round(share * 10_000) / 10_000,
+    revenue: cents(share === null ? sums.revenue : sums.revenue * share),
+    fuelSurcharge: cents(share === null ? sums.fuelSurcharge : sums.fuelSurcharge * share),
+    accessorial: cents(share === null ? sums.accessorial : sums.accessorial * share),
+  }));
+}
+
+// Percent pay (ST3): each load's revenue by group times this trip's share of
+// the load, at the group's percentage.
+function percentPay(row: TripRecord, r: DriverPayView["rates"]): DriverPayView["percent"] {
+  const pct = {
+    revenue: r.revenuePercent.value,
+    fuelSurcharge: r.fuelSurchargePercent.value,
+    accessorial: r.accessorialPercent.value,
+  };
+  let amount: number | null = 0;
+  const loads = loadShares(row).map(({ load: l, share, sums }) => {
+    for (const group of ["revenue", "fuelSurcharge", "accessorial"] as const) {
+      if (amount === null || sums[group] === 0 || share === 0) continue;
+      const rate = pct[group];
+      amount = share === null || rate === null ? null : amount + (sums[group] * share * rate) / 100;
+    }
+    return {
+      loadId: l.loadId,
+      loadNumber: l.loadNumber,
+      source: l.source,
+      share: share === null ? null : Math.round(share * 10_000) / 10_000,
+    };
+  });
+  return { loads, amount: amount === null ? null : Math.round(amount * 100) / 100 };
+}
+
+// Hourly pay (ST4): the hours entered for the driver, else the trip's own
+// times from the first arrival to the last departure.
+function hourlyPay(
+  row: TripRecord,
+  d: TripDriver,
+  r: DriverPayView["rates"],
+  applies: boolean,
+  cancelled: boolean,
+): DriverPayView["hourly"] {
+  let hours: number | null = d.paidHours;
+  let hoursFrom: DriverPayView["hourly"]["hoursFrom"] = hours === null ? null : "entered";
+  if (hours === null) {
+    const live = row.stops.filter((s) => s.skippedAt === null);
+    const first = live.find((s) => s.actualArrival)?.actualArrival ?? null;
+    const last = [...live].reverse().find((s) => s.actualDeparture)?.actualDeparture ?? null;
+    const minutes = minutesBetween(first, last);
+    if (minutes !== null && minutes >= 0) {
+      hours = Math.round((minutes / 60) * 100) / 100;
+      hoursFrom = "trip_times";
+    }
+  }
+  // A cancelled trip with no hours worked pays none (a TONU still pays tonuPay).
+  if (cancelled && hours === null) return { hours, hoursFrom, amount: 0 };
+  return { hours, hoursFrom, amount: applies ? money(hours, r.hourlyRate.value) : 0 };
 }
 
 function stopView(s: TripStopRecord, office: boolean): TripStopView {
@@ -298,6 +473,7 @@ function viewOf(row: TripRecord, office: boolean): TripView {
     internalNotes: row.internalNotes,
     payRates: payRatesOf(row),
     pay: row.drivers.map((d) => payOf(row, d)),
+    loadRevenue: loadRevenueOf(row),
     stops: row.stops.map((s) => stopView(s, office)),
     unscheduledStops: row.stops.filter((s) => s.unscheduled && s.skippedAt === null).length,
     dispatch:
@@ -349,5 +525,11 @@ const ownersInPayload = (payload: Record<string, unknown>) => {
 registerChangeView<TripRecord>(TRIP_KIND, {
   view: (row) => viewOf(row, false),
   mask: (p, payload) => tripFieldMask(p as SignedIn, ownersInPayload(payload)),
-  names: { truckId: ["truck"], driverId: ["drivers"], coDriverId: ["drivers"], trailerIds: ["trailers"] },
+  names: {
+    truckId: ["truck"],
+    driverId: ["drivers"],
+    coDriverId: ["drivers"],
+    trailerIds: ["trailers"],
+    paidHours: ["pay"],
+  },
 });

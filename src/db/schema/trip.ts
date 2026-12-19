@@ -19,7 +19,7 @@ import { trailer, truck } from "./asset.js";
 import { driver } from "./driver.js";
 import { facility } from "./facility.js";
 import { CANCEL_REASONS, loadStop } from "./load.js";
-import { payRateColumns } from "./payRates.js";
+import { payRateChecks, payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN, tenantId } from "./tenant.js";
 
@@ -123,6 +123,7 @@ export const trip = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    ...payRateChecks("trip", table),
     uniqueIndex("trip_number_unique").on(TENANT_COLUMN, sql`lower(${table.tripNumber})`),
     index("trip_status_idx").on(table.status),
     index("trip_truck_idx").on(table.truckId),
@@ -185,8 +186,31 @@ export const tripPaySnapshot = pgTable(
     takenAt: timestamp("taken_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    ...payRateChecks("trip_pay_snapshot", table),
     primaryKey({ columns: [table.tripId, table.driverId] }),
     index("trip_pay_snapshot_driver_idx").on(table.driverId),
+  ],
+);
+
+// Hours a driver is paid for on a trip under hourly pay (settlements, ST4),
+// entered by the office where the trip's own times (first arrival to last
+// departure) would be wrong: a lunch break, a trip over two days. A row for a
+// driver no longer on the trip is ignored.
+export const tripPaidHours = pgTable(
+  "trip_paid_hours",
+  {
+    tenantId: tenantId(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => trip.id, { onDelete: "cascade" }),
+    driverId: uuid("driver_id")
+      .notNull()
+      .references(() => driver.id),
+    hours: numeric("hours", { precision: 6, scale: 2 }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tripId, table.driverId] }),
+    check("trip_paid_hours_range", sql`${table.hours} >= 0 and ${table.hours} <= 744`),
   ],
 );
 

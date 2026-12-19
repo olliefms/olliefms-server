@@ -5,7 +5,7 @@ catalog in `docs/adr/0001-auth.md` (section 4.2) names these items in its
 "First enforced" column; this file is the plan, the ADR is the authority on
 scopes. Update this file when an item merges or an issue is slotted.
 
-Last updated 2026-12-14.
+Last updated 2026-12-19.
 
 What is open core and what is a premium module is decided in
 `docs/adr/0002-modules-and-tenancy.md`: the open core is a complete carrier
@@ -35,7 +35,7 @@ that swap the backend behind a route, never the route.
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| To be chosen | One of the items below | |
+| Settlements | Driver settlements and invoice delivery (decisions ST1 to ST16 and IV1 to IV6, approved 2026-12-19). First, pay methods: percent of the loads' revenue by line type (shared by loaded miles over relay trips), hourly (trip times or hours entered) and flat per trip, beside per-mile pay. Then statements per driver per pay period (terminal pay schedules), one-off adjustments and advances, recurring and balance deductions, escrow accounts, approval locking what they count, negative balances carried forward, the 15-day pay clock for leased owner-operators, and the driver's own view. Then the invoice PDF and delivery: per-customer method (email with the required documents in one PDF, portal, mail, none for record-only invoices), and a log of every send. Supplemental invoices, short pays and summary invoices move to a Receivables item with factoring (ST1) | #50 |
 
 After those: the previous version's backlog items the scope catalog marks
 "Backfill" (settlements #396, permits #399, insurance #400, scale tickets
@@ -55,7 +55,9 @@ Those numbers are the old repository's issues. Slotted with them:
   the documents the customer requires attached (R24 and review D3), a portal
   upload recorded by hand with its date and confirmation number, or EDI 210
   through the premium EDI module; each send is recorded on the invoice. Moved here from R25 on
-  2026-12-12; its email path uses R26's outbound email.
+  2026-12-12; its email path uses R26's outbound email. Now the Settlements item under Next; supplemental
+  invoices, partial payments, short pays and summary invoices became a
+  Receivables item after it, with factoring (decision ST1, 2026-12-19).
 - **Built-in accounting (design first).** Accounts, payments, receivables and
   payables behind a backend contract (ADR 0002 section 3), so QuickBooks
   Online or Xero can later be a premium backend behind the same routes.

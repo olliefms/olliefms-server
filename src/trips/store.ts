@@ -20,10 +20,14 @@ import {
   type CancelReason,
   driver,
   facility,
+  invoice,
+  invoiceLine,
   load,
+  loadRateItem,
   loadStop,
   PAY_RATE_FIELDS,
   type PayRateField,
+  type RateItemType,
   type StopType,
   type TripStatus,
   type TripStopKind,
@@ -31,6 +35,7 @@ import {
   trailer,
   trip,
   tripNumberCounter,
+  tripPaidHours,
   tripPaySnapshot,
   tripStop,
   tripTrailer,
@@ -112,6 +117,20 @@ export type TripDriver = {
   terminalRates: PayRateColumns | null;
   // The rates as they resolved at dispatch; null before dispatch.
   snapshot: { rates: PayRateColumns; sources: Record<string, string | null> } | null;
+  // Hours entered for hourly pay (ST4); null: from the trip's own times.
+  paidHours: number | null;
+};
+
+// A load the trip carries, with what percent pay (ST3) is worked out from:
+// its revenue by line type (the live invoice's lines once invoiced, the
+// load's own before) and the live trips carrying it, with their loaded miles,
+// so a load split over relay trips is shared by miles.
+export type TripLoadRevenue = {
+  loadId: string;
+  loadNumber: string;
+  source: "invoice" | "load";
+  byType: Partial<Record<RateItemType, number>>;
+  carriers: Array<{ tripId: string; loadedMiles: number | null }>;
 };
 
 export type TripRecord = TripRow & {
@@ -119,6 +138,7 @@ export type TripRecord = TripRow & {
   drivers: TripDriver[];
   trailers: Array<{ id: string; unitNumber: string }>;
   stops: TripStopRecord[];
+  loads: TripLoadRevenue[];
 };
 
 // A stop of a trip being written: one of a load's planned stops, or one of
@@ -156,6 +176,9 @@ export type TripInput = {
   notes?: string | null | undefined;
   internalNotes?: string | null | undefined;
   payRates?: PayRatesPatch | undefined;
+  // Hours each driver is paid for under hourly pay; null clears an entry.
+  // PATCH only.
+  paidHours?: Array<{ driverId: string; hours: number | null }> | undefined;
   stops?: TripStopInput[] | undefined;
 };
 export type TripPatch = TripInput;
@@ -318,6 +341,7 @@ async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripS
 }
 
 const rateColumns = (t: typeof driver | typeof terminal | typeof tripPaySnapshot) => ({
+  payMethod: t.payMethod,
   loadedRatePerMile: t.loadedRatePerMile,
   deadheadRatePerMile: t.deadheadRatePerMile,
   extraStopFee: t.extraStopFee,
@@ -325,7 +349,70 @@ const rateColumns = (t: typeof driver | typeof terminal | typeof tripPaySnapshot
   freeDwellMinutes: t.freeDwellMinutes,
   lateGraceMinutes: t.lateGraceMinutes,
   tonuPay: t.tonuPay,
+  revenuePercent: t.revenuePercent,
+  fuelSurchargePercent: t.fuelSurchargePercent,
+  accessorialPercent: t.accessorialPercent,
+  hourlyRate: t.hourlyRate,
+  flatPerTrip: t.flatPerTrip,
 });
+
+// The rates of a left-joined terminal. Drizzle turns a joined object into
+// null when its FIRST column is null, whatever the others hold, so the
+// terminal's id leads: a terminal with no per-mile rate but other rates set
+// still has them.
+const joinedTerminalRates = () => ({ terminalId: terminal.id, ...rateColumns(terminal) });
+
+// What percent pay needs of each load: its revenue by line type and the live
+// trips that carry it.
+async function loadRevenue(db: Pick<Tx, "select">, loadIds: string[]): Promise<TripLoadRevenue[]> {
+  if (!loadIds.length) return [];
+  const loads = await db
+    .select({ id: load.id, loadNumber: load.loadNumber, invoiceId: load.invoiceId })
+    .from(load)
+    .where(inArray(load.id, loadIds));
+  const invoiceIds = loads.map((l) => l.invoiceId).filter((v): v is string => v !== null);
+  const invoiced = invoiceIds.length
+    ? await db
+        .select({ loadId: invoice.loadId, type: invoiceLine.type, amount: invoiceLine.amount })
+        .from(invoiceLine)
+        .innerJoin(invoice, eq(invoice.id, invoiceLine.invoiceId))
+        .where(inArray(invoiceLine.invoiceId, invoiceIds))
+    : [];
+  const open = loads.filter((l) => l.invoiceId === null).map((l) => l.id);
+  const booked = open.length
+    ? await db
+        .select({ loadId: loadRateItem.loadId, type: loadRateItem.type, amount: loadRateItem.amount })
+        .from(loadRateItem)
+        .where(inArray(loadRateItem.loadId, open))
+    : [];
+  const rows = await db
+    .select({ loadId: loadStop.loadId, tripId: trip.id, loadedMiles: trip.loadedMiles })
+    .from(tripStop)
+    .innerJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
+    .innerJoin(trip, eq(trip.id, tripStop.tripId))
+    .where(and(inArray(loadStop.loadId, loadIds), isNull(trip.cancelledAt), isNull(tripStop.skippedAt)));
+  const carriers = rows.filter(
+    (r, i) => rows.findIndex((x) => x.loadId === r.loadId && x.tripId === r.tripId) === i,
+  );
+  return loads.map((l) => {
+    const byType: Partial<Record<RateItemType, number>> = {};
+    for (const line of [...invoiced, ...booked].filter((x) => x.loadId === l.id)) {
+      byType[line.type] = Math.round(((byType[line.type] ?? 0) + Number(line.amount)) * 100) / 100;
+    }
+    return {
+      loadId: l.id,
+      loadNumber: l.loadNumber,
+      source: l.invoiceId === null ? "load" : "invoice",
+      byType,
+      carriers: carriers
+        .filter((c) => c.loadId === l.id)
+        .map((c) => ({
+          tripId: c.tripId,
+          loadedMiles: c.loadedMiles === null ? null : Number(c.loadedMiles),
+        })),
+    };
+  });
+}
 
 async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<TripRecord[]> {
   if (!rows.length) return [];
@@ -347,7 +434,7 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
           name: driver.name,
           rates: rateColumns(driver),
           terminalId: terminal.id,
-          terminalRates: rateColumns(terminal),
+          terminalRates: joinedTerminalRates(),
         })
         .from(driver)
         .leftJoin(terminal, eq(terminal.id, driver.terminalId))
@@ -369,9 +456,20 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
     })
     .from(tripPaySnapshot)
     .where(inArray(tripPaySnapshot.tripId, ids));
+  const hours = await db
+    .select({ tripId: tripPaidHours.tripId, driverId: tripPaidHours.driverId, hours: tripPaidHours.hours })
+    .from(tripPaidHours)
+    .where(inArray(tripPaidHours.tripId, ids));
+  // A skipped stop carries nothing (TR4): its load is not this trip's to share.
+  const carried = stops.filter((s) => s.skippedAt === null);
+  const loadIds = [
+    ...new Set(carried.map((s) => s.loadStop?.loadId).filter((v): v is string => v !== undefined)),
+  ];
+  const revenue = await loadRevenue(db, loadIds);
   const driverOf = (tripId: string, id: string | null): TripDriver[] => {
     const d = id === null ? undefined : drivers.find((x) => x.id === id);
     const snap = snapshots.find((x) => x.tripId === tripId && x.driverId === id);
+    const entered = hours.find((x) => x.tripId === tripId && x.driverId === id);
     return d
       ? [
           {
@@ -380,6 +478,7 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
             rates: d.rates,
             terminalRates: d.terminalId ? d.terminalRates : null,
             snapshot: snap ? { rates: snap.rates, sources: snap.sources } : null,
+            paidHours: entered ? Number(entered.hours) : null,
           },
         ]
       : [];
@@ -394,6 +493,15 @@ async function withChildren(db: Pick<Tx, "select">, rows: TripRow[]): Promise<Tr
         .filter((x) => x.tripId === row.id)
         .map((x) => ({ id: x.id, unitNumber: x.unitNumber })),
       stops: stops.filter((s) => s.tripId === row.id),
+      loads: (() => {
+        const mine = new Set(
+          carried
+            .filter((s) => s.tripId === row.id)
+            .map((s) => s.loadStop?.loadId)
+            .filter((v): v is string => v !== undefined),
+        );
+        return revenue.filter((r) => mine.has(r.loadId));
+      })(),
     };
   });
 }
@@ -1256,6 +1364,27 @@ export async function updateTrip(
       changed.push("stops");
     }
   }
+  // The crew after this write; a driver cleared from the trip is null here.
+  const crew = [
+    "driverId" in next ? next.driverId : before.driverId,
+    "coDriverId" in next ? next.coDriverId : before.coDriverId,
+  ];
+  // Hours entered for a driver taken off the trip go with them, so they don't
+  // come back if the driver is put back on later.
+  if (changed.includes("driverId") || changed.includes("coDriverId")) {
+    const stay = crew.filter((d): d is string => d !== null && d !== undefined);
+    const gone = await tx
+      .delete(tripPaidHours)
+      .where(
+        and(eq(tripPaidHours.tripId, id), stay.length ? notInArray(tripPaidHours.driverId, stay) : undefined),
+      )
+      .returning({ driverId: tripPaidHours.driverId });
+    if (gone.length && !changed.includes("paidHours")) changed.push("paidHours");
+  }
+  if (patch.paidHours !== undefined) {
+    if ((await writePaidHours(tx, id, crew, patch.paidHours)) && !changed.includes("paidHours"))
+      changed.push("paidHours");
+  }
   if (!changed.length) return was;
   const changesHere = changed.filter((c) => !["notes", "internalNotes", "tripNumber"].includes(c));
   if (changesHere.length) closed(before, "change it");
@@ -1280,6 +1409,43 @@ export async function updateTrip(
   const record = await tripUpdated(tx, actor, was, changed);
   if (progress.delivered) await dispatchNext(tx, actor, progress.row, now);
   return record;
+}
+
+// Sets or clears the hours entered for hourly pay; true when any changed.
+// Only the trip's own drivers (after this write) may have hours.
+async function writePaidHours(
+  tx: Tx,
+  tripId: string,
+  crew: Array<string | null | undefined>,
+  entries: Array<{ driverId: string; hours: number | null }>,
+): Promise<boolean> {
+  const seen = new Set<string>();
+  let changed = false;
+  for (const e of entries) {
+    if (seen.has(e.driverId)) throw badInput(`paidHours names driver ${e.driverId} twice`);
+    seen.add(e.driverId);
+    const [current] = await tx
+      .select({ hours: tripPaidHours.hours })
+      .from(tripPaidHours)
+      .where(and(eq(tripPaidHours.tripId, tripId), eq(tripPaidHours.driverId, e.driverId)));
+    if (e.hours === null) {
+      if (!current) continue;
+      await tx
+        .delete(tripPaidHours)
+        .where(and(eq(tripPaidHours.tripId, tripId), eq(tripPaidHours.driverId, e.driverId)));
+      changed = true;
+      continue;
+    }
+    if (!crew.includes(e.driverId)) throw badInput(`paidHours: driver ${e.driverId} is not on the trip`);
+    const hours = e.hours.toFixed(2);
+    if (current && Number(current.hours) === Number(hours)) continue;
+    await tx
+      .insert(tripPaidHours)
+      .values({ tripId, driverId: e.driverId, hours })
+      .onConflictDoUpdate({ target: [tripPaidHours.tripId, tripPaidHours.driverId], set: { hours } });
+    changed = true;
+  }
+  return changed;
 }
 
 const STRUCTURAL = [
@@ -1516,7 +1682,7 @@ async function snapshotPay(tx: Tx, row: TripRow) {
       id: driver.id,
       rates: rateColumns(driver),
       terminalId: terminal.id,
-      terminalRates: rateColumns(terminal),
+      terminalRates: joinedTerminalRates(),
     })
     .from(driver)
     .leftJoin(terminal, eq(terminal.id, driver.terminalId))

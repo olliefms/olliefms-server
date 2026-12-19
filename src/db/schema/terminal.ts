@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { boolean, check, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { facility } from "./facility.js";
-import { payRateColumns } from "./payRates.js";
+import { payRateChecks, payRateColumns } from "./payRates.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN } from "./tenant.js";
 
@@ -38,6 +38,7 @@ export const terminal = pgTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [
+    ...payRateChecks("terminal", table),
     index("terminal_facility_idx").on(table.facilityId),
     uniqueIndex("terminal_name_unique").on(TENANT_COLUMN, sql`lower(${table.name})`),
     uniqueIndex("terminal_one_default").on(TENANT_COLUMN, table.isDefault).where(sql`${table.isDefault}`),

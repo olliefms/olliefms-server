@@ -386,6 +386,13 @@
       "when": 1797631096847,
       "tag": "0054_trailer_unit_per_owner",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797639510593,
+      "tag": "0055_pay_methods",
+      "breakpoints": true
     }
   ]
 }

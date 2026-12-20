@@ -1,12 +1,14 @@
-import { and, asc, eq, gt, ilike, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, ilike, inArray, isNull, lt, max, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
   customer,
   type InvoiceStatus,
   invoice,
+  invoiceDelivery,
   invoiceLine,
   invoiceNumberCounter,
+  invoiceRendition,
   load,
   loadRateItem,
 } from "../db/schema/index.js";
@@ -40,7 +42,14 @@ export const INVOICE_KIND = "invoice" as const;
 
 export type InvoiceRow = typeof invoice.$inferSelect;
 export type InvoiceLineRow = typeof invoiceLine.$inferSelect;
-export type InvoiceRecord = InvoiceRow & { loadNumber: string; lines: InvoiceLineRow[] };
+export type InvoiceRecord = InvoiceRow & {
+  loadNumber: string;
+  lines: InvoiceLineRow[];
+  // The latest PDF's version (src/invoices/delivery.ts), and when it was
+  // last sent or recorded as sent.
+  pdfVersion: number | null;
+  lastSentAt: Date | null;
+};
 
 export type InvoiceInput = {
   loadId: string;
@@ -370,10 +379,25 @@ async function withLines(
       ),
     )
     .orderBy(asc(invoiceLine.invoiceId), asc(invoiceLine.position));
+  const ids = rows.map((r) => r.row.id);
+  const versions = await db
+    .select({ invoiceId: invoiceRendition.invoiceId, version: max(invoiceRendition.version) })
+    .from(invoiceRendition)
+    .where(inArray(invoiceRendition.invoiceId, ids))
+    .groupBy(invoiceRendition.invoiceId);
+  const sent = await db
+    .select({ invoiceId: invoiceDelivery.invoiceId, at: max(invoiceDelivery.updatedAt) })
+    .from(invoiceDelivery)
+    .where(
+      and(inArray(invoiceDelivery.invoiceId, ids), inArray(invoiceDelivery.status, ["sent", "recorded"])),
+    )
+    .groupBy(invoiceDelivery.invoiceId);
   return rows.map(({ row, loadNumber }) => ({
     ...row,
     loadNumber,
     lines: lines.filter((l) => l.invoiceId === row.id),
+    pdfVersion: versions.find((v) => v.invoiceId === row.id)?.version ?? null,
+    lastSentAt: sent.find((v) => v.invoiceId === row.id)?.at ?? null,
   }));
 }
 

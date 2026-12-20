@@ -7,6 +7,7 @@ import { PostgresRateLimiter } from "./core/http/pgLimiter.js";
 import { createDb, type Db } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
 import { getSetting, settings } from "./db/schema/settings.js";
+import { blobStoreFor } from "./documents/blobStore.js";
 import { accessPruneHandler, queueAccessPrune } from "./documents/prune.js";
 import { driverProfileIdFor } from "./drivers/store.js";
 import { emailHandler, emailPruneHandler, queueEmailPrune } from "./email/send.js";
@@ -62,7 +63,7 @@ export function jobHandlers(
     notificationsPruneHandler(db, n),
     pushHandler(db, n),
     webhookHandler(db, { config: n }),
-    emailHandler(db, { config }),
+    emailHandler(db, { config, blobs: blobStoreFor(config.documents) }),
     emailPruneHandler(db, config),
     trackingTickHandler(db, { config, ...(opts.wake ? { wake: opts.wake } : {}) }),
     trackingWebhookHandler(db, { config }),

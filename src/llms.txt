@@ -156,6 +156,7 @@ cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLe
 holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`
 holders); `trailer.added_by_driver` (`trailerId`, `unitNumber`, `ownerName`; to `assets:write` holders);
 `trailer.moved_by_driver` (`trailerId`, `truckNumber`, `fromTruckNumber`; to `trips:read` holders);
+`invoice.delivery_failed` (`invoiceNumber`, `loadNumber`, `reason`; to `loads:invoice` holders);
 `settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `settlement.pay_due` (`number`,
 `dueOn`, `netPay`, `driverName`), `escrow.interest_due` and `escrow.return_due` (`accountName`, `balance`, `dueOn`;
 once a day to `driver-settlements:read` holders); `webhook.disabled` (to the webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
@@ -610,6 +611,18 @@ corrected and invoiced anew; a paid invoice is refused (409 `invoice-paid`). A v
 `invoice-void`). PUT /v1/invoices/{id}/payment `{paidOn}` records payment in full (status `paid`); DELETE takes it
 off. `overdue` is true for an issued invoice whose `dueOn` is before today where the fleet is.
 
+Invoice PDF and delivery: an invoice is rendered as a PDF at issue and again when a PATCH changes what it prints; the
+invoice shows `pdf {version, url}` (with `rates:read`) and `lastSentAt`. GET /v1/invoices/{id}/pdf (`?version=`; needs
+`loads:read` and `rates:read`). A customer's `invoiceDelivery {method email|portal|mail|none (null: email when it has
+invoiceEmails, else portal), effectiveMethod, autoSend, attachments combined|separate, portalUrl, portalNotes}`; PATCH
+changes only the fields given. POST /v1/invoices/{id}/send `{method?, to?, reference?, sentOn?, note?}`
+(`loads:invoice`; 201 a delivery): email queues one message per address with the PDF and the customer's required
+documents (one combined PDF or separate files), status queued then sent or failed; portal and mail record a sending
+done by hand (status recorded). 409 `invoice-void`, `delivery-none`, `delivery-unavailable`, `documents-missing`,
+`no-recipients`, `email-off`, `attachments-too-large` (over 20 MB). POST /v1/invoices `{..., send: true}` issues and
+emails in one call (409 `delivery-not-email` for other methods); a customer with `autoSend` is emailed on issue. GET
+/v1/invoices/{id}/deliveries lists every sending, newest first.
+
 ## Expenses
 
 One ledger for every cost: `category` fuel|toll|scale|lumper|parking|repair|parts|supplies|permit|wash|other. GET
@@ -653,6 +666,8 @@ record an expense pays for; the expense must be on its truck or trailer (filled 
 A settlement statement is a driver's pay for a period. GET /v1/settlements (cursor pages, newest first; filters
 `driverId`, `status` draft|approved|paid) and GET /v1/settlements/{id} (`driver-settlements:read`; with
 `driver-settlements:read:self` only the caller's own approved and paid ones, without `internalNotes` and `held`).
+GET /v1/settlements/{id}/pdf: the same statement as a PDF (a draft marked as one; percent pay lines list each load's
+rated revenue and the driver's share).
 A statement: `number` (ST-YYYY-NNNN, from approval), `status`, `driverId`, `periodStart`, `periodEnd`, `payDate`,
 `driverNotes`, `internalNotes`, `earnings`, `deductions`, `netPay`, `carriedOut`, `lines`, `held`, `skipped`,
 `incompleteTripIds`, `escrow` balances, `approved`, `payment`. A line: `kind`

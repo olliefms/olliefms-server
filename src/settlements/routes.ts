@@ -15,6 +15,7 @@ import {
   SETTLEMENT_PAY_METHODS,
   SETTLEMENT_STATUSES,
 } from "../db/schema/index.js";
+import { contentDisposition } from "../documents/routes.js";
 import { caller, IDEMPOTENT, idField, idOf, keyResponses, optionalLine } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
@@ -31,6 +32,7 @@ import {
   presentSettlement,
   settlementListFilter,
 } from "../policy/settlements.js";
+import { renderSettlementPdf } from "./pdf.js";
 import {
   approveSettlement,
   checkSchedule,
@@ -479,6 +481,23 @@ const getSettlementRoute = classifyRoute(
     summary: "Read a settlement statement",
     request: { params: Id },
     responses: { 200: ok("The statement", Settlement), 404: missing("statement") },
+  }),
+  scoped(...READ),
+);
+
+const settlementPdfRoute = classifyRoute(
+  createRoute({
+    tags: ["settlements"],
+    middleware: [requireScope(...READ)],
+    method: "get",
+    path: "/v1/settlements/{id}/pdf",
+    operationId: "settlements.pdf",
+    summary: "Download a settlement statement as a PDF",
+    description:
+      "What the driver is shown: never internal notes or held items. A driver gets their own approved and " +
+      "paid statements; a draft prints marked as a draft.",
+    request: { params: Id },
+    responses: { 200: { description: "The PDF" }, 404: missing("statement") },
   }),
   scoped(...READ),
 );
@@ -984,6 +1003,23 @@ export function mountSettlementRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     const row = id ? await findSettlement(deps.db, id) : undefined;
     if (!row || !canReadSettlement(p, row)) throw noSuch("Statement");
     return c.json(presentSettlement(p, row) as SettlementBody, 200);
+  });
+
+  app.openapi(settlementPdfRoute, async (c) => {
+    const p = caller(c);
+    const id = idParam(c);
+    const row = id ? await findSettlement(deps.db, id) : undefined;
+    if (!row || !canReadSettlement(p, row)) throw noSuch("Statement");
+    const pdf = await renderSettlementPdf(deps.db, row);
+    const name = `Settlement-${row.settlementNumber ?? "draft"}-${row.driverName}.pdf`;
+    return c.body(pdf as Uint8Array<ArrayBuffer>, 200, {
+      "content-type": "application/pdf",
+      "content-length": String(pdf.byteLength),
+      "content-disposition": contentDisposition(name),
+      "cache-control": "private, no-cache",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+    });
   });
 
   app.openapi(createSettlementRoute, async (c) => {

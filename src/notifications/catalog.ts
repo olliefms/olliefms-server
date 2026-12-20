@@ -165,6 +165,15 @@ export const NOTIFICATION_TYPES = {
       `${d.ownerName ? `${str(d.ownerName)}'s trailer. ` : ""}A driver hooked it; the records had it on truck ${str(d.fromTruckNumber)}.`,
     path: (_e, d) => `/trailers/${str(d.trailerId)}`,
   },
+  "invoice.delivery_failed": {
+    scopes: [SCOPE.loadsInvoice],
+    webhook: true,
+    urgency: "high",
+    title: (d) => `Invoice ${str(d.invoiceNumber, "")} was not delivered`.replace("  ", " "),
+    body: (d) =>
+      `Load ${str(d.loadNumber, "?")}: ${str(d.reason, "the email could not be sent")}. Check the address and send it again.`,
+    path: (e) => `/invoices/${e.id}`,
+  },
   "settlement.approved": {
     scopes: [SCOPE.driverSettlementsReadSelf, SCOPE.driverSettlementsRead],
     webhook: true,

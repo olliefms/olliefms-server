@@ -37,6 +37,8 @@ export type InvoiceView = {
   payment: { paidOn: string; recordedAt: string; recordedBy: string } | null;
   voided: { reason: string; voidedAt: string; voidedBy: string } | null;
   documentsWaived: { reason: string } | null;
+  pdf: { version: number; url: string } | null;
+  lastSentAt: string | null;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -57,11 +59,13 @@ const BASE = fields<InvoiceView>()(
   "payment",
   "voided",
   "documentsWaived",
+  "lastSentAt",
   "createdBy",
   "createdAt",
   "updatedAt",
 );
-const RATES = fields<InvoiceView>()("lines", "total");
+// The PDF prints the lines and total, so it is shown with them.
+const RATES = fields<InvoiceView>()("lines", "total", "pdf");
 const NOTHING = fields<InvoiceView>()();
 
 export const invoiceFieldMask = (p: SignedIn) =>
@@ -73,6 +77,8 @@ export const invoiceFieldMask = (p: SignedIn) =>
 export const canReadInvoices = (p: SignedIn) => reachOf(p, SCOPE.loadsRead).kind === "all";
 export const canReadInvoice = (p: SignedIn) =>
   canReadInvoices(p) && inReach(reachOf(p, SCOPE.loadsRead), { driverProfileIds: [], truckId: null });
+// The PDF prints what the invoice bills: rates:read as well.
+export const canReadInvoicePdf = (p: SignedIn) => canReadInvoice(p) && hasScope(p.scopes, SCOPE.ratesRead);
 
 function viewOf(row: InvoiceRecord, today: string): InvoiceView {
   return {
@@ -118,6 +124,8 @@ function viewOf(row: InvoiceRecord, today: string): InvoiceView {
         ? { reason: row.voidReason, voidedAt: row.voidedAt.toISOString(), voidedBy: row.voidedBy }
         : null,
     documentsWaived: row.documentsWaivedReason ? { reason: row.documentsWaivedReason } : null,
+    pdf: row.pdfVersion ? { version: row.pdfVersion, url: `/v1/invoices/${row.id}/pdf` } : null,
+    lastSentAt: row.lastSentAt?.toISOString() ?? null,
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

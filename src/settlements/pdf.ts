@@ -1,0 +1,118 @@
+import type { Db } from "../db/client.js";
+import { getBrand, logoBytes } from "../email/brand.js";
+import { money, PdfWriter } from "../pdf/document.js";
+import { settlementViewOf } from "../policy/settlements.js";
+import type { SettlementRecord } from "./store.js";
+
+// A settlement statement as a PDF (decision ST15): what the driver is shown,
+// never the office's internal notes or held items. A draft prints as a draft.
+
+const usDate = (day: string) => {
+  const [y, m, d] = day.split("-");
+  return `${m}/${d}/${y}`;
+};
+
+const LABEL: Record<string, string> = {
+  trip_pay: "Trip pay",
+  reimbursement: "Reimbursement",
+  adjustment: "Adjustment",
+  deduction: "Deduction",
+  carried_balance: "Carried balance",
+  expense_deduction: "Expense charged back",
+};
+
+export async function renderSettlementPdf(
+  db: Pick<Db, "select">,
+  row: SettlementRecord,
+): Promise<Uint8Array> {
+  const v = settlementViewOf(row);
+  const brand = await getBrand(db);
+  const logo = await logoBytes(db);
+  const draft = v.approved === null;
+  const title = draft ? "DRAFT STATEMENT" : "SETTLEMENT";
+  const w = await PdfWriter.open(
+    `${draft ? "Draft statement" : `Settlement ${v.number}`} - ${v.driverName}`,
+    `${brand.name} settlement ${v.number ?? "(draft)"} for ${v.driverName}`,
+  );
+  const facts: Array<[string, string]> = [];
+  if (v.number) facts.push(["Statement", v.number]);
+  facts.push(
+    ["Period", `${usDate(v.periodStart)} - ${usDate(v.periodEnd)}`],
+    ["Pay date", usDate(v.payDate)],
+  );
+  if (v.payment) facts.push(["Paid", `${usDate(v.payment.paidOn)} (${v.payment.method})`]);
+  await w.header(
+    { name: brand.name, logo: logo ? { bytes: logo.bytes, mediaType: logo.mediaType } : null },
+    title,
+    facts,
+  );
+  w.blocks(["Pay to", [v.driverName]]);
+  if (draft) w.paragraph("Draft: not approved yet. Amounts can still change.");
+
+  const rows: string[][] = [];
+  for (const l of v.lines) {
+    const due = l.due !== null && l.amount !== null && Math.abs(l.due) !== Math.abs(l.amount);
+    rows.push([
+      usDate(l.occurredOn),
+      LABEL[l.kind] ?? l.kind,
+      `${l.description}${due ? ` (due ${money(Math.abs(l.due ?? 0))})` : ""}`,
+      l.amount === null ? "" : money(l.amount),
+    ]);
+    // The rated freight bill behind percent pay (ST15).
+    const revenue = (l.detail?.loadRevenue ?? []) as Array<Record<string, unknown>>;
+    for (const r of revenue) {
+      const total = Number(r.revenue ?? 0) + Number(r.fuelSurcharge ?? 0) + Number(r.accessorial ?? 0);
+      const share = Number(r.share ?? 1);
+      rows.push([
+        "",
+        "",
+        `  Load ${String(r.loadNumber ?? "")}: revenue ${money(total)}${share < 1 ? `, your share ${(share * 100).toFixed(0)}%` : ""}`,
+        "",
+      ]);
+    }
+  }
+  w.heading("Pay and deductions");
+  w.table(
+    [
+      { label: "Date", width: 70 },
+      { label: "Item", width: 96 },
+      { label: "Description", width: 270 },
+      { label: "Amount", width: 80, align: "right" },
+    ],
+    rows,
+  );
+  w.totals([
+    ["Earnings", money(v.earnings)],
+    ["Deductions", money(-v.deductions)],
+    ...(v.carriedOut > 0
+      ? ([["Carried to next statement", money(v.carriedOut)]] as Array<[string, string]>)
+      : []),
+    ["Net pay", money(v.netPay)],
+  ]);
+  if (v.skipped.length) {
+    w.heading("Not taken this time");
+    w.table(
+      [
+        { label: "Item", width: 166 },
+        { label: "Description", width: 270 },
+        { label: "Due", width: 80, align: "right" },
+      ],
+      v.skipped.map((l) => [LABEL[l.kind] ?? l.kind, l.description, money(Math.abs(l.due ?? 0))]),
+    );
+  }
+  if (v.escrow.length) {
+    w.heading("Escrow");
+    w.table(
+      [
+        { label: "Account", width: 436 },
+        { label: "Balance", width: 80, align: "right" },
+      ],
+      v.escrow.map((e) => [e.name, money(e.balance)]),
+    );
+  }
+  if (v.driverNotes) {
+    w.heading("Notes");
+    w.paragraph(v.driverNotes);
+  }
+  return w.bytes();
+}

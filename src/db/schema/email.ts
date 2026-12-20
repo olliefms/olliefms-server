@@ -26,14 +26,21 @@ export type EmailStatus = (typeof EMAIL_STATUSES)[number];
 
 // What a message is for: the caller names it, so the log can be read by
 // purpose and a later inbound path can file replies.
-export const EMAIL_PURPOSES = ["test", "tracking.link", "tracking.update", "tracking.confirm"] as const;
+export const EMAIL_PURPOSES = [
+  "test",
+  "tracking.link",
+  "tracking.update",
+  "tracking.confirm",
+  "invoice",
+] as const;
 export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
 
-export type EmailAttachment = {
-  // Only the tenant's logo for now, inline as cid:logo.
-  kind: "brand-logo";
-  cid: string;
-};
+export type EmailAttachment =
+  // The tenant's logo, inline as cid:logo.
+  | { kind: "brand-logo"; cid: string }
+  // An invoice delivery's files, built when the message is sent
+  // (src/invoices/delivery.ts).
+  | { kind: "invoice-delivery"; deliveryId: string };
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 

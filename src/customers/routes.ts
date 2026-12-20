@@ -4,7 +4,7 @@ import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { DOCUMENT_TYPES, REQUIRABLE_TYPES } from "../db/schema/index.js";
+import { DOCUMENT_TYPES, INVOICE_DELIVERY_METHODS, REQUIRABLE_TYPES } from "../db/schema/index.js";
 import { fleetToday } from "../fleet/common.js";
 import { authorityFor, caller, IDEMPOTENT, idOf, keyResponses, optionalLine } from "../fleet/http.js";
 import { address, addressInput } from "../http/address.js";
@@ -59,6 +59,18 @@ const Customer = z
         "Document types an invoice for this customer needs on the load first (409 documents-missing)",
     }),
     podFromBol: z.boolean().openapi({ description: "A BOL stands in for a missing POD" }),
+    invoiceDelivery: z
+      .object({
+        method: z.enum(INVOICE_DELIVERY_METHODS).nullable().openapi({
+          description: "Null: email when the customer has invoice addresses, else portal",
+        }),
+        effectiveMethod: z.enum(INVOICE_DELIVERY_METHODS).openapi({ description: "The method in use" }),
+        autoSend: z.boolean(),
+        attachments: z.enum(["combined", "separate"]),
+        portalUrl: z.string().nullable(),
+        portalNotes: z.string().nullable(),
+      })
+      .openapi({ description: "How invoices reach this customer (docs/operations/invoice-delivery.md)" }),
     archived: z.boolean(),
     archivedAt: z.string().datetime().nullable(),
     createdBy: z.string().openapi({ description: "The principal that created it" }),
@@ -111,6 +123,28 @@ const fieldsIn = {
         "Replaces the whole list. Left out on create: the fleet default (GET /v1/settings/required-documents)",
     }),
   podFromBol: z.boolean(),
+  invoiceDelivery: z
+    .object({
+      method: z
+        .enum(["email", "portal", "mail", "none"])
+        .nullable()
+        .optional()
+        .openapi({
+          description:
+            "email, portal (uploaded by hand), mail (originals), or none (a record of what is owed, never sent). " +
+            "Null: email when the customer has invoice addresses, else portal. factoring and edi are reserved",
+        }),
+      autoSend: z.boolean().optional().openapi({
+        description: "Email the invoice as soon as it is issued (method email only). Default false",
+      }),
+      attachments: z.enum(["combined", "separate"]).optional().openapi({
+        description: "One PDF of the invoice and its documents (default), or each file on its own",
+      }),
+      portalUrl: z.string().url().max(500).nullable().optional(),
+      portalNotes: multiLine(2_000).nullable().optional(),
+    })
+    .strict()
+    .openapi({ description: "Only the fields given change" }),
 };
 
 const CreateBody = z
@@ -126,6 +160,7 @@ const CreateBody = z
     notes: fieldsIn.notes.optional(),
     requiredDocuments: fieldsIn.requiredDocuments.optional(),
     podFromBol: fieldsIn.podFromBol.optional(),
+    invoiceDelivery: fieldsIn.invoiceDelivery.optional(),
   })
   .strict()
   .openapi("CustomerCreate");
@@ -143,6 +178,7 @@ const PatchBody = z
     notes: fieldsIn.notes.optional(),
     requiredDocuments: fieldsIn.requiredDocuments.optional(),
     podFromBol: fieldsIn.podFromBol.optional(),
+    invoiceDelivery: fieldsIn.invoiceDelivery.optional(),
     archived: z
       .boolean()
       .optional()

@@ -12,6 +12,7 @@ export * from "./expense.js";
 export * from "./facility.js";
 export * from "./idempotency.js";
 export * from "./idp.js";
+export * from "./invoiceDelivery.js";
 export * from "./job.js";
 export * from "./load.js";
 export * from "./maintenance.js";

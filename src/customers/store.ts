@@ -1,7 +1,12 @@
 import { and, asc, eq, gt, ilike, isNotNull, isNull } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { customer, getTenantSetting, setTenantSetting } from "../db/schema/index.js";
+import {
+  customer,
+  getTenantSetting,
+  type InvoiceDeliveryMethod,
+  setTenantSetting,
+} from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import type { Address } from "../http/address.js";
@@ -29,7 +34,25 @@ export type CustomerInput = {
   // Left out on create: the fleet's default (documentDefaults).
   requiredDocuments?: string[] | undefined;
   podFromBol?: boolean | undefined;
+  // How invoices reach it (decision IV1); only the fields given change.
+  invoiceDelivery?: InvoiceDeliveryInput | undefined;
 };
+
+export type InvoiceDeliveryInput = {
+  method?: InvoiceDeliveryMethod | null | undefined;
+  autoSend?: boolean | undefined;
+  attachments?: "combined" | "separate" | undefined;
+  portalUrl?: string | null | undefined;
+  portalNotes?: string | null | undefined;
+};
+
+const DELIVERY_COLUMNS = {
+  method: "invoiceDeliveryMethod",
+  autoSend: "invoiceAutoSend",
+  attachments: "invoiceAttachments",
+  portalUrl: "invoicePortalUrl",
+  portalNotes: "invoicePortalNotes",
+} as const;
 
 export type CustomerPatch = { [K in keyof CustomerInput]?: CustomerInput[K] | undefined } & {
   archived?: boolean | undefined;
@@ -138,6 +161,11 @@ export async function createCustomer(tx: Tx, actor: SignedIn, input: CustomerInp
         notes: input.notes ?? null,
         requiredDocuments: input.requiredDocuments ?? defaults?.requiredDocuments ?? [],
         podFromBol: input.podFromBol ?? defaults?.podFromBol ?? false,
+        invoiceDeliveryMethod: input.invoiceDelivery?.method ?? null,
+        invoiceAutoSend: input.invoiceDelivery?.autoSend ?? false,
+        invoiceAttachments: input.invoiceDelivery?.attachments ?? "combined",
+        invoicePortalUrl: input.invoiceDelivery?.portalUrl ?? null,
+        invoicePortalNotes: input.invoiceDelivery?.portalNotes ?? null,
         createdBy: actor.principalId,
       })
       .returning(),
@@ -191,6 +219,19 @@ export async function updateCustomer(
   if (patch.creditLimit !== undefined && !sameMoney(moneyColumn(patch.creditLimit), before.creditLimit)) {
     next.creditLimit = moneyColumn(patch.creditLimit);
     changed.push("creditLimit");
+  }
+  if (patch.invoiceDelivery) {
+    let any = false;
+    for (const [key, column] of Object.entries(DELIVERY_COLUMNS) as Array<
+      [keyof InvoiceDeliveryInput, (typeof DELIVERY_COLUMNS)[keyof typeof DELIVERY_COLUMNS]]
+    >) {
+      const value = patch.invoiceDelivery[key];
+      if (value !== undefined && value !== before[column]) {
+        (next as Record<string, unknown>)[column] = value;
+        any = true;
+      }
+    }
+    if (any) changed.push("invoiceDelivery");
   }
   if (patch.archived !== undefined && patch.archived !== (before.archivedAt !== null)) {
     next.archivedAt = patch.archived ? now : null;

@@ -18,7 +18,8 @@ export type OutboundMessage = {
   html: string | null;
   messageId: string;
   headers: Record<string, string>;
-  attachments: Array<{ cid: string; filename: string; contentType: string; content: Buffer }>;
+  // With a cid: shown inline (the logo); without: a file attached.
+  attachments: Array<{ cid?: string; filename: string; contentType: string; content: Buffer }>;
 };
 
 export type SendResult = { response: string };
@@ -99,13 +100,22 @@ export function smtpTransport(s: SmtpSettings, opts: { pinnedAddress?: string } 
           ...(m.html ? { html: m.html } : {}),
           messageId: m.messageId,
           headers: m.headers,
-          attachments: m.attachments.map((a) => ({
-            cid: a.cid,
-            filename: a.filename,
-            contentType: a.contentType,
-            content: a.content,
-            contentDisposition: "inline" as const,
-          })),
+          attachments: m.attachments.map((a) =>
+            a.cid
+              ? {
+                  cid: a.cid,
+                  filename: a.filename,
+                  contentType: a.contentType,
+                  content: a.content,
+                  contentDisposition: "inline" as const,
+                }
+              : {
+                  filename: a.filename,
+                  contentType: a.contentType,
+                  content: a.content,
+                  contentDisposition: "attachment" as const,
+                },
+          ),
         });
         return { response: String(info.response ?? "").slice(0, 300) };
       } catch (err) {

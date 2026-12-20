@@ -37,6 +37,14 @@ export type CustomerView = {
   notes: string | null;
   requiredDocuments: string[];
   podFromBol: boolean;
+  invoiceDelivery: {
+    method: string | null;
+    effectiveMethod: string;
+    autoSend: boolean;
+    attachments: string;
+    portalUrl: string | null;
+    portalNotes: string | null;
+  };
   archived: boolean;
   archivedAt: string | null;
   createdBy: string;
@@ -57,6 +65,7 @@ const ALL = fields<CustomerView>()(
   "notes",
   "requiredDocuments",
   "podFromBol",
+  "invoiceDelivery",
   "archived",
   "archivedAt",
   "createdBy",
@@ -106,6 +115,14 @@ function viewOf(row: CustomerRow, exposure: Exposure | undefined): CustomerView 
     notes: row.notes,
     requiredDocuments: row.requiredDocuments,
     podFromBol: row.podFromBol,
+    invoiceDelivery: {
+      method: row.invoiceDeliveryMethod,
+      effectiveMethod: row.invoiceDeliveryMethod ?? (row.invoiceEmails.length ? "email" : "portal"),
+      autoSend: row.invoiceAutoSend,
+      attachments: row.invoiceAttachments,
+      portalUrl: row.invoicePortalUrl,
+      portalNotes: row.invoicePortalNotes,
+    },
     archived: row.archivedAt !== null,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdBy: row.createdBy,

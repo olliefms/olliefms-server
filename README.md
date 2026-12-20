@@ -556,6 +556,22 @@ are invoiced; see [Documents](#documents-and-driver-resources). Customers carry 
 addresses, MC and DOT numbers and a credit limit, which is shown against what
 the customer owes and has booked but never blocks a load.
 
+Each invoice is rendered as a PDF with the company's name and logo when it is
+issued, and again when its number, dates or notes change; every version is
+kept. Each customer says how its invoices go: by email (one PDF of the invoice
+and the documents the customer requires, or each file apart), through the
+customer's portal or by mail (uploaded or posted by hand, then recorded with
+the confirmation or tracking number), or not at all (`none`: a record of what
+is owed, for a carrier paid on its own settlement after the paperwork goes
+in). Sending is by hand (`POST /v1/invoices/{id}/send`), in one call with
+issue, or automatically on issue for a customer set to. Every sending is
+recorded on the invoice, and a refused email raises
+`invoice.delivery_failed`. Email needs a sender set up (see
+[Email and branding](#email-and-branding)); this adds no setting. Migration
+0057 adds the PDF and delivery tables and the delivery columns on customers.
+The admin guide:
+[docs/operations/invoice-delivery.md](docs/operations/invoice-delivery.md).
+
 Every change to a load changes only the fields it names. Changing a stop's
 notes, for instance, never touches the load's miles or its other stops, and a
 stop keeps its id through every edit. Revenue lines work the same way: an
@@ -853,7 +869,9 @@ environment variable. Migration 0056 adds the settlement, adjustment,
 deduction and escrow tables and the pay schedule columns on terminals. The
 `driver-settlements:*` scopes are now enforced and the `billing` role holds
 `driver-settlements:read` and `:write`; map them in an external identity
-provider's roles. The admin guide:
+provider's roles. A statement downloads as a PDF
+(`GET /v1/settlements/{id}/pdf`), with the rated freight bill behind percent
+pay. The admin guide:
 [docs/operations/settlements.md](docs/operations/settlements.md).
 
 ## Maintenance

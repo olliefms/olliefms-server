@@ -15,6 +15,11 @@ import { uuidv7 } from "../../ids.js";
 import { principal } from "./principal.js";
 import { TENANT_COLUMN } from "./tenant.js";
 
+export const INVOICE_DELIVERY_METHODS = ["email", "portal", "mail", "none", "factoring", "edi"] as const;
+export type InvoiceDeliveryMethod = (typeof INVOICE_DELIVERY_METHODS)[number];
+// Not offered yet: the factoring item and the EDI module switch these on.
+export const RESERVED_DELIVERY_METHODS: readonly InvoiceDeliveryMethod[] = ["factoring", "edi"];
+
 // A bill-to party: the shipper, broker or agent a load is invoiced to. Loads
 // name one. Never deleted: a customer no longer billed is archived, and an
 // archived customer gets no new loads. src/customers/store.ts is the code that
@@ -52,6 +57,18 @@ export const customer = pgTable(
     // (review D3). podFromBol: a BOL stands in for a missing POD.
     requiredDocuments: text("required_documents").array().notNull().default(sql`'{}'::text[]`),
     podFromBol: boolean("pod_from_bol").notNull().default(false),
+    // How invoices reach this customer (decision IV1). Null: email when it
+    // has invoice addresses, else portal. factoring and edi are reserved.
+    invoiceDeliveryMethod: text("invoice_delivery_method", { enum: INVOICE_DELIVERY_METHODS }),
+    // Send on issue (IV4); off: someone presses send.
+    invoiceAutoSend: boolean("invoice_auto_send").notNull().default(false),
+    // One combined PDF, or the invoice and each document apart (IV3).
+    invoiceAttachments: text("invoice_attachments", { enum: ["combined", "separate"] })
+      .notNull()
+      .default("combined"),
+    // Where the office uploads invoices for a portal customer, and how.
+    invoicePortalUrl: text("invoice_portal_url"),
+    invoicePortalNotes: text("invoice_portal_notes"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
       .notNull()
@@ -66,6 +83,10 @@ export const customer = pgTable(
     uniqueIndex("customer_name_active")
       .on(TENANT_COLUMN, sql`lower(${table.name})`)
       .where(sql`${table.archivedAt} is null`),
+    check(
+      "customer_invoice_delivery_known",
+      sql`${table.invoiceDeliveryMethod} is null or ${table.invoiceDeliveryMethod} in (${sql.raw(INVOICE_DELIVERY_METHODS.map((v) => `'${v}'`).join(", "))})`,
+    ),
     index("customer_name_trgm_idx").using("gin", table.name.op("gin_trgm_ops")),
     check(
       "customer_billing_address_whole",

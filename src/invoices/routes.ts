@@ -1,10 +1,13 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { INVOICE_STATUSES, RATE_ITEM_TYPES } from "../db/schema/index.js";
+import { customer, INVOICE_STATUSES, RATE_ITEM_TYPES } from "../db/schema/index.js";
+import { contentDisposition } from "../documents/routes.js";
+import { emailAvailable, emailDomain } from "../email/send.js";
 import { fleetToday } from "../fleet/common.js";
 import {
   authorityFor,
@@ -19,9 +22,18 @@ import { address } from "../http/address.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
-import { canReadInvoice, canReadInvoices, presentInvoice } from "../policy/invoices.js";
+import { canReadInvoice, canReadInvoicePdf, canReadInvoices, presentInvoice } from "../policy/invoices.js";
+import {
+  type DeliveryRow,
+  deliveryMethodOf,
+  findRendition,
+  listDeliveries,
+  renderInvoice,
+  type SendContext,
+  sendInvoice,
+} from "./delivery.js";
 import {
   clearPayment,
   findInvoice,
@@ -91,6 +103,14 @@ const Invoice = z
       .object({ reason: z.string() })
       .nullable()
       .openapi({ description: "Issued without the customer's required documents, and why" }),
+    pdf: z.object({ version: z.number().int(), url: z.string() }).nullable().optional().openapi({
+      description: "The latest PDF of the invoice and where to get it. Answered only with rates:read",
+    }),
+    lastSentAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({ description: "When it was last sent by email, or recorded as sent by portal or mail" }),
     createdBy: z.string().openapi({ description: "The principal that issued it" }),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
@@ -117,9 +137,62 @@ const CreateBody = z
           "Issue even though the customer's required documents are not all on the load, saying why. Recorded on " +
           "the invoice and in its event; ignored when nothing is missing",
       }),
+    send: z
+      .boolean()
+      .optional()
+      .openapi({
+        description:
+          "Issue and send in one call, by email to the customer's invoice addresses. Left out: sent only when the " +
+          "customer is set to send automatically (invoiceDelivery.autoSend) and its method is email",
+      }),
   })
   .strict()
   .openapi("InvoiceCreate");
+
+const SendBody = z
+  .object({
+    method: z.enum(["email", "portal", "mail"]).optional().openapi({
+      description: "Left out: the customer's method. portal and mail record a sending done by hand",
+    }),
+    to: z
+      .array(z.string().email().max(254))
+      .min(1)
+      .max(20)
+      .optional()
+      .openapi({ description: "Email: these addresses instead of the invoice's" }),
+    reference: singleLine(200).nullable().optional().openapi({
+      description: "Portal or mail: the confirmation or tracking number",
+    }),
+    sentOn: day("Portal or mail: the day it went. Left out: today").optional(),
+    note: multiLine(2_000).nullable().optional().openapi({
+      description: "Email: a line added to the message. Portal or mail: a note on the record",
+    }),
+  })
+  .strict()
+  .openapi("InvoiceSend");
+
+const Delivery = z
+  .object({
+    id: z.string(),
+    method: z.enum(["email", "portal", "mail", "none", "factoring", "edi"]),
+    status: z.enum(["queued", "sent", "failed", "recorded"]).openapi({
+      description:
+        "Email: queued, then sent once every message is, or failed (with failure). portal and mail: recorded",
+    }),
+    failure: z.string().nullable(),
+    recipients: z.array(z.string()),
+    packaging: z.enum(["combined", "separate"]),
+    files: z.array(z.string()).openapi({ description: "What went: the invoice first, then each document" }),
+    documentIds: z.array(z.string()),
+    pdfVersion: z.number().int().openapi({ description: "The invoice PDF's version that went" }),
+    reference: z.string().nullable(),
+    sentOn: z.string().nullable(),
+    note: z.string().nullable(),
+    createdBy: z.string().nullable(),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .openapi("InvoiceDelivery");
 
 const PatchBody = z
   .object({
@@ -316,6 +389,73 @@ const unpayRoute = classifyRoute(
   write,
 );
 
+const PdfQuery = z.object({
+  version: z.coerce.number().int().min(1).optional().openapi({ description: "Left out: the latest" }),
+});
+
+const pdfRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/invoices/{id}/pdf",
+    tags: ["invoices"],
+    operationId: "invoices.pdf",
+    summary: "Download the invoice as a PDF",
+    description:
+      "The PDF rendered when the invoice was issued, or again after its number, dates or notes changed; every " +
+      "version is kept, so what a customer was sent can be shown. Needs rates:read as well, since it prints " +
+      "the charges.",
+    middleware: [requireScope(SCOPE.loadsRead)],
+    request: { params: InvoiceId, query: PdfQuery },
+    responses: { 200: { description: "The PDF" }, 404: missing },
+  }),
+  read,
+);
+
+const sendRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/invoices/{id}/send",
+    tags: ["invoices"],
+    operationId: "invoices.send",
+    summary: "Send an invoice, or record that it was sent",
+    description:
+      "By email: queued to the invoice's addresses (or `to`) with the PDF and the customer's required " +
+      "documents, as one combined PDF or separate files as the customer is set; the delivery is sent once " +
+      "every message is, and a failure raises invoice.delivery_failed. By portal or mail: records the upload " +
+      "or mailing done by hand, with its confirmation or tracking number. Refused while a required document " +
+      `is missing and was not waived at issue, the same gate as issue. Can be sent again at any time. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.loadsInvoice)],
+    request: { params: InvoiceId, body: { content: json(SendBody), required: true } },
+    responses: {
+      201: { description: "The delivery", content: json(Delivery) },
+      400: problemResponse("An invalid field (validation)"),
+      404: missing,
+      409: problemResponse(
+        "invoice-void; delivery-none (the customer's invoices are a record only: give a method); delivery-unavailable (factoring, edi); documents-missing; no-recipients; email-off; attachments-too-large (over 20 MB); idempotency-in-progress",
+      ),
+      ...keyResponses,
+    },
+  }),
+  write,
+);
+
+const deliveriesRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/invoices/{id}/deliveries",
+    tags: ["invoices"],
+    operationId: "invoices.deliveries",
+    summary: "Every sending of an invoice, newest first",
+    middleware: [requireScope(SCOPE.loadsRead)],
+    request: { params: InvoiceId },
+    responses: {
+      200: { description: "Deliveries", content: json(z.object({ items: z.array(Delivery) })) },
+      404: missing,
+    },
+  }),
+  read,
+);
+
 const noSuchInvoice = () => notFound("Invoice not found");
 type InvoiceBody = z.infer<typeof Invoice>;
 
@@ -349,6 +489,11 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   };
   const invoicePath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/invoices/${id}${suffix}`;
+  const sendContext = async (tx: Tx): Promise<SendContext> => ({
+    emailOn: await emailAvailable(tx, deps.config),
+    messageIdDomain: emailDomain(deps.config),
+    today: await fleetToday(tx, new Date()),
+  });
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
@@ -387,9 +532,29 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
       "POST",
       "/v1/invoices",
       201,
-      (tx, current) => issueInvoice(tx, current, input),
+      async (tx, current) => {
+        const { send, ...issue } = input;
+        const row = await issueInvoice(tx, current, issue);
+        if (!row) return row;
+        await renderInvoice(tx, current, row.id);
+        const [c] = await tx.select().from(customer).where(eq(customer.id, row.customerId));
+        const method = c ? deliveryMethodOf(c) : "none";
+        if (send === true && method !== "email") {
+          throw new Problem(
+            409,
+            "delivery-not-email",
+            "Conflict",
+            `This customer's invoices go by ${method}: issue it, then record the sending (POST /v1/invoices/{id}/send)`,
+          );
+        }
+        if (send === true || (send === undefined && c?.invoiceAutoSend && method === "email")) {
+          await sendInvoice(tx, current, row.id, { method: "email" }, await sendContext(tx));
+        }
+        return findInvoice(tx, row.id);
+      },
       () => notFound("Load not found"),
     );
+    deps.jobs?.wake();
     return c.json(body, 201);
   });
 
@@ -397,7 +562,13 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     const id = idOf(c.req.valid("param").id);
     const patch = c.req.valid("json");
     const body = await write(c, "PATCH", invoicePath(c, id), 200, (tx, current) =>
-      id === null ? Promise.resolve(undefined) : updateInvoice(tx, current, id, patch),
+      id === null
+        ? Promise.resolve(undefined)
+        : updateInvoice(tx, current, id, patch).then(async (row) => {
+            // A new version only when what it prints changed.
+            if (row) await renderInvoice(tx, current, row.id);
+            return row && findInvoice(tx, row.id);
+          }),
     );
     return c.json(body, 200);
   });
@@ -427,4 +598,87 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     );
     return c.json(body, 200);
   });
+
+  app.openapi(pdfRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const { version } = c.req.valid("query");
+    const inv = id && canReadInvoicePdf(p) ? await findInvoice(deps.db, id) : undefined;
+    const pdf = inv ? await findRendition(deps.db, inv.id, version) : undefined;
+    if (!inv || !pdf) throw notFound("Invoice PDF not found");
+    const etag = `"${pdf.sha256}"`;
+    const headers = {
+      etag,
+      "cache-control": "private, no-cache",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "x-pdf-version": String(pdf.version),
+    };
+    if (
+      c.req
+        .header("if-none-match")
+        ?.split(/\s*,\s*/)
+        .includes(etag)
+    )
+      return c.body(null, 304, headers);
+    return c.body(new Uint8Array(pdf.pdf) as Uint8Array<ArrayBuffer>, 200, {
+      ...headers,
+      "content-type": "application/pdf",
+      "content-length": String(pdf.pdf.length),
+      "content-disposition": contentDisposition(`Invoice-${inv.invoiceNumber}-v${pdf.version}.pdf`),
+    });
+  });
+
+  app.openapi(sendRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const input = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.loadsInvoice);
+    const { body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "POST",
+      invoicePath(c, id, "/send"),
+      async (tx, current) => {
+        const row =
+          id === null ? undefined : await sendInvoice(tx, current, id, input, await sendContext(tx));
+        if (!row) throw noSuchInvoice();
+        const [full] = (await listDeliveries(tx, row.invoiceId)).filter((d) => d.id === row.id);
+        return { status: 201, body: presentDelivery(full ?? { ...row, version: 0 }) };
+      },
+      authority.config,
+      authority.current,
+    );
+    deps.jobs?.wake();
+    return c.json(body as z.infer<typeof Delivery>, 201);
+  });
+
+  app.openapi(deliveriesRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const inv = id && canReadInvoice(p) ? await findInvoice(deps.db, id) : undefined;
+    if (!inv) throw noSuchInvoice();
+    return c.json({ items: (await listDeliveries(deps.db, inv.id)).map(presentDelivery) }, 200);
+  });
+}
+
+function presentDelivery(d: DeliveryRow & { version: number }): z.infer<typeof Delivery> {
+  return {
+    id: d.id,
+    method: d.method,
+    status: d.status,
+    failure: d.failure,
+    recipients: d.recipients,
+    packaging: d.packaging,
+    files: d.files,
+    documentIds: d.documentIds,
+    pdfVersion: d.version,
+    reference: d.reference,
+    sentOn: d.sentOn,
+    note: d.note,
+    createdBy: d.createdBy,
+    createdAt: d.createdAt.toISOString(),
+    updatedAt: d.updatedAt.toISOString(),
+  };
 }

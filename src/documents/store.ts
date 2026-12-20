@@ -730,6 +730,14 @@ export async function documentTypesOfLoad(
   db: Pick<Tx, "select">,
   loadId: string,
 ): Promise<Set<DocumentType>> {
+  return new Set((await documentsOfLoad(db, loadId)).map((r) => r.type));
+}
+
+// The documents themselves, oldest first, by the same links.
+export async function documentsOfLoad(
+  db: Pick<Tx, "select">,
+  loadId: string,
+): Promise<Array<{ id: string; type: DocumentType }>> {
   const stops = db.select({ id: loadStop.id }).from(loadStop).where(eq(loadStop.loadId, loadId));
   // Trip stops serving this load's stops, not skipped, on trips not cancelled.
   const tripStops = db
@@ -752,8 +760,8 @@ export async function documentTypesOfLoad(
         sql`count(distinct ${loadStop.loadId}) = 1`,
       ),
     );
-  const rows = await db
-    .select({ type: document.type })
+  return db
+    .select({ id: document.id, type: document.type, createdAt: document.createdAt })
     .from(document)
     .innerJoin(documentLink, eq(documentLink.documentId, document.id))
     .where(
@@ -766,8 +774,9 @@ export async function documentTypesOfLoad(
           inArray(documentLink.tripId, trips),
         ),
       ),
-    );
-  return new Set(rows.map((r) => r.type));
+    )
+    .groupBy(document.id)
+    .orderBy(asc(document.createdAt), asc(document.id));
 }
 
 // The required types a load lacks. podFromBol: a BOL counts as the POD when

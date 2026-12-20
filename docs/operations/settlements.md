@@ -226,3 +226,14 @@ Events (`settlement.*`, `pay_adjustment.*`, `pay_deduction.*`,
   (`correctsSettlementId`) to the driver's next statement.
 - **Numbers** come from `settlement_number_counter` per tenant and year, and
   are never reused.
+
+## The statement as a PDF
+
+`GET /v1/settlements/{id}/pdf` renders the statement as the driver sees it:
+the company's name and logo, the period and pay date, every line (with the
+rated freight bill and the driver's share under each percent-pay trip),
+deductions not taken, the totals, escrow balances and the driver notes; never
+the internal notes or held items. A draft prints marked as a draft. Whoever
+may read the statement may download it, a driver their own approved and paid
+ones.
+

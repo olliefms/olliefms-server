@@ -2,6 +2,8 @@ import { eq, sql } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { emailMessage } from "../db/schema/index.js";
+import type { BlobStore } from "../documents/blobStore.js";
+import { deliveryAttachments, noteEmailOutcome } from "../invoices/delivery.js";
 import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
@@ -27,6 +29,8 @@ import {
 export const RETRY_SCHEDULE_MS = [60_000, 300_000, 1_800_000, 7_200_000, 14_400_000, 28_800_000, 28_800_000];
 
 export type EmailDeps = {
+  // Where document pages live, for an invoice's attachments.
+  blobs?: BlobStore;
   config: Pick<Config, "email" | "publicBaseUrl"> & { modules: { secretKey: Buffer | null } };
   // Tests pass their own; by default the server's transport and nodemailer.
   serverTransport?: () => Promise<EmailTransport | null>;
@@ -73,6 +77,7 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
   const cfg = deps.config.email;
   const fail = async (why: string) => {
     await finish(db, m.id, { ...DROP_BODY, status: "failed", lastError: why });
+    await noteEmailOutcome(db, m, "failed", why);
     return "failed";
   };
   if (m.bodyText === null) return fail("the message has no body");
@@ -115,7 +120,15 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
   const brand = await getBrand(db);
   const attachments: OutboundMessage["attachments"] = [];
   for (const a of m.attachments) {
-    if (a.kind !== "brand-logo") continue;
+    if (a.kind === "invoice-delivery") {
+      if (!deps.blobs) return fail("this server cannot read documents to attach");
+      try {
+        attachments.push(...(await deliveryAttachments(db, deps.blobs, a.deliveryId)));
+      } catch (err) {
+        return fail(`the attachments could not be built: ${(err as Error).message}`);
+      }
+      continue;
+    }
     const logo = await logoBytes(db);
     if (logo)
       attachments.push({
@@ -146,6 +159,7 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
     if (e.permanent) {
       await finish(db, m.id, { ...DROP_BODY, status: "failed", lastError: e.message, transport: which });
       await addSuppression(db, m.toAddress, "rejected", e.message);
+      await noteEmailOutcome(db, m, "failed", e.message);
       return "rejected";
     }
     await finish(db, m.id, { lastError: e.message, transport: which });
@@ -157,6 +171,7 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
     if (which === "tenant") transport.close?.();
   }
   await finish(db, m.id, { ...DROP_BODY, status: "sent", sentAt: now, lastError: null, transport: which });
+  await noteEmailOutcome(db, m, "sent");
   return "sent";
 }
 
@@ -175,6 +190,8 @@ export function emailHandler(db: Db, deps: EmailDeps): JobHandler {
         .update(emailMessage)
         .set({ ...DROP_BODY, status: "failed", lastError: error.slice(0, 300) })
         .where(eq(emailMessage.id, String(payload.messageId)));
+      const m = await findMessage(db, String(payload.messageId));
+      if (m) await noteEmailOutcome(db, m, "failed", error.slice(0, 300));
     },
   };
 }

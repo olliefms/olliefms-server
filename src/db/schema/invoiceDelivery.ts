@@ -5,6 +5,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -51,6 +52,14 @@ export const invoiceRendition = pgTable(
 export const INVOICE_DELIVERY_STATUSES = ["queued", "sent", "failed", "recorded"] as const;
 export type InvoiceDeliveryStatus = (typeof INVOICE_DELIVERY_STATUSES)[number];
 
+export type PinnedPage = {
+  documentId: string;
+  type: string;
+  sha256: string;
+  mediaType: string;
+  size: number;
+};
+
 // One sending of an invoice (IV5): by email (queued, then sent or failed, from
 // its messages), or recorded by hand for a portal upload or a mailing.
 export const invoiceDelivery = pgTable(
@@ -73,6 +82,9 @@ export const invoiceDelivery = pgTable(
     // The documents sent with the invoice, in order (IV3), and the file
     // names that went: the invoice first, then each document's.
     documentIds: uuid("document_ids").array().notNull().default(sql`'{}'::uuid[]`),
+    // Each page that goes, pinned when the sending is queued: the email is
+    // built from these, whatever happens to the documents after.
+    pages: jsonb("pages").$type<PinnedPage[]>().notNull().default(sql`'[]'::jsonb`),
     files: text("files").array().notNull().default(sql`'{}'::text[]`),
     status: text("status").$type<InvoiceDeliveryStatus>().notNull(),
     failure: text("failure"),

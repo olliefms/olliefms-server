@@ -33,6 +33,7 @@ export async function renderSettlementPdf(
   const w = await PdfWriter.open(
     `${draft ? "Draft statement" : `Settlement ${v.number}`} - ${v.driverName}`,
     `${brand.name} settlement ${v.number ?? "(draft)"} for ${v.driverName}`,
+    row.approvedAt ?? row.createdAt,
   );
   const facts: Array<[string, string]> = [];
   if (v.number) facts.push(["Statement", v.number]);
@@ -61,12 +62,16 @@ export async function renderSettlementPdf(
     // The rated freight bill behind percent pay (ST15).
     const revenue = (l.detail?.loadRevenue ?? []) as Array<Record<string, unknown>>;
     for (const r of revenue) {
-      const total = Number(r.revenue ?? 0) + Number(r.fuelSurcharge ?? 0) + Number(r.accessorial ?? 0);
+      // The figures are already the driver's share (loadRevenueOf).
+      const mine = Number(r.revenue ?? 0) + Number(r.fuelSurcharge ?? 0) + Number(r.accessorial ?? 0);
       const share = Number(r.share ?? 1);
+      const load = String(r.loadNumber ?? "");
       rows.push([
         "",
         "",
-        `  Load ${String(r.loadNumber ?? "")}: revenue ${money(total)}${share < 1 ? `, your share ${(share * 100).toFixed(0)}%` : ""}`,
+        share < 1 && share > 0
+          ? `  Load ${load}: revenue ${money(mine / share)}, your ${(share * 100).toFixed(0)}% share ${money(mine)}`
+          : `  Load ${load}: revenue ${money(mine)}`,
         "",
       ]);
     }

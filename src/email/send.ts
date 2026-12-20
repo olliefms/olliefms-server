@@ -1,9 +1,9 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { emailMessage } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
-import { deliveryAttachments, noteEmailOutcome } from "../invoices/delivery.js";
+import { AttachmentsUnbuildable, deliveryAttachments, noteEmailOutcome } from "../invoices/delivery.js";
 import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
@@ -125,7 +125,12 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
       try {
         attachments.push(...(await deliveryAttachments(db, deps.blobs, a.deliveryId)));
       } catch (err) {
-        return fail(`the attachments could not be built: ${(err as Error).message}`);
+        if (err instanceof AttachmentsUnbuildable)
+          return fail(`the attachments could not be built: ${err.message}`);
+        // The blob store not answering: try again later.
+        const why = `the attachments could not be read: ${(err as Error).message}`;
+        await finish(db, m.id, { attempts: sql`${emailMessage.attempts} + 1`, lastError: why });
+        throw new RetryableJobError(why, RETRY_SCHEDULE_MS[Math.min(attempt, RETRY_SCHEDULE_MS.length) - 1]);
       }
       continue;
     }
@@ -186,11 +191,12 @@ export function emailHandler(db: Db, deps: EmailDeps): JobHandler {
       await sendQueuedEmail(db, deps, String(payload.messageId), job.attempts);
     },
     async giveUp(payload, error) {
-      await db
+      // Only a message still queued: one already sent stays sent.
+      const [m] = await db
         .update(emailMessage)
         .set({ ...DROP_BODY, status: "failed", lastError: error.slice(0, 300) })
-        .where(eq(emailMessage.id, String(payload.messageId)));
-      const m = await findMessage(db, String(payload.messageId));
+        .where(and(eq(emailMessage.id, String(payload.messageId)), eq(emailMessage.status, "queued")))
+        .returning();
       if (m) await noteEmailOutcome(db, m, "failed", error.slice(0, 300));
     },
   };

@@ -1241,15 +1241,17 @@ Written only by `src/invoices/delivery.ts`. An `invoice_rendition` row is the in
 | From | Event | To |
 | --- | --- | --- |
 | (none) | the invoice is issued | rendition version 1 |
-| version n | `PATCH /v1/invoices/{id}` that changes what the PDF prints | version n+1 (the same bytes: no new version) |
+| version n | `PATCH /v1/invoices/{id}`, or a sending, when what the PDF prints changed (the load's stops or reference, the brand) | version n+1 (the same bytes: no new version; the PDF's dates are the invoice's issue time) |
+| (none) | first `GET …/pdf` of an invoice issued before migration 0057 | version 1 |
 | (none) | `POST /v1/invoices/{id}/send` by email, or issue with `send: true`, or issue for a customer with `autoSend` and method email | delivery `queued`, one `email_message` per address (purpose `invoice`, related `invoice_delivery`) |
 | queued | the `email.send` job sends the last of its messages | `sent` |
-| queued | a message is refused for good, given up on, or its files can't be built; or an address is suppressed when queued | `failed` (with `failure`), `invoice.delivery_failed` raised once (not for a suppressed address, which the caller sees at once) |
+| queued | a message is refused for good, given up on while still queued, or its files can't be built (a missing page or a file that doesn't parse; a store that doesn't answer is retried); or an address is suppressed when queued | `failed` (with `failure`), `invoice.delivery_failed` raised once |
+| (none) | an automatic send on issue that is refused | `failed`, `invoice.delivery_failed`; the invoice is issued all the same |
 | (none) | `POST …/send` by `portal` or `mail` | `recorded` (with `reference` and `sentOn`) |
 
 - **I9.** Every rendition is kept: what a customer was sent can always be shown (`GET /v1/invoices/{id}/pdf?version=`). A void invoice gets no new rendition. A delivery names the rendition it sent.
 - **I10.** Sending is refused for a void invoice (409 `invoice-void`), for a customer whose method is `none` unless a method is given (409 `delivery-none`), for `factoring` and `edi` (409 `delivery-unavailable`), and, for freight that moved, while a required document is missing and was not waived at issue (409 `documents-missing`, the issue gate). An email needs an address (409 `no-recipients`), email turned on (409 `email-off`), and attachments of 20 MB at most (409 `attachments-too-large`).
-- **I11.** The files of an email are built by the `email.send` job when it sends, from the delivery's rendition and pinned `document_ids` (the customer's required types, in its order; a BOL for a POD when `podFromBol`): one combined PDF (PDF pages copied, PNG and JPEG pages placed on letter pages; other image types attached beside it), or each file apart. The PDF and the deliveries are read with `loads:read` at reach `all`; the PDF needs `rates:read` as well. Sending needs `loads:invoice`. Each sending writes an `invoice.updated` with `changed: ["delivery"]`.
+- **I11.** The files of an email are built by the `email.send` job when it sends, from the delivery's rendition and the pages pinned when it was queued (`pages`; the customer's required types, in its order; a BOL for a POD when `podFromBol`): one combined PDF (PDF pages copied, PNG and JPEG pages placed on letter pages; other image types attached beside it), or each file apart. The PDF and the deliveries are read with `loads:read` at reach `all`; the PDF needs `rates:read` as well. Sending needs `loads:invoice`. Each sending writes an `invoice.updated` with `changed: ["delivery"]`.
 
 ## 29. Check call
 

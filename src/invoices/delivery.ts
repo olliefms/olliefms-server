@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, max } from "drizzle-orm";
-import { PDFDocument } from "pdf-lib";
+import { degrees, PDFDocument, type PDFImage, type PDFPage } from "pdf-lib";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { CustomerRow } from "../customers/store.js";
 import type { Db, Tx } from "../db/client.js";
@@ -17,6 +17,7 @@ import {
   invoiceRendition,
   load,
   loadStop,
+  type PinnedPage,
   RESERVED_DELIVERY_METHODS,
 } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
@@ -26,7 +27,7 @@ import { renderEmail } from "../email/render.js";
 import { queueEmail } from "../email/store.js";
 import { writeEvent } from "../events/journal.js";
 import { Problem } from "../http/problems.js";
-import { raiseFromJob } from "../notifications/raise.js";
+import { raiseFromJob, raiseNotification } from "../notifications/raise.js";
 import { money, PdfWriter } from "../pdf/document.js";
 import { findInvoice, INVOICE_KIND, type InvoiceRecord } from "./store.js";
 
@@ -83,6 +84,7 @@ export async function renderInvoicePdf(db: Pick<Tx, "select">, inv: InvoiceRecor
   const w = await PdfWriter.open(
     `Invoice ${inv.invoiceNumber}`,
     `${brand.name} invoice ${inv.invoiceNumber}`,
+    inv.createdAt,
   );
   const facts: Array<[string, string]> = [
     ["Invoice", inv.invoiceNumber],
@@ -319,10 +321,13 @@ export async function sendInvoice(
       );
     }
   }
-  const rendition = (await findRendition(tx, inv.id)) ?? (await renderInvoice(tx, actor, inv.id));
+  // Rendered again first: the PDF also prints the load's stops and reference
+  // and the company's brand, which may have changed (same bytes: same version).
+  const rendition = await renderInvoice(tx, actor, inv.id);
   if (!rendition) throw new Error("sendInvoice: no rendition");
   const base = { invoiceId: inv.id, renditionId: rendition.id, method, createdBy: actor.principalId };
   let row: DeliveryRow;
+  let failedNow = false;
   if (method === "email") {
     const to = [...new Set((input.to ?? inv.billToEmails).map((a) => a.trim().toLowerCase()))];
     if (!to.length) {
@@ -351,6 +356,15 @@ export async function sendInvoice(
         recipients: to,
         packaging: c.invoiceAttachments,
         documentIds: docs.map((d) => d.documentId),
+        pages: docs.flatMap((d) =>
+          d.pages.map((pg) => ({
+            documentId: d.documentId,
+            type: d.type,
+            sha256: pg.sha256,
+            mediaType: pg.mediaType,
+            size: pg.size,
+          })),
+        ),
         files: fileNames(inv, docs, c.invoiceAttachments),
         status: "queued",
         note: input.note ?? null,
@@ -398,6 +412,7 @@ export async function sendInvoice(
         })
         .where(eq(invoiceDelivery.id, row.id))
         .returning()) as [DeliveryRow];
+      failedNow = true;
     }
   } else {
     [row] = (await tx
@@ -420,51 +435,146 @@ export async function sendInvoice(
     actor,
     payload: { changed: ["delivery"], delivery: { id: row.id, method, status: row.status } },
   });
+  if (failedNow) {
+    raiseNotification(tx, {
+      type: "invoice.delivery_failed",
+      entity: { kind: INVOICE_KIND, id: inv.id },
+      data: { invoiceNumber: inv.invoiceNumber, loadNumber: inv.loadNumber, reason: row.failure ?? "" },
+      target: { kind: "holders" },
+      key: `invoice.delivery_failed:${row.id}`,
+    });
+  }
   return row;
 }
 
-// The files of a delivery, built when its email is sent: one combined PDF
-// (with any image a PDF can't take apart), or each file on its own.
+// A sending that could not even be queued (an automatic one on issue, which
+// must not stop the invoice being issued): recorded as failed, and the office
+// told.
+export async function recordFailedSend(
+  tx: Tx,
+  actor: SignedIn,
+  invoiceId: string,
+  method: InvoiceDeliveryMethod,
+  reason: string,
+): Promise<DeliveryRow | undefined> {
+  const inv = await findInvoice(tx, invoiceId);
+  const rendition = inv ? await findRendition(tx, inv.id) : undefined;
+  if (!inv || !rendition) return undefined;
+  const [row] = (await tx
+    .insert(invoiceDelivery)
+    .values({
+      invoiceId: inv.id,
+      renditionId: rendition.id,
+      method,
+      recipients: inv.billToEmails,
+      packaging: "combined",
+      status: "failed",
+      failure: reason.slice(0, 300),
+      createdBy: actor.principalId,
+    })
+    .returning()) as [DeliveryRow];
+  writeEvent(tx, {
+    type: `${INVOICE_KIND}.updated`,
+    entityKind: INVOICE_KIND,
+    entityId: inv.id,
+    actor,
+    payload: { changed: ["delivery"], delivery: { id: row.id, method, status: row.status } },
+  });
+  raiseNotification(tx, {
+    type: "invoice.delivery_failed",
+    entity: { kind: INVOICE_KIND, id: inv.id },
+    data: { invoiceNumber: inv.invoiceNumber, loadNumber: inv.loadNumber, reason },
+    target: { kind: "holders" },
+    key: `invoice.delivery_failed:${row.id}`,
+  });
+  return row;
+}
+
+// A delivery whose files can't be built, ever: a page gone from the blob
+// store or a file that doesn't parse. Anything else (the store not
+// answering) is worth another try.
+export class AttachmentsUnbuildable extends Error {}
+
+// EXIF orientation of a JPEG (1 when none): phone photos are often stored
+// sideways with a tag saying how to turn them, which pdf-lib ignores.
+export function jpegOrientation(b: Uint8Array): number {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return 1;
+  let i = 2;
+  while (i + 4 < b.length && b[i] === 0xff) {
+    const marker = b[i + 1] as number;
+    const len = ((b[i + 2] as number) << 8) | (b[i + 3] as number);
+    if (marker === 0xe1 && b[i + 4] === 0x45 && b[i + 5] === 0x78 && b[i + 6] === 0x69 && b[i + 7] === 0x66) {
+      const t = i + 10;
+      const little = b[t] === 0x49;
+      const u16 = (o: number) =>
+        little
+          ? (b[o] as number) | ((b[o + 1] as number) << 8)
+          : ((b[o] as number) << 8) | (b[o + 1] as number);
+      const u32 = (o: number) => (little ? u16(o) | (u16(o + 2) << 16) : (u16(o) << 16) | u16(o + 2));
+      const ifd = t + u32(t + 4);
+      const count = u16(ifd);
+      for (let k = 0; k < count; k++) {
+        const e = ifd + 2 + k * 12;
+        if (e + 10 > b.length) break;
+        if (u16(e) === 0x0112) return u16(e + 8);
+      }
+      return 1;
+    }
+    if (marker === 0xda) break;
+    i += 2 + len;
+  }
+  return 1;
+}
+
+// The files of a delivery, built when its email is sent from the pages
+// pinned when it was queued: one combined PDF (with any image a PDF can't
+// take apart beside it), or each file on its own.
 export async function deliveryAttachments(
   db: Pick<Db, "select">,
   blobs: BlobStore,
   deliveryId: string,
 ): Promise<Array<{ filename: string; contentType: string; content: Buffer }>> {
   const [d] = await db.select().from(invoiceDelivery).where(eq(invoiceDelivery.id, deliveryId));
-  if (!d) throw new Error("the invoice delivery is gone");
+  if (!d) throw new AttachmentsUnbuildable("the invoice delivery is gone");
   const [rendition] = await db.select().from(invoiceRendition).where(eq(invoiceRendition.id, d.renditionId));
-  if (!rendition) throw new Error("the invoice rendition is gone");
-  const docs = await pagesOf(db, d.documentIds);
+  if (!rendition) throw new AttachmentsUnbuildable("the invoice PDF is gone");
   const names = [...d.files];
   const out: Array<{ filename: string; contentType: string; content: Buffer }> = [];
   const bytesOf = async (sha: string) => {
     const b = await blobs.get(sha);
-    if (!b) throw new Error(`a document page is missing from the blob store (${sha.slice(0, 12)})`);
+    if (!b)
+      throw new AttachmentsUnbuildable(
+        `a document page is missing from the blob store (${sha.slice(0, 12)})`,
+      );
     return b;
+  };
+  const parse = async <T>(what: string, f: () => Promise<T>) => {
+    try {
+      return await f();
+    } catch (err) {
+      throw new AttachmentsUnbuildable(`a ${what} page could not be read: ${(err as Error).message}`);
+    }
   };
   if (d.packaging === "combined") {
     const merged = await PDFDocument.load(rendition.pdf);
-    const loose: Page[] = [];
-    for (const doc of docs) {
-      for (const p of doc.pages) {
-        if (p.mediaType === "application/pdf") {
-          const src = await PDFDocument.load(await bytesOf(p.sha256), { ignoreEncryption: true });
-          for (const page of await merged.copyPages(src, src.getPageIndices())) merged.addPage(page);
-        } else if (p.mediaType === "image/png" || p.mediaType === "image/jpeg") {
-          const bytes = await bytesOf(p.sha256);
-          const img =
-            p.mediaType === "image/png" ? await merged.embedPng(bytes) : await merged.embedJpg(bytes);
-          // Letter, the image fitted inside a half-inch margin.
-          const page = merged.addPage([612, 792]);
-          const scale = Math.min(576 / img.width, 756 / img.height, 1);
-          page.drawImage(img, {
-            x: (612 - img.width * scale) / 2,
-            y: (792 - img.height * scale) / 2,
-            width: img.width * scale,
-            height: img.height * scale,
-          });
-        } else loose.push(p);
-      }
+    const loose: PinnedPage[] = [];
+    for (const p of d.pages) {
+      if (p.mediaType === "application/pdf") {
+        const bytes = await bytesOf(p.sha256);
+        const src = await parse(p.type, () => PDFDocument.load(bytes, { ignoreEncryption: true }));
+        for (const page of await parse(p.type, () => merged.copyPages(src, src.getPageIndices())))
+          merged.addPage(page);
+      } else if (p.mediaType === "image/png" || p.mediaType === "image/jpeg") {
+        const bytes = await bytesOf(p.sha256);
+        const img = await parse(p.type, () =>
+          p.mediaType === "image/png" ? merged.embedPng(bytes) : merged.embedJpg(bytes),
+        );
+        placeImage(
+          merged.addPage([612, 792]),
+          img,
+          p.mediaType === "image/jpeg" ? jpegOrientation(bytes) : 1,
+        );
+      } else loose.push(p);
     }
     out.push({
       filename: names.shift() ?? "invoice.pdf",
@@ -483,7 +593,7 @@ export async function deliveryAttachments(
       contentType: "application/pdf",
       content: rendition.pdf,
     });
-    for (const p of docs.flatMap((x) => x.pages))
+    for (const p of d.pages)
       out.push({
         filename: names.shift() ?? "file",
         contentType: p.mediaType,
@@ -491,6 +601,35 @@ export async function deliveryAttachments(
       });
   }
   return out;
+}
+
+// An image on a letter page inside a half-inch margin, turned upright by
+// its EXIF orientation (3: upside down, 6: turned right, 8: turned left;
+// mirrored forms are turned the same way).
+function placeImage(page: PDFPage, img: PDFImage, orientation: number) {
+  const turn =
+    orientation === 3 || orientation === 4
+      ? 180
+      : orientation >= 5 && orientation <= 6
+        ? 90
+        : orientation >= 7
+          ? 270
+          : 0;
+  const sideways = turn === 90 || turn === 270;
+  const shownW = sideways ? img.height : img.width;
+  const shownH = sideways ? img.width : img.height;
+  const s = Math.min(576 / shownW, 756 / shownH, 1);
+  const w = img.width * s;
+  const h = img.height * s;
+  const left = (612 - shownW * s) / 2;
+  const bottom = (792 - shownH * s) / 2;
+  // pdf-lib turns an image about its lower left corner, counterclockwise.
+  if (turn === 90) page.drawImage(img, { x: left, y: bottom + w, width: w, height: h, rotate: degrees(-90) });
+  else if (turn === 270)
+    page.drawImage(img, { x: left + h, y: bottom, width: w, height: h, rotate: degrees(90) });
+  else if (turn === 180)
+    page.drawImage(img, { x: left + w, y: bottom + h, width: w, height: h, rotate: degrees(180) });
+  else page.drawImage(img, { x: left, y: bottom, width: w, height: h });
 }
 
 // The email.send job reports each invoice message's end (IV5): the delivery
@@ -504,7 +643,8 @@ export async function noteEmailOutcome(
 ) {
   if (m.relatedKind !== DELIVERY_KIND || !m.relatedId) return;
   const [d] = await db.select().from(invoiceDelivery).where(eq(invoiceDelivery.id, m.relatedId));
-  if (!d || d.status === "failed") return;
+  // Only a sending still queued changes.
+  if (d?.status !== "queued") return;
   if (outcome === "failed") {
     await db
       .update(invoiceDelivery)

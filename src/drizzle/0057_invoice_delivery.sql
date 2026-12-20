@@ -7,6 +7,7 @@ CREATE TABLE "invoice_delivery" (
 	"recipients" text[] DEFAULT '{}'::text[] NOT NULL,
 	"packaging" text NOT NULL,
 	"document_ids" uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+	"pages" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"files" text[] DEFAULT '{}'::text[] NOT NULL,
 	"status" text NOT NULL,
 	"failure" text,

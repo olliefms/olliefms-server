@@ -30,6 +30,7 @@ import {
   deliveryMethodOf,
   findRendition,
   listDeliveries,
+  recordFailedSend,
   renderInvoice,
   type SendContext,
   sendInvoice,
@@ -547,8 +548,18 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
             `This customer's invoices go by ${method}: issue it, then record the sending (POST /v1/invoices/{id}/send)`,
           );
         }
-        if (send === true || (send === undefined && c?.invoiceAutoSend && method === "email")) {
+        if (send === true) {
           await sendInvoice(tx, current, row.id, { method: "email" }, await sendContext(tx));
+        } else if (send === undefined && c?.invoiceAutoSend && method === "email") {
+          // An automatic send that can't go stays a failed sending: the
+          // invoice is issued all the same. sendInvoice refuses before it
+          // writes anything.
+          try {
+            await sendInvoice(tx, current, row.id, { method: "email" }, await sendContext(tx));
+          } catch (err) {
+            if (!(err instanceof Problem)) throw err;
+            await recordFailedSend(tx, current, row.id, "email", err.detail ?? err.slug);
+          }
         }
         return findInvoice(tx, row.id);
       },
@@ -604,7 +615,11 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     const id = idOf(c.req.valid("param").id);
     const { version } = c.req.valid("query");
     const inv = id && canReadInvoicePdf(p) ? await findInvoice(deps.db, id) : undefined;
-    const pdf = inv ? await findRendition(deps.db, inv.id, version) : undefined;
+    let pdf = inv ? await findRendition(deps.db, inv.id, version) : undefined;
+    // An invoice issued before PDFs were kept gets its first on first download.
+    if (inv && !pdf && version === undefined && inv.voidedAt === null) {
+      pdf = await deps.db.transaction((tx) => renderInvoice(tx, null, inv.id));
+    }
     if (!inv || !pdf) throw notFound("Invoice PDF not found");
     const etag = `"${pdf.sha256}"`;
     const headers = {

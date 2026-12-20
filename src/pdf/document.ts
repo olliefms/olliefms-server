@@ -44,8 +44,12 @@ export class PdfWriter {
     this.newPage();
   }
 
-  static async open(title: string, footer: string): Promise<PdfWriter> {
-    const doc = await PDFDocument.create();
+  // `date` is the document's creation date: fixed by the caller (an
+  // invoice's issue time), so the same content always gives the same bytes.
+  static async open(title: string, footer: string, date: Date): Promise<PdfWriter> {
+    const doc = await PDFDocument.create({ updateMetadata: false });
+    doc.setCreationDate(date);
+    doc.setModificationDate(date);
     doc.setTitle(printable(title));
     doc.setProducer("OllieFMS");
     doc.setCreator("OllieFMS");

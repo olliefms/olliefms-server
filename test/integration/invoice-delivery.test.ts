@@ -5,6 +5,7 @@ import { job } from "../../src/db/schema/index.js";
 import { blobStoreFor } from "../../src/documents/blobStore.js";
 import { emailHandler } from "../../src/email/send.js";
 import { EmailSendError, type EmailTransport, type OutboundMessage } from "../../src/email/transport.js";
+import { jpegOrientation } from "../../src/invoices/delivery.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -141,6 +142,8 @@ describe("invoice PDF (IV2)", () => {
     expect(first.type).toBe("application/pdf");
     expect((await PDFDocument.load(first.bytes)).getPageCount()).toBe(1);
 
+    // Later, with nothing printed changed: the same bytes, no new version.
+    await new Promise((r) => setTimeout(r, 1100));
     const same = await ok(send(owner, "PATCH", `/v1/invoices/${inv.id}`, { dueOn: inv.dueOn }));
     expect(same.pdf).toMatchObject({ version: 1 });
     const changed = await ok(send(owner, "PATCH", `/v1/invoices/${inv.id}`, { notes: "Remit by ACH" }));
@@ -224,6 +227,14 @@ describe("sending (IV1, IV3 to IV5)", () => {
       201,
     );
     expect((await ok(send(owner, "GET", `/v1/invoices/${c.id}/deliveries`))).items).toHaveLength(1);
+    // An automatic send that can't go leaves the invoice issued, with a
+    // failed sending and the office told.
+    const nowhere = await newCustomer({ invoiceDelivery: { method: "email", autoSend: true } });
+    const d = await ok(send(owner, "POST", "/v1/invoices", { loadId: (await billable(nowhere.id)).id }), 201);
+    const failed = (await ok(send(owner, "GET", `/v1/invoices/${d.id}/deliveries`))).items as Rec[];
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({ status: "failed" });
+    expect(String(failed[0]?.failure)).toContain("no email addresses");
     const portal = await newCustomer({ invoiceDelivery: { method: "portal" } });
     await refused(
       send(owner, "POST", "/v1/invoices", { loadId: (await billable(portal.id)).id, send: true }),
@@ -286,6 +297,20 @@ describe("sending (IV1, IV3 to IV5)", () => {
         (j) => j.kind === "notifications.fanout" && (j.payload as Rec).type === "invoice.delivery_failed",
       ),
     ).toBe(true);
+  });
+});
+
+describe("photos turned upright", () => {
+  it("reads a JPEG's EXIF orientation", () => {
+    // SOI, APP1 "Exif" with a big-endian TIFF header and one IFD entry:
+    // Orientation (0x0112), SHORT, 1, value 6.
+    const app1 = [
+      0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6,
+      0, 0, 0, 0, 0, 0,
+    ];
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, app1.length + 2, ...app1, 0xff, 0xda, 0, 2]);
+    expect(jpegOrientation(jpeg)).toBe(6);
+    expect(jpegOrientation(new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2]))).toBe(1);
   });
 });
 

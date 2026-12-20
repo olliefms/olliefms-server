@@ -1,5 +1,5 @@
 {
-  "id": "76fad1bd-16d2-4b90-9862-0745ba736d99",
+  "id": "59cfb87b-fb6a-495d-9ce5-c8598e2949df",
   "prevId": "9e921b8f-2368-4d96-95ca-13ee6f095c48",
   "version": "7",
   "dialect": "postgresql",
@@ -6922,6 +6922,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::uuid[]"
+        },
+        "pages": {
+          "name": "pages",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "files": {
           "name": "files",

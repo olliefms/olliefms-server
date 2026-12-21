@@ -528,7 +528,7 @@ the admin guide. Who may do what, by role:
 | See the load number and driver instructions of loads on own trips | yes | yes | yes | no | no | yes |
 | Read and change customers | yes | yes | yes | yes | no | no |
 | See and set revenue lines (`rates:read`, `rates:write`) | yes | yes | yes | yes | no | no |
-| Issue, correct and void invoices; record payments (`loads:invoice`) | yes | yes | yes | yes | no | no |
+| Issue, correct and void invoices; mark one paid in full (`loads:invoice`) | yes | yes | yes | yes | no | no |
 | See invoice and customer totals (`rates:read`) | yes | yes | yes | yes | no | no |
 | Cancel and reinstate loads | yes | yes | yes | no | no | no |
 | Delete loads (not once invoiced, nor once on a trip) | yes | yes | no | no | no | no |
@@ -556,8 +556,8 @@ charge found after billing (detention, a lumper, a layover) is added to the
 load as a new revenue line and billed on a supplemental invoice numbered after
 the original (`1001-S1`), without voiding what went out. Every revenue line
 shows the live invoice that bills it, and a billed line never changes while
-that invoice stands. Payment in full can be recorded, and an issued invoice past its due date shows
-as overdue. A customer may require documents (a POD, a BOL) before its loads
+that invoice stands. An invoice owed in part or in full past its due date shows
+as overdue; see [Receivables](#receivables) for payments. A customer may require documents (a POD, a BOL) before its loads
 are invoiced; see [Documents](#documents-and-driver-resources). Customers carry payment terms (net days), invoice email
 addresses, MC and DOT numbers and a credit limit, which is shown against what
 the customer owes and has booked but never blocks a load.
@@ -600,6 +600,38 @@ setting. Upgrading past migration 0040 moves every invoiced load's number and
 date onto an invoice record and the single billing email into the invoice
 email list; see the operations guide.
 
+
+## Receivables
+
+Money received is recorded as payments (`/v1/payments`): one check, ACH or
+wire, put against one or many invoices of its customer, with any short pay,
+discount, write-off or bad debt the remittance shows (each with a reason). An
+invoice is issued, partial or paid from what is still owed; what a payment
+does not pay stays on account as the customer's credit, to apply later or
+refund. Nothing is edited or deleted: a bounced check is voided, a wrong
+application reversed, and the record stays. A remittance (pasted as CSV or
+sent as lines) is matched to invoices still owed by invoice number, load
+number, the customer's reference or a pickup or delivery number, ignoring
+case and punctuation, with a suggestion for each line. Aging is worked out as
+of any day from the dated records (money is never dated before its invoice). Each customer has an
+account (owed, credit, aging, how fast it pays, its short pays) and statements
+that are kept as sent. Collection notes record each call, with a promised day
+and a follow-up day; `receivables.follow_up` reminds billing once a day when
+either comes due.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read payments, aging, accounts and statements (`revenue-settlements:read`) | yes | yes | no | yes | no | no |
+| Record, apply, void and refund payments; adjust invoices; collection notes; statements (`revenue-settlements:write`) | yes | yes | no | yes | no | no |
+
+The one-invoice shortcut (`PUT /v1/invoices/{id}/payment`) stays with
+`loads:invoice` and records a payment for the invoice's balance; it never
+takes a recorded payment off. `revenue-settlements:read` shows invoice
+amounts in receivables reports even without `rates:read`. Migration
+0059 turns every invoice recorded as paid into such a payment and adds no
+setting; statements are emailed through the email sender (see
+[Email and branding](#email-and-branding)). The admin guide:
+[docs/operations/receivables.md](docs/operations/receivables.md).
 ## Trips
 
 A trip is one run of a truck and its driver (or team) through a list of stops

@@ -28,6 +28,7 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | `settlement.pay_due` | `driver-settlements:read` holders (owner, fleet manager, billing) | once a day from 06:00 fleet time, an owner-operator's or lease-purchase driver's approved statement is unpaid 3 days before its pay date; high urgency |
   | `escrow.interest_due` | `driver-settlements:read` holders | an escrow account held money through the last quarter with no interest posted |
   | `escrow.return_due` | `driver-settlements:read` holders | a terminated driver's escrow account still holds money; due back 45 days after termination |
+  | `receivables.follow_up` | `revenue-settlements:read` holders (owner, fleet manager, billing) | once a day from 06:00 fleet time, an invoice still owed whose latest collection note's follow-up day has come, or whose promised day has passed; once per note and reason ([receivables](receivables.md)) |
   | `webhook.disabled` | the webhook's owner (in-app and push only) | one of their webhooks was turned off for failing |
 
   A person reads theirs at `/v1/notifications` and its stream, and chooses

@@ -6,6 +6,7 @@ import {
   type InvoiceKind,
   type InvoiceStatus,
   invoice,
+  invoiceAdjustment,
   invoiceDelivery,
   invoiceLine,
   invoiceLoad,
@@ -13,6 +14,7 @@ import {
   invoiceRendition,
   load,
   loadRateItem,
+  paymentApplication,
 } from "../db/schema/index.js";
 import { missingDocuments } from "../documents/store.js";
 import { changePayload } from "../events/changes.js";
@@ -70,6 +72,9 @@ export type InvoiceRecord = InvoiceRow & {
   // last sent or recorded as sent.
   pdfVersion: number | null;
   lastSentAt: Date | null;
+  // Live payments applied and adjustments, in dollars (src/receivables).
+  amountPaid: number;
+  amountAdjusted: number;
 };
 
 // Exactly one of loadId (standard), loadIds (summary when more than one) or
@@ -185,7 +190,7 @@ const conflict409 = (slug: string, detail: string, extra?: Record<string, unknow
 
 // Lock these loads for update in id order (the order trips lock loads), and
 // return them in that order. Undefined when one does not exist.
-async function lockLoads(tx: Tx, ids: string[]): Promise<LoadRow[] | undefined> {
+export async function lockLoads(tx: Tx, ids: string[]): Promise<LoadRow[] | undefined> {
   const out: LoadRow[] = [];
   for (const id of [...new Set(ids)].sort()) {
     const row = await lockLoad(tx, id);
@@ -362,6 +367,7 @@ export async function issueInvoice(
         billToEmails: billTo.invoiceEmails,
         billToMcNumber: billTo.mcNumber,
         total: (total / 100).toFixed(2),
+        balance: (total / 100).toFixed(2),
         notes: input.notes ?? null,
         documentsWaivedReason: waived,
         createdBy: actor.principalId,
@@ -407,7 +413,7 @@ export async function issueInvoice(
 }
 
 // The loads an invoice bills, in the order they were given.
-async function loadIdsOf(db: Pick<Tx, "select">, invoiceId: string): Promise<string[]> {
+export async function loadIdsOf(db: Pick<Tx, "select">, invoiceId: string): Promise<string[]> {
   const rows = await db
     .select({ loadId: invoiceLoad.loadId })
     .from(invoiceLoad)
@@ -426,7 +432,7 @@ export async function lockInvoice(tx: Tx, id: string): Promise<InvoiceRow | unde
 }
 
 // The invoice and its loads as read under their locks, before a write.
-async function lockedPair(tx: Tx, row: InvoiceRow) {
+export async function lockedPair(tx: Tx, row: InvoiceRow) {
   const invoiceWas = await findInvoice(tx, row.id);
   if (!invoiceWas) throw new Error("invoice update: the locked invoice is gone");
   const loadsWas: LoadRecord[] = [];
@@ -434,12 +440,12 @@ async function lockedPair(tx: Tx, row: InvoiceRow) {
   return { invoiceWas, loadsWas };
 }
 
-const eachLoadUpdated = async (tx: Tx, actor: SignedIn, loadsWas: LoadRecord[], changed: string[]) => {
+export const eachLoadUpdated = async (tx: Tx, actor: SignedIn, loadsWas: LoadRecord[], changed: string[]) => {
   for (const was of loadsWas) await loadUpdated(tx, actor, was, changed);
 };
 
 // The invoice's update event, with old and new values (src/events/changes.ts).
-async function invoiceUpdated(tx: Tx, actor: SignedIn, was: InvoiceRecord, changed: string[]) {
+export async function invoiceUpdated(tx: Tx, actor: SignedIn, was: InvoiceRecord, changed: string[]) {
   const now = await findInvoice(tx, was.id);
   if (!now) throw new Error("invoice update: the invoice is gone");
   invoiceEvent(tx, actor, "updated", was.id, changePayload(INVOICE_KIND, was, now, changed));
@@ -499,7 +505,9 @@ export async function voidInvoice(
   const before = await lockInvoice(tx, id);
   if (!before) return undefined;
   if (before.voidedAt !== null) return findInvoice(tx, id);
-  if (before.paidOn !== null) throw invoicePaid("The invoice is paid; take the payment off first");
+  if (before.balance !== before.total) {
+    throw invoicePaid("Payments or adjustments are recorded against the invoice; reverse them first");
+  }
   const [supplement] = await tx
     .select({ invoiceNumber: invoice.invoiceNumber })
     .from(invoice)
@@ -530,41 +538,6 @@ export async function voidInvoice(
     loadsWas,
     before.kind === "supplemental" ? ["rateItems"] : ["status", "invoice", "rateItems"],
   );
-  return record;
-}
-
-// Record that the invoice was paid in full on a date, or correct that date.
-export async function recordPayment(
-  tx: Tx,
-  actor: SignedIn,
-  id: string,
-  paidOn: string,
-  now = new Date(),
-): Promise<InvoiceRecord | undefined> {
-  const before = await lockInvoice(tx, id);
-  if (!before) return undefined;
-  if (before.voidedAt !== null) throw invoiceVoid("The invoice is void");
-  if (before.paidOn === paidOn) return findInvoice(tx, id);
-  const fresh = before.paidOn === null;
-  const { invoiceWas, loadsWas } = await lockedPair(tx, before);
-  await tx
-    .update(invoice)
-    .set({ paidOn, ...(fresh ? { paidAt: now, paidBy: actor.principalId } : {}) })
-    .where(eq(invoice.id, id));
-  const record = await invoiceUpdated(tx, actor, invoiceWas, fresh ? ["status", "payment"] : ["payment"]);
-  if (fresh && before.kind !== "supplemental") await eachLoadUpdated(tx, actor, loadsWas, ["invoice"]);
-  return record;
-}
-
-// Take a recorded payment off. An invoice not paid is left as it is.
-export async function clearPayment(tx: Tx, actor: SignedIn, id: string): Promise<InvoiceRecord | undefined> {
-  const before = await lockInvoice(tx, id);
-  if (!before) return undefined;
-  if (before.paidOn === null) return findInvoice(tx, id);
-  const { invoiceWas, loadsWas } = await lockedPair(tx, before);
-  await tx.update(invoice).set({ paidOn: null, paidAt: null, paidBy: null }).where(eq(invoice.id, id));
-  const record = await invoiceUpdated(tx, actor, invoiceWas, ["status", "payment"]);
-  if (before.kind !== "supplemental") await eachLoadUpdated(tx, actor, loadsWas, ["invoice"]);
   return record;
 }
 
@@ -601,6 +574,16 @@ async function withLines(db: Pick<Tx, "select">, rows: InvoiceRow[]): Promise<In
     .from(invoiceRendition)
     .where(inArray(invoiceRendition.invoiceId, ids))
     .groupBy(invoiceRendition.invoiceId);
+  const paid = await db
+    .select({ invoiceId: paymentApplication.invoiceId, sum: sql<string>`sum(${paymentApplication.amount})` })
+    .from(paymentApplication)
+    .where(and(inArray(paymentApplication.invoiceId, ids), isNull(paymentApplication.reversedAt)))
+    .groupBy(paymentApplication.invoiceId);
+  const adjusted = await db
+    .select({ invoiceId: invoiceAdjustment.invoiceId, sum: sql<string>`sum(${invoiceAdjustment.amount})` })
+    .from(invoiceAdjustment)
+    .where(and(inArray(invoiceAdjustment.invoiceId, ids), isNull(invoiceAdjustment.reversedAt)))
+    .groupBy(invoiceAdjustment.invoiceId);
   const sent = await db
     .select({ invoiceId: invoiceDelivery.invoiceId, at: max(invoiceDelivery.updatedAt) })
     .from(invoiceDelivery)
@@ -621,6 +604,8 @@ async function withLines(db: Pick<Tx, "select">, rows: InvoiceRow[]): Promise<In
       lines: lines.filter((l) => l.invoiceId === row.id),
       pdfVersion: versions.find((v) => v.invoiceId === row.id)?.version ?? null,
       lastSentAt: sent.find((v) => v.invoiceId === row.id)?.at ?? null,
+      amountPaid: cents(paid.find((v) => v.invoiceId === row.id)?.sum ?? 0) / 100,
+      amountAdjusted: cents(adjusted.find((v) => v.invoiceId === row.id)?.sum ?? 0) / 100,
     };
   });
 }
@@ -654,7 +639,9 @@ export async function listInvoices(
       and(
         q.status ? eq(invoice.status, q.status) : undefined,
         q.kind ? eq(invoice.kind, q.kind) : undefined,
-        q.overdueOn ? and(eq(invoice.status, "issued"), lt(invoice.dueOn, q.overdueOn)) : undefined,
+        q.overdueOn
+          ? and(inArray(invoice.status, ["issued", "partial"]), lt(invoice.dueOn, q.overdueOn))
+          : undefined,
         q.customerId ? eq(invoice.customerId, q.customerId) : undefined,
         q.supplementsId ? eq(invoice.supplementsId, q.supplementsId) : undefined,
         q.loadId
@@ -675,8 +662,8 @@ export async function listInvoices(
 }
 
 // What each customer owes or has booked, in cents, against its credit limit:
-// issued invoices past their due date, issued invoices not yet due, and the
-// revenue of open loads not yet invoiced. Shown, never enforced.
+// what is still owed on invoices past their due date, what is owed on ones
+// not yet due, and revenue lines not yet invoiced. Shown, never enforced.
 export type Exposure = { overdue: number; invoiced: number; uninvoiced: number };
 
 export async function exposureOf(
@@ -691,12 +678,14 @@ export async function exposureOf(
   const owed = await db
     .select({
       customerId: invoice.customerId,
-      overdue: sql<string>`coalesce(sum(${invoice.total}) filter (where ${invoice.dueOn} < ${today}), 0)`,
-      invoiced: sql<string>`coalesce(sum(${invoice.total}) filter (where ${invoice.dueOn} >= ${today}), 0)`,
+      overdue: sql<string>`coalesce(sum(${invoice.balance}) filter (where ${invoice.dueOn} < ${today}), 0)`,
+      invoiced: sql<string>`coalesce(sum(${invoice.balance}) filter (where ${invoice.dueOn} >= ${today}), 0)`,
     })
     .from(invoice)
-    .where(and(inArray(invoice.customerId, customerIds), eq(invoice.status, "issued")))
+    .where(and(inArray(invoice.customerId, customerIds), inArray(invoice.status, ["issued", "partial"])))
     .groupBy(invoice.customerId);
+  // Revenue lines no live invoice bills yet: an open load's, and lines added
+  // to an invoiced load since (a supplemental invoice's to come).
   const booked = await db
     .select({
       customerId: load.customerId,
@@ -704,7 +693,14 @@ export async function exposureOf(
     })
     .from(load)
     .innerJoin(loadRateItem, eq(loadRateItem.loadId, load.id))
-    .where(and(inArray(load.customerId, customerIds), eq(load.status, "open"), isNull(load.invoiceId)))
+    .where(
+      and(
+        inArray(load.customerId, customerIds),
+        inArray(load.status, ["open", "invoiced"]),
+        sql`not exists (select 1 from ${invoiceLine} il join ${invoice} i on i.id = il.invoice_id
+          where il.rate_item_id = ${loadRateItem.id} and i.voided_at is null)`,
+      ),
+    )
     .groupBy(load.customerId);
   for (const r of owed) {
     const e = out.get(r.customerId);

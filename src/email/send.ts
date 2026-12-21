@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { emailMessage } from "../db/schema/index.js";
+import { customerStatement, emailMessage } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
 import { AttachmentsUnbuildable, deliveryAttachments, noteEmailOutcome } from "../invoices/delivery.js";
 import { enqueue } from "../jobs/queue.js";
@@ -132,6 +132,19 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
         await finish(db, m.id, { attempts: sql`${emailMessage.attempts} + 1`, lastError: why });
         throw new RetryableJobError(why, RETRY_SCHEDULE_MS[Math.min(attempt, RETRY_SCHEDULE_MS.length) - 1]);
       }
+      continue;
+    }
+    if (a.kind === "customer-statement") {
+      const [st] = await db
+        .select({ pdf: customerStatement.pdf, asOf: customerStatement.asOf })
+        .from(customerStatement)
+        .where(eq(customerStatement.id, a.statementId));
+      if (!st) return fail("the statement to attach is gone");
+      attachments.push({
+        filename: `Statement-${st.asOf}.pdf`,
+        contentType: "application/pdf",
+        content: Buffer.from(st.pdf),
+      });
       continue;
     }
     const logo = await logoBytes(db);

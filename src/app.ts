@@ -67,6 +67,7 @@ import {
 } from "./policy/credentials.js";
 import { mountPositionRoutes } from "./positions/routes.js";
 import { mountPushRoutes } from "./push/routes.js";
+import { mountReceivablesRoutes } from "./receivables/routes.js";
 import { mountSettlementRoutes } from "./settlements/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
 import { currentTenantId } from "./tenancy/context.js";
@@ -408,6 +409,7 @@ export function buildApp(given: AppDeps) {
   mountCustomerRoutes(app, bound);
   mountLoadRoutes(app, bound);
   mountInvoiceRoutes(app, bound);
+  mountReceivablesRoutes(app, bound);
   mountExpenseRoutes(app, bound);
   mountSettlementRoutes(app, bound);
   mountMaintenanceRoutes(app, bound);

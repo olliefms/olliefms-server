@@ -302,9 +302,10 @@ export const loadNumberCounter = pgTable(
   (t) => [primaryKey({ columns: [t.tenantId, t.year] })],
 );
 
-// What an invoice is now: issued (owed), paid, or void. Overdue is not a
-// state: it is an issued invoice past its due date, worked out when read.
-export const INVOICE_STATUSES = ["issued", "paid", "void"] as const;
+// What an invoice is now: issued (owed in full), partial (some of it paid or
+// adjusted), paid (nothing owed), or void. Overdue is not a state: it is an
+// invoice with a balance past its due date, worked out when read.
+export const INVOICE_STATUSES = ["issued", "partial", "paid", "void"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
 // standard: one load. summary: several loads of one customer on one bill.
@@ -347,7 +348,12 @@ export const invoice = pgTable(
     billToMcNumber: text("bill_to_mc_number"),
     // The sum of its lines.
     total: numeric("total", { precision: 12, scale: 2 }).notNull(),
+    // What is still owed: the total less payments applied and adjustments,
+    // none of them reversed (RC4). Written only by src/receivables/store.ts
+    // (and set to the total at issue), under the invoice's row lock.
+    balance: numeric("balance", { precision: 12, scale: 2 }).notNull(),
     notes: text("notes"),
+    // The day the balance reached zero; null while anything is owed.
     paidOn: date("paid_on"),
     paidAt: timestamp("paid_at", { withTimezone: true }),
     paidBy: uuid("paid_by").references(() => principal.id),
@@ -360,7 +366,7 @@ export const invoice = pgTable(
       .notNull()
       .generatedAlwaysAs(
         (): SQL =>
-          sql`case when voided_at is not null then 'void' when paid_on is not null then 'paid' else 'issued' end`,
+          sql`case when voided_at is not null then 'void' when balance <= 0 then 'paid' when balance < total then 'partial' else 'issued' end`,
       ),
     createdBy: uuid("created_by")
       .notNull()
@@ -384,6 +390,8 @@ export const invoice = pgTable(
     index("invoice_number_trgm_idx").using("gin", table.invoiceNumber.op("gin_trgm_ops")),
     check("invoice_due_after_date", sql`${table.dueOn} >= ${table.invoicedOn}`),
     check("invoice_terms_range", sql`${table.paymentTermsDays} between 0 and 365`),
+    check("invoice_balance_range", sql`${table.balance} >= 0 and ${table.balance} <= ${table.total}`),
+    check("invoice_paid_when_settled", sql`(${table.paidOn} is null) = (${table.balance} > 0)`),
     check(
       "invoice_paid_whole",
       sql`(${table.paidOn} is null) = (${table.paidAt} is null) and (${table.paidOn} is null) = (${table.paidBy} is null)`,

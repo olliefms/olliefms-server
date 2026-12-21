@@ -1,8 +1,17 @@
-import { and, eq, inArray, isNotNull, max, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
-import { factor, factorEntry, factoringSchedule, invoice, invoiceDelivery } from "../db/schema/index.js";
+import {
+  factor,
+  factorEntry,
+  factoringSchedule,
+  getTenantSetting,
+  invoice,
+  invoiceDelivery,
+  setTenantSetting,
+} from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
 import { writeEvent } from "../events/journal.js";
+import { fleetToday } from "../fleet/common.js";
 import { AttachmentsUnbuildable, deliveryAttachments, renderInvoice } from "../invoices/delivery.js";
 import { findInvoice, invoiceUpdated } from "../invoices/store.js";
 import { HeldJobError, type JobHandler, RetryableJobError } from "../jobs/runner.js";
@@ -12,7 +21,16 @@ import type { ModuleHost } from "../modules/host.js";
 import { findState } from "../modules/state.js";
 import { raiseNotification } from "../notifications/raise.js";
 import { lockInvoices } from "../receivables/store.js";
-import { ENTRY_KIND, findSchedule, REPORT_JOB, SCHEDULE_KIND, SUBMIT_ATTEMPTS, SUBMIT_JOB } from "./store.js";
+import {
+  addDays,
+  ENTRY_KIND,
+  findSchedule,
+  liveEntryOf,
+  REPORT_JOB,
+  SCHEDULE_KIND,
+  SUBMIT_ATTEMPTS,
+  SUBMIT_JOB,
+} from "./store.js";
 
 // Factoring backends (module interface 0.3.0, docs/operations/factoring.md):
 // a factor that names a module has its schedules submitted, and its reports
@@ -21,6 +39,8 @@ import { ENTRY_KIND, findSchedule, REPORT_JOB, SCHEDULE_KIND, SUBMIT_ATTEMPTS, S
 // answers is written only while what was asked still holds.
 
 const SYSTEM = { kind: "system" } as const;
+const REPORT_CURSOR = "factoring_report";
+export const REPORT_OVERLAP_DAYS = 30;
 const HOLD_MS = 10 * 60_000;
 
 // A module's error as a job error: one marked retryable is worth another try.
@@ -91,6 +111,7 @@ export function factoringHandlers(
         });
       }
       const submission: FactoringSubmission = {
+        submissionId: `${s.id}:${s.submitQueuedAt.toISOString()}`,
         factor: { id: f.id, name: f.name },
         schedule: {
           id: s.id,
@@ -200,20 +221,26 @@ export function factoringHandlers(
       if (!f || f.archivedAt || !f.module) return;
       const { backend, ctx } = await backendFor(db, deps.modules, f.module);
       if (!backend.report) return;
-      const [last] = await db
-        .select({ on: max(factorEntry.entryOn) })
-        .from(factorEntry)
-        .where(and(eq(factorEntry.factorId, factorId), isNotNull(factorEntry.externalRef)));
+      // Asked from REPORT_OVERLAP_DAYS before the last pull that went
+      // through whole, so a movement reported late with an earlier date is
+      // still seen; each is recorded once by its reference.
+      const cursorKey = `${REPORT_CURSOR}:${factorId}`;
+      const lastPull = await getTenantSetting<string>(db, cursorKey);
+      const today = await fleetToday(db, new Date());
       let entries: readonly FactorReportEntry[];
       try {
         entries = await backend.report(
-          { factor: { id: f.id, name: f.name }, since: last?.on ?? null },
+          {
+            factor: { id: f.id, name: f.name },
+            since: lastPull ? addDays(lastPull, -REPORT_OVERLAP_DAYS) : null,
+          },
           ctx as NonNullable<typeof ctx>,
         );
       } catch (err) {
         throw asJobError(err);
       }
       for (const e of entries) await db.transaction((tx) => recordReported(tx, factorId, e));
+      await setTenantSetting(db, cursorKey, today);
     },
   };
 
@@ -258,7 +285,14 @@ export async function recordReported(tx: Tx, factorId: string, e: FactorReportEn
     .onConflictDoNothing()
     .returning();
   if (!row) return;
-  if (entry && (e.kind === "chargeback" || e.kind === "repurchase") && entry.row.factorId === factorId) {
+  const bought = entry ? await liveEntryOf(tx, entry.row.id) : undefined;
+  if (
+    entry &&
+    (e.kind === "chargeback" || e.kind === "repurchase") &&
+    entry.row.factorId === factorId &&
+    bought?.factorId === factorId &&
+    bought.fundedOn
+  ) {
     await tx.update(invoice).set({ factorId: null }).where(eq(invoice.id, entry.row.id));
     await invoiceUpdated(tx, SYSTEM, entry.was, ["factorId"]);
     await renderInvoice(tx, null, entry.row.id);

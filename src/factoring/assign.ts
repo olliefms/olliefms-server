@@ -1,6 +1,11 @@
 import { and, eq, isNull } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { customerFactoring, factor } from "../db/schema/index.js";
+import {
+  customerFactoring,
+  factor,
+  factoringSchedule,
+  factoringScheduleInvoice,
+} from "../db/schema/index.js";
 
 // The factor a new invoice for this customer is assigned to (FC2, FC3): the
 // customer's named factor, else the default one, when the customer is
@@ -20,6 +25,21 @@ export async function factorForCustomer(db: Pick<Tx, "select">, customerId: stri
         setting.factorId ? eq(factor.id, setting.factorId) : eq(factor.isDefault, true),
         isNull(factor.archivedAt),
       ),
-    );
+    )
+    // Held until the issue commits, so an archive can't slip between.
+    .for("share");
   return chosen?.id ?? null;
+}
+
+// The schedule an invoice is on (not rejected from), with its number and
+// status, if any: such an invoice is the factor's to collect or reject first.
+export async function liveScheduleOf(db: Pick<Tx, "select">, invoiceId: string) {
+  const [row] = await db
+    .select({ number: factoringSchedule.scheduleNumber, status: factoringSchedule.status })
+    .from(factoringScheduleInvoice)
+    .innerJoin(factoringSchedule, eq(factoringSchedule.id, factoringScheduleInvoice.scheduleId))
+    .where(
+      and(eq(factoringScheduleInvoice.invoiceId, invoiceId), isNull(factoringScheduleInvoice.rejectedAt)),
+    );
+  return row;
 }

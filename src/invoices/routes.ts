@@ -387,14 +387,16 @@ const voidRoute = classifyRoute(
     description:
       "The invoice stays, void, under its number, which is never given out again. Its load is open again, or " +
       "cancelled again if it was a TONU, and can be corrected and invoiced anew. A void invoice is left as it " +
-      `is; a paid one is refused (409 invoice-paid), and so is one a live supplemental invoice adds to (409 invoice-has-supplementals). A void supplemental invoice leaves its lines unbilled, for another. ${IDEMPOTENT}`,
+      `is; a paid one is refused (409 invoice-paid), and so is one a live supplemental invoice adds to (409 invoice-has-supplementals), and so is one offered or sold to a factor (409 invoice-on-schedule). A void supplemental invoice leaves its lines unbilled, for another. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: InvoiceId, body: { content: json(VoidBody), required: true } },
     responses: {
       200: answer("The invoice as it is now"),
       400: problemResponse("No reason (validation)"),
       404: missing,
-      409: problemResponse("invoice-paid, invoice-has-supplementals, or idempotency-in-progress"),
+      409: problemResponse(
+        "invoice-paid, invoice-has-supplementals, invoice-on-schedule, or idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),

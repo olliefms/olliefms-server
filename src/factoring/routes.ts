@@ -514,7 +514,9 @@ const addEntryRoute = r(
       201: { description: "The entry", content: json(Entry) },
       400: bad,
       404: noFactor,
-      409: problemResponse("invoice-not-factored"),
+      409: problemResponse(
+        "invoice-not-factored, invoice-not-funded (a chargeback or repurchase of one not bought)",
+      ),
       ...keyResponses,
     },
   },

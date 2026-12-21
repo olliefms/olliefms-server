@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -164,6 +164,16 @@ export async function updateFactor(
   id: string,
   patch: { [K in keyof FactorInput]?: FactorInput[K] | undefined },
 ): Promise<FactorRow | undefined> {
+  // Taking the default locks the factor and the current default in id order,
+  // so two factors taking it at once wait for each other instead of deadlocking.
+  if (patch.isDefault) {
+    await tx
+      .select({ id: factor.id })
+      .from(factor)
+      .where(or(eq(factor.id, id), eq(factor.isDefault, true)))
+      .orderBy(asc(factor.id))
+      .for("update");
+  }
   const [before] = await tx.select().from(factor).where(eq(factor.id, id)).for("update");
   if (!before) return undefined;
   if (before.archivedAt !== null) throw conflict("factor-archived", "The factor is archived");
@@ -181,13 +191,47 @@ export async function archiveFactor(tx: Tx, actor: SignedIn, id: string): Promis
   const [before] = await tx.select().from(factor).where(eq(factor.id, id)).for("update");
   if (!before) return undefined;
   if (before.archivedAt !== null) return before;
+  // A schedule not yet funded that still offers invoices (an emptied draft,
+  // or a submitted one the factor rejected whole, doesn't count).
   const [open] = await tx
-    .select({ id: factoringSchedule.id })
+    .select({ number: factoringSchedule.scheduleNumber })
     .from(factoringSchedule)
-    .where(and(eq(factoringSchedule.factorId, id), ne(factoringSchedule.status, "funded")))
+    .innerJoin(factoringScheduleInvoice, eq(factoringScheduleInvoice.scheduleId, factoringSchedule.id))
+    .where(
+      and(
+        eq(factoringSchedule.factorId, id),
+        ne(factoringSchedule.status, "funded"),
+        isNull(factoringScheduleInvoice.rejectedAt),
+      ),
+    )
     .limit(1);
-  if (open)
-    throw conflict("factor-in-use", "The factor has a schedule not yet funded; finish or empty it first");
+  if (open) {
+    throw conflict(
+      "factor-in-use",
+      `Schedule ${open.number} still offers invoices to the factor: fund it, take them off, or record the rejections first`,
+    );
+  }
+  // Customers factored with it (by name, or as the default) would quietly stop
+  // being assigned while their debtors hold its notice.
+  const [named] = await tx
+    .select({ name: customer.name })
+    .from(customerFactoring)
+    .innerJoin(customer, eq(customer.id, customerFactoring.customerId))
+    .where(
+      and(
+        eq(customerFactoring.mode, "factored"),
+        before.isDefault
+          ? or(eq(customerFactoring.factorId, id), isNull(customerFactoring.factorId))
+          : eq(customerFactoring.factorId, id),
+      ),
+    )
+    .limit(1);
+  if (named) {
+    throw conflict(
+      "factor-in-use",
+      `Customer ${named.name} is factored with it: set the customer's factoring to another factor or direct first`,
+    );
+  }
   const [row] = await tx
     .update(factor)
     .set({ archivedAt: new Date(), isDefault: false })
@@ -321,7 +365,7 @@ export async function setNotice(
 // ---- an invoice's assignment ----
 
 // Where a schedule entry stands for this invoice: the live one, if any.
-async function liveEntryOf(db: Pick<Tx, "select">, invoiceId: string) {
+export async function liveEntryOf(db: Pick<Tx, "select">, invoiceId: string) {
   const [row] = await db
     .select({
       scheduleId: factoringScheduleInvoice.scheduleId,
@@ -396,7 +440,10 @@ export async function setInvoiceFactor(
   if (entry.row.factorId === factorId) return findInvoice(tx, invoiceId);
   if (factorId) await liveFactor(tx, factorId);
   const onSchedule = await liveEntryOf(tx, invoiceId);
-  if (onSchedule) {
+  // A bought invoice charged back by mistake goes back to the factor that
+  // bought it; nothing else moves an invoice on a schedule.
+  const backToBuyer = !!onSchedule?.fundedOn && onSchedule.factorId === factorId;
+  if (onSchedule && !backToBuyer) {
     throw conflict(
       "invoice-on-schedule",
       `The invoice is on schedule ${onSchedule.number} (${onSchedule.status}); take it off or have the factor reject it first`,
@@ -669,6 +716,33 @@ export async function submitSchedule(
   if (live.some((i) => !locked.has(i.invoiceId))) {
     throw conflict("schedule-state", "The schedule changed while it was being submitted; try again");
   }
+  // What was true when each went on may not be now: each is still the
+  // factor's, live and owing, and is offered at what it owes today.
+  for (const i of live) {
+    const inv = locked.get(i.invoiceId)?.row;
+    if (!inv) continue;
+    if (inv.voidedAt !== null)
+      throw conflict("invoice-void", `Invoice ${inv.invoiceNumber} is void; take it off`);
+    if (inv.factorId !== s.factorId) {
+      throw conflict(
+        "invoice-not-factored",
+        `Invoice ${inv.invoiceNumber} is no longer assigned to the factor; take it off`,
+      );
+    }
+    if (cents(inv.balance) <= 0)
+      throw conflict("invoice-paid", `Invoice ${inv.invoiceNumber} owes nothing; take it off`);
+    if (cents(inv.balance) !== Math.round(i.amount * 100)) {
+      await tx
+        .update(factoringScheduleInvoice)
+        .set({ amount: inv.balance })
+        .where(
+          and(
+            eq(factoringScheduleInvoice.scheduleId, id),
+            eq(factoringScheduleInvoice.invoiceId, i.invoiceId),
+          ),
+        );
+    }
+  }
   const f = await liveFactor(tx, s.factorId);
   const to = input.method === "email" ? (input.to?.length ? input.to : f.email ? [f.email] : []) : [];
   if (input.method === "email" && !to.length) {
@@ -683,7 +757,8 @@ export async function submitSchedule(
       `${f.name} is not connected through a module: submit by email or portal`,
     );
   }
-  const pdf = await schedulePdf(tx, record, f);
+  const current = await mustSchedule(tx, id);
+  const pdf = await schedulePdf(tx, current, f);
   const deliveryIds: string[] = [];
   for (const i of live) {
     const d = await sendInvoice(
@@ -730,10 +805,10 @@ export async function submitSchedule(
   if (input.method === "email") {
     const brand = await getBrand(tx);
     const r = renderEmail(brand, {
-      preheader: `Schedule ${s.scheduleNumber}: ${live.length} invoices, ${money(record.total)}`,
+      preheader: `Schedule ${s.scheduleNumber}: ${live.length} invoices, ${money(current.total)}`,
       heading: `Schedule of accounts ${s.scheduleNumber}`,
       paragraphs: [
-        `Please find attached schedule of accounts ${s.scheduleNumber}: ${live.length} invoice${live.length === 1 ? "" : "s"} totalling ${money(record.total)}. Each invoice follows in its own message with its documents.`,
+        `Please find attached schedule of accounts ${s.scheduleNumber}: ${live.length} invoice${live.length === 1 ? "" : "s"} totalling ${money(current.total)}. Each invoice follows in its own message with its documents.`,
         ...(input.note ? [input.note] : []),
       ],
       footer: [`Sent by ${brand.name}.`],
@@ -953,6 +1028,17 @@ export async function addEntry(
         `Invoice ${inv.row.invoiceNumber} was never factored by ${f.name}`,
       );
     }
+    // Only a bought invoice is charged back or repurchased: one merely
+    // offered is rejected from its schedule instead.
+    if (input.kind === "chargeback" || input.kind === "repurchase") {
+      const on = await liveEntryOf(tx, inv.row.id);
+      if (!on || on.factorId !== factorId || !on.fundedOn) {
+        throw conflict(
+          "invoice-not-funded",
+          `Invoice ${inv.row.invoiceNumber} was not bought by ${f.name}: record the factor's rejection on its schedule instead`,
+        );
+      }
+    }
   }
   const [row] = await tx
     .insert(factorEntry)
@@ -983,7 +1069,9 @@ export async function addEntry(
 
 // Reverse an entry made by mistake: an entry of the same kind and amount
 // naming it, counted the other way. Once only. Reversing a chargeback does
-// not assign the invoice again: do that by hand if the factor took it back.
+// not assign the invoice again: if the factor holds it after all, assign it
+// back with PUT /v1/invoices/{id}/factoring (allowed to the factor that
+// bought it).
 export async function reverseEntry(
   tx: Tx,
   actor: SignedIn,

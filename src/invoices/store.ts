@@ -19,7 +19,7 @@ import {
 import { missingDocuments } from "../documents/store.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
-import { factorForCustomer } from "../factoring/assign.js";
+import { factorForCustomer, liveScheduleOf } from "../factoring/assign.js";
 import { fleetToday } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
@@ -516,6 +516,17 @@ export async function voidInvoice(
   if (before.voidedAt !== null) return findInvoice(tx, id);
   if (before.balance !== before.total) {
     throw invoicePaid("Payments or adjustments are recorded against the invoice; reverse them first");
+  }
+  // Offered or sold to a factor (section 43, F1): it comes off the schedule
+  // (a draft), is rejected, or (sold) is charged back or repurchased first.
+  const scheduled = await liveScheduleOf(tx, id);
+  if (scheduled && (scheduled.status !== "funded" || before.factorId !== null)) {
+    throw new Problem(
+      409,
+      "invoice-on-schedule",
+      "Conflict",
+      `The invoice is on factoring schedule ${scheduled.number} (${scheduled.status}); take it off, record the factor's rejection, or (funded) its chargeback or repurchase first`,
+    );
   }
   const [supplement] = await tx
     .select({ invoiceNumber: invoice.invoiceNumber })

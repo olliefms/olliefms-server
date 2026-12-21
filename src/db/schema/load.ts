@@ -350,7 +350,9 @@ export const invoice = pgTable(
     // The sum of its lines.
     total: numeric("total", { precision: 12, scale: 2 }).notNull(),
     // The factor it is assigned to (FC3): set at issue from the customer, and
-    // changed only until it is on a submitted schedule, or by a chargeback.
+    // changed only by src/factoring while it is on no schedule (or back to
+    // the factor that bought it), and cleared by a rejection, chargeback or
+    // repurchase.
     factorId: uuid("factor_id").references((): AnyPgColumn => factor.id),
     // What is still owed: the total less payments applied and adjustments,
     // none of them reversed (RC4). Written only by src/receivables/store.ts

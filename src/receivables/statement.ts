@@ -1,7 +1,7 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { customer, customerStatement } from "../db/schema/index.js";
+import { customer, customerStatement, factor, invoice } from "../db/schema/index.js";
 import { getBrand, logoBytes } from "../email/brand.js";
 import { renderEmail } from "../email/render.js";
 import { queueEmail } from "../email/store.js";
@@ -123,6 +123,29 @@ export async function createStatement(
     ...(credit > 0 ? ([["Credit on account", money(-credit)]] as Array<[string, string]>) : []),
     ["Amount due", money(Math.max(owed - credit, 0))],
   ]);
+  // Invoices assigned to a factor are paid to it, not to the fleet (FC3).
+  if (open.length) {
+    const assigned = await tx
+      .select({ number: invoice.invoiceNumber, factor: factor.name, remit: factor.remitName })
+      .from(invoice)
+      .innerJoin(factor, eq(factor.id, invoice.factorId))
+      .where(
+        inArray(
+          invoice.id,
+          open.map((o) => o.id),
+        ),
+      );
+    const byFactor = new Map<string, string[]>();
+    for (const a of assigned) {
+      const key = a.remit ?? a.factor;
+      byFactor.set(key, [...(byFactor.get(key) ?? []), a.number]);
+    }
+    for (const [payee, numbers] of byFactor) {
+      w.paragraph(
+        `Invoice${numbers.length === 1 ? "" : "s"} ${numbers.join(", ")} ${numbers.length === 1 ? "has" : "have"} been assigned to ${payee}: pay ${numbers.length === 1 ? "it" : "them"} only to ${payee} at the remit-to address on the invoice.`,
+      );
+    }
+  }
   const pdf = Buffer.from(await w.bytes());
   const [row] = await tx
     .insert(customerStatement)

@@ -38835,7 +38835,7 @@
         "tags": ["invoices"],
         "operationId": "invoices.void",
         "summary": "Void an invoice",
-        "description": "The invoice stays, void, under its number, which is never given out again. Its load is open again, or cancelled again if it was a TONU, and can be corrected and invoiced anew. A void invoice is left as it is; a paid one is refused (409 invoice-paid), and so is one a live supplemental invoice adds to (409 invoice-has-supplementals). A void supplemental invoice leaves its lines unbilled, for another. Accepts Idempotency-Key.",
+        "description": "The invoice stays, void, under its number, which is never given out again. Its load is open again, or cancelled again if it was a TONU, and can be corrected and invoiced anew. A void invoice is left as it is; a paid one is refused (409 invoice-paid), and so is one a live supplemental invoice adds to (409 invoice-has-supplementals), and so is one offered or sold to a factor (409 invoice-on-schedule). A void supplemental invoice leaves its lines unbilled, for another. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -38993,7 +38993,7 @@
             }
           },
           "409": {
-            "description": "invoice-paid, invoice-has-supplementals, or idempotency-in-progress",
+            "description": "invoice-paid, invoice-has-supplementals, invoice-on-schedule, or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -45205,7 +45205,7 @@
             }
           },
           "409": {
-            "description": "invoice-not-factored",
+            "description": "invoice-not-factored, invoice-not-funded (a chargeback or repurchase of one not bought)",
             "content": {
               "application/problem+json": {
                 "schema": {

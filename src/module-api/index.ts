@@ -335,6 +335,9 @@ export type FactoringFile = {
 // invoices' files are the ones the fleet's customer requires (its packaging:
 // one combined PDF, or each file apart).
 export type FactoringSubmission = {
+  // The same on every try of one submission; new when the fleet submits the
+  // schedule again after a failure.
+  readonly submissionId: string;
   readonly factor: { readonly id: string; readonly name: string };
   readonly schedule: {
     readonly id: string;
@@ -376,7 +379,11 @@ export type FactorReportEntry = {
 // with retryable: true) when the factor's system is down or busy.
 export type FactoringBackend = {
   // Hands the schedule to the factor. The reference (the factor's batch or
-  // schedule id) is recorded with the submission.
+  // schedule id) is recorded with the submission. It may be called more than
+  // once for the same submission (a retry after a crash or a lost answer): it
+  // must be idempotent on `submissionId`, answering the factor's existing
+  // reference rather than submitting twice. A schedule submitted again after
+  // a failure comes with a new submissionId.
   submit(submission: FactoringSubmission, ctx: ModuleContext): Promise<{ reference: string | null }>;
   // The movements the factor reported on or after `since` (YYYY-MM-DD; null:
   // all it has). Called once a day for each factor the module serves.

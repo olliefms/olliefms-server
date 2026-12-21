@@ -508,7 +508,9 @@ export async function sendInvoice(
         ...(input.note ? [input.note] : []),
       ],
       footer: [
-        `Sent by ${brand.name} to the invoice address on file. Reply to this message with any question.`,
+        input.factoringVia
+          ? `Sent by ${brand.name} with a schedule of accounts to its factor.`
+          : `Sent by ${brand.name} to the invoice address on file. Reply to this message with any question.`,
       ],
     });
     const suppressed: string[] = [];

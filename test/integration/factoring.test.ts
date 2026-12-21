@@ -333,6 +333,9 @@ describe("schedules and the ledger", () => {
     );
     expect(await ok(send("GET", `/v1/factors/${f.id}/summary`))).toMatchObject({ reserveHeld: 70 });
 
+    // Funded, nothing open, but a customer is still factored with it.
+    await refused(send("POST", `/v1/factors/${f.id}/archive`), 409, "factor-in-use");
+    await ok(send("PUT", `/v1/customers/${c.id}/factoring`, { mode: "direct" }));
     // Funded, nothing open: it may be archived now.
     expect(await ok(send("POST", `/v1/factors/${f.id}/archive`))).toMatchObject({
       archivedAt: expect.any(String),
@@ -391,5 +394,87 @@ describe("schedules and the ledger", () => {
       409,
       "invoice-not-factored",
     );
+  });
+
+  it("guards a scheduled invoice: no void, checked again at submit, charged back only once bought", async () => {
+    const f = await newFactor();
+    const c = await newCustomer();
+    await ok(send("PUT", `/v1/customers/${c.id}/factoring`, { mode: "factored", factorId: f.id }));
+    const a = await invoiceFor(c.id, 600);
+    const b = await invoiceFor(c.id, 400);
+    const s = await ok(
+      send("POST", "/v1/factoring/schedules", { factorId: f.id, invoiceIds: [a.id, b.id] }),
+      201,
+    );
+    await refused(
+      send("POST", `/v1/invoices/${a.id}/void`, { reason: "rate fix" }),
+      409,
+      "invoice-on-schedule",
+    );
+    // Not bought yet: a chargeback is refused.
+    await refused(
+      send("POST", `/v1/factors/${f.id}/entries`, {
+        kind: "chargeback",
+        amount: 1,
+        entryOn: "2026-10-05",
+        invoiceId: a.id,
+      }),
+      409,
+      "invoice-not-funded",
+    );
+    // b is paid in part while the schedule is a draft: offered at what it owes.
+    await ok(
+      send("POST", "/v1/payments", {
+        customerId: c.id,
+        method: "check",
+        receivedOn: "2026-10-04",
+        amount: 100,
+        applications: [{ invoiceId: b.id, amount: 100 }],
+      }),
+      201,
+    );
+    const submitted = await ok(send("POST", `/v1/factoring/schedules/${s.id}/submit`, { method: "portal" }));
+    expect(submitted).toMatchObject({ total: 900 });
+    // 900: 810 advance - 27 fee = 783.
+    await ok(send("POST", `/v1/factoring/schedules/${s.id}/fund`, { fundedOn: "2026-10-06", deposit: 783 }));
+    await refused(
+      send("POST", `/v1/invoices/${a.id}/void`, { reason: "rate fix" }),
+      409,
+      "invoice-on-schedule",
+    );
+    // A chargeback entered by mistake, reversed, and the invoice assigned back.
+    const cb = await ok(
+      send("POST", `/v1/factors/${f.id}/entries`, {
+        kind: "chargeback",
+        amount: 540,
+        entryOn: "2026-12-10",
+        invoiceId: a.id,
+      }),
+      201,
+    );
+    expect(await ok(send("GET", `/v1/invoices/${a.id}`))).toMatchObject({ factorId: null });
+    await ok(send("POST", `/v1/factors/${f.id}/entries/${cb.id}/reverse`, { entryOn: "2026-12-10" }));
+    expect(await ok(send("PUT", `/v1/invoices/${a.id}/factoring`, { factorId: f.id }))).toMatchObject({
+      factor: { id: f.id },
+    });
+    const other = await newFactor();
+    await refused(
+      send("PUT", `/v1/invoices/${a.id}/factoring`, { factorId: other.id }),
+      409,
+      "invoice-on-schedule",
+    );
+    // Repurchased for real: now it can be voided.
+    await ok(
+      send("POST", `/v1/factors/${f.id}/entries`, {
+        kind: "repurchase",
+        amount: 540,
+        entryOn: "2026-12-11",
+        invoiceId: a.id,
+      }),
+      201,
+    );
+    expect(await ok(send("POST", `/v1/invoices/${a.id}/void`, { reason: "rate fix" }))).toMatchObject({
+      status: "void",
+    });
   });
 });

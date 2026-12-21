@@ -79,8 +79,10 @@ the collections reminder; the day it last ran is kept in the tenant setting
    its balance and aging are right. Then record the reserve release.
 8. **Ledger.** Reserve releases, chargebacks and their fees, repurchases and
    other fees are entries (`POST /v1/factors/{id}/entries`). A chargeback or
-   repurchase of an invoice ends its assignment: it is collected directly
-   again and prints your remit-to. A wrong entry is reversed
+   repurchase of an invoice it bought ends its assignment: it is collected
+   directly again and prints your remit-to. A chargeback entered by mistake
+   is reversed, and the invoice assigned back to that factor with
+   `PUT /v1/invoices/{id}/factoring`. A wrong entry is reversed
    (`…/entries/{entryId}/reverse`), once; nothing is edited or deleted.
 
 `GET /v1/factors/{id}/summary` shows what you factored, advances, fees,
@@ -112,8 +114,15 @@ Then:
 - Once a day the scan queues a `factoring.report` job per connected factor.
   The module returns the movements the factor reported (reserve releases,
   chargebacks, fees, repurchases); each is recorded once by its reference
-  (`reference` on the entry, `createdBy` null). Funding stays a manual step
-  because it has to match your deposit.
+  (`reference` on the entry, `createdBy` null). Each pull asks from 30 days
+  before the last one that went through, so a late-dated movement is still
+  picked up. Funding stays a manual step because it has to match your
+  deposit.
+- Module authors: `submit` may be called again for the same `submissionId`
+  (a retry after a lost answer) and must not submit twice.
+
+Customer statements list factored invoices with a line saying which factor
+to pay.
 
 ## Upgrading past migration 0060
 
@@ -133,9 +142,17 @@ unassigned and every customer `direct`. Modules written for module interface
 - **A funding that won't balance:** the 409 lists the lines the server
   worked out; pass the factor's own per-invoice numbers as `lines`.
 - **An invoice that printed the wrong remit-to:** fix the assignment with
-  `PUT /v1/invoices/{id}/factoring` (refused once it is on a submitted
-  schedule; reject it from the schedule first), or fix the factor's remit-to;
-  the next rendering prints it.
+  `PUT /v1/invoices/{id}/factoring` (refused while it is on any schedule: take
+  it off a draft, or record the factor's rejection first), or fix the
+  factor's remit-to; the next rendering prints it.
+- **Voiding a factored invoice:** refused while it is on a schedule. Take it
+  off a draft or record the rejection; once bought, the factor must charge it
+  back or you repurchase it before it can be voided and reissued.
+- **A schedule the factor rejected whole:** it stays submitted with no
+  invoices and does not block archiving the factor.
+- **Archiving a factor:** refused while a schedule still offers it invoices
+  or a customer is factored with it (by name, or as the default); move those
+  customers first.
 - **The ledger disagrees with the factor's statement:** compare
   `GET /v1/factors/{id}/ledger` by kind; reverse a wrong entry and enter the
   right one.

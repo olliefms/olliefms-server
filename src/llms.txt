@@ -451,7 +451,9 @@ trip has arrived at keeps its type, facility, time zone and appointment (409 `lo
 customer_cancelled, no_driver_available, equipment_failure, weather or other (other needs a note). DELETE
 /v1/loads/{id}/cancellation reinstates it (409 `load-number-taken` if the number was tendered again meanwhile),
 putting the booked lines back under their ids; when that changes the lines it needs `rates:write` too (403).
-An invoiced load (see Invoices) is closed: only `notes` and `tags` change (409 `load-invoiced`), and it cannot be
+An invoiced load (see Invoices) is closed: only `notes`, `tags` and revenue lines no live invoice bills change (409
+`load-invoiced`); each revenue line answers `billedOn` `{invoiceId, invoiceNumber}` or null, and a billed line can
+neither change nor go while that invoice is live. It cannot be
 cancelled or deleted. Its `invoice` is `{id, invoiceNumber, invoicedOn, dueOn, status}` or null. Cancelling and
 reinstating answer with the load. DELETE /v1/loads/{id} (`loads:delete`, owner and fleet manager)
 answers 204 for an open load no trip names (409 `load-on-trip`); an invoiced load, or one that ever was (409
@@ -587,10 +589,19 @@ newest 500 `{page, principalId, via: bearer|link, accessedAt}`. Writes accept Id
 
 ## Invoices
 
-An invoice bills one load. GET /v1/invoices (cursor pages, oldest first; `status` issued|paid|void; `overdue=true`
-for issued invoices past due; `customerId`; `loadId`; `q` finds text in the number) and GET /v1/invoices/{id} need
+An invoice bills loads: `kind` standard (one load), summary (several loads of one customer) or supplemental (revenue
+lines added to an invoice's loads after it was issued; `supplements` `{id, invoiceNumber}` names it, else null).
+`loads` lists every load billed in order (`load` is the first); each line has `loadId` and `rateItemId` (the load's
+revenue line it bills; null once that line is gone). GET /v1/invoices (cursor pages, oldest first; `status`
+issued|paid|void; `kind`; `supplementsId`; `overdue=true` for issued invoices past due; `customerId`; `loadId` (any
+invoice billing it); `q` finds text in the number) and GET /v1/invoices/{id} need
 `loads:read`; `lines` and `total` are answered only with `rates:read`. Writes need `loads:invoice` (owner, fleet
-manager, dispatcher, billing). POST /v1/invoices `{loadId, invoiceNumber?, invoicedOn?, dueOn?, notes?}` issues one: it
+manager, dispatcher, billing). POST /v1/invoices takes exactly one of `loadId`, `loadIds` (up to 100 loads of one
+customer, else 409 `loads-mixed-customers`; one load is a standard invoice) or `supplementsId`, with `invoiceNumber?,
+invoicedOn?, dueOn?, notes?`. A supplemental invoice bills the revenue lines of the original's loads that no live
+invoice bills (409 `no-unbilled-lines` when none, or they total zero or less), for a live original (409 `invoice-void`)
+that is not itself supplemental (409 `invoice-supplemental`); its number defaults to the original's with `-S1`, `-S2`.
+A standard or summary invoice issues like this: it
 copies the load's revenue lines and the customer's name, billing address, invoice emails and MC number in as
 `lines` and `billTo`, so later changes to either never change it, and the load becomes `invoiced`. Without a
 number the next `INV-<year>-<n>` is used; numbers are unique among all invoices, voided ones included, ignoring
@@ -602,12 +613,13 @@ for its fee: a `tonu` line and no linehaul or fuel_surcharge line (409 `load-ton
 (409 `load-cancelled`). Any invoice needs at least one line and a total above zero (409 `load-no-revenue`), and a
 load already invoiced is 409 `load-invoiced`. An open freight load also needs its customer's `requiredDocuments`
 among the documents (not archived) linked to the load, its stops, the trip stops serving them (not skipped, trips not
-cancelled) or a trip carrying it and no other load, else 409 `documents-missing` with `missing: [types]`; `waiveDocuments: {reason}` issues anyway, and the invoice
+cancelled) or a trip carrying it and no other load, else 409 `documents-missing` with `missing: [types]` and `loads: [{loadId, missing}]`; `waiveDocuments: {reason}` issues anyway, and the invoice
 answers `documentsWaived: {reason}` (null otherwise), the `invoice.created` event carrying the reason and the
 missing types. PATCH /v1/invoices/{id} `{invoiceNumber?, invoicedOn?, dueOn?,
 notes?}` changes only what it names (a new date does not move the due date). POST /v1/invoices/{id}/void
 `{reason}` voids it: it stays, under its number, and the load is open again (or cancelled, for a TONU) to be
-corrected and invoiced anew; a paid invoice is refused (409 `invoice-paid`). A void invoice takes `notes` only (409
+corrected and invoiced anew; a paid invoice is refused (409 `invoice-paid`), and so is one a live supplemental
+invoice adds to (409 `invoice-has-supplementals`). Voiding a supplemental invoice leaves its lines unbilled. A void invoice takes `notes` only (409
 `invoice-void`). PUT /v1/invoices/{id}/payment `{paidOn}` records payment in full (status `paid`); DELETE takes it
 off. `overdue` is true for an issued invoice whose `dueOn` is before today where the fleet is.
 

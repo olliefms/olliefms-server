@@ -286,7 +286,10 @@ describe("invoices", () => {
       await t.db.select().from(events).where(eq(events.entityId, first.id)).orderBy(asc(events.id))
     ).map((e) => [e.type, e.payload]);
     expect(invoiceEvents).toEqual([
-      ["invoice.created", { invoiceNumber: first.invoiceNumber, loadId: l.id }],
+      [
+        "invoice.created",
+        { invoiceNumber: first.invoiceNumber, kind: "standard", loadId: l.id, loadIds: [l.id] },
+      ],
       ["invoice.updated", { changed: ["status"], before: { status: "issued" }, after: { status: "void" } }],
     ]);
   });

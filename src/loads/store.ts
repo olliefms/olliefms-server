@@ -8,6 +8,8 @@ import {
   customer,
   facility,
   invoice,
+  invoiceLine,
+  invoiceLoad,
   type LoadKind,
   type LoadStatus,
   load,
@@ -63,6 +65,10 @@ export type StopRow = typeof loadStop.$inferSelect & {
   trip: StopCoverage | null;
 };
 export type RateItemRow = typeof loadRateItem.$inferSelect;
+// A revenue line and the live invoice that bills it, if one does (RC3).
+export type BilledRateItemRow = RateItemRow & {
+  billedOn: { invoiceId: string; invoiceNumber: string } | null;
+};
 // The invoice a load is billed on now, as the load shows it.
 export type LoadInvoiceRow = {
   id: string;
@@ -75,7 +81,7 @@ export type LoadRecord = LoadRow & {
   customerName: string;
   invoice: LoadInvoiceRow | null;
   stops: StopRow[];
-  rateItems: RateItemRow[];
+  rateItems: BilledRateItemRow[];
   bookedRateItems: RateItemRow[];
   // The last delivery's departure, once every delivery stop is departed on a trip.
   deliveredAt: Date | null;
@@ -605,6 +611,31 @@ async function writeRateItems(tx: Tx, loadId: string, list: RateItemInput[]): Pr
   return applyRateItems(tx, loadId, before, planned);
 }
 
+// The live invoice billing each of these revenue lines (RC3): a line is on at
+// most one invoice that is not void.
+export async function billedLines(
+  db: Pick<Tx, "select">,
+  rateItemIds: string[],
+): Promise<Map<string, { invoiceId: string; invoiceNumber: string }>> {
+  if (!rateItemIds.length) return new Map();
+  const rows = await db
+    .select({
+      rateItemId: invoiceLine.rateItemId,
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+    })
+    .from(invoiceLine)
+    .innerJoin(invoice, eq(invoice.id, invoiceLine.invoiceId))
+    .where(and(inArray(invoiceLine.rateItemId, rateItemIds), isNull(invoice.voidedAt)));
+  return new Map(
+    rows.flatMap((r) =>
+      r.rateItemId === null
+        ? []
+        : [[r.rateItemId, { invoiceId: r.invoiceId, invoiceNumber: r.invoiceNumber }]],
+    ),
+  );
+}
+
 export const rateItemsOf = (tx: Tx, loadId: string) =>
   tx.select().from(loadRateItem).where(eq(loadRateItem.loadId, loadId)).orderBy(asc(loadRateItem.position));
 
@@ -725,13 +756,23 @@ export async function updateLoad(
     if (stop) throw loadHasStops("An administrative load has no stops; remove them first");
   }
   if (touchesRates) {
-    if (before.invoiceId !== null) {
-      // Only a list that changes nothing gets past an invoiced load.
-      const plan = await planRateItems(tx, id, patch.rateItems as RateItemInput[]);
-      if (!unchanged(plan.before, plan.planned)) refuseIfInvoiced(before, ["rateItems"]);
-    } else if (await writeRateItems(tx, id, patch.rateItems as RateItemInput[])) {
-      changed.push("rateItems");
+    const plan = await planRateItems(tx, id, patch.rateItems as RateItemInput[]);
+    // A line a live invoice bills stays as it is, wherever the load stands;
+    // the others (lines added after billing, for a supplemental invoice) can
+    // change (RC3).
+    const billed = await billedLines(
+      tx,
+      plan.before.map((r) => r.id),
+    );
+    for (const prior of plan.before.filter((r) => billed.has(r.id))) {
+      const kept = plan.planned.find((p) => p.id === prior.id);
+      if (!kept || !sameRate(prior, kept.values)) {
+        throw loadInvoiced(
+          `Revenue line ${prior.id} is billed on invoice ${billed.get(prior.id)?.invoiceNumber}; void that invoice to change or remove it`,
+        );
+      }
     }
+    if (await applyRateItems(tx, id, plan.before, plan.planned)) changed.push("rateItems");
   }
   if (!changed.length) return was;
   if (Object.keys(next).length) {
@@ -885,7 +926,11 @@ export async function deleteLoad(tx: Tx, actor: SignedIn, id: string): Promise<b
   const before = await lockLoad(tx, id);
   if (!before) return false;
   if (before.invoiceId !== null) throw loadInvoiced("The load is invoiced; it cannot be deleted");
-  const [billed] = await tx.select({ id: invoice.id }).from(invoice).where(eq(invoice.loadId, id)).limit(1);
+  const [billed] = await tx
+    .select({ id: invoiceLoad.invoiceId })
+    .from(invoiceLoad)
+    .where(eq(invoiceLoad.loadId, id))
+    .limit(1);
   if (billed)
     throw loadInvoiced("The load was invoiced before, and its voided invoice is kept; cancel it instead");
   if (before.cancelledAt !== null) {
@@ -938,6 +983,10 @@ async function withChildren(db: Pick<Tx, "select">, rows: LoadJoinRow[]): Promis
     .from(loadRateItem)
     .where(inArray(loadRateItem.loadId, ids))
     .orderBy(asc(loadRateItem.loadId), asc(loadRateItem.position));
+  const billed = await billedLines(
+    db,
+    rates.map((r) => r.id),
+  );
   const booked = await db
     .select()
     .from(loadBookedRateItem)
@@ -962,7 +1011,9 @@ async function withChildren(db: Pick<Tx, "select">, rows: LoadJoinRow[]): Promis
         facilityState: s.facilityState,
         trip: covered.get(s.stop.id) ?? null,
       })),
-    rateItems: rates.filter((r) => r.loadId === row.id),
+    rateItems: rates
+      .filter((r) => r.loadId === row.id)
+      .map((r) => ({ ...r, billedOn: billed.get(r.id) ?? null })),
     bookedRateItems: booked.filter((r) => r.loadId === row.id),
   }));
 }

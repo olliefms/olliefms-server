@@ -407,6 +407,13 @@
       "when": 1797804867192,
       "tag": "0057_invoice_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1797866122469,
+      "tag": "0058_invoice_loads",
+      "breakpoints": true
     }
   ]
 }

@@ -101,6 +101,15 @@ const RateItem = z
     type: z.enum(RATE_ITEM_TYPES),
     description: z.string().nullable(),
     amount: z.number().openapi({ description: "In the fleet's currency; negative for a deduction" }),
+    billedOn: z
+      .object({ invoiceId: z.string(), invoiceNumber: z.string() })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "The invoice that is not void billing this line; null while unbilled. A billed line cannot change until " +
+          "that invoice is voided; an unbilled line on an invoiced load goes on a supplemental invoice",
+      }),
   })
   .openapi("LoadRateItem");
 

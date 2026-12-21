@@ -540,7 +540,8 @@ never disagree. A TONU (truck ordered, not used) is a cancellation reason;
 a load cancelled as a TONU can still be invoiced for the TONU fee. An
 administrative load can be invoiced any time. A freight load is invoiced once
 every delivery stop has been departed on a trip. An invoiced load is closed
-except for its notes and tags until the invoice is voided. A load a trip still
+except for its notes, its tags and new revenue lines until the invoice is
+voided. A load a trip still
 carries cannot be cancelled until that trip is cancelled or its stops are
 taken off it.
 
@@ -550,7 +551,12 @@ system), an invoice date, a due date from the customer's payment terms, and
 the bill-to details and revenue lines copied in when it is issued, so editing
 the customer later never changes an invoice that went out. Voiding keeps the
 invoice under its number and frees the load to be corrected and billed again.
-Payment in full can be recorded, and an issued invoice past its due date shows
+One invoice can bill several loads of a customer (a summary invoice), and a
+charge found after billing (detention, a lumper, a layover) is added to the
+load as a new revenue line and billed on a supplemental invoice numbered after
+the original (`1001-S1`), without voiding what went out. Every revenue line
+shows the live invoice that bills it, and a billed line never changes while
+that invoice stands. Payment in full can be recorded, and an issued invoice past its due date shows
 as overdue. A customer may require documents (a POD, a BOL) before its loads
 are invoiced; see [Documents](#documents-and-driver-resources). Customers carry payment terms (net days), invoice email
 addresses, MC and DOT numbers and a credit limit, which is shown against what
@@ -569,6 +575,9 @@ recorded on the invoice, and a refused email raises
 `invoice.delivery_failed`. Email needs a sender set up (see
 [Email and branding](#email-and-branding)); this adds no setting. Migration
 0057 adds the PDF and delivery tables and the delivery columns on customers.
+Migration 0058 links invoices to their loads through a table of their own
+(summary and supplemental invoices) and adds no setting; see the operations
+guide for upgrading.
 The admin guide:
 [docs/operations/invoice-delivery.md](docs/operations/invoice-delivery.md).
 

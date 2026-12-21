@@ -371,21 +371,30 @@ async function loadRevenue(db: Pick<Tx, "select">, loadIds: string[]): Promise<T
     .select({ id: load.id, loadNumber: load.loadNumber, invoiceId: load.invoiceId })
     .from(load)
     .where(inArray(load.id, loadIds));
-  const invoiceIds = loads.map((l) => l.invoiceId).filter((v): v is string => v !== null);
-  const invoiced = invoiceIds.length
-    ? await db
-        .select({ loadId: invoice.loadId, type: invoiceLine.type, amount: invoiceLine.amount })
-        .from(invoiceLine)
-        .innerJoin(invoice, eq(invoice.id, invoiceLine.invoiceId))
-        .where(inArray(invoiceLine.invoiceId, invoiceIds))
-    : [];
-  const open = loads.filter((l) => l.invoiceId === null).map((l) => l.id);
-  const booked = open.length
-    ? await db
-        .select({ loadId: loadRateItem.loadId, type: loadRateItem.type, amount: loadRateItem.amount })
-        .from(loadRateItem)
-        .where(inArray(loadRateItem.loadId, open))
-    : [];
+  // Billed lines are read off the live invoices that bill them (standard,
+  // summary or supplemental); lines no live invoice bills off the load.
+  const invoiced = await db
+    .select({
+      loadId: invoiceLine.loadId,
+      rateItemId: invoiceLine.rateItemId,
+      type: invoiceLine.type,
+      amount: invoiceLine.amount,
+    })
+    .from(invoiceLine)
+    .innerJoin(invoice, eq(invoice.id, invoiceLine.invoiceId))
+    .where(and(inArray(invoiceLine.loadId, loadIds), isNull(invoice.voidedAt)));
+  const billedIds = new Set(invoiced.flatMap((l) => (l.rateItemId === null ? [] : [l.rateItemId])));
+  const booked = (
+    await db
+      .select({
+        id: loadRateItem.id,
+        loadId: loadRateItem.loadId,
+        type: loadRateItem.type,
+        amount: loadRateItem.amount,
+      })
+      .from(loadRateItem)
+      .where(inArray(loadRateItem.loadId, loadIds))
+  ).filter((r) => !billedIds.has(r.id));
   const rows = await db
     .select({ loadId: loadStop.loadId, tripId: trip.id, loadedMiles: trip.loadedMiles })
     .from(tripStop)

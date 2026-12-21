@@ -37,7 +37,13 @@ export type StopView = {
   } | null;
 };
 
-export type RateItemView = { id: string; type: string; description: string | null; amount: number };
+export type RateItemView = {
+  id: string;
+  type: string;
+  description: string | null;
+  amount: number;
+  billedOn?: { invoiceId: string; invoiceNumber: string } | null;
+};
 
 export type LoadView = {
   id: string;
@@ -108,13 +114,14 @@ export const canReadLoad = (p: SignedIn, owners: readonly RecordOwners[]) => {
 };
 
 function viewOf(row: LoadRecord): LoadView {
-  const lineView = (r: LoadRecord["rateItems"][number]) => ({
+  const lineView = (r: LoadRecord["bookedRateItems"][number]) => ({
     id: r.id,
     type: r.type,
     description: r.description,
     amount: Number(r.amount),
   });
-  const rateItems = row.rateItems.map(lineView);
+  const billedView = (r: LoadRecord["rateItems"][number]) => ({ ...lineView(r), billedOn: r.billedOn });
+  const rateItems = row.rateItems.map(billedView);
   const totalCents = row.rateItems.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0);
   return {
     id: row.id,

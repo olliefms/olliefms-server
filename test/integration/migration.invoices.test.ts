@@ -171,7 +171,7 @@ describe("migration 0040", () => {
       { status: "open", invoice_id: null },
     ]);
     const order = await rows<{ load_number: string }>(
-      "select l.load_number from invoice i join load l on l.id = i.load_id order by i.id",
+      "select l.load_number from invoice i join invoice_load il on il.invoice_id = i.id join load l on l.id = il.load_id order by i.id",
     );
     expect(order.map((r) => r.load_number)).toEqual(["L-1", "L-2", "L-3", "L-4"]);
   });

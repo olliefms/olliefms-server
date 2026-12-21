@@ -1,12 +1,14 @@
-import { and, asc, eq, gt, ilike, inArray, isNull, lt, max, sql } from "drizzle-orm";
+import { and, asc, eq, exists, gt, ilike, inArray, isNull, lt, max, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
   customer,
+  type InvoiceKind,
   type InvoiceStatus,
   invoice,
   invoiceDelivery,
   invoiceLine,
+  invoiceLoad,
   invoiceNumberCounter,
   invoiceRendition,
   load,
@@ -28,22 +30,41 @@ import {
   loadTonuLines,
   Problem,
 } from "../http/problems.js";
-import { cents, type LoadRow, loadUpdated, lockedRecord, lockLoad, rateItemsOf } from "../loads/store.js";
+import {
+  billedLines,
+  cents,
+  type LoadRecord,
+  type LoadRow,
+  loadUpdated,
+  lockedRecord,
+  lockLoad,
+  rateItemsOf,
+} from "../loads/store.js";
 import { loadDeliveredAt } from "../trips/coverage.js";
 
-// Every write to invoices. An invoice bills one load: issuing it copies the
-// customer's billing details and the load's revenue lines in, so nothing done
-// to the customer or the load later changes it, and points the load at it
-// (which closes the load). Voiding keeps the invoice as a record and frees the
-// load. Each write locks the load row first, then the invoice row, and queues
-// one invoice event and, when the load's view changes, one load event.
+// Every write to invoices. A standard invoice bills one load, a summary one
+// several loads of one customer, and a supplemental one the lines added to
+// an invoice's loads after it was issued (decisions RC2, RC3). Issuing copies
+// the customer's billing details and the revenue lines in, so nothing done to
+// the customer or the loads later changes it; a standard or summary invoice
+// points each of its loads at it (which closes them). Voiding keeps the
+// invoice as a record and frees its loads and lines. Each write locks the
+// invoice's load rows first, in id order (the order trips lock loads), then
+// the invoice row, and queues one invoice event and, when a load's view
+// changes, one load event for it.
 
 export const INVOICE_KIND = "invoice" as const;
 
 export type InvoiceRow = typeof invoice.$inferSelect;
 export type InvoiceLineRow = typeof invoiceLine.$inferSelect;
 export type InvoiceRecord = InvoiceRow & {
+  // The loads it bills, in the order they were given.
+  loads: Array<{ id: string; loadNumber: string; customerRef: string | null }>;
+  // The loads named in a line: the load's number, or the first and how many
+  // more ("L-1001+2") for a summary invoice.
   loadNumber: string;
+  // The invoice a supplemental one adds to.
+  supplements: { id: string; invoiceNumber: string } | null;
   lines: InvoiceLineRow[];
   // The latest PDF's version (src/invoices/delivery.ts), and when it was
   // last sent or recorded as sent.
@@ -51,8 +72,12 @@ export type InvoiceRecord = InvoiceRow & {
   lastSentAt: Date | null;
 };
 
+// Exactly one of loadId (standard), loadIds (summary when more than one) or
+// supplementsId (supplemental).
 export type InvoiceInput = {
-  loadId: string;
+  loadId?: string | undefined;
+  loadIds?: string[] | undefined;
+  supplementsId?: string | undefined;
   invoiceNumber?: string | undefined;
   invoicedOn?: string | undefined;
   dueOn?: string | undefined;
@@ -155,53 +180,166 @@ const refuseDueBefore = (invoicedOn: string, dueOn: string) => {
   if (dueOn < invoicedOn) throw badInput("dueOn: an invoice is not due before its date");
 };
 
-// Issue an invoice for a load: what it bills is the load's revenue lines now,
-// to the customer's billing details now. Undefined when there is no such load.
+const conflict409 = (slug: string, detail: string, extra?: Record<string, unknown>) =>
+  new Problem(409, slug, "Conflict", detail, extra);
+
+// Lock these loads for update in id order (the order trips lock loads), and
+// return them in that order. Undefined when one does not exist.
+async function lockLoads(tx: Tx, ids: string[]): Promise<LoadRow[] | undefined> {
+  const out: LoadRow[] = [];
+  for (const id of [...new Set(ids)].sort()) {
+    const row = await lockLoad(tx, id);
+    if (!row) return undefined;
+    out.push(row);
+  }
+  return out;
+}
+
+// The revenue lines of a load that no live invoice bills, in order.
+async function unbilledLines(tx: Tx, loadId: string) {
+  const lines = await rateItemsOf(tx, loadId);
+  const billed = await billedLines(
+    tx,
+    lines.map((r) => r.id),
+  );
+  return lines.filter((r) => !billed.has(r.id));
+}
+
+// The customer's required documents missing on these loads (review D3), for
+// freight that moved: a TONU or an administrative load delivered nothing to
+// have paper for. Refused unless waived.
+async function documentsGate(
+  tx: Tx,
+  rows: LoadRow[],
+  billTo: typeof customer.$inferSelect,
+  waive: InvoiceInput["waiveDocuments"],
+): Promise<{ waived: string | null; missing: string[] }> {
+  const byLoad: Array<{ loadId: string; missing: string[] }> = [];
+  for (const row of rows) {
+    if (row.cancelledAt !== null || row.kind !== "freight") continue;
+    const missing = await missingDocuments(tx, row.id, billTo.requiredDocuments, billTo.podFromBol);
+    if (missing.length) byLoad.push({ loadId: row.id, missing });
+  }
+  const missing = [...new Set(byLoad.flatMap((m) => m.missing))];
+  if (missing.length > 0 && !waive) {
+    throw conflict409(
+      "documents-missing",
+      `The customer requires ${missing.join(", ")} on the load before it is invoiced; upload and link them, or issue with waiveDocuments and a reason`,
+      { missing, loads: byLoad },
+    );
+  }
+  return { waived: missing.length > 0 && waive ? waive.reason : null, missing };
+}
+
+// A number for a supplemental invoice: its original's, then -S1, -S2 and so
+// on, skipping any number taken.
+async function nextSupplementNumber(tx: Tx, original: InvoiceRow): Promise<string> {
+  const [{ n } = { n: 0 }] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(invoice)
+    .where(eq(invoice.supplementsId, original.id));
+  for (let i = n + 1; ; i++) {
+    const candidate = `${original.invoiceNumber}-S${i}`;
+    const [taken] = await tx
+      .select({ id: invoice.id })
+      .from(invoice)
+      .where(eq(sql`lower(${invoice.invoiceNumber})`, candidate.toLowerCase()))
+      .limit(1);
+    if (!taken) return candidate;
+  }
+}
+
+// Issue an invoice. A standard or summary invoice bills its loads' revenue
+// lines now, to their customer's billing details now; a supplemental one
+// bills the lines its original's loads have gained since and no live invoice
+// bills. Undefined when a load (or the original) does not exist.
 export async function issueInvoice(
   tx: Tx,
   actor: SignedIn,
   input: InvoiceInput,
   now = new Date(),
 ): Promise<InvoiceRecord | undefined> {
-  const row = await lockLoad(tx, input.loadId);
-  if (!row) return undefined;
-  if (row.invoiceId !== null) throw loadInvoiced("The load is invoiced; void that invoice first");
-  await assertEarned(tx, row);
-  const loadWas = await lockedRecord(tx, row.id);
+  let kind: InvoiceKind;
+  let loadIds: string[];
+  let original: InvoiceRow | undefined;
+  if (input.supplementsId !== undefined) {
+    kind = "supplemental";
+    const [peek] = await tx.select().from(invoice).where(eq(invoice.id, input.supplementsId));
+    if (!peek) return undefined;
+    loadIds = await loadIdsOf(tx, peek.id);
+  } else {
+    loadIds = input.loadIds ?? (input.loadId === undefined ? [] : [input.loadId]);
+    if (!loadIds.length) throw badInput("Name loadId, loadIds or supplementsId");
+    if (new Set(loadIds).size !== loadIds.length) throw badInput("loadIds: a load is listed twice");
+    kind = loadIds.length > 1 ? "summary" : "standard";
+  }
+  const rows = await lockLoads(tx, loadIds);
+  if (!rows) return undefined;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const ordered = loadIds.map((id) => byId.get(id) as LoadRow);
+  if (kind === "supplemental") {
+    const [locked] = await tx
+      .select()
+      .from(invoice)
+      .where(eq(invoice.id, input.supplementsId as string))
+      .for("update");
+    original = locked;
+    if (!original) return undefined;
+    if (original.voidedAt !== null)
+      throw invoiceVoid("The invoice is void; a supplemental one adds to a live invoice");
+    if (original.kind === "supplemental") {
+      throw conflict409(
+        "invoice-supplemental",
+        "This invoice is itself a supplemental one: supplement the invoice it adds to",
+      );
+    }
+  } else {
+    const customers = new Set(ordered.map((r) => r.customerId));
+    if (customers.size > 1) {
+      throw conflict409("loads-mixed-customers", "A summary invoice bills loads of one customer only");
+    }
+    for (const row of ordered) {
+      if (row.invoiceId !== null) {
+        throw loadInvoiced(
+          `Load ${row.loadNumber} is invoiced; void that invoice first, or bill new lines on a supplemental invoice`,
+        );
+      }
+      await assertEarned(tx, row);
+    }
+  }
+  const loadsWas = new Map<string, LoadRecord>();
+  for (const row of rows) loadsWas.set(row.id, await lockedRecord(tx, row.id));
+  const customerId = original ? original.customerId : (ordered[0] as LoadRow).customerId;
   // Share locked: a billing change waits until the invoice has its copy.
-  const [billTo] = await tx.select().from(customer).where(eq(customer.id, row.customerId)).for("share");
-  if (!billTo) throw new Error("issueInvoice: the load's customer is missing");
-  // The customer's required documents (review D3), for freight that moved:
-  // a TONU or an administrative load delivered nothing to have paper for.
-  const missing =
-    row.cancelledAt === null && row.kind === "freight"
-      ? await missingDocuments(tx, row.id, billTo.requiredDocuments, billTo.podFromBol)
-      : [];
-  if (missing.length > 0 && !input.waiveDocuments) {
-    throw new Problem(
-      409,
-      "documents-missing",
-      "Conflict",
-      `The customer requires ${missing.join(", ")} on the load before it is invoiced; upload and link them, or issue with waiveDocuments and a reason`,
-      { missing },
+  const [billTo] = await tx.select().from(customer).where(eq(customer.id, customerId)).for("share");
+  if (!billTo) throw new Error("issueInvoice: the customer is missing");
+  const lines: Array<{ loadId: string; row: Awaited<ReturnType<typeof unbilledLines>>[number] }> = [];
+  for (const row of ordered)
+    for (const line of await unbilledLines(tx, row.id)) lines.push({ loadId: row.id, row: line });
+  const total = lines.reduce((sum, l) => sum + cents(l.row.amount), 0);
+  if (kind === "supplemental" && (!lines.length || total <= 0)) {
+    throw conflict409(
+      "no-unbilled-lines",
+      "The invoice's loads have no revenue lines that are not billed yet, or they total zero or less; add the new charges to the load first",
     );
   }
-  const waived = missing.length > 0 && input.waiveDocuments ? input.waiveDocuments.reason : null;
+  const { waived, missing } = await documentsGate(tx, ordered, billTo, input.waiveDocuments);
   const today = await fleetToday(tx, now);
   const invoicedOn = input.invoicedOn ?? today;
   const terms = billTo.paymentTermsDays;
   const dueOn = input.dueOn ?? addDays(invoicedOn, terms ?? 0);
   refuseDueBefore(invoicedOn, dueOn);
-  const lines = await rateItemsOf(tx, row.id);
-  const total = lines.reduce((sum, r) => sum + cents(r.amount), 0);
-  const invoiceNumber = input.invoiceNumber ?? (await nextInvoiceNumber(tx, today));
+  const invoiceNumber =
+    input.invoiceNumber ??
+    (original ? await nextSupplementNumber(tx, original) : await nextInvoiceNumber(tx, today));
   const [created] = await guardNumber(
     tx
       .insert(invoice)
       .values({
         invoiceNumber,
+        kind,
+        supplementsId: original?.id ?? null,
         customerId: billTo.id,
-        loadId: row.id,
         invoicedOn,
         dueOn,
         paymentTermsDays: terms,
@@ -222,40 +360,74 @@ export async function issueInvoice(
       .returning({ id: invoice.id }),
   );
   if (!created) throw new Error("issueInvoice: insert returned no row");
+  await tx
+    .insert(invoiceLoad)
+    .values(ordered.map((r, i) => ({ invoiceId: created.id, loadId: r.id, position: i + 1 })));
   await tx.insert(invoiceLine).values(
-    lines.map((r) => ({
+    lines.map((l, i) => ({
       invoiceId: created.id,
-      position: r.position,
-      type: r.type,
-      description: r.description,
-      amount: r.amount,
+      loadId: l.loadId,
+      rateItemId: l.row.id,
+      position: i + 1,
+      type: l.row.type,
+      description: l.row.description,
+      amount: l.row.amount,
     })),
   );
-  await tx.update(load).set({ invoiceId: created.id }).where(eq(load.id, row.id));
+  if (kind !== "supplemental") {
+    await tx.update(load).set({ invoiceId: created.id }).where(inArray(load.id, loadIds));
+  }
   invoiceEvent(tx, actor, "created", created.id, {
     invoiceNumber,
-    loadId: row.id,
+    kind,
+    loadId: loadIds[0],
+    loadIds,
+    ...(original ? { supplementsId: original.id } : {}),
     ...(waived ? { documentsWaived: { reason: waived, missing } } : {}),
   });
-  await loadUpdated(tx, actor, loadWas, ["status", "invoice"]);
+  for (const row of rows) {
+    const was = loadsWas.get(row.id) as LoadRecord;
+    await loadUpdated(
+      tx,
+      actor,
+      was,
+      kind === "supplemental" ? ["rateItems"] : ["status", "invoice", "rateItems"],
+    );
+  }
   return findInvoice(tx, created.id);
 }
 
-// The invoice locked for update, after its load: the same order as issuing.
-async function lockInvoice(tx: Tx, id: string): Promise<InvoiceRow | undefined> {
-  const [peek] = await tx.select({ loadId: invoice.loadId }).from(invoice).where(eq(invoice.id, id));
-  if (!peek) return undefined;
-  await lockLoad(tx, peek.loadId);
+// The loads an invoice bills, in the order they were given.
+async function loadIdsOf(db: Pick<Tx, "select">, invoiceId: string): Promise<string[]> {
+  const rows = await db
+    .select({ loadId: invoiceLoad.loadId })
+    .from(invoiceLoad)
+    .where(eq(invoiceLoad.invoiceId, invoiceId))
+    .orderBy(asc(invoiceLoad.position));
+  return rows.map((r) => r.loadId);
+}
+
+// The invoice locked for update, after its loads: the same order as issuing.
+export async function lockInvoice(tx: Tx, id: string): Promise<InvoiceRow | undefined> {
+  const ids = await loadIdsOf(tx, id);
+  if (!ids.length) return undefined;
+  await lockLoads(tx, ids);
   const [row] = await tx.select().from(invoice).where(eq(invoice.id, id)).for("update");
   return row;
 }
 
-// The invoice and its load as read under their locks, before a write.
+// The invoice and its loads as read under their locks, before a write.
 async function lockedPair(tx: Tx, row: InvoiceRow) {
   const invoiceWas = await findInvoice(tx, row.id);
   if (!invoiceWas) throw new Error("invoice update: the locked invoice is gone");
-  return { invoiceWas, loadWas: await lockedRecord(tx, row.loadId) };
+  const loadsWas: LoadRecord[] = [];
+  for (const l of invoiceWas.loads) loadsWas.push(await lockedRecord(tx, l.id));
+  return { invoiceWas, loadsWas };
 }
+
+const eachLoadUpdated = async (tx: Tx, actor: SignedIn, loadsWas: LoadRecord[], changed: string[]) => {
+  for (const was of loadsWas) await loadUpdated(tx, actor, was, changed);
+};
 
 // The invoice's update event, with old and new values (src/events/changes.ts).
 async function invoiceUpdated(tx: Tx, actor: SignedIn, was: InvoiceRecord, changed: string[]) {
@@ -291,17 +463,23 @@ export async function updateInvoice(
     throw invoiceVoid("The invoice is void; only its notes change");
   }
   refuseDueBefore(next.invoicedOn ?? before.invoicedOn, next.dueOn ?? before.dueOn);
-  const { invoiceWas, loadWas } = await lockedPair(tx, before);
+  const { invoiceWas, loadsWas } = await lockedPair(tx, before);
   await guardNumber(tx.update(invoice).set(next).where(eq(invoice.id, id)));
   const record = await invoiceUpdated(tx, actor, invoiceWas, changed);
   const shown = changed.filter((f) => f !== "notes");
-  if (shown.length && before.voidedAt === null) await loadUpdated(tx, actor, loadWas, ["invoice"]);
+  if (shown.length && before.voidedAt === null) {
+    // A load shows its primary invoice, and each billed line's invoice number.
+    const lines = shown.includes("invoiceNumber") ? ["rateItems"] : [];
+    const onLoad = before.kind === "supplemental" ? lines : ["invoice", ...lines];
+    if (onLoad.length) await eachLoadUpdated(tx, actor, loadsWas, onLoad);
+  }
   return record;
 }
 
-// Void the invoice: it stays as a record under its number, and the load is
-// open again (or cancelled again, for a TONU). A void invoice is left as it
-// is; a paid one is refused.
+// Void the invoice: it stays as a record under its number, its lines are
+// unbilled again, and (for a standard or summary invoice) its loads are open
+// again (or cancelled again, for a TONU). A void invoice is left as it is; a
+// paid one is refused, and so is one with a live supplemental invoice.
 export async function voidInvoice(
   tx: Tx,
   actor: SignedIn,
@@ -313,17 +491,36 @@ export async function voidInvoice(
   if (!before) return undefined;
   if (before.voidedAt !== null) return findInvoice(tx, id);
   if (before.paidOn !== null) throw invoicePaid("The invoice is paid; take the payment off first");
-  const { invoiceWas, loadWas } = await lockedPair(tx, before);
+  const [supplement] = await tx
+    .select({ invoiceNumber: invoice.invoiceNumber })
+    .from(invoice)
+    .where(and(eq(invoice.supplementsId, id), isNull(invoice.voidedAt)))
+    .limit(1);
+  if (supplement) {
+    throw conflict409(
+      "invoice-has-supplementals",
+      `Supplemental invoice ${supplement.invoiceNumber} adds to this one; void it first`,
+    );
+  }
+  const { invoiceWas, loadsWas } = await lockedPair(tx, before);
   await tx
     .update(invoice)
     .set({ voidedAt: now, voidedBy: actor.principalId, voidReason: reason })
     .where(eq(invoice.id, id));
-  await tx
-    .update(load)
-    .set({ invoiceId: null })
-    .where(and(eq(load.id, before.loadId), eq(load.invoiceId, id)));
+  const loadIds = loadsWas.map((l) => l.id);
+  if (before.kind !== "supplemental") {
+    await tx
+      .update(load)
+      .set({ invoiceId: null })
+      .where(and(inArray(load.id, loadIds), eq(load.invoiceId, id)));
+  }
   const record = await invoiceUpdated(tx, actor, invoiceWas, ["status"]);
-  await loadUpdated(tx, actor, loadWas, ["status", "invoice"]);
+  await eachLoadUpdated(
+    tx,
+    actor,
+    loadsWas,
+    before.kind === "supplemental" ? ["rateItems"] : ["status", "invoice", "rateItems"],
+  );
   return record;
 }
 
@@ -340,13 +537,13 @@ export async function recordPayment(
   if (before.voidedAt !== null) throw invoiceVoid("The invoice is void");
   if (before.paidOn === paidOn) return findInvoice(tx, id);
   const fresh = before.paidOn === null;
-  const { invoiceWas, loadWas } = await lockedPair(tx, before);
+  const { invoiceWas, loadsWas } = await lockedPair(tx, before);
   await tx
     .update(invoice)
     .set({ paidOn, ...(fresh ? { paidAt: now, paidBy: actor.principalId } : {}) })
     .where(eq(invoice.id, id));
   const record = await invoiceUpdated(tx, actor, invoiceWas, fresh ? ["status", "payment"] : ["payment"]);
-  if (fresh) await loadUpdated(tx, actor, loadWas, ["invoice"]);
+  if (fresh && before.kind !== "supplemental") await eachLoadUpdated(tx, actor, loadsWas, ["invoice"]);
   return record;
 }
 
@@ -355,31 +552,41 @@ export async function clearPayment(tx: Tx, actor: SignedIn, id: string): Promise
   const before = await lockInvoice(tx, id);
   if (!before) return undefined;
   if (before.paidOn === null) return findInvoice(tx, id);
-  const { invoiceWas, loadWas } = await lockedPair(tx, before);
+  const { invoiceWas, loadsWas } = await lockedPair(tx, before);
   await tx.update(invoice).set({ paidOn: null, paidAt: null, paidBy: null }).where(eq(invoice.id, id));
   const record = await invoiceUpdated(tx, actor, invoiceWas, ["status", "payment"]);
-  await loadUpdated(tx, actor, loadWas, ["invoice"]);
+  if (before.kind !== "supplemental") await eachLoadUpdated(tx, actor, loadsWas, ["invoice"]);
   return record;
 }
 
 // ---- reads ----
 
-async function withLines(
-  db: Pick<Tx, "select">,
-  rows: Array<{ row: InvoiceRow; loadNumber: string }>,
-): Promise<InvoiceRecord[]> {
+async function withLines(db: Pick<Tx, "select">, rows: InvoiceRow[]): Promise<InvoiceRecord[]> {
   if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
   const lines = await db
     .select()
     .from(invoiceLine)
-    .where(
-      inArray(
-        invoiceLine.invoiceId,
-        rows.map((r) => r.row.id),
-      ),
-    )
+    .where(inArray(invoiceLine.invoiceId, ids))
     .orderBy(asc(invoiceLine.invoiceId), asc(invoiceLine.position));
-  const ids = rows.map((r) => r.row.id);
+  const links = await db
+    .select({
+      invoiceId: invoiceLoad.invoiceId,
+      id: load.id,
+      loadNumber: load.loadNumber,
+      customerRef: load.customerRef,
+    })
+    .from(invoiceLoad)
+    .innerJoin(load, eq(load.id, invoiceLoad.loadId))
+    .where(inArray(invoiceLoad.invoiceId, ids))
+    .orderBy(asc(invoiceLoad.invoiceId), asc(invoiceLoad.position));
+  const originalIds = [...new Set(rows.flatMap((r) => (r.supplementsId ? [r.supplementsId] : [])))];
+  const originals = originalIds.length
+    ? await db
+        .select({ id: invoice.id, invoiceNumber: invoice.invoiceNumber })
+        .from(invoice)
+        .where(inArray(invoice.id, originalIds))
+    : [];
   const versions = await db
     .select({ invoiceId: invoiceRendition.invoiceId, version: max(invoiceRendition.version) })
     .from(invoiceRendition)
@@ -392,23 +599,25 @@ async function withLines(
       and(inArray(invoiceDelivery.invoiceId, ids), inArray(invoiceDelivery.status, ["sent", "recorded"])),
     )
     .groupBy(invoiceDelivery.invoiceId);
-  return rows.map(({ row, loadNumber }) => ({
-    ...row,
-    loadNumber,
-    lines: lines.filter((l) => l.invoiceId === row.id),
-    pdfVersion: versions.find((v) => v.invoiceId === row.id)?.version ?? null,
-    lastSentAt: sent.find((v) => v.invoiceId === row.id)?.at ?? null,
-  }));
+  return rows.map((row) => {
+    const loads = links
+      .filter((l) => l.invoiceId === row.id)
+      .map(({ id, loadNumber, customerRef }) => ({ id, loadNumber, customerRef }));
+    return {
+      ...row,
+      loads,
+      loadNumber:
+        loads.length > 1 ? `${loads[0]?.loadNumber}+${loads.length - 1}` : (loads[0]?.loadNumber ?? ""),
+      supplements: originals.find((o) => o.id === row.supplementsId) ?? null,
+      lines: lines.filter((l) => l.invoiceId === row.id),
+      pdfVersion: versions.find((v) => v.invoiceId === row.id)?.version ?? null,
+      lastSentAt: sent.find((v) => v.invoiceId === row.id)?.at ?? null,
+    };
+  });
 }
 
-const invoiceColumns = { row: invoice, loadNumber: load.loadNumber };
-
 export async function findInvoice(db: Pick<Tx, "select">, id: string): Promise<InvoiceRecord | undefined> {
-  const rows = await db
-    .select(invoiceColumns)
-    .from(invoice)
-    .innerJoin(load, eq(load.id, invoice.loadId))
-    .where(eq(invoice.id, id));
+  const rows = await db.select().from(invoice).where(eq(invoice.id, id));
   return (await withLines(db, rows))[0];
 }
 
@@ -420,23 +629,33 @@ export async function listInvoices(
     limit: number;
     after?: string | undefined;
     status?: InvoiceStatus | undefined;
+    kind?: InvoiceKind | undefined;
     // Issued and due before this date.
     overdueOn?: string | undefined;
     customerId?: string | undefined;
     loadId?: string | undefined;
+    supplementsId?: string | undefined;
     q?: string | undefined;
   },
 ): Promise<InvoiceRecord[]> {
   const rows = await db
-    .select(invoiceColumns)
+    .select()
     .from(invoice)
-    .innerJoin(load, eq(load.id, invoice.loadId))
     .where(
       and(
         q.status ? eq(invoice.status, q.status) : undefined,
+        q.kind ? eq(invoice.kind, q.kind) : undefined,
         q.overdueOn ? and(eq(invoice.status, "issued"), lt(invoice.dueOn, q.overdueOn)) : undefined,
         q.customerId ? eq(invoice.customerId, q.customerId) : undefined,
-        q.loadId ? eq(invoice.loadId, q.loadId) : undefined,
+        q.supplementsId ? eq(invoice.supplementsId, q.supplementsId) : undefined,
+        q.loadId
+          ? exists(
+              db
+                .select({ one: sql`1` })
+                .from(invoiceLoad)
+                .where(and(sql`${invoiceLoad.invoiceId} = "invoice"."id"`, eq(invoiceLoad.loadId, q.loadId))),
+            )
+          : undefined,
         q.q ? ilike(invoice.invoiceNumber, containing(q.q)) : undefined,
         q.after ? gt(invoice.id, q.after) : undefined,
       ),

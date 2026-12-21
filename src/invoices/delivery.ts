@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, inArray, max } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, max } from "drizzle-orm";
 import { degrees, PDFDocument, type PDFImage, type PDFPage } from "pdf-lib";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { CustomerRow } from "../customers/store.js";
@@ -67,20 +67,24 @@ const usDate = (day: string) => {
 export async function renderInvoicePdf(db: Pick<Tx, "select">, inv: InvoiceRecord): Promise<Uint8Array> {
   const brand = await getBrand(db);
   const logo = await logoBytes(db);
-  const stops = await db
-    .select({
-      type: loadStop.type,
-      name: facility.name,
-      city: facility.city,
-      state: facility.state,
-      at: loadStop.appointmentStart,
-      tz: loadStop.timezone,
-    })
-    .from(loadStop)
-    .innerJoin(facility, eq(facility.id, loadStop.facilityId))
-    .where(eq(loadStop.loadId, inv.loadId))
-    .orderBy(asc(loadStop.position));
-  const [ref] = await db.select({ customerRef: load.customerRef }).from(load).where(eq(load.id, inv.loadId));
+  const loadIds = inv.loads.map((l) => l.id);
+  const stops = loadIds.length
+    ? await db
+        .select({
+          loadId: loadStop.loadId,
+          type: loadStop.type,
+          name: facility.name,
+          city: facility.city,
+          state: facility.state,
+          at: loadStop.appointmentStart,
+          tz: loadStop.timezone,
+        })
+        .from(loadStop)
+        .innerJoin(facility, eq(facility.id, loadStop.facilityId))
+        .where(inArray(loadStop.loadId, loadIds))
+        .orderBy(asc(loadStop.loadId), asc(loadStop.position))
+    : [];
+  const several = inv.loads.length > 1;
   const w = await PdfWriter.open(
     `Invoice ${inv.invoiceNumber}`,
     `${brand.name} invoice ${inv.invoiceNumber}`,
@@ -91,12 +95,18 @@ export async function renderInvoicePdf(db: Pick<Tx, "select">, inv: InvoiceRecor
     ["Date", usDate(inv.invoicedOn)],
     ["Due", usDate(inv.dueOn)],
     ["Terms", inv.paymentTermsDays ? `Net ${inv.paymentTermsDays}` : "Due on receipt"],
-    ["Load", inv.loadNumber],
   ];
-  if (ref?.customerRef) facts.push(["Your reference", ref.customerRef]);
+  if (inv.supplements) facts.push(["Supplements", inv.supplements.invoiceNumber]);
+  if (several) {
+    facts.push(["Loads", String(inv.loads.length)]);
+  } else {
+    const only = inv.loads[0];
+    if (only) facts.push(["Load", only.loadNumber]);
+    if (only?.customerRef) facts.push(["Your reference", only.customerRef]);
+  }
   await w.header(
     { name: brand.name, logo: logo ? { bytes: logo.bytes, mediaType: logo.mediaType } : null },
-    "INVOICE",
+    inv.kind === "supplemental" ? "SUPPLEMENTAL INVOICE" : "INVOICE",
     facts,
   );
   const cityLine = [inv.billToCity, [inv.billToState, inv.billToPostalCode].filter(Boolean).join(" ")]
@@ -111,7 +121,35 @@ export async function renderInvoicePdf(db: Pick<Tx, "select">, inv: InvoiceRecor
     inv.billToMcNumber ? `MC ${inv.billToMcNumber}` : null,
   ].filter((v): v is string => !!v);
   w.blocks(["Bill to", billTo], ["Remit to", [brand.name]]);
-  if (stops.length) {
+  const stopRow = (s: (typeof stops)[number]) => [
+    s.type === "pickup" ? "Pickup" : s.type === "delivery" ? "Delivery" : s.type,
+    s.name,
+    `${s.city}, ${s.state}`,
+    dateLine(s.at, s.tz),
+  ];
+  if (several) {
+    // One row per load: its number, reference, first pickup and last delivery.
+    w.heading("Loads");
+    w.table(
+      [
+        { label: "Load", width: 90 },
+        { label: "Your reference", width: 110 },
+        { label: "From", width: 158 },
+        { label: "To", width: 158 },
+      ],
+      inv.loads.map((l) => {
+        const of = stops.filter((s) => s.loadId === l.id);
+        const first = of[0];
+        const last = of[of.length - 1];
+        return [
+          l.loadNumber,
+          l.customerRef ?? "",
+          first ? `${first.city}, ${first.state} ${dateLine(first.at, first.tz)}` : "",
+          last && last !== first ? `${last.city}, ${last.state} ${dateLine(last.at, last.tz)}` : "",
+        ];
+      }),
+    );
+  } else if (stops.length) {
     w.heading("Shipment");
     w.table(
       [
@@ -120,22 +158,30 @@ export async function renderInvoicePdf(db: Pick<Tx, "select">, inv: InvoiceRecor
         { label: "City", width: 140 },
         { label: "Appointment", width: 96 },
       ],
-      stops.map((s) => [
-        s.type === "pickup" ? "Pickup" : s.type === "delivery" ? "Delivery" : s.type,
-        s.name,
-        `${s.city}, ${s.state}`,
-        dateLine(s.at, s.tz),
-      ]),
+      stops.map(stopRow),
     );
   }
   w.heading("Charges");
+  const numberOf = new Map(inv.loads.map((l) => [l.id, l.loadNumber]));
   w.table(
-    [
-      { label: "Charge", width: 150 },
-      { label: "Description", width: 266 },
-      { label: "Amount", width: 100, align: "right" },
-    ],
-    inv.lines.map((l) => [l.type.replaceAll("_", " "), l.description ?? "", money(Number(l.amount))]),
+    several
+      ? [
+          { label: "Load", width: 90 },
+          { label: "Charge", width: 120 },
+          { label: "Description", width: 206 },
+          { label: "Amount", width: 100, align: "right" },
+        ]
+      : [
+          { label: "Charge", width: 150 },
+          { label: "Description", width: 266 },
+          { label: "Amount", width: 100, align: "right" },
+        ],
+    inv.lines.map((l) => [
+      ...(several ? [numberOf.get(l.loadId) ?? ""] : []),
+      l.type.replaceAll("_", " "),
+      l.description ?? "",
+      money(Number(l.amount)),
+    ]),
   );
   w.totals([["Total due", money(Number(inv.total))]]);
   if (inv.notes) {
@@ -201,7 +247,8 @@ type Attachment = { documentId: string; type: DocumentType; pages: Page[] };
 // types in its order, the load's documents of that type (a BOL standing in
 // for the POD where the customer allows it).
 async function documentsToSend(db: Pick<Tx, "select">, inv: InvoiceRecord, c: CustomerRow) {
-  const all = await documentsOfLoad(db, inv.loadId);
+  const all = [];
+  for (const l of inv.loads) all.push(...(await documentsOfLoad(db, l.id)));
   const out: Array<{ id: string; type: DocumentType }> = [];
   for (const t of c.requiredDocuments) {
     let of = all.filter((d) => d.type === t);
@@ -307,12 +354,26 @@ export async function sendInvoice(
   }
   // The same gate as issue: the required paper is on the load, or waived,
   // for freight that moved (a TONU or an administrative load has none).
-  const [l] = await tx
-    .select({ kind: load.kind, cancelledAt: load.cancelledAt })
+  const moved = await tx
+    .select({ id: load.id })
     .from(load)
-    .where(eq(load.id, inv.loadId));
-  if (inv.documentsWaivedReason === null && l?.kind === "freight" && l.cancelledAt === null) {
-    const missing = await missingDocuments(tx, inv.loadId, c.requiredDocuments, c.podFromBol);
+    .where(
+      and(
+        inArray(
+          load.id,
+          inv.loads.map((l) => l.id),
+        ),
+        eq(load.kind, "freight"),
+        isNull(load.cancelledAt),
+      ),
+    );
+  if (inv.documentsWaivedReason === null && moved.length) {
+    const missing: string[] = [];
+    for (const l of moved) {
+      for (const t of await missingDocuments(tx, l.id, c.requiredDocuments, c.podFromBol)) {
+        if (!missing.includes(t)) missing.push(t);
+      }
+    }
     if (missing.length) {
       throw conflict(
         "documents-missing",
@@ -375,7 +436,7 @@ export async function sendInvoice(
       preheader: `Invoice ${inv.invoiceNumber}, ${money(Number(inv.total))}, due ${usDate(inv.dueOn)}`,
       heading: `Invoice ${inv.invoiceNumber}`,
       paragraphs: [
-        `Please find attached invoice ${inv.invoiceNumber} for load ${inv.loadNumber}: ${money(Number(inv.total))}, due ${usDate(inv.dueOn)}.`,
+        `Please find attached invoice ${inv.invoiceNumber} for ${inv.loads.length > 1 ? `loads ${inv.loads.map((l) => l.loadNumber).join(", ")}` : `load ${inv.loadNumber}`}: ${money(Number(inv.total))}, due ${usDate(inv.dueOn)}.`,
         ...(input.note ? [input.note] : []),
       ],
       footer: [

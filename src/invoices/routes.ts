@@ -5,7 +5,7 @@ import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/pri
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { customer, INVOICE_STATUSES, RATE_ITEM_TYPES } from "../db/schema/index.js";
+import { customer, INVOICE_KINDS, INVOICE_STATUSES, RATE_ITEM_TYPES } from "../db/schema/index.js";
 import { contentDisposition } from "../documents/routes.js";
 import { emailAvailable, emailDomain } from "../email/send.js";
 import { fleetToday } from "../fleet/common.js";
@@ -61,10 +61,24 @@ const Invoice = z
     id: z.string(),
     invoiceNumber: z.string().openapi({ description: "Unique among all invoices, voided ones included" }),
     status: z.enum(INVOICE_STATUSES),
+    kind: z.enum(INVOICE_KINDS).openapi({
+      description:
+        "standard: one load. summary: several loads of one customer. supplemental: lines added to an invoice's " +
+        "loads after it was issued (supplements names it)",
+    }),
     overdue: z
       .boolean()
       .openapi({ description: "Issued, and its due date is before today where the fleet is" }),
-    load: z.object({ id: z.string(), loadNumber: z.string() }),
+    load: z
+      .object({ id: z.string(), loadNumber: z.string() })
+      .openapi({ description: "The first load it bills (the only one, but for a summary invoice)" }),
+    loads: z
+      .array(z.object({ id: z.string(), loadNumber: z.string() }))
+      .openapi({ description: "Every load it bills, in the order given" }),
+    supplements: z
+      .object({ id: z.string(), invoiceNumber: z.string() })
+      .nullable()
+      .openapi({ description: "The invoice a supplemental one adds to; null for any other kind" }),
     customerId: z.string(),
     invoicedOn: z.string().openapi({ description: "The invoice date, YYYY-MM-DD" }),
     dueOn: z.string().openapi({ description: "YYYY-MM-DD" }),
@@ -85,6 +99,10 @@ const Invoice = z
       .array(
         z.object({
           id: z.string(),
+          loadId: z.string().openapi({ description: "The load whose revenue line it bills" }),
+          rateItemId: z.string().nullable().openapi({
+            description: "The load's revenue line it bills; null once that line is gone (after a void)",
+          }),
           type: z.enum(RATE_ITEM_TYPES),
           description: z.string().nullable(),
           amount: z.number(),
@@ -124,7 +142,16 @@ const invoiceNumber = singleLine(64).openapi({
 
 const CreateBody = z
   .object({
-    loadId: idField,
+    loadId: idField.optional().openapi({ description: "A standard invoice for this load" }),
+    loadIds: z.array(idField).min(1).max(100).optional().openapi({
+      description:
+        "A summary invoice for these loads of one customer, in this order (one load: a standard invoice)",
+    }),
+    supplementsId: idField.optional().openapi({
+      description:
+        "A supplemental invoice adding to this live invoice: bills the revenue lines its loads gained since and no " +
+        "live invoice bills. Left-out number: the original's with -S1, -S2 and so on",
+    }),
     invoiceNumber: invoiceNumber.optional(),
     invoicedOn: day("The invoice date. Left out: today in the default terminal's time zone").optional(),
     dueOn: day("Left out: the invoice date plus the customer's payment terms").optional(),
@@ -148,6 +175,10 @@ const CreateBody = z
       }),
   })
   .strict()
+  .refine(
+    (b) => [b.loadId, b.loadIds, b.supplementsId].filter((v) => v !== undefined).length === 1,
+    "Name exactly one of loadId, loadIds or supplementsId",
+  )
   .openapi("InvoiceCreate");
 
 const SendBody = z
@@ -217,6 +248,10 @@ const PaymentBody = z
 
 const ListQuery = listParamsSchema.extend({
   status: z.enum(INVOICE_STATUSES).optional(),
+  kind: z.enum(INVOICE_KINDS).optional(),
+  supplementsId: idField
+    .optional()
+    .openapi({ description: "Only the supplemental invoices adding to this one" }),
   overdue: z
     .enum(["true"])
     .optional()
@@ -277,11 +312,14 @@ const createInvoiceRoute = classifyRoute(
     path: "/v1/invoices",
     tags: ["invoices"],
     operationId: "invoices.create",
-    summary: "Invoice a load",
+    summary: "Invoice a load, several loads, or charges added after billing",
     description:
-      "Bills the load's revenue lines as they are now to its customer's billing details as they are now; both " +
-      "are copied onto the invoice, so later changes to the customer do not change it. The load is then " +
-      "invoiced, and closed: only its notes and tags change until the invoice is voided. What can be invoiced " +
+      "Give loadId (a standard invoice), loadIds (a summary invoice for several loads of one customer) or " +
+      "supplementsId (a supplemental invoice for revenue lines added to an invoice's loads after it was issued). " +
+      "Bills the loads' revenue lines as they are now to the customer's billing details as they are now; both " +
+      "are copied onto the invoice, so later changes to the customer do not change it. A standard or summary " +
+      "invoice closes its loads: only their notes, tags and new revenue lines change until it is voided; a " +
+      "billed line never changes while its invoice is live. What can be invoiced " +
       "is what was earned: an administrative load at any time, a load cancelled as a TONU (for the TONU fee: a " +
       "tonu line, no linehaul or fuel_surcharge), and a freight load once every delivery stop has been departed " +
       "on a trip that is not cancelled. Any invoice needs at least one line and a total " +
@@ -291,9 +329,9 @@ const createInvoiceRoute = classifyRoute(
     responses: {
       201: answer("The new invoice"),
       400: problemResponse("An invalid field, or a due date before the invoice date (validation)"),
-      404: problemResponse("No such load (not-found)"),
+      404: problemResponse("No such load, or no such invoice to supplement (not-found)"),
       409: problemResponse(
-        `The load is already invoiced (load-invoiced), the number is taken (invoice-number-taken), ${earnedConflicts}, the customer's required documents are not all on the load (documents-missing, naming them in missing), or idempotency-in-progress`,
+        `A load is already invoiced (load-invoiced), loads of different customers (loads-mixed-customers), the number is taken (invoice-number-taken), ${earnedConflicts}, the customer's required documents are not all on the loads (documents-missing, naming them in missing and per load in loads), a supplemental invoice for a void invoice (invoice-void) or for a supplemental one (invoice-supplemental) or with nothing new to bill (no-unbilled-lines), or idempotency-in-progress`,
       ),
       ...keyResponses,
     },
@@ -335,14 +373,14 @@ const voidRoute = classifyRoute(
     description:
       "The invoice stays, void, under its number, which is never given out again. Its load is open again, or " +
       "cancelled again if it was a TONU, and can be corrected and invoiced anew. A void invoice is left as it " +
-      `is; a paid one is refused (409 invoice-paid). ${IDEMPOTENT}`,
+      `is; a paid one is refused (409 invoice-paid), and so is one a live supplemental invoice adds to (409 invoice-has-supplementals). A void supplemental invoice leaves its lines unbilled, for another. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: InvoiceId, body: { content: json(VoidBody), required: true } },
     responses: {
       200: answer("The invoice as it is now"),
       400: problemResponse("No reason (validation)"),
       404: missing,
-      409: problemResponse("invoice-paid, or idempotency-in-progress"),
+      409: problemResponse("invoice-paid, invoice-has-supplementals, or idempotency-in-progress"),
       ...keyResponses,
     },
   }),
@@ -498,12 +536,15 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, overdue, customerId, loadId, q } = c.req.valid("query");
+    const { limit, cursor, status, kind, supplementsId, overdue, customerId, loadId, q } =
+      c.req.valid("query");
     const today = await fleetToday(deps.db, new Date());
     const rows = canReadInvoices(p)
       ? await listInvoices(deps.db, {
           limit,
           status,
+          kind,
+          supplementsId,
           customerId,
           loadId,
           q,
@@ -563,7 +604,7 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
         }
         return findInvoice(tx, row.id);
       },
-      () => notFound("Load not found"),
+      () => notFound(input.supplementsId ? "Invoice not found" : "Load not found"),
     );
     deps.jobs?.wake();
     return c.json(body, 201);

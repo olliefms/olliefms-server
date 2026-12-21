@@ -550,10 +550,10 @@ describe("loads", () => {
       ["status", "cancellation"],
       ["status", "cancellation"],
       ["rateItems"],
-      ["status", "invoice"],
+      ["status", "invoice", "rateItems"],
       ["notes", "tags"],
-      ["invoice"],
-      ["status", "invoice"],
+      ["invoice", "rateItems"],
+      ["status", "invoice", "rateItems"],
       ["miles"],
     ]);
   });

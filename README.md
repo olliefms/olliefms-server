@@ -997,7 +997,9 @@ dispatch warns of a unit off the schedule, an owner-operator without their
 own cover, freight worth more than the cargo cover, hazmat without a
 registration or an endorsed driver, and a customer requirement not met. A
 policy's certificate of insurance can be emailed to a customer, or asked of
-the agent, from the policy.
+the agent, from the policy. Drivers and truck devices read their permit
+book at `/v1/me/permit-book` (or as one PDF): the cab's papers for the truck
+they are in now, and what an inspector would find missing.
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|

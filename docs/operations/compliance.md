@@ -11,6 +11,9 @@ kind `complianceRecord`) and an `insurance` expense category. Nothing needs
 backfilling, and no setting is added. The `compliance:write` scope, reserved
 until now, is in use: owners, fleet managers and the safety role hold it.
 
+Migration 0063 (`0063_permit_book`) only lets the document access log name
+`permit_book`. Nothing else changes.
+
 Migration 0062 (`0062_insurance_depth`) adds policy schedules
 (`compliance_schedule`), customer insurance requirements
 (`customer_insurance_requirement`), both with tenant row-level security; the
@@ -89,6 +92,30 @@ backfilling and no setting is added. Sending certificates needs email set up
   and what its requirements ask) or `holderName` and `holderAddress`. The
   agent's reply comes to the tenant's reply-to address.
 
+## The permit book (PI13)
+
+`GET /v1/me/permit-book` (`me:read`) gives a driver what to carry in the cab
+for the truck they are seated in now: the company's, the truck's, its
+trailers' and their own permits, filings and insurance marked `carryInCab`
+that have not run out, and permits for the truck's open trips, each with its
+documents (a permit's or filing's scan; of an insurance policy only its
+certificate of insurance, never the policy pages). A truck's device gets its
+truck's book, without the crew's licence or medical card scans. Anyone who
+is neither a driver nor a device gets an empty book. `missing` names an IRP cab
+card, IFTA licence or auto liability proof not on file (only once the fleet
+keeps compliance records here). No premium or limit is shown.
+`GET /v1/me/permit-book/pdf` prints it: a cover page listing every paper,
+then each paper's pages (PDF pages, PNG and JPEG images), up to 20 MB; a
+page it cannot print (HEIC, WebP or TIFF, unreadable, or past 20 MB) is
+named on the cover instead. Every page printed is logged in the
+document access log (`via` `permit_book`). Who sees it follows the roster:
+seat a driver in another truck and their book follows.
+
+A driver-held record marked `carryInCab` (a TWIC card, a driver's own
+permit) now also reminds the driver through `compliance.expiring`. Its `path`
+is the office's record page; a driver app opens `selfPath`
+(`/me/permit-book`) instead.
+
 ## Reminders and dispatch
 
 - **Reminders.** The hourly `compliance.scan` job raises `compliance.expiring`
@@ -140,8 +167,8 @@ backfilling and no setting is added. Sending certificates needs email set up
 | Customer insurance requirements: read (`customers:read`) / set (`customers:write`) | yes / yes | yes / yes | yes / no | yes / yes | by role | no |
 
 With an external identity provider, map `compliance:read` and
-`compliance:write` in its roles. Drivers get their permit book through
-`/v1/me` in a later change.
+`compliance:write` in its roles. Drivers and truck devices read their permit
+book with `me:read`, which they already hold.
 
 ## Settings
 

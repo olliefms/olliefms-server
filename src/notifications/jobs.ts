@@ -158,9 +158,9 @@ async function items(db: Db): Promise<Item[]> {
       itemLabel: r.itemLabel,
       expiresOn: r.expiresOn,
       zone: (r.terminalId && zones.get(r.terminalId)) || fallback,
-      // The office only: a driver will read their own papers at /v1/me,
-      // not at this record's path.
-      driverId: null,
+      // A driver's own paper for the cab (a TWIC card) reminds the driver
+      // too; they read it in their permit book.
+      driverId: r.carryInCab ? r.driverId : null,
     });
   }
   return out;
@@ -194,6 +194,8 @@ export async function scanCompliance(db: Db, config: NotificationsConfig, now = 
           expiresOn: i.expiresOn,
           daysLeft,
           path: pathOf(i),
+          // Where the driver reads it: their own papers are in the permit book.
+          ...(i.kind === COMPLIANCE_KIND && i.driverId ? { selfPath: "/me/permit-book" } : {}),
         },
         // Licence and medical card go to the driver too.
         target: { kind: "compliance", driverId: i.driverId },

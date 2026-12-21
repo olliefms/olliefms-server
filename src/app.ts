@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { mountActions } from "./actions/registry.js";
+import { mountPermitBookRoutes } from "./compliance/bookRoutes.js";
 import type { Config } from "./config.js";
 import { BUILTIN_ISSUER } from "./core/auth/directory.js";
 import {
@@ -420,7 +421,9 @@ export function buildApp(given: AppDeps) {
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);
-  mountDocumentRoutes(app, bound, deps.blobStore ?? blobStoreFor(deps.config.documents));
+  const blobs = deps.blobStore ?? blobStoreFor(deps.config.documents);
+  mountDocumentRoutes(app, bound, blobs);
+  mountPermitBookRoutes(app, bound, blobs);
   // After every app.openapi call: the document is built once, from what is mounted.
   const openApiDocument = annotateScopes(
     app.getOpenAPI31Document({ openapi: "3.1.0", info: { title: "olliefms", version: deps.version } }),

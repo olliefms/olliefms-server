@@ -133,8 +133,9 @@ on its way: replace it, then archive the old one.
 ## Access log
 
 Every page served, by bearer or by signed link, writes a row: document, page,
-who (for a link, the person who asked for it), how (`bearer` or `link`) and
-when. `GET /v1/documents/{id}/accesses` (`blobs:read`) shows the newest 500.
+who (for a link, the person who asked for it), how (`bearer`, `link`, or
+`permit_book` for a page printed into a crew's permit book PDF, since
+migration 0063) and when. `GET /v1/documents/{id}/accesses` (`blobs:read`) shows the newest 500.
 Answers of 304 (the app's copy is current) are not logged.
 
 The `documents.access-prune` job deletes rows older than

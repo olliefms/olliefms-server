@@ -1,0 +1,2 @@
+ALTER TABLE "document_access" DROP CONSTRAINT "document_access_via_known";--> statement-breakpoint
+ALTER TABLE "document_access" ADD CONSTRAINT "document_access_via_known" CHECK ("document_access"."via" in ('bearer', 'link', 'permit_book'));

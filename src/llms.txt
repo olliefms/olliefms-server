@@ -846,6 +846,13 @@ cargo cover, hazmat without registration or an H/X endorsement, a customer requi
 `compliance_record.scheduled|unscheduled|certificate_sent|certificate_requested`,
 `customer.insurance_requirements_changed`.
 
+Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
+[{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:
+[{id, type, pages}]}], missing: [{kind, type, label, holder}]}`: live `carryInCab` records not run out for the company,
+the truck, its trailers, the crew and the truck's open trips; no insurance money. GET /v1/me/permit-book/pdf prints it
+(cover page plus documents; each page logged with `via` `permit_book`). A driver-held `carryInCab` record's
+`compliance.expiring` also reaches the driver; a driver app opens its `data.selfPath` (`/me/permit-book`), not `path`.
+
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,
 `driver.*`, `truck.*`, `trailer.*`, `customer.created`, `customer.updated`, `load.created`, `load.updated`,

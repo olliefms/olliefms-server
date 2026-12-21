@@ -289,6 +289,68 @@ export async function listComplianceRecords(
   return decorate(db, rows);
 }
 
+// The papers a crew carries in the cab (PI13): live carryInCab records in
+// force today or starting later, held by the company or by these holders,
+// or permits for these trips; of each paper the one that runs out last.
+export async function permitBookRecords(
+  db: Pick<Tx, "select">,
+  h: { truckId: string | null; trailerIds: string[]; driverIds: string[]; tripIds: string[] },
+  clock: Clock,
+): Promise<ComplianceRecordView[]> {
+  const holders = [
+    and(
+      isNull(complianceRecord.truckId),
+      isNull(complianceRecord.trailerId),
+      isNull(complianceRecord.driverId),
+    ),
+    h.truckId ? eq(complianceRecord.truckId, h.truckId) : undefined,
+    h.trailerIds.length ? inArray(complianceRecord.trailerId, h.trailerIds) : undefined,
+    h.driverIds.length ? inArray(complianceRecord.driverId, h.driverIds) : undefined,
+  ].filter((c): c is SQL => c !== undefined);
+  const rows = await selectWith(db, clock)
+    .where(
+      and(
+        isNull(complianceRecord.archivedAt),
+        eq(complianceRecord.carryInCab, true),
+        or(isNull(complianceRecord.expiresOn), sql`${complianceRecord.expiresOn} >= ${clock.today}::date`),
+        or(
+          h.tripIds.length ? inArray(complianceRecord.tripId, h.tripIds) : undefined,
+          and(isNull(complianceRecord.tripId), or(...holders)),
+        ),
+      ),
+    )
+    .orderBy(asc(complianceRecord.kind), asc(complianceRecord.type), asc(complianceRecord.id));
+  return decorate(db, forBook(rows, clock.today));
+}
+
+// One per paper (kind, type, name, number, holder, trip): the one in force
+// today that runs out last, else the one that starts soonest. A renewal
+// that starts later never hides the paper good today.
+function forBook<T extends { row: ComplianceRow }>(rows: T[], today: string): T[] {
+  const byKey = new Map<string, T>();
+  const inForce = (r: ComplianceRow) => !r.validFrom || r.validFrom <= today;
+  const better = (a: ComplianceRow, b: ComplianceRow) => {
+    if (inForce(a) !== inForce(b)) return inForce(a);
+    if (inForce(a)) return (a.expiresOn ?? "9999") > (b.expiresOn ?? "9999");
+    return (a.validFrom ?? "") < (b.validFrom ?? "");
+  };
+  for (const r of rows) {
+    const key = [
+      r.row.kind,
+      r.row.type,
+      r.row.name?.toLowerCase(),
+      r.row.number?.toLowerCase(),
+      r.row.truckId,
+      r.row.trailerId,
+      r.row.driverId,
+      r.row.tripId,
+    ].join("|");
+    const held = byKey.get(key);
+    if (!held || better(r.row, held.row)) byKey.set(key, r);
+  }
+  return [...byKey.values()];
+}
+
 // ---- writes ----
 
 const COLUMNS = [
@@ -779,9 +841,11 @@ function dedupe<T extends { row: ComplianceRow }>(rows: T[]): T[] {
       r.row.truckId,
       r.row.trailerId,
       r.row.driverId,
+      r.row.tripId,
     ].join("|");
     const held = byKey.get(key);
-    if (!held || (held.row.expiresOn ?? "") < (r.row.expiresOn ?? "")) byKey.set(key, r);
+    // Null runs out never: it outlasts any date.
+    if (!held || (held.row.expiresOn ?? "9999") < (r.row.expiresOn ?? "9999")) byKey.set(key, r);
   }
   return [...byKey.values()];
 }
@@ -888,6 +952,7 @@ export type ScanRecord = {
   itemLabel: string;
   expiresOn: string;
   driverId: string | null;
+  carryInCab: boolean;
   terminalId: string | null;
 };
 
@@ -928,6 +993,7 @@ export async function recordsToScan(db: Pick<Tx, "select">): Promise<ScanRecord[
     itemLabel: labelOf(row),
     expiresOn: row.expiresOn as string,
     driverId: row.driverId,
+    carryInCab: row.carryInCab,
     terminalId,
   }));
 }

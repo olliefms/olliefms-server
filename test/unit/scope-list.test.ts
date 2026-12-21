@@ -23,8 +23,13 @@ describe("publishedScopes", () => {
     expect(entry(SCOPE.revenueSettlementsRead)?.status).toBe("active");
     expect(entry(SCOPE.complianceWrite)?.status).toBe("active");
     expect(entry(SCOPE.scaleTicketsRead)?.status).toBe("reserved");
-    expect(entry(SCOPE.hosRead)?.status).toBe("backlog");
+    expect(entry(SCOPE.hosRead)?.status).toBe("active");
     for (const item of list) expect(Object.keys(item)).toEqual(["name", "description", "status"]);
+  });
+
+  it("marks a backlog scope", () => {
+    const catalog = { [SCOPE.usersRead]: { description: "later", reach: "all", backlog: true } } as const;
+    expect(publishedScopes("p:", catalog)[0]?.status).toBe("backlog");
   });
 
   it("leaves out a retired scope", () => {

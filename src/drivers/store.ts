@@ -318,7 +318,9 @@ export async function deleteDriver(tx: Tx, actor: SignedIn, id: string): Promise
     [gone] = await tx.delete(driver).where(eq(driver.id, id)).returning({ id: driver.id, name: driver.name });
   } catch (err) {
     if (pgErrorOf(err).code === FOREIGN_KEY_VIOLATION) {
-      throw driverInUse("The driver has history (a truck seat or a trip); archive them instead");
+      throw driverInUse(
+        "The driver has history (a truck seat, a trip or hours entered); archive them instead",
+      );
     }
     throw err;
   }

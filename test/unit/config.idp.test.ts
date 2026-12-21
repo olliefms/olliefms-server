@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
+import { BACKLOG_SCOPE } from "../helpers/backlogScope.js";
 
 const base = {
   DATABASE_URL: "postgres://u:p@h/db",
@@ -198,7 +199,7 @@ describe("IDP_DCR and IDP_DCR_SCOPES", () => {
       "nope:read",
       "openid",
       "trips:*",
-      "hos:read",
+      BACKLOG_SCOPE,
       "positions:write",
     ]) {
       fails(

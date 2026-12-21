@@ -9,6 +9,7 @@ import {
 } from "../../src/db/schema/index.js";
 import { builtinUserCommands } from "../../src/idp/cli/builtin.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { BACKLOG_SCOPE } from "../helpers/backlogScope.js";
 import { auditDuring, cli, removeAllUsers, SECRETS } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor, passwordAttempt } from "../helpers/tokens.js";
@@ -317,7 +318,7 @@ describe("user scope", () => {
 
   it.each([
     ["system:admin", "owner-only-scope"],
-    ["hos:write", "unavailable-scope"],
+    [BACKLOG_SCOPE, "unavailable-scope"],
     ["positions:write", "unavailable-scope"],
     ["users:write", "privileged-scope"],
   ])("refuses to grant %s, and grants nothing else with it", async (name, reason) => {
@@ -337,9 +338,9 @@ describe("user scope", () => {
   });
 
   it("revokes any stored value, including ones that could not be granted", async () => {
-    const stored = ["*", "system:admin", "hos:read", "olliefms:legacy", "Old Value", "pay:read"];
+    const stored = ["*", "system:admin", BACKLOG_SCOPE, "olliefms:legacy", "Old Value", "pay:read"];
     await t.db.update(userTable).set({ extraScopes: stored }).where(eq(userTable.id, bobId));
-    const res = await scope("revoke", "*", "system:admin", "hos:read", "olliefms:legacy", "Old Value");
+    const res = await scope("revoke", "*", "system:admin", BACKLOG_SCOPE, "olliefms:legacy", "Old Value");
     expect(res.code).toBe(0);
     expect((await find(bobId))?.extraScopes).toEqual(["pay:read"]);
   });

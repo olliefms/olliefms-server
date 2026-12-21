@@ -34,17 +34,18 @@ that swap the backend behind a route, never the route.
 | Receivables and factoring | Decisions RC1 to RC14 and FC1 to FC9 (2026-12-21). Summary and supplemental invoices through an invoice-to-load link table (review D2); payments applied to one or many invoices, partial payments, short pays and write-offs with reason codes, on-account credit and refunds, remittance matching by any reference, aging as of any date, customer statements, collection notes and follow-ups; factors and their terms, notices of assignment, factored invoices printing the remit-to, schedules, funding with advance, fee and reserve, a ledger per factor and a recourse warning. Direct factor integrations are premium modules behind the same routes (module interface 0.3.0) | #93, #94, #95 |
 | Permits and insurance | Decisions PI1 to PI19 (2026-12-21). One compliance record for every paper a carrier holds and renews: permits (oversize and overweight, trip and fuel permits, weight-distance and highway-use permits, TWIC), filings (UCR, IFTA licence, IRP cab card, 2290 Schedule 1, hazmat registration) and insurance policies, held by the company, a truck, a trailer or a driver. First, the records with coverages, renewals as new records, documents, the compliance scan, dispatch refusing on a blocking paper that ran out and warning of the rest (a stop in a weight-distance state with no permit, a trip permit whose dates miss the trip). Then insurance depth: scheduled units and drivers, owner-operator cover, cargo value and hazmat on loads, customer insurance requirements checked before booking and at dispatch, certificates sent to customers and asked of the agent. Then the driver's permit book at `/v1/me`, with what is missing and one PDF. FMCSA lookups and reading details off a scan are premium modules later | #96, #97, #98 |
 | IFTA quarterly reports | Decisions IF1 to IF16 (2026-12-21). Miles per state and province from any position source (bundled public-domain boundaries, odometer totals with a GPS split, gaps counted and marked, glitches held and jumps flagged, border crossings), trip sheets with exempt miles, and positions kept for the IFTA record period (longer for a return filed late). The return: an instance-wide tax rate table loaded by CSV, fuel from the expense ledger checked against where the truck was, fleet MPG, tax and surcharge per jurisdiction, filing that freezes the figures, changed-since-filed and amendments, and a check of a carrier's fuel-tax charges (`fuel_tax` expenses) for owner-operators whose carrier files. CSV and PDF returns, the audit package (ZIP of CSV records), raw GPS per truck, and the `ifta.due` notice. Fuel card feeds, e-filing, automatic rates and Canadian base jurisdictions are later work | #99, #100, #101 |
+| Hours of service, open core part | Decisions HS1 to HS13 (2026-12-21). Hours available entered by the driver, the truck's device or the office as a log, carried forward to now, never trusted once too old or contradicted by a trip stop. A planner for US property-carrier rules: breaks, 10-hour rests, hours back at midnight or a 34-hour restart, teams, trips after the one under way, the truck's own position, a facility's usual time, the latest time to leave, and on time, late or unknown; the same for a load not booked yet; a warning at dispatch. A planning aid, never the record of duty status. Live ELD clocks, predictive alerts and routed drive times are premium modules feeding the same planner; their module contract waits for the first one | this PR |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| Hours of service, open core part | Picked 2026-12-21 (#401). Hours available entered by the driver or dispatcher (drive, duty window, cycle) and a trip planner for US property-carrier rules: the breaks and 10-hour resets a trip needs and the hours left on arrival. A planning aid, never the record of duty status; live ELD clocks are premium modules feeding the same planner | #401 |
+| Scale tickets | Picked 2026-12-21 (#402), the last item of the previous version's backlog. Axle and gross weights from a scale ticket on a trip, entered by the driver or the office with the ticket's photo, checked against legal limits; the `scale-tickets:*` scopes are already reserved | #402 |
 
 After those: the previous version's backlog items the scope catalog marks
 "Backfill" (settlements #396, scale tickets #402; permits #399 and
 insurance #400 are the Permits and insurance item; IFTA, #397, is the IFTA item; tolls, #398, are an expense
-category since Expenses); hours of service (#401) is the item under Next.
+category since Expenses; hours of service, #401, is built); scale tickets are the item under Next.
 Those numbers are the old repository's issues. Slotted with them:
 
 - **With settlements (#396).** Percentage-of-linehaul, hourly and flat driver
@@ -66,12 +67,9 @@ Those numbers are the old repository's issues. Slotted with them:
   payables behind a backend contract (ADR 0002 section 3), so QuickBooks
   Online or Xero can later be a premium backend behind the same routes.
   Approved expenses and issued invoices post to it.
-- **Hours of service, open core part (#401).** Hours available entered by the
-  driver or dispatcher (drive, duty window, cycle), and a trip planner for US
-  property-carrier rules: the breaks and 10-hour resets a trip needs and the
-  hours left on arrival, from trip miles and an average speed. A planning aid,
-  never the record of duty status. Live clocks from ELDs are premium modules
-  feeding the same planner. Now the item under Next (picked 2026-12-21).
+- **Hours of service, later.** Split sleeper berth planning, hours in a
+  check call, and the module contract that lets an ELD feed the clocks
+  (premium, with the first ELD module). The rest is built (Done, above).
 - **Factoring.** Notice of assignment and the factoring company's remit-to on
   an invoice, chosen per invoice, and a customer's send-to-factor or no-buy
   setting (review D2 and D3), with settlements. Needs R24's documents.

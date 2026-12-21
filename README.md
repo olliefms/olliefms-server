@@ -1053,6 +1053,39 @@ its filing. Migration 0064 adds the distance tables and three truck columns;
 0065 adds the rate table, filings and the `fuel_tax` expense category. Load
 each quarter's rates with `olliefms ifta rates import`. The admin guide: [docs/operations/ifta.md](docs/operations/ifta.md).
 
+## Hours of service planning
+
+A driver, a truck device or the office enters the hours a driver has left, as
+read off the ELD or paper log (`POST /v1/hos/hours`): driving, the 14-hour
+window, the 60 or 70 hour cycle and, if known, the time to the next break and
+the hours coming back each midnight. `GET /v1/hos/available` then shows what
+each driver has now, and `GET /v1/trips/{id}/hours-plan` plans a trip against
+it: every break, 10-hour rest, wait and restart, when each stop is reached,
+the hours left on arrival, how late the driver can leave, and whether the
+appointments are made. It counts from the truck's last position once under
+way, starts after the trip the driver is on, plans teams, and never says "on
+time" when hours or miles are missing. `POST /v1/hos/plan` does the same for a
+load not booked yet. Dispatch warns when the hours entered can't make an
+appointment, and never refuses for it.
+
+This is a planning aid under the US property-carrier rules, **not a record of
+duty status and not an ELD**: the driver's log decides. Split sleeper berth,
+adverse conditions and short-haul exceptions are not worked out.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| See hours, plan trips (`hos:read`, `hos:read:self`) | yes | yes | yes | no | yes | own |
+| Enter hours (`hos:write`, `hos:write:self`) | yes | yes | yes | no | yes | own |
+
+Planning a trip needs to see the trip and its stops too, which safety does
+not; safety can still plan stops with `POST /v1/hos/plan`. Settings:
+`HOS_CYCLE` (`70_8`), `HOS_AVERAGE_SPEED_MPH` (50), `HOS_SERVICE_MINUTES`
+(120) and `HOS_PRE_TRIP_MINUTES` (15); a tenant may set its own. Migration
+0066 adds one table. Truck devices enrolled before this version must be
+enrolled again to enter hours, and an external identity provider needs the
+`hos:*` scopes added. The admin guide:
+[docs/operations/hours-of-service.md](docs/operations/hours-of-service.md).
+
 ## Modules
 
 A module is an npm package the server loads at boot to add work behind the

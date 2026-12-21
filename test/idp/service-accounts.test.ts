@@ -8,6 +8,7 @@ import { entitlementOf } from "../../src/idp/authority.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
 import { hashSecret } from "../../src/idp/secrets.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { BACKLOG_SCOPE } from "../helpers/backlogScope.js";
 import { assertCleanOutput, auditDuring, cli } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -120,7 +121,7 @@ describe("idp service-account create", () => {
 
   it("refuses backlog and retired scopes (exit 4 unavailable-scope), audited", async () => {
     const { result, rows } = await auditDuring(t, () =>
-      cli(t, ["idp", "service-account", "create", "--name", "Hos", "--scope", "hos:read", "--json"]),
+      cli(t, ["idp", "service-account", "create", "--name", "Nobody", "--scope", BACKLOG_SCOPE, "--json"]),
     );
     expect(result.code).toBe(4);
     expect(result.stdout + result.stderr).toContain('"reason":"unavailable-scope"');

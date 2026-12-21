@@ -16,4 +16,6 @@ export const TRUCK_DEVICE_SCOPES: readonly Scope[] = Object.freeze([
   SCOPE.blobsWriteSelf,
   SCOPE.maintenanceReadSelf,
   SCOPE.maintenanceWriteSelf,
+  SCOPE.hosReadSelf,
+  SCOPE.hosWriteSelf,
 ]);

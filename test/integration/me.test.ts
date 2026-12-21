@@ -144,7 +144,7 @@ describe.each([
     expect(entry(SCOPE.revenueSettlementsRead)?.status).toBe("active");
     expect(entry(SCOPE.complianceWrite)?.status).toBe("active");
     expect(entry(SCOPE.scaleTicketsRead)?.status).toBe("reserved");
-    expect(entry(SCOPE.hosRead)?.status).toBe("backlog");
+    expect(entry(SCOPE.hosRead)?.status).toBe("active");
     expect(text).not.toMatch(/reserved:|BACKFILL|post-parity/);
   });
 

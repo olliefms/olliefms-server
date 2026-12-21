@@ -12914,6 +12914,550 @@
         ],
         "description": "The latest filing, if any"
       },
+      "HosHours": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "driverId": {
+            "type": "string"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["off_duty", "sleeper", "driving", "on_duty"]
+          },
+          "driveMinutes": {
+            "type": "integer"
+          },
+          "windowMinutes": {
+            "type": "integer"
+          },
+          "cycleMinutes": {
+            "type": "integer"
+          },
+          "breakMinutes": {
+            "type": ["integer", "null"]
+          },
+          "restingSince": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "recapMinutes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "source": {
+            "type": "string",
+            "enum": ["driver", "device", "office"],
+            "description": "Who entered it"
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "driverId",
+          "asOf",
+          "status",
+          "driveMinutes",
+          "windowMinutes",
+          "cycleMinutes",
+          "breakMinutes",
+          "restingSince",
+          "recapMinutes",
+          "source",
+          "notes",
+          "createdBy",
+          "createdAt"
+        ]
+      },
+      "HosHoursCreate": {
+        "type": "object",
+        "properties": {
+          "driverId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "Left out: the caller, as a driver, or the one driver seated in a device's truck. Else needed"
+          },
+          "asOf": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When these were the hours left; now when left out. Within the last 30 days"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["off_duty", "sleeper", "driving", "on_duty"],
+            "description": "The duty status at asOf"
+          },
+          "driveMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 660,
+            "description": "Driving time left of the 11 hours"
+          },
+          "windowMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 840,
+            "description": "Time left in the 14-hour window"
+          },
+          "cycleMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4200,
+            "description": "On-duty time left of the 70 hours in 8 days, or 60 in 7"
+          },
+          "breakMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 480,
+            "description": "Driving time left before a 30-minute break is due; worked out at its least when left out"
+          },
+          "restingSince": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the rest under way began, with status off_duty or sleeper; asOf when left out"
+          },
+          "recapMinutes": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1440
+            },
+            "maxItems": 8,
+            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 1000
+          }
+        },
+        "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],
+        "additionalProperties": false
+      },
+      "HosAvailable": {
+        "type": "object",
+        "properties": {
+          "driver": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"]
+          },
+          "entered": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HosHours"
+              },
+              {
+                "type": ["object", "null"],
+                "description": "The hours that count: the latest asOf entered"
+              }
+            ]
+          },
+          "now": {
+            "$ref": "#/components/schemas/HosHoursLeft"
+          },
+          "unusable": {
+            "type": ["string", "null"],
+            "enum": ["none", "too_old", "moved_since", null],
+            "description": "Why now is null: none entered; entered on duty over 14 hours ago or at rest over 7 days ago; or a trip stop was reached since a rest was entered"
+          }
+        },
+        "required": ["driver", "entered", "now", "unusable"]
+      },
+      "HosHoursLeft": {
+        "type": ["object", "null"],
+        "properties": {
+          "driveMinutes": {
+            "type": "integer"
+          },
+          "windowMinutes": {
+            "type": "integer"
+          },
+          "cycleMinutes": {
+            "type": "integer"
+          },
+          "breakMinutes": {
+            "type": "integer"
+          },
+          "drivableMinutes": {
+            "type": "integer",
+            "description": "The least of the four: driving possible without stopping"
+          }
+        },
+        "required": ["driveMinutes", "windowMinutes", "cycleMinutes", "breakMinutes", "drivableMinutes"],
+        "description": "What is left now. A driver at rest is counted as resting since, one on duty as driving since. Null when the hours entered can't be used"
+      },
+      "HosPlan": {
+        "type": "object",
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": ["on_time", "late", "unknown"],
+            "description": "late: an appointment is missed. on_time: every one is made with the hours entered. unknown: nothing says late, but hours, miles or appointments are missing"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "plannedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "averageSpeedMph": {
+            "type": "number"
+          },
+          "drivers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": ["string", "null"]
+                },
+                "name": {
+                  "type": ["string", "null"]
+                },
+                "assumedRested": {
+                  "type": "boolean",
+                  "description": "No usable hours: planned as fully rested"
+                },
+                "hoursAsOf": {
+                  "type": ["string", "null"],
+                  "format": "date-time"
+                },
+                "hoursAtEnd": {
+                  "$ref": "#/components/schemas/HosHoursLeft"
+                }
+              },
+              "required": ["id", "name", "assumedRested", "hoursAsOf", "hoursAtEnd"]
+            }
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tripId": {
+                  "type": ["string", "null"]
+                },
+                "tripNumber": {
+                  "type": ["string", "null"]
+                },
+                "finishAt": {
+                  "type": "string"
+                }
+              },
+              "required": ["tripId", "tripNumber", "finishAt"]
+            },
+            "description": "Trips finished first, each with its own drivers; this plan starts when they end. Id and number are null for a trip the caller can't read"
+          },
+          "startAt": {
+            "type": "string"
+          },
+          "finishAt": {
+            "type": "string"
+          },
+          "miles": {
+            "type": "number"
+          },
+          "drivingMinutes": {
+            "type": "integer"
+          },
+          "cycleStrategy": {
+            "type": ["string", "null"],
+            "enum": ["recap", "restart", null],
+            "description": "The 60 or 70 hours ran out: hours back at midnight, or a 34-hour restart, whichever is less late"
+          },
+          "leaveBy": {
+            "type": ["string", "null"],
+            "description": "A late start, to a quarter of an hour, that still makes every appointment, resting until then; a later one may exist, but this one works. Null when late, under way, after another trip, with nothing due, or with the miles to the first stop unknown"
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HosPlanStop"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HosPlanEvent"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "no_driver",
+                    "no_hours",
+                    "hours_aged",
+                    "miles_unknown",
+                    "miles_estimated",
+                    "progress_estimated",
+                    "unscheduled",
+                    "outside_rules",
+                    "busy_elsewhere",
+                    "earlier_trip_unplanned",
+                    "truck_moved"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": ["code", "message"]
+            }
+          }
+        },
+        "required": [
+          "verdict",
+          "notice",
+          "plannedAt",
+          "timezone",
+          "averageSpeedMph",
+          "drivers",
+          "after",
+          "startAt",
+          "finishAt",
+          "miles",
+          "drivingMinutes",
+          "cycleStrategy",
+          "leaveBy",
+          "stops",
+          "events",
+          "warnings"
+        ]
+      },
+      "HosPlanStop": {
+        "type": "object",
+        "properties": {
+          "tripStopId": {
+            "type": ["string", "null"]
+          },
+          "name": {
+            "type": ["string", "null"]
+          },
+          "arriveAt": {
+            "type": "string",
+            "description": "Local time in the stop's time zone, with its offset"
+          },
+          "departAt": {
+            "type": "string"
+          },
+          "appointmentStart": {
+            "type": ["string", "null"]
+          },
+          "appointmentEnd": {
+            "type": ["string", "null"]
+          },
+          "lateMinutes": {
+            "type": "integer"
+          },
+          "miles": {
+            "type": "number",
+            "description": "Driven to it in this plan"
+          },
+          "hoursOnArrival": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HosHoursLeft"
+            },
+            "description": "One for each of `drivers`, in the same order"
+          }
+        },
+        "required": [
+          "tripStopId",
+          "name",
+          "arriveAt",
+          "departAt",
+          "appointmentStart",
+          "appointmentEnd",
+          "lateMinutes",
+          "miles",
+          "hoursOnArrival"
+        ]
+      },
+      "HosPlanEvent": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["drive", "pre_trip", "service", "wait", "break", "rest", "recap", "restart"],
+            "description": "drive; pre_trip and service (on duty, not driving); wait (early for a stop, off duty); break (30 minutes); rest (10 hours); recap (waiting for hours to come back at midnight); restart (34 hours)"
+          },
+          "from": {
+            "type": "string",
+            "description": "In timezone, with its offset"
+          },
+          "to": {
+            "type": "string"
+          },
+          "driver": {
+            "type": ["integer", "null"],
+            "description": "Who drives or works, by place in `drivers`; null when all are off duty"
+          },
+          "stop": {
+            "type": ["integer", "null"],
+            "description": "The stop driven toward or worked at, by place in `stops`; null when none"
+          },
+          "miles": {
+            "type": "number"
+          },
+          "milesToStop": {
+            "type": "number",
+            "description": "Left to drive to that stop when it ends"
+          }
+        },
+        "required": ["type", "from", "to", "driver", "stop", "miles", "milesToStop"]
+      },
+      "HosPlanCreate": {
+        "type": "object",
+        "properties": {
+          "driverId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "Planned with this driver's hours, after the trip they are on. Not with hours"
+          },
+          "hours": {
+            "$ref": "#/components/schemas/HosHoursGiven"
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Now when left out; at most 14 days ahead. The driver rests until then"
+          },
+          "averageSpeedMph": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 75
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "miles": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 10000,
+                  "description": "From the stop before"
+                },
+                "serviceMinutes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1440,
+                  "description": "On duty there; HOS_SERVICE_MINUTES when left out"
+                },
+                "appointmentStart": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "appointmentEnd": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": ["miles"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 50
+          }
+        },
+        "required": ["stops"],
+        "additionalProperties": false
+      },
+      "HosHoursGiven": {
+        "type": "object",
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When these were the hours left; now when left out. Within the last 30 days"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["off_duty", "sleeper", "driving", "on_duty"],
+            "description": "The duty status at asOf"
+          },
+          "driveMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 660,
+            "description": "Driving time left of the 11 hours"
+          },
+          "windowMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 840,
+            "description": "Time left in the 14-hour window"
+          },
+          "cycleMinutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4200,
+            "description": "On-duty time left of the 70 hours in 8 days, or 60 in 7"
+          },
+          "breakMinutes": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 480,
+            "description": "Driving time left before a 30-minute break is due; worked out at its least when left out"
+          },
+          "restingSince": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the rest under way began, with status off_duty or sleeper; asOf when left out"
+          },
+          "recapMinutes": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1440
+            },
+            "maxItems": 8,
+            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
+          }
+        },
+        "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],
+        "additionalProperties": false,
+        "description": "Hours to plan with, not kept. With neither this nor driverId: a rested driver"
+      },
       "Trip": {
         "type": "object",
         "properties": {
@@ -19950,7 +20494,7 @@
         "tags": ["me"],
         "operationId": "me.update",
         "summary": "Change your own preferences",
-        "description": "Time zone, distance unit and language are optional: apps use the device's own when unset, and the API itself always answers in UTC and miles. Hours of service, when it comes, always uses the home terminal's zone whatever is set here. Only the fields given change; null clears one. Accepts Idempotency-Key.",
+        "description": "Time zone, distance unit and language are optional: apps use the device's own when unset, and the API itself always answers in UTC and miles. Hours of service always goes by the home terminal's zone whatever is set here. Only the fields given change; null clears one. Accepts Idempotency-Key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -68591,6 +69135,924 @@
         "x-required-scopes": ["olliefms:ifta:read"]
       }
     },
+    "/v1/hos/hours": {
+      "post": {
+        "tags": ["hours of service"],
+        "operationId": "hos.hours.create",
+        "summary": "Enter the hours a driver has left",
+        "description": "As read off the driver's ELD or paper log, for planning. hos:write:self enters the caller's own, or for a truck device those of a driver seated in it. Entries are never changed or deleted: enter them again. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HosHoursCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The hours entered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HosHours"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field or time, or no driver to enter them for (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An unknown or archived driver, or not one the caller enters hours for (driver-unavailable), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:hos:write"]
+          },
+          {
+            "oidc": ["olliefms:hos:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:hos:write", "olliefms:hos:write:self"]
+      },
+      "get": {
+        "tags": ["hours of service"],
+        "operationId": "hos.hours.list",
+        "summary": "List the hours entered, newest first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "driverId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hours entered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/HosHours"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:hos:read"]
+          },
+          {
+            "oidc": ["olliefms:hos:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+      }
+    },
+    "/v1/hos/available": {
+      "get": {
+        "tags": ["hours of service"],
+        "operationId": "hos.available",
+        "summary": "What each active driver has left now",
+        "description": "Worked out from the last hours entered. With hos:read:self, only the caller's own.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Drivers, by id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/HosAvailable"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:hos:read"]
+          },
+          {
+            "oidc": ["olliefms:hos:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+      }
+    },
+    "/v1/hos/plan": {
+      "post": {
+        "tags": ["hours of service"],
+        "operationId": "hos.plan",
+        "summary": "Plan stops that are not a trip yet",
+        "description": "Whether a driver could take a load, before booking it. Nothing is kept.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HosPlanCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HosPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field or time (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No such driver, or not the caller's (driver-unavailable); stops that can't be planned (hours-plan)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:hos:read"]
+          },
+          {
+            "oidc": ["olliefms:hos:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+      }
+    },
+    "/v1/trips/{id}/hours-plan": {
+      "get": {
+        "tags": ["hours of service"],
+        "operationId": "trips.hoursPlan",
+        "summary": "Plan a trip against its drivers' hours",
+        "description": "The breaks and rests the rest of the trip needs, when each stop is reached and the hours left on arrival. Worked out each time, from the trip's miles, the truck's last position and the last hours entered. Needs the trip and its stops too (trips:read and stops:read, or their :self forms on an own trip).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "When the trip starts, at most 14 days ahead; now when left out. Not once under way"
+            },
+            "required": false,
+            "description": "When the trip starts, at most 14 days ahead; now when left out. Not once under way",
+            "name": "startAt",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "number",
+              "minimum": 20,
+              "maximum": 75
+            },
+            "required": false,
+            "name": "averageSpeedMph",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HosPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field or time (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Without a scope for trips or stops (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip, or not the caller's (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A trip that is over (trip-state), or one that can't be planned: no miles, no stop left, or startAt given for a trip under way (hours-plan)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:hos:read"]
+          },
+          {
+            "oidc": ["olliefms:hos:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+      }
+    },
     "/v1/trips": {
       "get": {
         "tags": ["trips"],
@@ -69980,7 +71442,7 @@
         "tags": ["trips"],
         "operationId": "trips.dispatch",
         "summary": "Dispatch a trip",
-        "description": "An assigned trip with stops goes to its driver. Its truck, drivers and trailers must be active and in service and on no other dispatched or moving trip, and its loads not cancelled. A dispatched trip is left as it is. A driver's licence or medical card, or the truck's or a trailer's annual inspection or registration, that has run out refuses it; one that runs out before the last appointment is named in `warnings` on the answer. Accepts Idempotency-Key.",
+        "description": "An assigned trip with stops goes to its driver. Its truck, drivers and trailers must be active and in service and on no other dispatched or moving trip, and its loads not cancelled. A dispatched trip is left as it is. A driver's licence or medical card, or the truck's or a trailer's annual inspection or registration, that has run out refuses it; one that runs out before the last appointment is named in `warnings` on the answer, as is an appointment the drivers' entered hours can't make. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {

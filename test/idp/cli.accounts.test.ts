@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { account, adminAudit, events, user as userTable } from "../../src/db/schema/index.js";
 import { createAccountStore } from "../../src/idp/accountStore.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { BACKLOG_SCOPE } from "../helpers/backlogScope.js";
 import { auditDuring, cli, removeAllUsers, SECRETS } from "../helpers/cli.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor, passwordAttempt } from "../helpers/tokens.js";
@@ -347,7 +348,7 @@ describe("user add", () => {
   it.each([
     ["system:admin", "owner-only-scope"],
     ["olliefms:system:admin", "owner-only-scope"],
-    ["hos:read", "unavailable-scope"],
+    [BACKLOG_SCOPE, "unavailable-scope"],
     ["positions:write", "unavailable-scope"],
     ["users:write", "privileged-scope"],
   ])("refuses --scope %s", async (scope, reason) => {
@@ -361,7 +362,7 @@ describe("user add", () => {
   });
 
   it("does not let --allow-privileged unlock anything but users:write", async () => {
-    for (const scope of ["system:admin", "hos:read", "positions:write"]) {
+    for (const scope of ["system:admin", BACKLOG_SCOPE, "positions:write"]) {
       expect((await add(["--role", "driver", "--scope", scope, "--allow-privileged"])).code).toBe(4);
     }
     expect((await add(["--role", "driver", "--scope", "users:write", "--allow-privileged"])).code).toBe(0);

@@ -44,6 +44,7 @@ import { mountEventRoutes } from "./events/stream.js";
 import { mountExpenseRoutes } from "./expenses/routes.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
 import { mountFactoringRoutes } from "./factoring/routes.js";
+import { mountHosRoutes } from "./hos/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
 import {
@@ -420,6 +421,7 @@ export function buildApp(given: AppDeps) {
   mountMaintenanceRoutes(app, bound);
   mountComplianceRoutes(app, bound);
   mountIftaRoutes(app, bound);
+  mountHosRoutes(app, bound);
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

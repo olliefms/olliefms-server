@@ -85,6 +85,10 @@ const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.complianceWrite,
   SCOPE.iftaRead,
   SCOPE.iftaWrite,
+  SCOPE.hosRead,
+  SCOPE.hosWrite,
+  SCOPE.hosReadSelf,
+  SCOPE.hosWriteSelf,
   SCOPE.scaleTicketsRead,
   SCOPE.scaleTicketsWrite,
   SCOPE.scaleTicketsReadSelf,
@@ -132,6 +136,8 @@ const DISPATCHER_SCOPES: readonly Scope[] = [
   SCOPE.maintenanceRead,
   SCOPE.maintenanceWrite,
   SCOPE.complianceRead,
+  SCOPE.hosRead,
+  SCOPE.hosWrite,
   SCOPE.scaleTicketsRead,
   SCOPE.scaleTicketsWrite,
 ];
@@ -198,6 +204,9 @@ const SAFETY_SCOPES: readonly Scope[] = [
   SCOPE.complianceWrite,
   SCOPE.iftaRead,
   SCOPE.iftaWrite,
+  // Hours available are safety's concern as much as dispatch's.
+  SCOPE.hosRead,
+  SCOPE.hosWrite,
 ];
 
 const DRIVER_SCOPES: readonly Scope[] = [
@@ -222,6 +231,8 @@ const DRIVER_SCOPES: readonly Scope[] = [
   SCOPE.expensesWriteSelf,
   SCOPE.maintenanceReadSelf,
   SCOPE.maintenanceWriteSelf,
+  SCOPE.hosReadSelf,
+  SCOPE.hosWriteSelf,
   SCOPE.scaleTicketsReadSelf,
   SCOPE.scaleTicketsWriteSelf,
 ];

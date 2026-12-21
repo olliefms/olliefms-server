@@ -25,6 +25,7 @@ import {
   optionalLine,
 } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { hoursWarnings } from "../hos/trip.js";
 import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
@@ -32,6 +33,7 @@ import { notFound } from "../http/problems.js";
 import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { readsAllHours } from "../policy/hos.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
 import { canReadTrip, ownersOfTrip, presentTrip, tripReach } from "../policy/trips.js";
 import {
@@ -639,7 +641,7 @@ const dispatchRoute = action(
   "An assigned trip with stops goes to its driver. Its truck, drivers and trailers must be active and in " +
     "service and on no other dispatched or moving trip, and its loads not cancelled. A dispatched trip is left as it is. " +
     "A driver's licence or medical card, or the truck's or a trailer's annual inspection or registration, that has " +
-    "run out refuses it; one that runs out before the last appointment is named in `warnings` on the answer.",
+    "run out refuses it; one that runs out before the last appointment is named in `warnings` on the answer, as is an appointment the drivers' entered hours can't make.",
   "Not assigned (trip-state), asset-unavailable, driver-unavailable, on-another-trip, load-cancelled, the first " +
     "stop not yet scheduled (stop-unscheduled), a compliance date run out (compliance-expired, with `expired`)",
 );
@@ -850,7 +852,12 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       return c.json(body, 200);
     });
 
-  simple(dispatchRoute, "PUT", "/dispatch", (tx, current, id) => dispatchTrip(tx, current, id));
+  simple(dispatchRoute, "PUT", "/dispatch", async (tx, current, id) => {
+    const row: (TripRecord & { warnings?: string[] }) | undefined = await dispatchTrip(tx, current, id);
+    if (!row) return undefined;
+    const late = readsAllHours(current) ? await hoursWarnings(tx, row) : [];
+    return late.length ? { ...row, warnings: [...(row.warnings ?? []), ...late] } : row;
+  });
   simple(undispatchRoute, "DELETE", "/dispatch", (tx, current, id) => undispatchTrip(tx, current, id));
   simple(reinstateRoute, "DELETE", "/cancellation", (tx, current, id) => reinstateTrip(tx, current, id));
   simple(completeRoute, "PUT", "/completion", (tx, current, id) => completeTrip(tx, current, id));

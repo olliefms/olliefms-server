@@ -239,6 +239,8 @@ export const loadStopOnTrip = (detail: string) => new Problem(409, "load-stop-on
 export const tripNumberTaken = (detail: string) => new Problem(409, "trip-number-taken", "Conflict", detail);
 // The trip is not in a state that allows this (dispatching a planned trip,
 // cancelling one with freight aboard, changing a completed one).
+// A trip or list of stops an hours of service plan can't be worked out for.
+export const hoursPlan = (detail: string) => new Problem(409, "hours-plan", "Conflict", detail);
 export const tripState = (detail: string) => new Problem(409, "trip-state", "Conflict", detail);
 // Another trip follows this one, or it has history: it is kept.
 export const tripInUse = (detail: string) => new Problem(409, "trip-in-use", "Conflict", detail);

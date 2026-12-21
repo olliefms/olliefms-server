@@ -5,9 +5,9 @@ import { ALL_SCOPES, hasScope, isScope, SCOPE, SCOPE_CATALOG } from "../../src/c
 const NAME = /^[a-z0-9][a-z0-9:._-]*$/;
 
 describe("scope catalog", () => {
-  it("holds exactly 83 names, each declared once", () => {
-    expect(ALL_SCOPES).toHaveLength(83);
-    expect(new Set(ALL_SCOPES).size).toBe(83);
+  it("holds exactly 84 names, each declared once", () => {
+    expect(ALL_SCOPES).toHaveLength(84);
+    expect(new Set(ALL_SCOPES).size).toBe(84);
     expect(Object.values(SCOPE).sort()).toEqual([...ALL_SCOPES].sort());
     expect(Object.keys(SCOPE_CATALOG)).toEqual(ALL_SCOPES);
   });
@@ -26,7 +26,7 @@ describe("scope catalog", () => {
 
   it("gives every :self name a plain sibling", () => {
     const own = ALL_SCOPES.filter((s) => s.split(":").includes("self"));
-    expect(own).toHaveLength(18);
+    expect(own).toHaveLength(19);
     for (const scope of own) {
       expect(scope).toMatch(/^[a-z0-9-]+:[a-z0-9-]+:self$/);
       expect(isScope(scope.slice(0, -":self".length)), scope).toBe(true);
@@ -58,7 +58,7 @@ describe("scope catalog", () => {
   it("flags the backlog, service-account-only and held-by-nobody scopes", () => {
     const flagged = (flag: "backlog" | "serviceAccountsOnly" | "heldByNone" | "retired") =>
       ALL_SCOPES.filter((s) => SCOPE_CATALOG[s][flag]);
-    expect(flagged("backlog")).toEqual(["hos:read", "hos:write", "hos:read:self"]);
+    expect(flagged("backlog")).toEqual([]);
     expect(flagged("serviceAccountsOnly")).toEqual(["positions:write"]);
     expect(flagged("heldByNone")).toEqual([]);
     expect(flagged("retired")).toEqual([]);

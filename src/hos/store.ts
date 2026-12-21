@@ -190,11 +190,10 @@ async function latestHours(db: Pick<Tx, "select">, driverIds: string[]): Promise
 
 // The first arrival (past the slack) and departure recorded on each driver's
 // trips after they said they were at rest. On a team's trip a stop says
-// nothing about a driver at rest while the other one is on duty.
+// nothing about a driver at rest when the other one was on duty at the time.
 async function activityAfter(
   db: Pick<Tx, "execute">,
   asked: Array<{ driverId: string; since: Date }>,
-  now: number,
 ): Promise<Map<string, Activity>> {
   const out = new Map<string, Activity>();
   if (!asked.length) return out;
@@ -203,20 +202,23 @@ async function activityAfter(
     sql`, `,
   );
   const slack = sql.raw(`interval '${ACTIVITY_SLACK / MINUTE} minutes'`);
-  const working = new Date(now - ON_DUTY_USABLE).toISOString();
+  const dutyLasts = sql.raw(`interval '${ON_DUTY_USABLE / HOUR} hours'`);
+  const against = (at: SQL) => sql`not coalesce((
+    select h.status in ('driving', 'on_duty') and h.as_of > ${at} - ${dutyLasts}
+    from driver_hours h
+    where h.driver_id = case when t.driver_id = d.id then t.co_driver_id else t.driver_id end
+      and h.as_of <= ${at} + ${slack}
+    order by h.as_of desc, h.id desc limit 1), false)`;
+  const arrival = sql`s.actual_arrival`;
+  const departure = sql`s.actual_departure`;
   const result = await db.execute(sql`
-    select d.id, min(s.actual_arrival) filter (where s.actual_arrival > d.since + ${slack}) as arrived,
-           min(s.actual_departure) filter (where s.actual_departure > d.since) as departed
+    select d.id,
+           min(${arrival}) filter (where ${arrival} > d.since + ${slack} and ${against(arrival)}) as arrived,
+           min(${departure}) filter (where ${departure} > d.since and ${against(departure)}) as departed
     from (values ${since}) as d(id, since)
     join trip t on (t.driver_id = d.id or t.co_driver_id = d.id)
     join trip_stop s on s.trip_id = t.id
-      and (s.actual_arrival > d.since + ${slack} or s.actual_departure > d.since)
-    left join lateral (
-      select h.status, h.as_of from driver_hours h
-      where h.driver_id = case when t.driver_id = d.id then t.co_driver_id else t.driver_id end
-      order by h.as_of desc, h.id desc limit 1
-    ) other on true
-    where other.status is null or other.status in ('off_duty', 'sleeper') or other.as_of < ${working}
+      and (${arrival} > d.since + ${slack} or ${departure} > d.since)
     group by d.id`);
   for (const r of result.rows as Array<{ id: string; arrived: Date | null; departed: Date | null }>) {
     const arrived = r.arrived ? new Date(r.arrived).getTime() : Number.POSITIVE_INFINITY;
@@ -266,7 +268,6 @@ export async function hoursNow(
     [...latest.values()]
       .filter((r) => isResting(r.status))
       .map((r) => ({ driverId: r.driverId, since: r.asOf })),
-    now,
   );
   const fallback = await fleetZone(db);
   const daysOf = new Map<string, number[]>();

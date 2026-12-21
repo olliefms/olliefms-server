@@ -27,12 +27,13 @@ export const canPlanTrip = (p: SignedIn, row: TripRecord) =>
 
 // A plan waits for trips the caller may have no part in: another driver's,
 // or their own driver's in another truck. When they end shows; which they
-// are, and what is said of them, only to someone who can read them.
+// are shows only to someone who can read them, and what is said of them,
+// which may be about their drivers' hours, to someone who could plan them.
 export const presentEarlierTrip = (p: SignedIn, row: TripRecord) =>
   canReadTrip(p, row) ? { tripId: row.id, tripNumber: row.tripNumber } : { tripId: null, tripNumber: null };
 export const presentWarning = (p: SignedIn, w: PlanWarning) => ({
   code: w.code,
-  message: w.about && !canReadTrip(p, w.about) ? "About a trip finished first, or one under way" : w.message,
+  message: w.about && !canPlanTrip(p, w.about) ? "About a trip finished first, or one under way" : w.message,
 });
 
 export type HoursView = {

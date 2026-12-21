@@ -597,6 +597,9 @@ describe("planning a trip", () => {
     // Alone at the wheel, their own stop times count.
     await hoursFor(a, { status: "off_duty", asOf: ago(4.9) });
     expect((await availableOf(dispatcher, b.id))?.now).toBeNull();
+    // Being on duty later does not explain those stops.
+    await hoursFor(a, { status: "driving", asOf: ago(0.5) });
+    expect(await availableOf(dispatcher, b.id)).toMatchObject({ now: null, unusable: "moved_since" });
   });
 
   it("plans an earlier trip with its own driver, and hides it from who can't read it", async () => {
@@ -634,6 +637,45 @@ describe("planning a trip", () => {
     // The truck's own next trip waits for it, or says it does not.
     const second = await planOf(dispatcher, sameTruck.id);
     expect(second.after.length > 0 || codes(second).includes("busy_elsewhere")).toBe(true);
+  });
+
+  it("doubts the rest before dispatch too, and starts the chain at the trip under way", async () => {
+    const who = await freshDriver();
+    const { trip: a, truck } = await tripFor([who.id]);
+    const next = (previousTripId: string) =>
+      tripFor([who.id], {
+        pickup: ahead(80),
+        delivery: ahead(120),
+        trip: { truckId: truck.id, driverId: who.id, previousTripId },
+      });
+    const { trip: b } = await next(a.id);
+    const { trip: c } = await next(b.id);
+    const device = await enrol(t, owner, { truckId: truck.id, name: "Cab" });
+    const { headers } = await unlock(t.app, device.device.id, device.secret);
+    const at = (hours: number, lng: number) => ({ recordedAt: ago(hours), lat: 33, lng });
+    await ok(send(headers, "POST", "/v1/positions", { positions: [at(9, -95), at(0.2, -93)] }));
+    await hoursFor(who, { asOf: ago(8.5) });
+    expect(codes(await planOf(dispatcher, a.id))).toContain("truck_moved");
+    expect((await planOf(dispatcher, c.id)).after.map((x) => x.tripId)).toEqual([a.id, b.id]);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${b.id}/dispatch`));
+    expect((await planOf(dispatcher, c.id)).after.map((x) => x.tripId)).toEqual([b.id]);
+  });
+
+  it("checks each trip's own truck, and an earlier stop not booked yet", async () => {
+    const [d, e] = [await freshDriver(), await freshDriver()];
+    await hoursFor(d);
+    const { trip: out, truck } = await tripFor([e.id]);
+    await dispatched(out);
+    const { trip: a } = await tripFor([d.id]);
+    const { trip: b } = await tripFor([d.id], {
+      pickup: ahead(70),
+      delivery: ahead(110),
+      trip: { truckId: truck.id, driverId: d.id, previousTripId: a.id },
+    });
+    const p = await planOf(dispatcher, b.id);
+    expect(p.after).toMatchObject([{ tripId: a.id }]);
+    expect(p.verdict).toBe("unknown");
+    expect(codes(p)).toContain("busy_elsewhere");
   });
 
   it("gives no latest start when the way to the first stop is unknown", async () => {

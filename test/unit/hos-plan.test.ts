@@ -97,6 +97,12 @@ describe("the daily limits", () => {
     expect(shape(r)).toEqual(["pre_trip 0.25", "drive 8", "wait 11.75", "pre_trip 0.25", "drive 8"]);
   });
 
+  it("says when a full rest is owed an inspection before the next trip", () => {
+    const waits = plan(input({ stops: [stop(100, { opens: h(20) })], preTrip: 15 * MINUTE }), HORIZON);
+    expect(waits.inspect).toBe(true);
+    expect(plan(input({ preTrip: 15 * MINUTE }), HORIZON).inspect).toBe(false);
+  });
+
   it("does not start a stretch too short to be worth it", () => {
     const r = plan(input({ crew: [from({ drive: 10 * MINUTE })] }), HORIZON);
     expect(shape(r)).toEqual(["rest 10", "drive 2"]);

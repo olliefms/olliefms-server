@@ -58,6 +58,7 @@ const UNSURE: ReadonlySet<PlanWarning["code"]> = new Set([
   "no_hours",
   "miles_unknown",
   "progress_estimated",
+  "unscheduled",
   "busy_elsewhere",
   "earlier_trip_unplanned",
   "truck_moved",
@@ -365,12 +366,18 @@ async function earlierTrips(
       break;
     }
     chain.unshift(previous);
+    // Whatever came before one under way no longer holds anyone up.
+    if ((UNDER_WAY as readonly string[]).includes(previous.status)) break;
     at = previous.previousTripId;
   }
   const lead = (chain[0] ? crewIds(chain[0]) : driverIds)[0];
   const busy = [...new Set([...driverIds, ...chain.flatMap(crewIds)])];
-  const truckId = chain[0] ? chain[0].truckId : (target?.truckId ?? null);
-  if (!busy.length && truckId === null) return chain;
+  const trucks = [
+    ...new Set(
+      [...chain, ...(target ? [target] : [])].flatMap((x) => (x.truckId === null ? [] : [x.truckId])),
+    ),
+  ];
+  if (!busy.length && !trucks.length) return chain;
   const ids = await db
     .select({ id: trip.id })
     .from(trip)
@@ -380,7 +387,7 @@ async function earlierTrips(
         or(
           busy.length ? inArray(trip.driverId, busy) : undefined,
           busy.length ? inArray(trip.coDriverId, busy) : undefined,
-          truckId === null ? undefined : eq(trip.truckId, truckId),
+          trucks.length ? inArray(trip.truckId, trucks) : undefined,
         ),
       ),
     );
@@ -516,7 +523,7 @@ export async function planTrip(
   let rolling = false;
   let started = false;
   let from: Point | undefined;
-  let before: Member[] | null = null;
+  let before: { who: Member[]; inspect: boolean } | null = null;
   for (const [i, row] of all.entries()) {
     const own = row.id === target?.id;
     const who = own ? crew : crewOf(crewIds(row), row);
@@ -529,7 +536,7 @@ export async function planTrip(
       const [p] = await latestTruckPositions(db, [row.truckId]);
       if (p) truck = { lat: p.lat, lng: p.lng, at: new Date(p.recorded_at).getTime() };
       if (truck && now - truck.at <= START_FRESH) from = truck;
-      if (truck && stopped !== null && row.dispatchedAt !== null) {
+      if (truck && stopped !== null) {
         const said = new Date(Math.max(...who.map((m) => m.hours?.statement?.asOf.getTime() ?? now)));
         if (await movedSince(db, row.truckId, said, truck)) {
           warn({
@@ -575,7 +582,9 @@ export async function planTrip(
     // Straight on from the trip before with the same drivers, or already
     // moving: no pre-trip. Drivers at rest inspect the truck first.
     const goesOn: boolean =
-      i === 0 ? !!part?.rolling && stopped === null : before !== null && sameCrew(before, who);
+      i === 0
+        ? !!part?.rolling && stopped === null
+        : before !== null && !before.inspect && sameCrew(before.who, who);
     before = null;
     if (own) {
       stops = part?.left ?? [];
@@ -583,8 +592,9 @@ export async function planTrip(
       rolling = goesOn;
     } else {
       if (part?.left.length) {
-        at = runPlan(who, part.left, at, goesOn).result.finishAt;
-        before = who;
+        const { result } = runPlan(who, part.left, at, goesOn);
+        at = result.finishAt;
+        before = { who, inspect: result.inspect };
       }
       after.push({ trip: row, finishAt: at });
     }
@@ -605,8 +615,7 @@ export async function planTrip(
     ? "late"
     : warnings.some((w) => UNSURE.has(w.code)) ||
         crew.some((m) => m.assumed) ||
-        stops.every((s) => s.due === null) ||
-        refs.some((s) => s.unscheduled && !s.actualArrival)
+        stops.every((s) => s.due === null)
       ? "unknown"
       : "on_time";
   const free = !started && !after.length && !warnings.some((w) => w.code === "miles_unknown");

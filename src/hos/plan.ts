@@ -73,6 +73,8 @@ export type PlanResult = {
   left: HoursLeft[];
   // And their clocks, to plan what they do next.
   crew: Clocks[];
+  // A full rest was taken since the truck last moved: inspected before it does.
+  inspect: boolean;
   driving: number;
 };
 
@@ -205,6 +207,7 @@ function run(input: PlanInput, mode: Mode, horizon: number): PlanResult {
     stops: results,
     left: crew.map((c) => hoursLeft(c, t)),
     crew,
+    inspect,
     driving,
   };
 }

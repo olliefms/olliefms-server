@@ -52,7 +52,7 @@ same or a later `asOf`: the latest `asOf` counts.
   to 14 hours;
 - entered at rest, the driver counts as resting ever since, for up to 7 days,
   or until a trip stop time shows otherwise. A sleeper on a team keeps their
-  rest through the stops while the other driver is on duty.
+  rest through the stops made while the other driver was entered as on duty.
 
 After that `now` is empty and `unusable` says why; ask for the hours again.
 

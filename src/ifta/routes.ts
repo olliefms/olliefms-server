@@ -18,8 +18,24 @@ import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { iftaState, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
-import { presentDistance, presentIftaProfile, presentTripSheet, presentTruckDays } from "../policy/ifta.js";
+import {
+  presentCarrierCheck,
+  presentDistance,
+  presentFiling,
+  presentIftaProfile,
+  presentTripSheet,
+  presentTruckDays,
+} from "../policy/ifta.js";
 import { MAX_QUEUED_RECOMPUTES, MAX_RECOMPUTE_DAYS, queuedRecomputes, queueIftaDistance } from "./job.js";
+import { listRates } from "./rates.js";
+import {
+  carrierCheck,
+  changesSince,
+  draftReturn,
+  fileReturn,
+  filings,
+  type ReturnFigures,
+} from "./returns.js";
 import {
   badInput,
   createSheet,
@@ -29,14 +45,17 @@ import {
   findSheet,
   listSheets,
   noSuchSheet,
+  parseQuarter,
   putProfile,
+  type Quarter,
   type SheetLine,
   truckDays,
   updateSheet,
 } from "./store.js";
 
-// IFTA over HTTP (decisions IF1-IF7): the profile, miles per jurisdiction,
-// GPS days and trip sheets. The quarterly return comes with PR 2.
+// IFTA over HTTP (decisions IF1-IF13): the profile, miles per jurisdiction,
+// GPS days, trip sheets, rates, the quarterly return, its filings and the
+// carrier check.
 
 const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
 const day = (description: string) =>
@@ -387,6 +406,229 @@ const sheetPatch = route(
   W,
 );
 
+// ---- the return (IF8-IF13) ----
+
+const QuarterParam = z.object({
+  quarter: z.string().openapi({ param: { name: "quarter", in: "path" }, example: "2026-Q4" }),
+});
+const Warning_ = z.object({
+  code: z.string().openapi({
+    description:
+      "missing_rate, fuel_without_jurisdiction, fuel_unknown_jurisdiction, fuel_without_quantity, fuel_without_truck, " +
+      "fuel_where_truck_was_not, fuel_without_miles, miles_without_fuel, estimated_miles, jumps, not_qualified",
+  }),
+  message: z.string(),
+  truckId: z.string().optional(),
+  expenseId: z.string().optional(),
+  jurisdiction: z.string().optional(),
+  fuelType: z.enum(["diesel", "gasoline"]).optional(),
+});
+const Line_ = z.object({
+  jurisdiction: z.string(),
+  fuelType: z.enum(["diesel", "gasoline"]),
+  member: z.boolean(),
+  totalMiles: z.number().int(),
+  taxableMiles: z.number().int(),
+  estimatedMiles: z.number().int(),
+  taxableGallons: z.number().int(),
+  taxPaidGallons: z.number().int(),
+  netTaxableGallons: z.number().int().openapi({ description: "Negative: a credit" }),
+  rate: z.number().nullable().openapi({ description: "US dollars per gallon; null: no rate held" }),
+  surchargeRate: z.number().nullable(),
+  tax: z.number(),
+  surcharge: z.number(),
+  due: z.number(),
+});
+const Figures = z
+  .object({
+    quarter: z.string(),
+    from: z.string(),
+    to: z.string(),
+    dueOn: z.string(),
+    baseJurisdiction: z.string().nullable(),
+    trucks: z.array(z.string()),
+    fuel: z.array(
+      z.object({
+        fuelType: z.enum(["diesel", "gasoline"]),
+        trucks: z.number().int(),
+        totalMiles: z.number().int(),
+        taxableMiles: z.number().int(),
+        gallons: z.number().int(),
+        mpg: z.number().nullable(),
+      }),
+    ),
+    lines: z.array(Line_),
+    totalMiles: z.number().int(),
+    taxableMiles: z.number().int(),
+    gallons: z.number().int(),
+    tax: z.number(),
+    surcharge: z.number(),
+    totalDue: z.number().openapi({ description: "Negative: a refund or credit" }),
+    warnings: z.array(Warning_),
+  })
+  .openapi("IftaReturnFigures");
+const Filing = z
+  .object({
+    id: z.string(),
+    quarter: z.string(),
+    version: z.number().int().openapi({ description: "1: the original; later versions are amendments" }),
+    filedOn: z.string(),
+    confirmation: z.string().nullable(),
+    amountPaid: z.number().nullable(),
+    notes: z.string().nullable(),
+    keepUntil: z.string().openapi({ description: "Its records are kept until this day (IF14)" }),
+    filedBy: z.string().nullable(),
+    createdAt: z.string().datetime(),
+    figures: Figures,
+  })
+  .openapi("IftaFiling");
+const Change_ = z.object({
+  jurisdiction: z.string(),
+  fuelType: z.enum(["diesel", "gasoline"]),
+  totalMiles: z.number().int(),
+  taxableMiles: z.number().int(),
+  taxPaidGallons: z.number().int(),
+  due: z.number(),
+});
+const ReturnOut = z
+  .object({
+    quarter: z.string(),
+    status: z.enum(["draft", "filed", "changed_since_filed"]),
+    draft: Figures.openapi({ description: "Worked out now from miles, fuel and rates" }),
+    filed: Filing.nullable().openapi({ description: "The latest filing, if any" }),
+    changedSinceFiled: z
+      .object({ lines: z.array(Change_), totalDue: z.number() })
+      .nullable()
+      .openapi({
+        description: "The draft less the latest filing, line by line: what an amendment would change",
+      }),
+    versions: z.array(z.object({ version: z.number().int(), filedOn: z.string() })),
+  })
+  .openapi("IftaReturn");
+const FilingInput = z
+  .object({
+    filedOn: day("The day the return was filed"),
+    confirmation: optionalLine(200).optional(),
+    amountPaid: z.number().min(-10_000_000).max(10_000_000).nullable().optional(),
+    notes: multiLine(2000).nullable().optional(),
+  })
+  .strict();
+const Rate_ = z.object({
+  quarter: z.string(),
+  jurisdiction: z.string(),
+  fuelType: z.enum(["diesel", "gasoline"]),
+  rate: z.number(),
+  surcharge: z.number(),
+  updatedAt: z.string().datetime(),
+});
+const CarrierCheck_ = z.object({
+  truckId: z.string(),
+  unitNumber: z.string(),
+  expected: z.number().openapi({ description: "Fuel tax the truck's own miles and fuel come to" }),
+  charged: z.number().openapi({ description: "fuel_tax expenses on the truck in the quarter" }),
+  difference: z.number().openapi({ description: "charged - expected: positive, the carrier charged more" }),
+  charges: z
+    .array(
+      z.object({ id: z.string(), incurredOn: z.string(), amount: z.number(), vendor: z.string().nullable() }),
+    )
+    .openapi({ description: "Shown with expenses:read" }),
+  figures: Figures,
+});
+
+const quarterProblem = problemResponse("A quarter that is not YYYY-Qn (validation)");
+const ratesGet = route(
+  {
+    method: "get",
+    path: "/v1/ifta/rates",
+    operationId: "ifta.rates.list",
+    summary: "The instance's IFTA tax rates for a quarter",
+    description: "Loaded by the operator with `olliefms ifta rates import`; the same for every tenant.",
+    request: { query: z.object({ quarter: z.string().openapi({ example: "2026-Q4" }) }) },
+    responses: {
+      200: { description: "Rates", content: json(z.object({ items: z.array(Rate_) })) },
+      400: quarterProblem,
+    },
+  },
+  R,
+);
+const returnGet = route(
+  {
+    method: "get",
+    path: "/v1/ifta/returns/{quarter}",
+    operationId: "ifta.returns.get",
+    summary: "A quarter's return: the live draft, the latest filing and what changed since",
+    request: { params: QuarterParam },
+    responses: { 200: { description: "The return", content: json(ReturnOut) }, 400: quarterProblem },
+  },
+  R,
+);
+const filingPost = route(
+  {
+    method: "post",
+    path: "/v1/ifta/returns/{quarter}/filings",
+    operationId: "ifta.returns.file",
+    summary: "Record that the quarter's return was filed",
+    description:
+      "Freezes the live draft as the next version: the first filing is the original return, each later one an " +
+      `amendment. ${IDEMPOTENT}`,
+    request: { params: QuarterParam, body: { content: json(FilingInput), required: true } },
+    responses: {
+      201: { description: "Filed", content: json(Filing) },
+      400: problemResponse("validation"),
+      409: problemResponse("IFTA is not set up (ifta-state), or idempotency-in-progress"),
+      ...keyResponses,
+    },
+  },
+  W,
+);
+const filingGet = route(
+  {
+    method: "get",
+    path: "/v1/ifta/returns/{quarter}/filings/{version}",
+    operationId: "ifta.returns.filing",
+    summary: "One filed version of a quarter's return, as filed",
+    request: {
+      params: QuarterParam.extend({
+        version: z.coerce
+          .number()
+          .int()
+          .min(1)
+          .openapi({ param: { name: "version", in: "path" } }),
+      }),
+    },
+    responses: {
+      200: { description: "The filing", content: json(Filing) },
+      400: quarterProblem,
+      404: problemResponse("not-found"),
+    },
+  },
+  R,
+);
+const carrierGet = route(
+  {
+    method: "get",
+    path: "/v1/ifta/carrier-check/{quarter}",
+    operationId: "ifta.carrierCheck",
+    summary:
+      "For trucks whose carrier files: the fuel tax their miles and fuel come to, against what was charged",
+    request: { params: QuarterParam },
+    responses: {
+      200: {
+        description: "One entry per carrier-reported truck",
+        content: json(z.object({ items: z.array(CarrierCheck_) })),
+      },
+      400: quarterProblem,
+    },
+  },
+  R,
+);
+
+function quarterParam(s: string): Quarter {
+  const q = parseQuarter(s.toUpperCase());
+  if (!q) throw badInput("quarter", "must be YYYY-Qn, for example 2026-Q4");
+  return q;
+}
+
 function checkRange(from: string, to: string) {
   if (from > to) throw badInput("to", "must be on or after from");
   if (daysFrom(from, to).length > MAX_RECOMPUTE_DAYS) {
@@ -565,5 +807,62 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       noSuchSheet,
     );
     return c.json(body as z.infer<typeof Sheet>, 200);
+  });
+
+  app.openapi(ratesGet, async (c) => {
+    const q = quarterParam(c.req.valid("query").quarter);
+    const rows = await listRates(deps.db, `${q.year}-Q${q.quarter}`);
+    return c.json({ items: rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() })) }, 200);
+  });
+
+  app.openapi(returnGet, async (c) => {
+    const q = quarterParam(c.req.valid("param").quarter);
+    const out = await deps.db.transaction(async (tx) => {
+      const draft = await draftReturn(tx, q);
+      const all = await filings(tx, draft.quarter);
+      const latest = all[0];
+      const changed = latest ? changesSince(latest.figures as ReturnFigures, draft) : null;
+      const moved = changed !== null && (changed.lines.length > 0 || changed.totalDue !== 0);
+      return {
+        quarter: draft.quarter,
+        status: !latest ? ("draft" as const) : moved ? ("changed_since_filed" as const) : ("filed" as const),
+        draft,
+        filed: latest ? presentFiling(caller(c), latest) : null,
+        changedSinceFiled: moved ? changed : null,
+        versions: all.map((f) => ({ version: f.version, filedOn: f.filedOn })).reverse(),
+      };
+    });
+    return c.json(out as z.infer<typeof ReturnOut>, 200);
+  });
+
+  app.openapi(filingPost, async (c) => {
+    const q = quarterParam(c.req.valid("param").quarter);
+    const input = c.req.valid("json");
+    const body = await run(
+      c,
+      "POST",
+      201,
+      async (tx, current) => presentFiling(current, await fileReturn(tx, current, q, input)),
+      noProfile,
+    );
+    return c.json(body as z.infer<typeof Filing>, 201);
+  });
+
+  app.openapi(filingGet, async (c) => {
+    const p = c.req.valid("param");
+    const q = quarterParam(p.quarter);
+    const all = await deps.db.transaction((tx) => filings(tx, `${q.year}-Q${q.quarter}`));
+    const row = all.find((f) => f.version === p.version);
+    if (!row) throw notFound("No such filing");
+    return c.json(presentFiling(caller(c), row) as z.infer<typeof Filing>, 200);
+  });
+
+  app.openapi(carrierGet, async (c) => {
+    const q = quarterParam(c.req.valid("param").quarter);
+    const rows = await deps.db.transaction((tx) => carrierCheck(tx, q));
+    return c.json(
+      { items: presentCarrierCheck(caller(c), rows) } as { items: z.infer<typeof CarrierCheck_>[] },
+      200,
+    );
   });
 }

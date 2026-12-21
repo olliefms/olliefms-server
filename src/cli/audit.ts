@@ -62,6 +62,7 @@ const DETAIL_FIELDS = {
   "principal enable": ["principalId", "previousStatus", "revoked"],
   "device revoke": ["deviceId", "truckId", "changed", "credentialsDeleted"],
   "document purge": ["archivedBefore", "documents", "kept", "files"],
+  "ifta rates import": ["rows", "added", "replaced", "quarters"],
   "webhook disable": ["webhookId", "principalId", "url", "changed"],
   "push rotate-key": ["dropped"],
   "tenant create": ["slug", "name", "baseUrl", "tenantId"],

@@ -40,6 +40,9 @@ export const EXPENSE_CATEGORIES = [
   // A premium paid (PI3): the policy itself is a compliance record.
   "insurance",
   "wash",
+  // Fuel tax a carrier charged a leased owner-operator (IF13), checked
+  // against the truck's own miles and fuel.
+  "fuel_tax",
   "other",
 ] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];

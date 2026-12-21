@@ -1720,7 +1720,7 @@ Invariants:
 - **C10.** (PI19.) A certificate is sent only for a live insurance policy in force today, from a `certificate_of_insurance` or `insurance` document linked to it that the caller can read; its pages are pinned on the email (attachment kind `document`) and merged by the `email.send` job (a lone PDF goes unchanged). A request goes to the policy's `agent_email` (409 `no-recipients` without one). Both need email (409 `email-unavailable`).
 - **C11.** (Migration 0063, PI13.) The permit book (`GET /v1/me/permit-book`, `/pdf`, `me:read`) is only a driver's or a truck device's (anyone else gets an empty book). It is worked out when read from the roster now (`ownEquipment`): a seated driver's truck, its trailers and the driver, or a device's truck and crew, plus the company and permits naming the truck's open trips. It lists live `carry_in_cab` records not run out (one per paper and number, the one in force today that runs out last, else the one starting soonest), their documents (permit and filing scans; for insurance only `certificate_of_insurance`; a device never prints a driver's licence or medical card), and `missing` (IRP cab card for the truck, IFTA licence and auto liability for the company, once the tenant keeps any record). No premium or limit is shown. The PDF prints up to 20 MB of PDF, PNG and JPEG pages and names on the cover any it could not print; each page printed writes `document_access` with `via` `permit_book`.
 
-## 45. IFTA: profile, GPS days and trip sheets
+## 45. IFTA: profile, GPS days, trip sheets and returns
 
 Since migration 0064 (decisions IF1 to IF7 and IF14; operations: docs/operations/ifta.md). A tenant reports IFTA while it has its one `ifta_profile` row (base jurisdiction, a US state in IFTA; optionally the `ifta_license` compliance record). Every write goes through `src/ifta/store.ts`.
 
@@ -1742,11 +1742,23 @@ A trip sheet:
 | Live | `PATCH` `archived: true` | Archived |
 | Archived | `PATCH` `archived: false` | Live, unless another live sheet of the truck shares a day (409 `ifta-state`) |
 
+A quarter's return (status derived, never stored):
+
+| From | Event | To |
+| --- | --- | --- |
+| draft | `POST /v1/ifta/returns/{quarter}/filings` (`ifta:write`) | filed (version 1) |
+| filed | miles, fuel or a rate change so a line moves | changed_since_filed |
+| changed_since_filed | the change is undone | filed |
+| filed or changed_since_filed | `POST .../filings` again | filed (the next version, an amendment) |
+
 Invariants:
 
 - **IF-1.** Which jurisdiction a point is in comes from `jurisdictionAt` (bundled Natural Earth boundaries, US, Canada and Mexico); a point in none takes the jurisdiction before it.
 - **IF-2.** A GPS day is the local date (the fleet's time zone, `fleetZone`) of the later fix of each stretch. Fixes less than 0.1 mile from the last counted one are ignored. A fix implying more than 90 mph from the fix before it (gap or not) is held: dropped if the next fix disagrees with it, otherwise the track restarts there and the day's `jumps` counts it, with no miles for the jump. A stretch is the odometer difference when both fixes carry a plausible one (`odometer_miles`), else the great-circle distance; a stretch more than 10 minutes long that moved at least 0.5 mile is a gap, counted and marked `estimated` (its split between jurisdictions is a guess even when the odometer gave the total). A stretch is split between jurisdictions by points every quarter mile, and each change is an `ifta_crossing`.
 - **IF-3.** `rewriteDays` deletes and rewrites a truck's `ifta_gps_day`, `ifta_gps_miles` and `ifta_crossing` rows for whole days, under the tenant's `IFTA_DISTANCE_LOCK`; it is repeatable and nothing else writes them. It never replaces a stored day with one worked out from fewer fixes (its positions were pruned; the stored day is the record).
 - **IF-4.** A live trip sheet lies in one quarter, names each jurisdiction once (a known code), has exempt miles no more than a line's miles and a reason for any, and shares no day with another live sheet of its truck (checked under the truck's row lock). Miles from..to (`distanceFor`) are the GPS days a live sheet does not cover plus the live sheets whose `end_on` is in the range; taxable miles are miles less exempt miles. Only IFTA members (48 states and 10 provinces) are `member`.
-- **IF-5.** `positions.prune` (section 30) keeps the positions of a truck with `ifta_coverage` `own` in a tenant with a profile for 52 months (`IFTA_KEEP_MONTHS`) whatever `POSITION_RETENTION_DAYS` says.
-- **IF-6.** Reads need `ifta:read`, writes `ifta:write`; crossing times and coordinates, and a day's first and last fix times, need `positions:read` too. Events `ifta_profile.created|updated` and `ifta_trip_sheet.created|updated` (old and new values) are shown to `ifta:read`.
+- **IF-5.** `positions.prune` (section 30) keeps the positions of a truck with `ifta_coverage` `own` in a tenant with a profile for 52 months (`IFTA_KEEP_MONTHS`) whatever `POSITION_RETENTION_DAYS` says, and further back to the start of any quarter whose filing's `keep_until` (4 years after the later of the due date and the filing date) has not passed (`iftaKeepFromFilings`).
+- **IF-6.** Reads need `ifta:read`, writes `ifta:write`; crossing times and coordinates, and a day's first and last fix times, need `positions:read` too. Events `ifta_profile.created|updated`, `ifta_trip_sheet.created|updated` (old and new values) and `ifta_return.filed` are shown to `ifta:read`. A carrier check's charges need `expenses:read`.
+- **IF-7.** The return is never stored as a draft: `draftReturn` (src/ifta/returns.ts) works it out on every read from the `own` trucks' miles (`distanceFor`), fuel expenses (category `fuel`, diesel or gasoline, submitted or approved, `incurred_on` in the quarter, litres to US gallons) and the instance's `ifta_rate` rows. MPG per fuel type is whole miles over whole gallons to 2 places; per member jurisdiction taxable gallons = taxable miles / MPG, net = taxable - tax-paid, tax = net x rate, surcharge = taxable gallons x surcharge (never credited).
+- **IF-8.** A filing (`ifta_return`) freezes the draft as it stood (`figures`) and is never changed or deleted; the next filing of a quarter is the next `version` (an amendment), taken under the tenant's `IFTA_RETURN_LOCK`. `filedOn` is after the quarter and not in the future. A quarter's status is derived: `draft` (no filing), `filed`, or `changed_since_filed` (the draft differs from the latest filing, line by line).
+- **IF-9.** `ifta_rate` is an instance table (no tenant), written only by `olliefms ifta rates import`.

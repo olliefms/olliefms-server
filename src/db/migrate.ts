@@ -49,7 +49,7 @@ async function migrateModule(client: pg.PoolClient, m: ModuleMigrations) {
 // System work: a migration that moves data sees every tenant's rows.
 // Tables of the instance itself, which have no tenant_id and no row-level
 // security: the tenant list and the instance's own settings.
-export const INSTANCE_TABLES = ["tenant", "settings", "rate_limit_bucket"] as const;
+export const INSTANCE_TABLES = ["tenant", "settings", "rate_limit_bucket", "ifta_rate"] as const;
 
 // Every table in the schema that is not tenant-scoped as migration 0046 scopes
 // the core's: tenant_id, row-level security enabled and forced, and a policy.

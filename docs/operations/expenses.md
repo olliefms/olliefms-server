@@ -15,7 +15,9 @@ needs backfilling.
 
 - **One ledger.** Every cost is an `expense` with a `category`: `fuel`,
   `toll`, `scale`, `lumper`, `parking`, `repair`, `parts`, `supplies`,
-  `permit`, `wash` or `other`. There are no separate fuel or toll records; the
+  `permit`, `insurance`, `wash`, `fuel_tax` (fuel tax a carrier charged a
+  leased owner-operator, checked by IFTA's carrier check) or `other`. There
+  are no separate fuel or toll records; the
   `fuel:*` and `tolls:*` scopes the catalog once planned are gone.
 - **Amount** in US dollars, two decimals, above zero; **`incurredOn`** (the day,
   where the fleet is) and optionally **`incurredAt`** (the moment); `vendor`,

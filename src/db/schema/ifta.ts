@@ -6,6 +6,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   numeric,
   pgTable,
   text,
@@ -204,5 +205,67 @@ export const iftaTripSheetLine = pgTable(
     check("ifta_trip_sheet_line_miles", sql`${t.miles} >= 0 and ${t.exemptMiles} >= 0`),
     check("ifta_trip_sheet_line_exempt", sql`${t.exemptMiles} <= ${t.miles}`),
     check("ifta_trip_sheet_line_reason", sql`${t.exemptMiles} = 0 or ${t.exemptReason} is not null`),
+  ],
+);
+
+// Fuel types an IFTA return reports (IF8): DEF and reefer fuel are not
+// motor fuel for IFTA.
+export const IFTA_FUEL_TYPES = ["diesel", "gasoline"] as const;
+export type IftaFuelType = (typeof IFTA_FUEL_TYPES)[number];
+
+// Tax rates (IF10), for the whole instance: every tenant reads the same
+// public rates. Per quarter, jurisdiction and fuel type, in US dollars per US
+// gallon: the rate, and the surcharge some jurisdictions add (charged on
+// taxable gallons, never credited). Written by `olliefms ifta rates import`.
+// An instance table: no tenant_id, no row-level security.
+export const iftaRate = pgTable(
+  "ifta_rate",
+  {
+    quarter: text("quarter").notNull(),
+    jurisdiction: text("jurisdiction").notNull(),
+    fuelType: text("fuel_type", { enum: IFTA_FUEL_TYPES }).notNull(),
+    rate: numeric("rate", { precision: 8, scale: 4 }).notNull(),
+    surcharge: numeric("surcharge", { precision: 8, scale: 4 }).notNull().default("0"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("ifta_rate_once").on(t.quarter, t.jurisdiction, t.fuelType),
+    check("ifta_rate_quarter", sql`${t.quarter} ~ '^[0-9]{4}-Q[1-4]$'`),
+    check("ifta_rate_jurisdiction", sql`${t.jurisdiction} ~ '^[A-Z]{2}$'`),
+    check("ifta_rate_fuel_type", sql`${t.fuelType} in ('diesel', 'gasoline')`),
+    check("ifta_rate_range", sql`${t.rate} >= 0 and ${t.surcharge} >= 0`),
+  ],
+);
+
+// A filed return (IF12): what was filed for a quarter, frozen. Version 1 is
+// the original; each amendment is the next version. The live draft is never
+// stored: it is worked out on every read and compared with the latest filing.
+export const iftaReturn = pgTable(
+  "ifta_return",
+  {
+    tenantId: tenantId(),
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    quarter: text("quarter").notNull(),
+    version: integer("version").notNull(),
+    filedOn: date("filed_on", { mode: "string" }).notNull(),
+    // The base jurisdiction's confirmation or reference number.
+    confirmation: text("confirmation"),
+    // What was paid with the return, in US dollars (negative: a refund due).
+    amountPaid: numeric("amount_paid", { precision: 12, scale: 2 }),
+    notes: text("notes"),
+    // The return as filed: lines, totals, MPG, warnings (src/ifta/returns.ts).
+    figures: jsonb("figures").notNull(),
+    // Its positions are kept until 4 years after this (IF14): the later of
+    // the due date and the filing date, plus 4 years.
+    keepUntil: date("keep_until", { mode: "string" }).notNull(),
+    filedBy: uuid("filed_by").references(() => principal.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("ifta_return_version").on(t.tenantId, t.quarter, t.version),
+    check("ifta_return_quarter", sql`${t.quarter} ~ '^[0-9]{4}-Q[1-4]$'`),
+    check("ifta_return_version_range", sql`${t.version} >= 1`),
   ],
 );

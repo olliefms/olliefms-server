@@ -1,7 +1,15 @@
 import { and, asc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
-import { driver, iftaProfile, type PositionSource, position, truck, truckSeat } from "../db/schema/index.js";
+import {
+  driver,
+  iftaProfile,
+  iftaReturn,
+  type PositionSource,
+  position,
+  truck,
+  truckSeat,
+} from "../db/schema/index.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { assetUnavailable, driverUnavailable } from "../http/problems.js";
 
@@ -192,6 +200,23 @@ export const iftaKeepFrom = (now: Date) => {
   d.setUTCMonth(d.getUTCMonth() - IFTA_KEEP_MONTHS);
   return d;
 };
+
+// The keep window, reaching back further for a return filed late: a filed
+// quarter's points are kept until its keep_until (4 years after the later of
+// its due date and its filing date). Read as the system, over every tenant:
+// one tenant's late filing keeps the window wider for every tenant's own
+// trucks, which costs space, never records.
+export async function iftaKeepFromFilings(db: Db, now: Date): Promise<Date> {
+  const floor = iftaKeepFrom(now);
+  const [r] = await db
+    .select({ quarter: sql<string | null>`min(${iftaReturn.quarter})` })
+    .from(iftaReturn)
+    .where(sql`${iftaReturn.keepUntil} >= ${now.toISOString().slice(0, 10)}`);
+  const q = r?.quarter;
+  if (!q) return floor;
+  const start = new Date(Date.UTC(Number(q.slice(0, 4)), (Number(q.slice(6)) - 1) * 3, 1));
+  return start < floor ? start : floor;
+}
 
 // Deletes up to batch points recorded before cutoff, from each of three
 // sets, oldest first where an index allows. Returns how many went. A truck

@@ -150,7 +150,7 @@ a service, never a truck device. The server raises these types, each naming the 
 `stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES), `check_call.delayed` and
 `check_call.issue` (to whoever reads every trip); `trip.dispatched` and `trip.changed` (`change`: undispatched,
 cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLeft`; to
-`compliance:read` holders and the driver for their own licence, medical card and compliance records); `expense.reviewed`
+`compliance:read` holders and the driver for their own licence and medical card); `expense.reviewed`
 (`disposition`, `approvedAmount`, `note`; to whoever submitted it, when someone else reviewed); `maintenance.due`
 (`unitId`, `serviceName`, `state` due_soon|overdue, `dueOn`, `dueAtMiles`; once a day to `maintenance:read`
 holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`

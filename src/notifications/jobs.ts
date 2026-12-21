@@ -158,7 +158,9 @@ async function items(db: Db): Promise<Item[]> {
       itemLabel: r.itemLabel,
       expiresOn: r.expiresOn,
       zone: (r.terminalId && zones.get(r.terminalId)) || fallback,
-      driverId: r.driverId,
+      // The office only: a driver will read their own papers at /v1/me,
+      // not at this record's path.
+      driverId: null,
     });
   }
   return out;

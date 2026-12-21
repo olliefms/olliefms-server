@@ -294,6 +294,43 @@ describe("records", () => {
     );
     expect((byStatus.items as Rec[]).map((r) => r.id)).toEqual([old.id]);
   });
+
+  it("answers 409 when a restored renewal would be a second live one", async () => {
+    const first = await ok(
+      record(safety, { kind: "filing", type: "scac", number: "R1", expiresOn: days(20) }),
+      201,
+    );
+    const a = await ok(
+      send(safety, "POST", `/v1/compliance/records/${first.id}/renew`, { expiresOn: days(400) }),
+      201,
+    );
+    await ok(send(safety, "PATCH", `/v1/compliance/records/${a.id}`, { archived: true }));
+    await ok(send(safety, "POST", `/v1/compliance/records/${first.id}/renew`, { expiresOn: days(401) }), 201);
+    await refused(
+      send(safety, "PATCH", `/v1/compliance/records/${a.id}`, { archived: false }),
+      409,
+      "compliance-state",
+    );
+    // A dated paper renews to a dated one, and other keeps its name.
+    const named = await ok(
+      record(safety, { kind: "permit", type: "other", name: "Yard pass", expiresOn: days(3) }),
+      201,
+    );
+    await refused(send(safety, "POST", `/v1/compliance/records/${named.id}/renew`, {}), 400, "validation");
+    await refused(
+      send(safety, "POST", `/v1/compliance/records/${named.id}/renew`, { expiresOn: days(30), name: null }),
+      400,
+      "validation",
+    );
+    const renamed = await ok(
+      send(safety, "POST", `/v1/compliance/records/${named.id}/renew`, {
+        expiresOn: days(30),
+        name: "Yard pass 2",
+      }),
+      201,
+    );
+    expect(renamed.renewedFromId).toBe(named.id);
+  });
 });
 
 describe("dispatch", () => {
@@ -372,10 +409,74 @@ describe("dispatch", () => {
   });
 });
 
+describe("dispatch, the same paper", () => {
+  it("counts a company-held paper for a truck's, and a package policy's coverage line", async () => {
+    const truck = await newTruck();
+    const driver = await newDriver();
+    await ok(record(safety, { kind: "permit", type: "kyu", truckId: truck.id }), 201);
+    await ok(
+      record(safety, { kind: "filing", type: "ifta_license", truckId: truck.id, expiresOn: days(-4) }),
+      201,
+    );
+    const lapsedPolicy = await ok(
+      record(safety, {
+        kind: "insurance",
+        type: "reefer_breakdown",
+        truckId: truck.id,
+        enforcement: "block",
+        expiresOn: days(-4),
+      }),
+      201,
+    );
+    const planned = await trip(truck.id, driver.id);
+    const problem = await refused(dispatch(planned.id), 409, "compliance-expired");
+    expect((problem.expired as Rec[]).map((e) => e.item).sort()).toEqual([
+      "IFTA licence",
+      "Reefer breakdown",
+    ]);
+    // The company's own IFTA licence, and a package policy with a liability line.
+    await ok(record(safety, { kind: "filing", type: "ifta_license", expiresOn: days(300) }), 201);
+    await ok(
+      record(safety, {
+        kind: "insurance",
+        type: "umbrella",
+        expiresOn: days(300),
+        coverages: [{ type: "umbrella" }, { type: "reefer_breakdown", limit: 50_000 }],
+      }),
+      201,
+    );
+    await ok(dispatch(planned.id));
+    await undispatch(planned.id);
+    const now = await ok(send(safety, "GET", `/v1/compliance/records/${lapsedPolicy.id}`));
+    expect(now.status).toBe("renewed");
+  });
+
+  it("does not warn of a paper good through the last appointment's day", async () => {
+    const truck = await newTruck();
+    const driver = await newDriver();
+    await ok(record(safety, { kind: "permit", type: "kyu", truckId: truck.id, expiresOn: days(10) }), 201);
+    const planned = await trip(truck.id, driver.id, days(10));
+    const dispatched = await ok(dispatch(planned.id));
+    expect(((dispatched.warnings as string[] | undefined) ?? []).join(" ")).not.toMatch(/Kentucky KYU/);
+    await undispatch(planned.id);
+  });
+
+  it("refuses a truck's trip permit naming another truck's trip", async () => {
+    const a = await newTruck();
+    const b = await newTruck();
+    const planned = await trip(b.id, (await newDriver()).id);
+    await refused(
+      record(safety, { kind: "permit", type: "trip_permit", truckId: a.id, tripId: planned.id }),
+      422,
+      "link-unavailable",
+    );
+  });
+});
+
 describe("scan", () => {
   it("tells compliance readers a record is about to run out, once a day", async () => {
     const rec = await ok(
-      record(safety, { kind: "filing", type: "ifta_license", number: "IFTA-9", expiresOn: days(7) }),
+      record(safety, { kind: "filing", type: "hazmat_registration", number: "HM-9", expiresOn: days(7) }),
       201,
     );
     await ok(send(safety, "GET", "/v1/notifications"));
@@ -386,8 +487,19 @@ describe("scan", () => {
     while (await runner.runOnce()) {}
     const rows = await t.db.select().from(notification).where(eq(notification.entityId, rec.id));
     expect(rows.length).toBeGreaterThanOrEqual(2);
+    // An archived truck's papers are not scanned.
+    const sold = await newTruck();
+    const gone = await ok(
+      record(safety, { kind: "filing", type: "hvut_2290", truckId: sold.id, expiresOn: days(7) }),
+      201,
+    );
+    await ok(send(owner, "PATCH", `/v1/trucks/${sold.id}`, { archived: true }));
+    const later = new Date(now.getTime() + DAY_MS);
+    await scanCompliance(t.db, t.config.notifications, later);
+    while (await runner.runOnce()) {}
+    expect(await t.db.select().from(notification).where(eq(notification.entityId, gone.id))).toEqual([]);
     expect(rows[0]?.payload).toMatchObject({
-      itemLabel: "IFTA licence",
+      itemLabel: "PHMSA hazmat registration",
       subject: "Company",
       daysLeft: 7,
       path: `/compliance/records/${rec.id}`,

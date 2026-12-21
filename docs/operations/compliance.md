@@ -44,8 +44,9 @@ until now, is in use: owners, fleet managers and the safety role hold it.
   the same paper for the same holder runs out later.
 - **Renewal** (`POST /v1/compliance/records/{id}/renew`) makes the next term a
   new record, copying the holder, type, coverages and details and naming the
-  old one (`renewedFromId`). The old one stays as history. A record is renewed
-  once; archive a renewal entered by mistake and renew again.
+  old one (`renewedFromId`). The old one stays as history. A record that runs
+  out needs the new term's `expiresOn`. A record is renewed once; archive a
+  renewal entered by mistake and renew again.
 - **Archive, never delete** (`PATCH … {archived: true}`). An archived record is
   left out of lists (unless `archived=true|any`), the scan and dispatch.
 
@@ -54,13 +55,17 @@ until now, is in use: owners, fleet managers and the safety role hold it.
 - **Reminders.** The hourly `compliance.scan` job raises `compliance.expiring`
   for each record `COMPLIANCE_NOTICE_DAYS` (30, 7 and 0 by default, a tenant
   may set its own) before it runs out, unless a later record already
-  replaces it. It goes to `compliance:read` holders and, for a driver's own
-  paper (a TWIC card), to that driver. The time zone is the holder's
-  terminal's, else the default terminal's.
+  replaces it. It goes to `compliance:read` holders. Papers of an archived
+  truck, trailer or driver, a terminated driver, or a trip that is over are
+  left out. The time zone is the holder's terminal's, else the default
+  terminal's.
 - **Dispatch refuses** (409 `compliance-expired`) a trip while a record whose
   `enforcement` is `block` has run out with nothing of the same paper in force
   today: the company's own, the trip's truck's, trailers' or drivers', or a
-  permit for that trip. UCR, the IFTA licence, the 2290 and auto liability
+  permit for that trip. The same paper held by the company counts for a
+  truck, trailer or driver, and an insurance policy counts for every coverage
+  line it carries (a package policy with an auto liability line covers an
+  expired auto liability policy). UCR, the IFTA licence, the 2290 and auto liability
   block by default; everything else warns. Set `enforcement` on a record to
   change it. A fleet that has never recorded a paper is never blocked by one.
 - **Dispatch warns** (`warnings` on the answer) of a `warn` record that ran

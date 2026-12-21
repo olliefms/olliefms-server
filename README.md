@@ -762,7 +762,7 @@ notifications as signed JSON ([Standard Webhooks](https://www.standardwebhooks.c
 |---|---|---|---|---|---|---|
 | Running late, check call delayed or issue | yes | yes | yes | yes | no | no |
 | Trip dispatched or changed | no | no | no | no | no | own trips |
-| Compliance expiring | yes | yes | yes | no | yes | own licence, medical card and papers |
+| Compliance expiring | yes | yes | yes | no | yes | own licence and medical card |
 | Maintenance due soon or overdue | yes | yes | yes | no | yes | no |
 | A driver reported a defect | yes | yes | yes | no | yes | no |
 | A driver added a trailer nobody recorded | yes | yes | yes | no | yes | no |

@@ -18,6 +18,7 @@ import {
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import { complianceState, Problem } from "../http/problems.js";
 import { type HolderKind, REQUIRED_IN, typeDef } from "./catalog.js";
 
@@ -126,25 +127,30 @@ export const holderOf = (row: Pick<ComplianceRow, "truckId" | "trailerId" | "dri
 
 // ---- status (PI4) ----
 
-// A later live record of the same paper for the same holder (and trip) that
-// runs out later or never: it replaces `r`. r is the outer row's alias.
+// Whether live record `s` stands for the same paper as `r` (the outer row):
+// its explicit renewal; or the same kind and type (and name for other), or for
+// insurance any policy with a coverage line of r's type (PI6), held by the
+// same holder or by the company, for no trip or r's trip.
+const samePaper = (
+  r: string,
+) => `s.archived_at is null and s.id <> ${r}.id and (s.renewed_from_id = ${r}.id or (
+    ((s.kind = ${r}.kind and s.type = ${r}.type and (${r}.type <> 'other' or lower(s.name) = lower(${r}.name)))
+      or (${r}.kind = 'insurance' and s.kind = 'insurance' and ${r}.type <> 'other' and exists (
+        select 1 from compliance_coverage c where c.record_id = s.id and c.type = ${r}.type)))
+    and ((s.truck_id is not distinct from ${r}.truck_id and s.trailer_id is not distinct from ${r}.trailer_id
+        and s.driver_id is not distinct from ${r}.driver_id)
+      or (s.truck_id is null and s.trailer_id is null and s.driver_id is null))
+    and (s.trip_id is null or s.trip_id is not distinct from ${r}.trip_id)))`;
+
+// A later record of the same paper that runs out later or never: it
+// replaces `r` (renewed, no more reminders).
 const replacedBy = (r: string) =>
-  sql.raw(`exists (select 1 from compliance_record s where s.archived_at is null and s.id <> ${r}.id
-    and s.kind = ${r}.kind and s.type = ${r}.type
-    and s.truck_id is not distinct from ${r}.truck_id and s.trailer_id is not distinct from ${r}.trailer_id
-    and s.driver_id is not distinct from ${r}.driver_id and s.trip_id is not distinct from ${r}.trip_id
-    and (${r}.type <> 'other' or lower(s.name) = lower(${r}.name))
+  sql.raw(`exists (select 1 from compliance_record s where ${samePaper(r)}
     and ${r}.expires_on is not null and (s.expires_on is null or s.expires_on > ${r}.expires_on))`);
 
-// The same paper for the same holder, in force on `day` (another record).
+// Another record of the same paper in force on `day`.
 const inForceElsewhere = (r: string, day: string) =>
-  sql`exists (select 1 from compliance_record s where s.archived_at is null and s.id <> ${sql.raw(r)}.id
-    and s.kind = ${sql.raw(r)}.kind and s.type = ${sql.raw(r)}.type
-    and s.truck_id is not distinct from ${sql.raw(r)}.truck_id
-    and s.trailer_id is not distinct from ${sql.raw(r)}.trailer_id
-    and s.driver_id is not distinct from ${sql.raw(r)}.driver_id
-    and (s.trip_id is null or s.trip_id is not distinct from ${sql.raw(r)}.trip_id)
-    and (${sql.raw(r)}.type <> 'other' or lower(s.name) = lower(${sql.raw(r)}.name))
+  sql`exists (select 1 from compliance_record s where ${sql.raw(samePaper(r))}
     and (s.valid_from is null or s.valid_from <= ${day}::date)
     and (s.expires_on is null or s.expires_on >= ${day}::date))`;
 
@@ -338,9 +344,14 @@ async function checkHolder(tx: Tx, holder: { kind: HolderKind; id: string | null
   if (row.archivedAt) throw unavailable(field, `The ${holder.kind} is archived; restore it first`);
 }
 
-async function checkTrip(tx: Tx, tripId: string) {
-  const [row] = await tx.select({ id: trip.id }).from(trip).where(eq(trip.id, tripId));
+// A permit for a trip names one that exists and, when the permit is a
+// truck's, that truck's trip.
+async function checkTrip(tx: Tx, tripId: string, truckId: string | null) {
+  const [row] = await tx.select({ id: trip.id, truckId: trip.truckId }).from(trip).where(eq(trip.id, tripId));
   if (!row) throw unavailable("tripId", `No trip ${tripId}`);
+  if (truckId && row.truckId && row.truckId !== truckId) {
+    throw unavailable("tripId", "That trip is another truck's");
+  }
 }
 
 function checkShape(kind: ComplianceKind, type: string, f: ComplianceFields) {
@@ -384,7 +395,14 @@ async function setCoverages(tx: Tx, id: string, list: Coverage[]) {
 // not archived (the maintenance pattern).
 async function setDocuments(tx: Tx, w: ComplianceWriter, id: string, ids: string[]) {
   const wanted = [...new Set(ids)];
-  for (const docId of wanted) {
+  const current = await tx
+    .select({ id: documentLink.id, documentId: documentLink.documentId })
+    .from(documentLink)
+    .where(eq(documentLink.complianceRecordId, id));
+  const have = new Set(current.map((l) => l.documentId));
+  const added = wanted.filter((d) => !have.has(d));
+  // Only a document newly linked is checked: one linked already may stay.
+  for (const docId of added) {
     const [doc] = await tx
       .select({ archivedAt: document.archivedAt })
       .from(document)
@@ -393,14 +411,8 @@ async function setDocuments(tx: Tx, w: ComplianceWriter, id: string, ids: string
       throw unavailable("documentIds", `No document ${docId}`);
     }
   }
-  const current = await tx
-    .select({ id: documentLink.id, documentId: documentLink.documentId })
-    .from(documentLink)
-    .where(eq(documentLink.complianceRecordId, id));
   const gone = current.filter((l) => !wanted.includes(l.documentId)).map((l) => l.id);
   if (gone.length) await tx.delete(documentLink).where(inArray(documentLink.id, gone));
-  const have = new Set(current.map((l) => l.documentId));
-  const added = wanted.filter((d) => !have.has(d));
   if (added.length) {
     await tx.insert(documentLink).values(added.map((documentId) => ({ documentId, complianceRecordId: id })));
   }
@@ -434,7 +446,7 @@ export async function createComplianceRecord(
   if (input.type === "other" && !input.name) throw badInput("name", "name the paper when its type is other");
   checkDates(input.validFrom ?? null, input.expiresOn ?? null);
   await checkHolder(tx, holder);
-  if (input.tripId) await checkTrip(tx, input.tripId);
+  if (input.tripId) await checkTrip(tx, input.tripId, input.truckId ?? null);
   const [created] = await tx
     .insert(complianceRecord)
     .values({
@@ -491,7 +503,7 @@ export async function updateComplianceRecord(
   const validFrom = (next.validFrom as string | null | undefined) ?? before.validFrom;
   const expiresOn = next.expiresOn !== undefined ? (next.expiresOn as string | null) : before.expiresOn;
   checkDates(patch.validFrom !== undefined ? (patch.validFrom ?? null) : validFrom, expiresOn);
-  if (changed.includes("tripId") && next.tripId) await checkTrip(tx, next.tripId as string);
+  if (changed.includes("tripId") && next.tripId) await checkTrip(tx, next.tripId as string, before.truckId);
   const set: Record<string, unknown> = Object.fromEntries(changed.map((k) => [k, next[k]]));
   if (patch.archived !== undefined && patch.archived !== (before.archivedAt !== null)) {
     set.archivedAt = patch.archived ? now : null;
@@ -509,7 +521,8 @@ export async function updateComplianceRecord(
         .where(eq(complianceRecord.id, id));
     } catch (e) {
       // Restoring a renewal whose original was renewed again since.
-      if ((e as { code?: string }).code === "23505") {
+      const pg = pgErrorOf(e);
+      if (pg.code === UNIQUE_VIOLATION && pg.constraint === "compliance_record_renewed_once") {
         throw complianceState("The record it renews already has another live renewal");
       }
       throw e;
@@ -556,7 +569,12 @@ export async function renewComplianceRecord(
   const was = (await findComplianceRecord(tx, id, clock)) as ComplianceRecordView;
   const validFrom =
     input.validFrom !== undefined ? input.validFrom : before.expiresOn ? dayAfter(before.expiresOn) : null;
-  const expiresOn = input.expiresOn !== undefined ? input.expiresOn : null;
+  // A paper that ran out on a day renews to one that does too, so it stays tracked.
+  if (before.expiresOn && !input.expiresOn) throw badInput("expiresOn", "give the new term's last day");
+  if (before.type === "other" && input.name !== undefined && !input.name) {
+    throw badInput("name", "a paper of type other keeps its name");
+  }
+  const expiresOn = input.expiresOn ?? null;
   checkDates(validFrom, expiresOn);
   await checkHolder(tx, holderOf(before));
   const carried = {
@@ -599,6 +617,9 @@ export async function renewComplianceRecord(
   if (coverages.length) await setCoverages(tx, created.id, coverages);
   if (input.documentIds?.length) await setDocuments(tx, w, created.id, input.documentIds);
   const holder = holderOf(before);
+  // The old record now names its renewal.
+  const old = (await findComplianceRecord(tx, id, clock)) as ComplianceRecordView;
+  event(tx, w.actor, "updated", id, changePayload(COMPLIANCE_KIND, was, old, ["renewedById"]));
   event(tx, w.actor, "created", created.id, {
     kind: before.kind,
     type: before.type,
@@ -695,8 +716,9 @@ function dedupe<T extends { row: ComplianceRow }>(rows: T[]): T[] {
 export type TripWindow = {
   firstDay: string | null;
   lastDay: string | null;
-  // The states the trip stops in (not skipped), uppercase.
-  states: string[];
+  // Each state the trip stops in (not skipped), uppercase, with the day of
+  // its last stop there.
+  states: Array<{ state: string; day: string | null }>;
   truckLabel: string | null;
 };
 
@@ -726,7 +748,7 @@ export async function complianceWarnings(
     const soon = await bearing(tx).where(
       and(
         appliesTo(t),
-        sql`${sql.raw(R)}.expires_on >= ${today}::date and ${sql.raw(R)}.expires_on <= ${w.lastDay}::date`,
+        sql`${sql.raw(R)}.expires_on >= ${today}::date and ${sql.raw(R)}.expires_on < ${w.lastDay}::date`,
         sql`not ${inForceElsewhere(R, w.lastDay)}`,
       ),
     );
@@ -744,7 +766,10 @@ export async function complianceWarnings(
       out.push(`${labelOf(p)} for this trip starts on ${p.validFrom}, after the first stop`);
     }
   }
-  const needed = REQUIRED_IN.filter((r) => w.states.includes(r.state));
+  const needed = REQUIRED_IN.flatMap((r) => {
+    const at = w.states.find((s) => s.state === r.state);
+    return at ? [{ ...r, day: at.day ?? w.firstDay ?? today }] : [];
+  });
   if (needed.length) {
     // Only a fleet that keeps its papers here is told what is missing.
     const [any] = await tx
@@ -754,7 +779,7 @@ export async function complianceWarnings(
       .limit(1);
     if (any) {
       for (const r of needed) {
-        const day = w.firstDay ?? today;
+        const day = r.day < today ? today : r.day;
         const [held] = await tx
           .select({ id: complianceRecord.id })
           .from(complianceRecord)
@@ -812,6 +837,16 @@ export async function recordsToScan(db: Pick<Tx, "select">): Promise<ScanRecord[
         isNull(complianceRecord.archivedAt),
         isNotNull(complianceRecord.expiresOn),
         sql`not ${replacedBy(R)}`,
+        // A sold unit's or a departed driver's papers, and a permit for a
+        // trip that is over, need no reminder.
+        isNull(truck.archivedAt),
+        isNull(trailer.archivedAt),
+        isNull(driver.archivedAt),
+        or(isNull(driver.terminatedOn), sql`${driver.terminatedOn} > current_date`),
+        or(
+          isNull(complianceRecord.tripId),
+          sql`exists (select 1 from trip t where t.id = ${sql.raw(R)}.trip_id and t.status not in ('completed', 'cancelled'))`,
+        ),
       ),
     );
   return rows.map(({ row, holderLabel: subject, terminalId }) => ({

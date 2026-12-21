@@ -799,6 +799,20 @@ async function complianceDates(
   return out;
 }
 
+// Each state the stops are in, with the local day of the last stop there.
+function stopStates(stops: TripStopRecord[]) {
+  const out = new Map<string, string | null>();
+  for (const s of stops) {
+    const state = s.place.state.toUpperCase();
+    const at = s.plannedEnd ?? s.plannedStart;
+    out.set(
+      state,
+      at ? new Intl.DateTimeFormat("en-CA", { timeZone: s.zone }).format(at) : (out.get(state) ?? null),
+    );
+  }
+  return [...out].map(([state, day]) => ({ state, day }));
+}
+
 // What runs out before the trip's last appointment, for dispatch to warn of.
 async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
   const last = [...row.stops].reverse().find((s) => s.skippedAt === null && (s.plannedEnd ?? s.plannedStart));
@@ -836,7 +850,7 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
       firstDay:
         first && firstAt ? new Intl.DateTimeFormat("en-CA", { timeZone: first.zone }).format(firstAt) : null,
       lastDay,
-      states: [...new Set(live.map((s) => s.place.state.toUpperCase()))],
+      states: stopStates(live),
       truckLabel: row.truck ? `Truck ${row.truck.unitNumber}` : null,
     },
     await fleetToday(tx, new Date()),

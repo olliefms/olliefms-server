@@ -40,6 +40,8 @@ export type ComplianceView = {
     agentPhone: string | null;
     premium: number | null;
     fmcsaFiling: boolean | null;
+    schedulesUnits: boolean;
+    schedulesDrivers: boolean;
     coverages: ComplianceRecordView["coverages"];
   } | null;
   notes: string | null;
@@ -109,6 +111,8 @@ function viewOf(row: ComplianceRecordView): ComplianceView {
             agentPhone: row.agentPhone,
             premium: row.premium === null ? null : Number(row.premium),
             fmcsaFiling: row.fmcsaFiling,
+            schedulesUnits: row.schedulesUnits,
+            schedulesDrivers: row.schedulesDrivers,
             coverages: row.coverages,
           }
         : null,
@@ -138,6 +142,8 @@ registerChangeView<ComplianceRecordView>(COMPLIANCE_KIND, {
     agentEmail: ["insurance"],
     agentPhone: ["insurance"],
     fmcsaFiling: ["insurance"],
+    schedulesUnits: ["insurance"],
+    schedulesDrivers: ["insurance"],
     coverages: ["insurance"],
     truckId: ["holder"],
     trailerId: ["holder"],

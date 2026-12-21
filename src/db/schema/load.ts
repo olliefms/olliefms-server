@@ -1,6 +1,7 @@
 import { type SQL, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  boolean,
   check,
   date,
   index,
@@ -74,6 +75,12 @@ export const load = pgTable(
     equipmentType: text("equipment_type"),
     // Billed or planned miles, as entered; nothing recomputes them.
     miles: numeric("miles", { precision: 8, scale: 1 }),
+    // What the freight is worth, as the customer states it: dispatch warns
+    // when it is more than the cargo cover (PI17).
+    cargoValue: numeric("cargo_value", { precision: 12, scale: 2 }),
+    // Placarded hazardous materials: dispatch wants a hazmat registration
+    // and a driver with the H or X endorsement (PI17).
+    hazmat: boolean("hazmat").notNull().default(false),
     // For the driver: shown with the load on a driver's trip (R22).
     specialInstructions: text("special_instructions"),
     // For the office only.
@@ -118,6 +125,7 @@ export const load = pgTable(
     check("load_weight_range", sql`${table.weightLbs} between 0 and 1000000`),
     check("load_piece_count_range", sql`${table.pieceCount} between 0 and 1000000`),
     check("load_miles_range", sql`${table.miles} >= 0`),
+    check("load_cargo_value_range", sql`${table.cargoValue} >= 0`),
     check("load_cancel_reason_known", sql`${table.cancelReason} in (${listOf(CANCEL_REASONS)})`),
     check(
       "load_cancellation_whole",

@@ -8,6 +8,7 @@ import {
   type CoverageType,
   complianceCoverage,
   complianceRecord,
+  complianceSchedule,
   document,
   documentLink,
   driver,
@@ -67,6 +68,8 @@ export type ComplianceFields = {
   agentPhone?: string | null | undefined;
   premium?: number | null | undefined;
   fmcsaFiling?: boolean | null | undefined;
+  schedulesUnits?: boolean | undefined;
+  schedulesDrivers?: boolean | undefined;
   notes?: string | null | undefined;
   coverages?: Coverage[] | undefined;
   documentIds?: string[] | undefined;
@@ -88,11 +91,11 @@ export type ComplianceWriter = {
   mayAttach: (tx: Tx, documentId: string) => Promise<boolean>;
 };
 
-const badInput = (path: string, message: string) =>
+export const badInput = (path: string, message: string) =>
   new Problem(400, "validation", "Validation Failed", "One or more fields are invalid", {
     errors: [{ path, message }],
   });
-const unavailable = (path: string, detail: string) =>
+export const unavailable = (path: string, detail: string) =>
   new Problem(422, "link-unavailable", "Unprocessable Content", detail, {
     errors: [{ path, message: detail }],
   });
@@ -165,12 +168,12 @@ const statusSql = (clock: Clock) => sql<ComplianceStatus>`case
     and not ${replacedBy(R)} then 'expiring'
   else 'active' end`;
 
-const holderLabel = sql<string>`coalesce('Truck ' || ${truck.unitNumber}, 'Trailer ' || ${trailer.unitNumber}, ${driver.name}, 'Company')`;
+export const holderLabel = sql<string>`coalesce('Truck ' || ${truck.unitNumber}, 'Trailer ' || ${trailer.unitNumber}, ${driver.name}, 'Company')`;
 
 // The longest notice window: anything inside it is expiring.
 export const noticeWindow = (noticeDays: readonly number[]) => Math.max(0, ...noticeDays);
 
-const labelOf = (row: Pick<ComplianceRow, "kind" | "type" | "name">) =>
+export const labelOf = (row: Pick<ComplianceRow, "kind" | "type" | "name">) =>
   row.name ?? typeDef(row.kind, row.type)?.label ?? row.type;
 
 async function decorate(
@@ -303,6 +306,8 @@ const COLUMNS = [
   "agentEmail",
   "agentPhone",
   "fmcsaFiling",
+  "schedulesUnits",
+  "schedulesDrivers",
   "notes",
 ] as const;
 const INSURANCE_ONLY = [
@@ -331,7 +336,7 @@ async function lockRow(tx: Tx, id: string): Promise<ComplianceRow | undefined> {
 
 // The holder named must exist and not be archived; locked for share so an
 // archive of it waits for this write.
-async function checkHolder(tx: Tx, holder: { kind: HolderKind; id: string | null }) {
+export async function checkHolder(tx: Tx, holder: { kind: HolderKind; id: string | null }) {
   if (holder.id === null) return;
   const table = holder.kind === "truck" ? truck : holder.kind === "trailer" ? trailer : driver;
   const field = `${holder.kind}Id`;
@@ -360,6 +365,9 @@ function checkShape(kind: ComplianceKind, type: string, f: ComplianceFields) {
   if (kind !== "insurance") {
     for (const key of INSURANCE_ONLY) {
       if (f[key] !== undefined && f[key] !== null) throw badInput(key, "only an insurance policy has this");
+    }
+    for (const key of ["schedulesUnits", "schedulesDrivers"] as const) {
+      if (f[key]) throw badInput(key, "only an insurance policy has a schedule");
     }
   }
   if (f.tripId && !def.forTrip) throw badInput("tripId", `a ${def.label} is not for one trip`);
@@ -444,6 +452,9 @@ export async function createComplianceRecord(
     );
   }
   if (input.type === "other" && !input.name) throw badInput("name", "name the paper when its type is other");
+  if ((input.schedulesUnits || input.schedulesDrivers) && holder.kind !== "company") {
+    throw badInput("schedulesUnits", "only a company policy keeps a schedule");
+  }
   checkDates(input.validFrom ?? null, input.expiresOn ?? null);
   await checkHolder(tx, holder);
   if (input.tripId) await checkTrip(tx, input.tripId, input.truckId ?? null);
@@ -493,6 +504,9 @@ export async function updateComplianceRecord(
   checkShape(before.kind, before.type, patch);
   if (before.type === "other" && patch.name === null)
     throw badInput("name", "a paper of type other keeps its name");
+  if ((patch.schedulesUnits || patch.schedulesDrivers) && holderOf(before).kind !== "company") {
+    throw badInput("schedulesUnits", "only a company policy keeps a schedule");
+  }
   const next = columnsOf(patch);
   const changed = Object.keys(next).filter((k) => {
     const old = (before as Record<string, unknown>)[k];
@@ -588,6 +602,8 @@ export async function renewComplianceRecord(
     agentPhone: before.agentPhone,
     premium: before.premium,
     fmcsaFiling: before.fmcsaFiling,
+    schedulesUnits: before.schedulesUnits,
+    schedulesDrivers: before.schedulesDrivers,
     notes: before.notes,
     carryInCab: before.carryInCab,
   };
@@ -615,6 +631,7 @@ export async function renewComplianceRecord(
   if (!created) throw new Error("renewComplianceRecord: insert returned no row");
   const coverages = input.coverages ?? was.coverages;
   if (coverages.length) await setCoverages(tx, created.id, coverages);
+  await carrySchedule(tx, w.actor, before.id, created.id, validFrom ?? clock.today);
   if (input.documentIds?.length) await setDocuments(tx, w, created.id, input.documentIds);
   const holder = holderOf(before);
   // The old record now names its renewal.
@@ -630,6 +647,62 @@ export async function renewComplianceRecord(
     renewedFromId: before.id,
   });
   return (await findComplianceRecord(tx, created.id, clock)) as ComplianceRecordView;
+}
+
+// The schedule as the old term ends, listed on the renewal from its start
+// (PI16): an entry removed by then is left off, one added later keeps its
+// day, one removed later keeps its removal. A unit or driver archived since
+// is left off; the rest are share locked, as checkHolder does.
+async function carrySchedule(tx: Tx, actor: SignedIn, fromId: string, toId: string, startsOn: string) {
+  const entries = await tx
+    .select()
+    .from(complianceSchedule)
+    .where(
+      and(
+        eq(complianceSchedule.recordId, fromId),
+        or(isNull(complianceSchedule.removedOn), sql`${complianceSchedule.removedOn} > ${startsOn}::date`),
+      ),
+    )
+    .orderBy(asc(complianceSchedule.id));
+  for (const e of entries) {
+    const h = holderOf(e);
+    const table = h.kind === "truck" ? truck : h.kind === "trailer" ? trailer : driver;
+    const [held] = await tx
+      .select({ archivedAt: table.archivedAt })
+      .from(table)
+      .where(eq(table.id, h.id as string))
+      .for("share");
+    if (!held || held.archivedAt) continue;
+    const addedOn = e.addedOn > startsOn ? e.addedOn : startsOn;
+    const [row] = await tx
+      .insert(complianceSchedule)
+      .values({
+        recordId: toId,
+        truckId: e.truckId,
+        trailerId: e.trailerId,
+        driverId: e.driverId,
+        statedValue: e.statedValue,
+        addedOn,
+        removedOn: e.removedOn,
+        createdBy: actor.principalId,
+      })
+      .returning();
+    if (!row) continue;
+    writeEvent(tx, {
+      type: `${COMPLIANCE_KIND}.scheduled`,
+      entityKind: COMPLIANCE_KIND,
+      entityId: toId,
+      actor,
+      payload: {
+        entryId: row.id,
+        holder: h.kind,
+        holderId: h.id,
+        statedValue: row.statedValue === null ? null : Number(row.statedValue),
+        addedOn: row.addedOn,
+        removedOn: row.removedOn,
+      },
+    });
+  }
 }
 
 // ---- dispatch (PI8, PI9) ----

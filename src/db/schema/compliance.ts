@@ -15,6 +15,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { trailer, truck } from "./asset.js";
+import { customer } from "./customer.js";
 import { driver } from "./driver.js";
 import { principal } from "./principal.js";
 import { tenantId } from "./tenant.js";
@@ -131,6 +132,10 @@ export const complianceRecord = pgTable(
     agentPhone: text("agent_phone"),
     premium: numeric("premium", { precision: 12, scale: 2 }),
     fmcsaFiling: boolean("fmcsa_filing"),
+    // A policy that lists the units or the drivers it covers (PI16): dispatch
+    // warns of one not on the list.
+    schedulesUnits: boolean("schedules_units").notNull().default(false),
+    schedulesDrivers: boolean("schedules_drivers").notNull().default(false),
     notes: text("notes"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by")
@@ -167,7 +172,7 @@ export const complianceRecord = pgTable(
     check("compliance_record_other_named", sql`${t.type} <> 'other' or ${t.name} is not null`),
     check(
       "compliance_record_insurance_only",
-      sql`${t.kind} = 'insurance' or num_nonnulls(${t.namedInsured}, ${t.agentName}, ${t.agentEmail}, ${t.agentPhone}, ${t.premium}, ${t.fmcsaFiling}) = 0`,
+      sql`${t.kind} = 'insurance' or (num_nonnulls(${t.namedInsured}, ${t.agentName}, ${t.agentEmail}, ${t.agentPhone}, ${t.premium}, ${t.fmcsaFiling}) = 0 and not ${t.schedulesUnits} and not ${t.schedulesDrivers})`,
     ),
     check("compliance_record_premium", sql`${t.premium} is null or ${t.premium} >= 0`),
   ],
@@ -198,5 +203,72 @@ export const complianceCoverage = pgTable(
       "compliance_coverage_amounts",
       sql`coalesce(${t.limitAmount}, 0) >= 0 and coalesce(${t.aggregateAmount}, 0) >= 0 and coalesce(${t.deductible}, 0) >= 0`,
     ),
+  ],
+);
+
+// A unit or driver on a policy's schedule (PI16), from addedOn until the day
+// before removedOn. A unit carries the value it is insured for.
+export const complianceSchedule = pgTable(
+  "compliance_schedule",
+  {
+    tenantId: tenantId(),
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    recordId: uuid("record_id")
+      .notNull()
+      .references(() => complianceRecord.id, { onDelete: "cascade" }),
+    truckId: uuid("truck_id").references(() => truck.id),
+    trailerId: uuid("trailer_id").references(() => trailer.id),
+    driverId: uuid("driver_id").references(() => driver.id),
+    statedValue: numeric("stated_value", { precision: 12, scale: 2 }),
+    addedOn: date("added_on", { mode: "string" }).notNull(),
+    removedOn: date("removed_on", { mode: "string" }),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => principal.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("compliance_schedule_record_idx").on(t.recordId),
+    // On a schedule once at a time.
+    uniqueIndex("compliance_schedule_once")
+      .on(t.tenantId, t.recordId, sql`coalesce(${t.truckId}, ${t.trailerId}, ${t.driverId})`)
+      .where(sql`${t.removedOn} is null`),
+    check(
+      "compliance_schedule_one_holder",
+      sql`num_nonnulls(${t.truckId}, ${t.trailerId}, ${t.driverId}) = 1`,
+    ),
+    check("compliance_schedule_dates", sql`${t.removedOn} is null or ${t.removedOn} > ${t.addedOn}`),
+    check(
+      "compliance_schedule_value",
+      sql`${t.statedValue} is null or (${t.statedValue} >= 0 and ${t.driverId} is null)`,
+    ),
+  ],
+);
+
+// The cover a customer asks its carriers for (PI18): a minimum limit per
+// coverage type, checked at dispatch and by GET /customers/{id}/insurance-check.
+export const customerInsuranceRequirement = pgTable(
+  "customer_insurance_requirement",
+  {
+    tenantId: tenantId(),
+    id: uuid("id")
+      .primaryKey()
+      .$defaultFn(() => uuidv7()),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customer.id, { onDelete: "cascade" }),
+    type: text("type", { enum: COVERAGE_TYPES }).notNull(),
+    // Null: any limit will do, so long as the cover is held.
+    minLimit: numeric("min_limit", { precision: 14, scale: 2 }),
+    // The customer wants to be named on the certificate as additional insured.
+    additionalInsured: boolean("additional_insured").notNull().default(false),
+    position: integer("position").notNull(),
+  },
+  (t) => [
+    uniqueIndex("customer_insurance_requirement_type").on(t.tenantId, t.customerId, t.type),
+    check("customer_insurance_requirement_type_known", sql`${t.type} in (${listOf(COVERAGE_TYPES)})`),
+    check("customer_insurance_requirement_limit", sql`${t.minLimit} is null or ${t.minLimit} >= 0`),
   ],
 );

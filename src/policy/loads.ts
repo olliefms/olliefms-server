@@ -57,6 +57,8 @@ export type LoadView = {
   pieceCount: number | null;
   equipmentType: string | null;
   miles: number | null;
+  cargoValue: number | null;
+  hazmat: boolean;
   specialInstructions: string | null;
   notes: string | null;
   tags: string[];
@@ -84,6 +86,8 @@ const BASE = fields<LoadView>()(
   "pieceCount",
   "equipmentType",
   "miles",
+  "cargoValue",
+  "hazmat",
   "specialInstructions",
   "notes",
   "tags",
@@ -96,7 +100,7 @@ const BASE = fields<LoadView>()(
   "updatedAt",
 );
 const RATES = fields<LoadView>()("rateItems", "rateTotal", "bookedRateItems");
-const DRIVER_FACING = fields<LoadView>()("id", "loadNumber", "specialInstructions");
+const DRIVER_FACING = fields<LoadView>()("id", "loadNumber", "hazmat", "specialInstructions");
 const NOTHING = fields<LoadView>()();
 
 export const loadFieldMask = (p: SignedIn) =>
@@ -135,6 +139,8 @@ function viewOf(row: LoadRecord): LoadView {
     pieceCount: row.pieceCount,
     equipmentType: row.equipmentType,
     miles: row.miles === null ? null : Number(row.miles),
+    cargoValue: row.cargoValue === null ? null : Number(row.cargoValue),
+    hazmat: row.hazmat,
     specialInstructions: row.specialInstructions,
     notes: row.notes,
     tags: row.tags,

@@ -829,6 +829,23 @@ renewed. Status is derived on the fleet's today: `renewed` once run out with a l
 holder; `expiring` within the longest COMPLIANCE_NOTICE_DAYS. Events `compliance_record.created|updated`, shown to
 `compliance:read`; the compliance scan raises `compliance.expiring` for records.
 
+Insurance depth. A company policy with `insurance.schedulesUnits|schedulesDrivers` lists what it covers: GET
+/v1/compliance/records/{id}/schedule?on= (`compliance:read`) gives `{items: [{id, recordId, holder, statedValue?,
+addedOn, removedOn?}]}`; POST /v1/compliance/records/{id}/schedule `{truckId|trailerId|driverId, statedValue?,
+addedOn?}` and POST …/schedule/{entryId}/remove `{removedOn?}` (`compliance:write`, Idempotency-Key; 409
+`compliance-state` when the policy keeps no such schedule or the holder is listed already). Renewal carries the schedule
+over. Loads have `cargoValue?` and `hazmat`. GET|PUT /v1/customers/{id}/insurance-requirements (`customers:read|write`)
+`{items: [{type (coverage type), minLimit?, additionalInsured}]}`; GET /v1/customers/{id}/insurance-check?on=&truckId=&
+trailerId=&driverId= (`compliance:read`) `{met, items: [{type, minLimit?, met, reeferOnly, cover: {recordId, label,
+number?, limit?}?}]}`. POST /v1/compliance/records/{id}/certificates/send `{to: [email], documentId?, customerId?,
+message?}` emails the linked `certificate_of_insurance` document (202; 409 `compliance-state` unless in force, 409
+`email-unavailable`, 422 without a readable certificate); POST …/certificates/request `{customerId? | holderName,
+holderAddress?, additionalInsured?, message?}` emails the policy's agent (409 `no-recipients` without `agentEmail`).
+Dispatch `warnings` add: a unit or driver off a scheduling policy, owner-operator cover missing, cargo value over the
+cargo cover, hazmat without registration or an H/X endorsement, a customer requirement not met. Events
+`compliance_record.scheduled|unscheduled|certificate_sent|certificate_requested`,
+`customer.insurance_requirements_changed`.
+
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,
 `driver.*`, `truck.*`, `trailer.*`, `customer.created`, `customer.updated`, `load.created`, `load.updated`,

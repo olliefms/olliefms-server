@@ -81,7 +81,12 @@ const TripStop = z
       description: "A load's stop whose appointment is still to be scheduled (no times yet)",
     }),
     load: z
-      .object({ id: z.string(), loadNumber: z.string(), specialInstructions: z.string().nullable() })
+      .object({
+        id: z.string(),
+        loadNumber: z.string(),
+        specialInstructions: z.string().nullable(),
+        hazmat: z.boolean().openapi({ description: "Placarded hazardous materials" }),
+      })
       .nullable()
       .openapi({ description: "The load this stop serves; null for a stop of the trip's own" }),
     loadStop: z

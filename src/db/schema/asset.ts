@@ -63,6 +63,9 @@ const assetColumns = () => ({
 export const TRUCK_OWNERSHIPS = ["fleet", "leased", "owner_operator"] as const;
 export type TruckOwnership = (typeof TRUCK_OWNERSHIPS)[number];
 
+export const IFTA_COVERAGES = ["own", "carrier", "none"] as const;
+export type IftaCoverage = (typeof IFTA_COVERAGES)[number];
+
 export const truck = pgTable(
   "truck",
   {
@@ -71,6 +74,14 @@ export const truck = pgTable(
     ownership: text("ownership").notNull().default("fleet"),
     // Whose it is (the lessor, or the owner-operator), when it is not the fleet's.
     ownerName: text("owner_name"),
+    // Who reports its fuel tax (IFTA decision IF2): own, in this fleet's
+    // return; carrier, a carrier it is leased onto files; none, not a
+    // qualified motor vehicle.
+    iftaCoverage: text("ifta_coverage").notNull().default("own"),
+    // Power unit axles and registered gross weight, which decide whether it
+    // is an IFTA qualified motor vehicle (and what IRP registers).
+    axles: integer("axles"),
+    registeredWeightLbs: integer("registered_weight_lbs"),
   },
   (table) => [
     uniqueIndex("truck_unit_number_active")
@@ -78,6 +89,12 @@ export const truck = pgTable(
       .where(sql`${table.archivedAt} is null`),
     index("truck_terminal_idx").on(table.terminalId),
     check("truck_year_range", sql`${table.year} between 1900 and 2100`),
+    check(
+      "truck_ifta_coverage_known",
+      sql`${table.iftaCoverage} in (${sql.raw(IFTA_COVERAGES.map((t) => `'${t}'`).join(", "))})`,
+    ),
+    check("truck_axles_range", sql`${table.axles} between 1 and 20`),
+    check("truck_registered_weight_range", sql`${table.registeredWeightLbs} between 1 and 200000`),
     check(
       "truck_ownership_known",
       sql`${table.ownership} in (${sql.raw(TRUCK_OWNERSHIPS.map((t) => `'${t}'`).join(", "))})`,

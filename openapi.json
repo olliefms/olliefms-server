@@ -3837,6 +3837,19 @@
             "type": ["string", "null"],
             "description": "Whose it is (the lessor or the owner-operator), when it is not the fleet's"
           },
+          "iftaCoverage": {
+            "type": "string",
+            "enum": ["own", "carrier", "none"],
+            "description": "Who reports its fuel tax: own, in this fleet's IFTA return; carrier, a carrier it is leased onto files; none, not a qualified motor vehicle (2 axles and 26,000 lb or less)."
+          },
+          "axles": {
+            "type": ["integer", "null"],
+            "description": "The power unit's axles"
+          },
+          "registeredWeightLbs": {
+            "type": ["integer", "null"],
+            "description": "Registered gross (combined) weight in pounds"
+          },
           "driverIds": {
             "type": "array",
             "items": {
@@ -3875,6 +3888,9 @@
           "model",
           "ownership",
           "ownerName",
+          "iftaCoverage",
+          "axles",
+          "registeredWeightLbs",
           "driverIds",
           "trailerIds"
         ]
@@ -3900,6 +3916,21 @@
           "ownerName": {
             "type": ["string", "null"],
             "maxLength": 200
+          },
+          "iftaCoverage": {
+            "type": "string",
+            "enum": ["own", "carrier", "none"],
+            "description": "Who reports its fuel tax: own, in this fleet's IFTA return; carrier, a carrier it is leased onto files; none, not a qualified motor vehicle (2 axles and 26,000 lb or less). own when left out."
+          },
+          "axles": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 20
+          },
+          "registeredWeightLbs": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 200000
           },
           "terminalId": {
             "type": ["string", "null"],
@@ -3978,6 +4009,21 @@
           "ownerName": {
             "type": ["string", "null"],
             "maxLength": 200
+          },
+          "iftaCoverage": {
+            "type": "string",
+            "enum": ["own", "carrier", "none"],
+            "description": "Who reports its fuel tax: own, in this fleet's IFTA return; carrier, a carrier it is leased onto files; none, not a qualified motor vehicle (2 axles and 26,000 lb or less). own when left out."
+          },
+          "axles": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 20
+          },
+          "registeredWeightLbs": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 200000
           },
           "terminalId": {
             "type": ["string", "null"],
@@ -12043,6 +12089,488 @@
           }
         },
         "required": ["customerId", "on", "met", "items"]
+      },
+      "IftaProfile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "baseJurisdiction": {
+            "type": "string",
+            "description": "The US state that issued the licence"
+          },
+          "licenseRecordId": {
+            "type": ["string", "null"],
+            "description": "The ifta_license compliance record; its number is the licence number"
+          },
+          "licenseNumber": {
+            "type": ["string", "null"]
+          },
+          "licenseExpiresOn": {
+            "type": ["string", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "updatedBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "baseJurisdiction",
+          "licenseRecordId",
+          "licenseNumber",
+          "licenseExpiresOn",
+          "notes",
+          "createdBy",
+          "updatedBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "IftaJurisdictionMiles": {
+        "type": "object",
+        "properties": {
+          "truckId": {
+            "type": "string"
+          },
+          "jurisdiction": {
+            "type": "string"
+          },
+          "member": {
+            "type": "boolean",
+            "description": "An IFTA member (taxed); miles elsewhere count only toward MPG"
+          },
+          "miles": {
+            "type": "number"
+          },
+          "exemptMiles": {
+            "type": "number"
+          },
+          "taxableMiles": {
+            "type": "number"
+          },
+          "estimatedMiles": {
+            "type": "number",
+            "description": "Of miles, counted in a straight line across a GPS gap"
+          },
+          "gpsMiles": {
+            "type": "number"
+          },
+          "tripSheetMiles": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "truckId",
+          "jurisdiction",
+          "member",
+          "miles",
+          "exemptMiles",
+          "taxableMiles",
+          "estimatedMiles",
+          "gpsMiles",
+          "tripSheetMiles"
+        ]
+      },
+      "IftaTruckDay": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["gps", "trip_sheet"],
+            "description": "trip_sheet: a trip sheet replaces this day"
+          },
+          "tripSheetId": {
+            "type": ["string", "null"]
+          },
+          "fixes": {
+            "type": "integer"
+          },
+          "gaps": {
+            "type": "integer",
+            "description": "Stretches of more than 10 minutes with no fix that moved"
+          },
+          "miles": {
+            "type": "number"
+          },
+          "estimatedMiles": {
+            "type": "number"
+          },
+          "odometerMiles": {
+            "type": "number",
+            "description": "Of miles, taken from odometer readings"
+          },
+          "odometerStart": {
+            "type": ["number", "null"]
+          },
+          "odometerEnd": {
+            "type": ["number", "null"]
+          },
+          "firstFixAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "lastFixAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "jurisdictions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jurisdiction": {
+                  "type": "string"
+                },
+                "miles": {
+                  "type": "number"
+                },
+                "estimatedMiles": {
+                  "type": "number"
+                }
+              },
+              "required": ["jurisdiction", "miles", "estimatedMiles"]
+            }
+          },
+          "crossings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "odometer": {
+                  "type": ["number", "null"]
+                },
+                "estimated": {
+                  "type": "boolean",
+                  "description": "Placed across a GPS gap"
+                },
+                "lat": {
+                  "type": ["number", "null"],
+                  "description": "Shown with positions:read"
+                },
+                "lng": {
+                  "type": ["number", "null"]
+                }
+              },
+              "required": ["at", "from", "to", "odometer", "estimated", "lat", "lng"]
+            }
+          }
+        },
+        "required": [
+          "day",
+          "source",
+          "tripSheetId",
+          "fixes",
+          "gaps",
+          "miles",
+          "estimatedMiles",
+          "odometerMiles",
+          "odometerStart",
+          "odometerEnd",
+          "firstFixAt",
+          "lastFixAt",
+          "jurisdictions",
+          "crossings"
+        ]
+      },
+      "IftaTripSheet": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "truckId": {
+            "type": "string"
+          },
+          "driverId": {
+            "type": ["string", "null"]
+          },
+          "startOn": {
+            "type": "string"
+          },
+          "endOn": {
+            "type": "string"
+          },
+          "origin": {
+            "type": ["string", "null"]
+          },
+          "destination": {
+            "type": ["string", "null"]
+          },
+          "route": {
+            "type": ["string", "null"],
+            "description": "Highways travelled"
+          },
+          "odometerStart": {
+            "type": ["number", "null"]
+          },
+          "odometerEnd": {
+            "type": ["number", "null"]
+          },
+          "odometerMiles": {
+            "type": ["number", "null"],
+            "description": "odometerEnd less odometerStart"
+          },
+          "miles": {
+            "type": "number",
+            "description": "The lines' miles added up"
+          },
+          "exemptMiles": {
+            "type": "number"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jurisdiction": {
+                  "type": "string"
+                },
+                "miles": {
+                  "type": "number"
+                },
+                "exemptMiles": {
+                  "type": "number",
+                  "description": "Of miles, those the jurisdiction does not tax"
+                },
+                "exemptReason": {
+                  "type": ["string", "null"]
+                }
+              },
+              "required": ["jurisdiction", "miles", "exemptMiles", "exemptReason"]
+            }
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "truckId",
+          "driverId",
+          "startOn",
+          "endOn",
+          "origin",
+          "destination",
+          "route",
+          "odometerStart",
+          "odometerEnd",
+          "odometerMiles",
+          "miles",
+          "exemptMiles",
+          "lines",
+          "notes",
+          "archived",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "IftaTripSheetCreate": {
+        "type": "object",
+        "properties": {
+          "truckId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "startOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day, YYYY-MM-DD"
+          },
+          "endOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day; in the same quarter as startOn, YYYY-MM-DD"
+          },
+          "origin": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "destination": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "route": {
+            "type": ["string", "null"],
+            "maxLength": 1000
+          },
+          "odometerStart": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "odometerEnd": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 5000
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jurisdiction": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z]{2,3}$"
+                },
+                "miles": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000
+                },
+                "exemptMiles": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000,
+                  "default": 0
+                },
+                "exemptReason": {
+                  "type": ["string", "null"],
+                  "maxLength": 500
+                }
+              },
+              "required": ["jurisdiction", "miles"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 70
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "required": ["truckId", "startOn", "endOn", "lines"],
+        "additionalProperties": false
+      },
+      "IftaTripSheetPatch": {
+        "type": "object",
+        "properties": {
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "startOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day, YYYY-MM-DD"
+          },
+          "endOn": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day; in the same quarter as startOn, YYYY-MM-DD"
+          },
+          "origin": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "destination": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "route": {
+            "type": ["string", "null"],
+            "maxLength": 1000
+          },
+          "odometerStart": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "odometerEnd": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 5000
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jurisdiction": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z]{2,3}$"
+                },
+                "miles": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000
+                },
+                "exemptMiles": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000,
+                  "default": 0
+                },
+                "exemptReason": {
+                  "type": ["string", "null"],
+                  "maxLength": 500
+                }
+              },
+              "required": ["jurisdiction", "miles"],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 70
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "Trip": {
         "type": "object",
@@ -64326,6 +64854,1777 @@
           }
         ],
         "x-required-scopes": ["olliefms:compliance:read"]
+      }
+    },
+    "/v1/ifta/profile": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.profile.get",
+        "summary": "The fleet's IFTA set-up",
+        "responses": {
+          "200": {
+            "description": "The profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IftaProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "IFTA is not set up (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
+      },
+      "put": {
+        "tags": ["ifta"],
+        "operationId": "ifta.profile.put",
+        "summary": "Set up IFTA, or change the set-up",
+        "description": "Turns IFTA on for the fleet: miles per jurisdiction are worked out hourly from positions, and the positions of trucks reported in the fleet's own return (iftaCoverage own) are kept for the IFTA record period whatever POSITION_RETENTION_DAYS says. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "baseJurisdiction": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z]{2,3}$",
+                    "description": "A US state in IFTA",
+                    "example": "TN"
+                  },
+                  "licenseRecordId": {
+                    "type": ["string", "null"],
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                  },
+                  "notes": {
+                    "type": ["string", "null"],
+                    "maxLength": 5000
+                  }
+                },
+                "required": ["baseJurisdiction"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IftaProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ifta-state, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such IFTA licence record (link-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:write"]
+      }
+    },
+    "/v1/ifta/distance": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.distance",
+        "summary": "Miles per truck and jurisdiction",
+        "description": "GPS days in the range, except days a live trip sheet replaces, plus the live trip sheets that end in the range. Miles are worked out hourly; a recompute redoes a range at once.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "From, YYYY-MM-DD"
+            },
+            "required": true,
+            "description": "From, YYYY-MM-DD",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "To, inclusive, YYYY-MM-DD"
+            },
+            "required": true,
+            "description": "To, inclusive, YYYY-MM-DD",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "truckId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Miles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IftaJurisdictionMiles"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad date or a range over 400 days (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
+      }
+    },
+    "/v1/ifta/trucks/{id}/days": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.truckDays",
+        "summary": "A truck's GPS days: miles per jurisdiction, gaps and border crossings",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "From, YYYY-MM-DD"
+            },
+            "required": true,
+            "description": "From, YYYY-MM-DD",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "To, inclusive, YYYY-MM-DD"
+            },
+            "required": true,
+            "description": "To, inclusive, YYYY-MM-DD",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Days with positions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IftaTruckDay"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad date or a range over 400 days (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
+      }
+    },
+    "/v1/ifta/distance/recompute": {
+      "post": {
+        "tags": ["ifta"],
+        "operationId": "ifta.distance.recompute",
+        "summary": "Work out GPS days again for a range",
+        "description": "Queues the ifta.distance job for the range (and one truck, if named): after positions were imported late, or the fleet's time zone changed. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "From, YYYY-MM-DD"
+                  },
+                  "to": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "To, inclusive, YYYY-MM-DD"
+                  },
+                  "truckId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                  }
+                },
+                "required": ["from", "to"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["from", "to"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad date or a range over 400 days (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "IFTA is not set up (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:write"]
+      }
+    },
+    "/v1/ifta/trip-sheets": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.tripSheets.list",
+        "summary": "List trip sheets",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Sheets ending on or after, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Sheets ending on or after, YYYY-MM-DD",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Sheets starting on or before, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Sheets starting on or before, YYYY-MM-DD",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["false", "true", "any"],
+              "default": "false"
+            },
+            "required": false,
+            "name": "archived",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trip sheets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IftaTripSheet"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
+      },
+      "post": {
+        "tags": ["ifta"],
+        "operationId": "ifta.tripSheets.create",
+        "summary": "Record a trip sheet",
+        "description": "A distance record kept by hand: for the days it covers it replaces the truck's GPS days. It lies in one quarter, names each jurisdiction once, and gives a reason for exempt miles. Two live sheets of one truck never share a day (409 ifta-state). Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IftaTripSheetCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The sheet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IftaTripSheet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ifta-state, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such truck or driver, or the truck is archived (link-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:write"]
+      }
+    },
+    "/v1/ifta/trip-sheets/{id}": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.tripSheets.get",
+        "summary": "Read a trip sheet",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sheet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IftaTripSheet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not-found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
+      },
+      "patch": {
+        "tags": ["ifta"],
+        "operationId": "ifta.tripSheets.update",
+        "summary": "Change a trip sheet",
+        "description": "Only the fields given change; lines replace the list. archived true takes it out of the miles. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IftaTripSheetPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sheet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IftaTripSheet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not-found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ifta-state, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such driver (link-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:write"]
       }
     },
     "/v1/trips": {

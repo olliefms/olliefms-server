@@ -13,6 +13,7 @@ import {
 } from "../db/schema/index.js";
 import { scanFactoring } from "../factoring/scan.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
+import { queueIftaDistanceIfOn } from "../ifta/job.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { scanMaintenanceDue } from "../maintenance/due.js";
@@ -228,6 +229,8 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
         raised += await scanReceivables(db, now, SCAN_HOUR);
         // Factoring recourse notices (FC6) too.
         raised += await scanFactoring(db, now, SCAN_HOUR);
+        // And the hourly IFTA distance run (IF4) for a fleet that reports IFTA.
+        await queueIftaDistanceIfOn(db);
       });
       if (raised) wake?.();
       await queueComplianceScan(db, nextHour(now));

@@ -83,6 +83,8 @@ const OWNER_SCOPES: readonly Scope[] = [
   SCOPE.maintenanceWriteSelf,
   SCOPE.complianceRead,
   SCOPE.complianceWrite,
+  SCOPE.iftaRead,
+  SCOPE.iftaWrite,
   SCOPE.scaleTicketsRead,
   SCOPE.scaleTicketsWrite,
   SCOPE.scaleTicketsReadSelf,
@@ -165,6 +167,9 @@ const BILLING_SCOPES: readonly Scope[] = [
   SCOPE.blobsRead,
   SCOPE.blobsWrite,
   SCOPE.expensesRead,
+  // Fuel tax returns are often the bookkeeper's (IFTA decision IF16).
+  SCOPE.iftaRead,
+  SCOPE.iftaWrite,
 ];
 
 // Safety and compliance: driver qualification (licences, medical cards,
@@ -191,6 +196,8 @@ const SAFETY_SCOPES: readonly Scope[] = [
   SCOPE.maintenanceWrite,
   SCOPE.complianceRead,
   SCOPE.complianceWrite,
+  SCOPE.iftaRead,
+  SCOPE.iftaWrite,
 ];
 
 const DRIVER_SCOPES: readonly Scope[] = [

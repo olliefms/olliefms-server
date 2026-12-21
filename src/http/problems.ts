@@ -263,6 +263,7 @@ export const maintenanceUnit = (detail: string) => new Problem(409, "maintenance
 export const defectState = (detail: string) => new Problem(409, "defect-state", "Conflict", detail);
 // A compliance record that is archived, or already renewed, takes no renewal (PI5).
 export const complianceState = (detail: string) => new Problem(409, "compliance-state", "Conflict", detail);
+export const iftaState = (detail: string) => new Problem(409, "ifta-state", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

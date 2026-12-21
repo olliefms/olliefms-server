@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, gte, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
-import { driver, type PositionSource, position, truck, truckSeat } from "../db/schema/index.js";
+import { driver, iftaProfile, type PositionSource, position, truck, truckSeat } from "../db/schema/index.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { assetUnavailable, driverUnavailable } from "../http/problems.js";
 
@@ -181,13 +181,35 @@ export async function latestTruckPositions(db: Pick<Tx, "execute">, truckIds?: s
   }>;
 }
 
+// How long IFTA's records are kept (decision IF14): 4 years after the later
+// of a quarter's due date and its filing date. A position is at most 3 months
+// before its quarter ends and the return is due a month after that, so 52
+// months from when it was taken covers a return filed on time.
+export const IFTA_KEEP_MONTHS = 52;
+
+export const iftaKeepFrom = (now: Date) => {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - IFTA_KEEP_MONTHS);
+  return d;
+};
+
 // Deletes up to batch points recorded before cutoff, oldest first. Returns
-// how many went.
-export async function prunePositions(db: Db, cutoff: Date, batch: number): Promise<number> {
+// how many went. A truck reported in its fleet's IFTA return (ifta_coverage
+// own, in a tenant with an IFTA profile) keeps its points from keepIftaFrom
+// on, whatever the cutoff: they are the GPS records an IFTA audit asks for.
+export async function prunePositions(
+  db: Db,
+  cutoff: Date,
+  batch: number,
+  keepIftaFrom: Date = iftaKeepFrom(new Date()),
+): Promise<number> {
   const result = await db.execute(sql`
     delete from ${position} where id in (
-      select id from ${position} where recorded_at < ${cutoff.toISOString()}
-      order by recorded_at limit ${batch}
+      select p.id from ${position} p where p.recorded_at < ${cutoff.toISOString()}
+        and not (p.recorded_at >= ${keepIftaFrom.toISOString()} and p.truck_id is not null and exists (
+          select 1 from ${truck} t join ${iftaProfile} f on f.tenant_id = t.tenant_id
+          where t.id = p.truck_id and t.ifta_coverage = 'own'))
+      order by p.recorded_at limit ${batch}
     )`);
   return result.rowCount ?? 0;
 }

@@ -65,7 +65,14 @@ const COMMON = [
   "inspectionDueOn",
   "registrationExpiresOn",
 ] as const;
-const TRUCK_ONLY = ["model", "ownership", "ownerName"] as const;
+const TRUCK_ONLY = [
+  "model",
+  "ownership",
+  "ownerName",
+  "iftaCoverage",
+  "axles",
+  "registeredWeightLbs",
+] as const;
 const TRAILER_ONLY = ["type", "lengthFeet", "ownership", "ownerName", "needsReview"] as const;
 
 export type AssetInput = {
@@ -87,6 +94,9 @@ export type TruckInput = AssetInput & {
   model?: string | null | undefined;
   ownership?: string | undefined;
   ownerName?: string | null | undefined;
+  iftaCoverage?: string | undefined;
+  axles?: number | null | undefined;
+  registeredWeightLbs?: number | null | undefined;
 };
 export type TrailerInput = AssetInput & {
   type: string;

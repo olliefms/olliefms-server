@@ -2,7 +2,7 @@ import type { TrailerWithTruck, TruckWithCrew } from "../assets/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
-import type { TrailerOwnership, TrailerType, TruckOwnership } from "../db/schema/index.js";
+import type { IftaCoverage, TrailerOwnership, TrailerType, TruckOwnership } from "../db/schema/index.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { fields, internal, present } from "./present.js";
@@ -37,6 +37,9 @@ export type TruckView = AssetCommon & {
   model: string | null;
   ownership: TruckOwnership;
   ownerName: string | null;
+  iftaCoverage: IftaCoverage;
+  axles: number | null;
+  registeredWeightLbs: number | null;
   driverIds: string[];
   trailerIds: string[];
 };
@@ -79,6 +82,9 @@ const TRUCK_SHOWN = fields<TruckView>()(
   "model",
   "ownership",
   "ownerName",
+  "iftaCoverage",
+  "axles",
+  "registeredWeightLbs",
   "driverIds",
   "trailerIds",
 );
@@ -131,6 +137,9 @@ const truckViewOf = (row: TruckWithCrew): TruckView => ({
   model: row.model,
   ownership: row.ownership as TruckOwnership,
   ownerName: row.ownerName,
+  iftaCoverage: row.iftaCoverage as IftaCoverage,
+  axles: row.axles,
+  registeredWeightLbs: row.registeredWeightLbs,
   driverIds: row.driverIds,
   trailerIds: row.trailerIds,
 });

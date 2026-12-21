@@ -72,7 +72,7 @@ Create one with the admin CLI or `/v1/idp/clients` (see the README's
 | `GEOFENCE` | `on` | `on` records arrivals and departures from positions; `arrival` records arrivals only (drivers depart by hand, for example after paperwork); `off` records neither. |
 | `GEOFENCE_RADIUS_METERS` | `400` | The radius, 50 to 5000 metres, for a facility that sets none. Set one per facility with `geofenceRadiusMeters` (50 to 5000; `null` goes back to this default). |
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long a truck must stay inside before it has arrived, and outside before it has left, 0 to 3600. |
-| `POSITION_RETENTION_DAYS` | `180` | Positions older than this are deleted, in batches, daily. `0` keeps them for ever. |
+| `POSITION_RETENTION_DAYS` | `180` | Positions older than this are deleted, in batches, daily. `0` keeps them for ever. A tenant with an IFTA profile keeps the positions of its trucks with `iftaCoverage` `own` for 52 months whatever this says: IFTA audits ask for the GPS records for 4 years after a return is due (docs/operations/ifta.md). |
 
 The three geofence settings are the instance's values; a tenant may set its own
 with `olliefms tenant settings set` (docs/operations/tenancy.md, "Settings per

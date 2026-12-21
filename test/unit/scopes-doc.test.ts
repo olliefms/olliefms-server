@@ -24,6 +24,6 @@ describe("docs/scopes.md", () => {
     expect(row("events:read")).toContain("| per-event | O F D B S | in use |");
     expect(row("positions:write")).toContain("| - | in use; service accounts only |");
     expect(row("loads:read:self")).toContain("| own | O F V T | in use |");
-    expect(row("hos:read")).toContain("| - | backlog |");
+    expect(row("hos:read")).toContain("| all | O F D S | in use |");
   });
 });

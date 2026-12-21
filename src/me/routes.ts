@@ -147,7 +147,7 @@ const patchRoute = route(
     summary: "Change your own preferences",
     description:
       "Time zone, distance unit and language are optional: apps use the device's own when unset, and the API " +
-      "itself always answers in UTC and miles. Hours of service, when it comes, always uses the home " +
+      "itself always answers in UTC and miles. Hours of service always goes by the home " +
       `terminal's zone whatever is set here. Only the fields given change; null clears one. ${IDEMPOTENT}`,
     request: { body: { content: json(MePatch), required: true } },
     responses: {

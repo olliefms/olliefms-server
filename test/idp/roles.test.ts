@@ -46,6 +46,8 @@ const DISPATCHER: Scope[] = [
   "expenses:review",
   "maintenance:read",
   "maintenance:write",
+  "hos:read",
+  "hos:write",
   "compliance:read",
   "scale-tickets:read",
   "scale-tickets:write",
@@ -99,6 +101,8 @@ const SAFETY: Scope[] = [
   "ifta:write",
   "maintenance:read",
   "maintenance:write",
+  "hos:read",
+  "hos:write",
   "facilities:read",
   "terminals:read",
   "blobs:read",
@@ -127,6 +131,8 @@ const DRIVER: Scope[] = [
   "expenses:write:self",
   "maintenance:read:self",
   "maintenance:write:self",
+  "hos:read:self",
+  "hos:write:self",
   "scale-tickets:read:self",
   "scale-tickets:write:self",
 ];
@@ -145,6 +151,8 @@ const TRUCK: Scope[] = [
   "blobs:write:self",
   "maintenance:read:self",
   "maintenance:write:self",
+  "hos:read:self",
+  "hos:write:self",
 ];
 
 const sorted = (scopes: readonly string[]) => [...scopes].sort();
@@ -158,14 +166,14 @@ describe("role bundles", () => {
 
   // A scope added to the catalog and not to the owner list fails here.
   it("owner holds every scope a person can hold, :self forms included", () => {
-    const withheld: Scope[] = ["positions:write", "hos:read", "hos:write", "hos:read:self"];
+    const withheld: Scope[] = ["positions:write"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
-    expect(roleScopes("owner")).toHaveLength(79);
+    expect(roleScopes("owner")).toHaveLength(83);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
 
   it("fleet_manager is owner without system:admin", () => {
-    expect(roleScopes("fleet_manager")).toHaveLength(78);
+    expect(roleScopes("fleet_manager")).toHaveLength(82);
     expect(sorted(roleScopes("fleet_manager"))).toEqual(
       sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin)),
     );
@@ -207,7 +215,7 @@ describe("role bundles", () => {
   );
 
   it("driver bundle is fixed", () => {
-    expect(roleScopes("driver")).toHaveLength(23);
+    expect(roleScopes("driver")).toHaveLength(25);
     expect(sorted(roleScopes("driver"))).toEqual(sorted(DRIVER));
   });
 
@@ -223,7 +231,7 @@ describe("role bundles", () => {
   });
 
   it("truck device bundle is fixed", () => {
-    expect(TRUCK_DEVICE_SCOPES).toHaveLength(13);
+    expect(TRUCK_DEVICE_SCOPES).toHaveLength(15);
     expect(sorted(TRUCK_DEVICE_SCOPES)).toEqual(sorted(TRUCK));
   });
 

@@ -1,0 +1,610 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
+import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import type { AppDeps } from "../core/http/deps.js";
+import { HOS_DUTY_STATUSES, HOS_SOURCES } from "../db/schema/index.js";
+import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
+import { multiLine, problemResponse } from "../http/fields.js";
+import { replayOrRun } from "../http/idempotency.js";
+import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { driverUnavailable, insufficientScope, notFound, Problem } from "../http/problems.js";
+import { formatInZone } from "../loads/time.js";
+import { classifyRoute } from "../policy/credentials.js";
+import { canPlanTrip, mayEnterHours, mayReadHours, presentHours, readsAllHours } from "../policy/hos.js";
+import { tenantTunables } from "../tenancy/settings.js";
+import { findTrip } from "../trips/store.js";
+import { PLAN_EVENTS } from "./plan.js";
+import { CYCLES, type HoursLeft, hoursLeft, MINUTE } from "./rules.js";
+import {
+  activeDriverIds,
+  checkHours,
+  type HoursInput,
+  hoursNow,
+  listHours,
+  MAX_START_AHEAD,
+  ownDriverIds,
+  recordHours,
+  statementOf,
+} from "./store.js";
+import { PLAN_VERDICTS, PLAN_WARNINGS, type Planned, planTrip } from "./trip.js";
+
+// Hours of service planning over HTTP: enter the hours a driver has left,
+// see what each driver has now, and plan a trip (or stops not booked yet)
+// against them. A planning aid, never the record of duty status (HS1).
+
+export const PLAN_NOTICE =
+  "A planning aid, not a record of duty status. US property-carrier rules only; split sleeper berth, adverse " +
+  "driving conditions and short-haul exceptions are not worked out. The driver's log decides.";
+
+const instant = z.string().datetime({ offset: true });
+const local = (description: string) => z.string().openapi({ description });
+const minutes = (max: number) => z.number().int().min(0).max(max);
+
+const hoursFields = {
+  asOf: instant.optional().openapi({
+    description: "When these were the hours left; now when left out. Within the last 30 days",
+  }),
+  status: z.enum(HOS_DUTY_STATUSES).openapi({ description: "The duty status at asOf" }),
+  driveMinutes: minutes(660).openapi({ description: "Driving time left of the 11 hours" }),
+  windowMinutes: minutes(840).openapi({ description: "Time left in the 14-hour window" }),
+  cycleMinutes: minutes(4200).openapi({
+    description: "On-duty time left of the 70 hours in 8 days, or 60 in 7",
+  }),
+  breakMinutes: minutes(480).nullable().optional().openapi({
+    description: "Driving time left before a 30-minute break is due; worked out at its least when left out",
+  }),
+  restingSince: instant.nullable().optional().openapi({
+    description: "When the rest under way began, with status off_duty or sleeper; asOf when left out",
+  }),
+  recapMinutes: z
+    .array(minutes(1440))
+    .max(8)
+    .optional()
+    .openapi({
+      description:
+        "On-duty minutes that come back at each coming midnight (home terminal time), the next one first. " +
+        "Left out, a plan counts on none coming back",
+    }),
+};
+const GivenHours = z.object(hoursFields).strict().openapi("HosHoursGiven");
+const HoursCreate = z
+  .object({
+    driverId: idField.optional().openapi({
+      description:
+        "Left out: the caller, as a driver, or the one driver seated in a device's truck. Else needed",
+    }),
+    ...hoursFields,
+    notes: multiLine(1_000).nullable().optional(),
+  })
+  .strict()
+  .openapi("HosHoursCreate");
+
+const Hours = z
+  .object({
+    id: z.string(),
+    driverId: z.string(),
+    asOf: z.string().datetime(),
+    status: z.enum(HOS_DUTY_STATUSES),
+    driveMinutes: z.number().int(),
+    windowMinutes: z.number().int(),
+    cycleMinutes: z.number().int(),
+    breakMinutes: z.number().int().nullable(),
+    restingSince: z.string().datetime().nullable(),
+    recapMinutes: z.array(z.number().int()),
+    source: z.enum(HOS_SOURCES).openapi({ description: "Who entered it" }),
+    notes: z.string().nullable(),
+    createdBy: z.string(),
+    createdAt: z.string().datetime(),
+  })
+  .openapi("HosHours");
+
+const Left = z
+  .object({
+    driveMinutes: z.number().int(),
+    windowMinutes: z.number().int(),
+    cycleMinutes: z.number().int(),
+    breakMinutes: z.number().int(),
+    drivableMinutes: z
+      .number()
+      .int()
+      .openapi({ description: "The least of the four: driving possible without stopping" }),
+  })
+  .openapi("HosHoursLeft");
+
+const Available = z
+  .object({
+    driver: z.object({ id: z.string(), name: z.string() }),
+    entered: Hours.nullable().openapi({ description: "The hours that count: the latest asOf entered" }),
+    now: Left.nullable().openapi({
+      description:
+        "What is left now. A driver at rest is counted as resting since, one on duty as driving since. " +
+        "Null when the hours entered can't be used",
+    }),
+    unusable: z
+      .enum(["none", "too_old", "moved_since"])
+      .nullable()
+      .openapi({
+        description:
+          "Why now is null: none entered; entered on duty over 14 hours ago or at rest over 7 days ago; or a " +
+          "trip stop was reached since a rest was entered",
+      }),
+  })
+  .openapi("HosAvailable");
+
+const PlanStopResult = z
+  .object({
+    tripStopId: z.string().nullable(),
+    name: z.string().nullable(),
+    arriveAt: local("Local time in the stop's time zone, with its offset"),
+    departAt: z.string(),
+    appointmentStart: z.string().nullable(),
+    appointmentEnd: z.string().nullable(),
+    lateMinutes: z.number().int(),
+    miles: z.number().openapi({ description: "Driven to it in this plan" }),
+    hoursOnArrival: z.array(Left).openapi({ description: "One for each of `drivers`, in the same order" }),
+  })
+  .openapi("HosPlanStop");
+
+const PlanEventView = z
+  .object({
+    type: z.enum(PLAN_EVENTS).openapi({
+      description:
+        "drive; pre_trip and service (on duty, not driving); wait (early for a stop, off duty); break (30 " +
+        "minutes); rest (10 hours); recap (waiting for hours to come back at midnight); restart (34 hours)",
+    }),
+    from: local("In timezone, with its offset"),
+    to: z.string(),
+    driver: z.number().int().nullable().openapi({
+      description: "Who drives or works, by place in `drivers`; null when all are off duty",
+    }),
+    stop: z.number().int().nullable().openapi({
+      description: "The stop driven toward or worked at, by place in `stops`; null on an earlier trip",
+    }),
+    miles: z.number(),
+    milesToStop: z.number().openapi({ description: "Left to drive to that stop when it ends" }),
+  })
+  .openapi("HosPlanEvent");
+
+const Plan = z
+  .object({
+    verdict: z.enum(PLAN_VERDICTS).openapi({
+      description:
+        "late: an appointment is missed. on_time: every one is made with the hours entered. unknown: nothing " +
+        "says late, but hours, miles or appointments are missing",
+    }),
+    notice: z.string(),
+    plannedAt: z.string().datetime(),
+    timezone: z.string(),
+    averageSpeedMph: z.number(),
+    drivers: z.array(
+      z.object({
+        id: z.string().nullable(),
+        name: z.string().nullable(),
+        assumedRested: z.boolean().openapi({ description: "No usable hours: planned as fully rested" }),
+        hoursAsOf: z.string().datetime().nullable(),
+        hoursAtEnd: Left,
+      }),
+    ),
+    after: z
+      .array(z.object({ tripId: z.string(), tripNumber: z.string(), finishAt: z.string() }))
+      .openapi({ description: "Trips the driver finishes first; this plan starts when they end" }),
+    startAt: z.string(),
+    finishAt: z.string(),
+    miles: z.number(),
+    drivingMinutes: z.number().int(),
+    cycleStrategy: z.enum(["recap", "restart"]).nullable().openapi({
+      description:
+        "The 60 or 70 hours ran out: hours back at midnight, or a 34-hour restart, whichever is less late",
+    }),
+    leaveBy: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          "The latest start, to a quarter of an hour, that still makes every appointment, resting until then. " +
+          "Null when late, under way, after another trip, or with nothing due",
+      }),
+    stops: z.array(PlanStopResult),
+    events: z.array(PlanEventView),
+    warnings: z.array(z.object({ code: z.enum(PLAN_WARNINGS), message: z.string() })),
+  })
+  .openapi("HosPlan");
+
+const speed = z.number().min(20).max(75);
+const PlanBody = z
+  .object({
+    driverId: idField.optional().openapi({
+      description: "Planned with this driver's hours, after the trip they are on. Not with hours",
+    }),
+    hours: GivenHours.optional().openapi({
+      description: "Hours to plan with, not kept. With neither this nor driverId: a rested driver",
+    }),
+    startAt: instant.optional().openapi({
+      description: "Now when left out; at most 14 days ahead. The driver rests until then",
+    }),
+    averageSpeedMph: speed.optional(),
+    stops: z
+      .array(
+        z
+          .object({
+            name: z.string().max(200).optional(),
+            miles: z.number().min(0).max(10_000).openapi({ description: "From the stop before" }),
+            serviceMinutes: minutes(1440).optional().openapi({
+              description: "On duty there; HOS_SERVICE_MINUTES when left out",
+            }),
+            appointmentStart: instant.optional(),
+            appointmentEnd: instant.optional(),
+          })
+          .strict()
+          .refine(
+            (s) =>
+              !s.appointmentEnd ||
+              (s.appointmentStart && Date.parse(s.appointmentEnd) >= Date.parse(s.appointmentStart)),
+            { message: "needs an appointmentStart, not after it", path: ["appointmentEnd"] },
+          ),
+      )
+      .min(1)
+      .max(50),
+  })
+  .strict()
+  .refine((b) => !(b.driverId && b.hours), { message: "give driverId or hours, not both", path: ["hours"] })
+  .openapi("HosPlanCreate");
+
+const scoped = (...scopes: Scope[]) => ({ kind: "scoped", scopes }) as const;
+const json = <T extends z.ZodTypeAny>(schema: T) => ({ "application/json": { schema } });
+const listOf = <T extends z.ZodTypeAny>(item: T) =>
+  json(z.object({ items: z.array(item), nextCursor: z.string().nullable() }));
+const reads = [SCOPE.hosRead, SCOPE.hosReadSelf] as const;
+
+const enterRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/hos/hours",
+    tags: ["hours of service"],
+    operationId: "hos.hours.create",
+    summary: "Enter the hours a driver has left",
+    description:
+      "As read off the driver's ELD or paper log, for planning. hos:write:self enters the caller's own, or for " +
+      `a truck device those of a driver seated in it. Entries are never changed or deleted: enter them again. ${IDEMPOTENT}`,
+    middleware: [requireScope(SCOPE.hosWrite, SCOPE.hosWriteSelf)],
+    request: { body: { content: json(HoursCreate), required: true } },
+    responses: {
+      201: { description: "The hours entered", content: json(Hours) },
+      400: problemResponse("An invalid field or time, or no driver to enter them for (validation)"),
+      409: problemResponse(
+        "An unknown or archived driver, or not one the caller enters hours for (driver-unavailable), or " +
+          "idempotency-in-progress",
+      ),
+      ...keyResponses,
+    },
+  }),
+  scoped(SCOPE.hosWrite, SCOPE.hosWriteSelf),
+);
+
+const listRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/hos/hours",
+    tags: ["hours of service"],
+    operationId: "hos.hours.list",
+    summary: "List the hours entered, newest first",
+    middleware: [requireScope(...reads)],
+    request: { query: listParamsSchema.extend({ driverId: idField.optional() }) },
+    responses: {
+      200: { description: "Hours entered", content: listOf(Hours) },
+      400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
+    },
+  }),
+  scoped(...reads),
+);
+
+const availableRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/hos/available",
+    tags: ["hours of service"],
+    operationId: "hos.available",
+    summary: "What each active driver has left now",
+    description: "Worked out from the last hours entered. With hos:read:self, only the caller's own.",
+    middleware: [requireScope(...reads)],
+    request: { query: listParamsSchema },
+    responses: {
+      200: { description: "Drivers, by id", content: listOf(Available) },
+      400: problemResponse("A bad cursor (invalid-cursor)"),
+    },
+  }),
+  scoped(...reads),
+);
+
+const planRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/hos/plan",
+    tags: ["hours of service"],
+    operationId: "hos.plan",
+    summary: "Plan stops that are not a trip yet",
+    description: "Whether a driver could take a load, before booking it. Nothing is kept.",
+    middleware: [requireScope(...reads)],
+    request: { body: { content: json(PlanBody), required: true } },
+    responses: {
+      200: { description: "The plan", content: json(Plan) },
+      400: problemResponse("An invalid field or time (validation)"),
+      409: problemResponse(
+        "No such driver, or not the caller's (driver-unavailable); stops that can't be planned (hours-plan)",
+      ),
+    },
+  }),
+  scoped(...reads),
+);
+
+const tripPlanRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/trips/{id}/hours-plan",
+    tags: ["hours of service"],
+    operationId: "trips.hoursPlan",
+    summary: "Plan a trip against its drivers' hours",
+    description:
+      "The breaks and rests the rest of the trip needs, when each stop is reached and the hours left on " +
+      "arrival. Worked out each time, from the trip's miles, the truck's last position and the last hours " +
+      "entered. Needs the trip and its stops too (trips:read and stops:read, or their :self forms on an own trip).",
+    middleware: [requireScope(...reads)],
+    request: {
+      params: z.object({ id: z.string() }),
+      query: z.object({
+        startAt: instant.optional().openapi({
+          description: "When the trip starts, at most 14 days ahead; now when left out. Not once under way",
+        }),
+        averageSpeedMph: z.coerce.number().min(20).max(75).optional(),
+      }),
+    },
+    responses: {
+      200: { description: "The plan", content: json(Plan) },
+      400: problemResponse("An invalid field or time (validation)"),
+      403: problemResponse("Without a scope for trips or stops (insufficient_scope)"),
+      404: problemResponse("No such trip, or not the caller's (not-found)"),
+      409: problemResponse(
+        "A trip that is over (trip-state), or one that can't be planned: no miles, no stop left, or startAt " +
+          "given for a trip under way (hours-plan)",
+      ),
+    },
+  }),
+  scoped(...reads),
+);
+
+// Down to a whole minute, less the half second that rounding driving times leaves.
+const inMinutes = (ms: number) => Math.floor((ms + 500) / MINUTE);
+const leftView = (h: HoursLeft) => ({
+  driveMinutes: inMinutes(h.drive),
+  windowMinutes: inMinutes(h.window),
+  cycleMinutes: inMinutes(h.cycle),
+  breakMinutes: inMinutes(h.breakIn),
+  drivableMinutes: inMinutes(h.drivable),
+});
+const tenth = (n: number) => Math.round(n * 10) / 10;
+
+type StopLabel = {
+  id: string | null;
+  name: string | null;
+  zone: string;
+  start: Date | null;
+  end: Date | null;
+};
+
+function planView(p: Planned, labels: StopLabel[]): z.infer<typeof Plan> {
+  const at = (ms: number, zone = p.zone) => formatInZone(new Date(ms), zone);
+  // This trip's part of the run; earlier trips only as `after`.
+  const events = p.result.events.filter((e) => e.stop >= p.offset);
+  const own = p.result.stops.slice(p.offset);
+  const before = p.offset > 0 ? p.result.stops[p.offset - 1] : undefined;
+  return {
+    verdict: p.verdict,
+    notice: PLAN_NOTICE,
+    plannedAt: new Date(p.now).toISOString(),
+    timezone: p.zone,
+    averageSpeedMph: p.mph,
+    drivers: p.crew.map((m, i) => ({
+      id: m.driver?.id ?? null,
+      name: m.driver?.name ?? null,
+      assumedRested: m.assumed,
+      hoursAsOf: m.assumed ? null : (m.hours?.statement?.asOf.toISOString() ?? null),
+      hoursAtEnd: leftView(p.result.left[i] as HoursLeft),
+    })),
+    after: p.after.map((a) => ({ tripId: a.id, tripNumber: a.tripNumber, finishAt: at(a.finishAt) })),
+    startAt: at(before?.depart ?? p.result.startAt),
+    finishAt: at(p.result.finishAt),
+    miles: tenth(events.reduce((sum, e) => sum + e.miles, 0)),
+    drivingMinutes: Math.round(
+      events.reduce((sum, e) => sum + (e.type === "drive" ? e.to - e.from : 0), 0) / MINUTE,
+    ),
+    cycleStrategy: p.result.cycle,
+    leaveBy: p.leave ? at(p.leave.startAt) : null,
+    stops: own.map((s, i) => {
+      const label = labels[i] as StopLabel;
+      return {
+        tripStopId: label.id,
+        name: label.name,
+        arriveAt: at(s.arrive, label.zone),
+        departAt: at(s.depart, label.zone),
+        appointmentStart: label.start ? at(label.start.getTime(), label.zone) : null,
+        appointmentEnd: label.end ? at(label.end.getTime(), label.zone) : null,
+        lateMinutes: Math.ceil(s.lateBy / MINUTE),
+        miles: tenth(events.filter((e) => e.stop === i + p.offset).reduce((sum, e) => sum + e.miles, 0)),
+        hoursOnArrival: s.left.map(leftView),
+      };
+    }),
+    events: events.map((e) => ({
+      type: e.type,
+      from: at(e.from),
+      to: at(e.to),
+      driver: e.driver,
+      stop: e.stop - p.offset,
+      miles: tenth(e.miles),
+      milesToStop: tenth(e.milesToStop),
+    })),
+    warnings: p.warnings,
+  };
+}
+
+const toInput = (h: z.infer<typeof GivenHours>): HoursInput => ({
+  ...h,
+  asOf: h.asOf ? new Date(h.asOf) : undefined,
+  restingSince: h.restingSince ? new Date(h.restingSince) : null,
+});
+
+const bad = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
+
+function startOf(given: string | undefined, now: Date): Date | undefined {
+  if (!given) return undefined;
+  const at = new Date(given);
+  if (at.getTime() < now.getTime() - 15 * MINUTE) throw bad("startAt: must not be in the past");
+  if (at.getTime() > now.getTime() + MAX_START_AHEAD) throw bad("startAt: at most 14 days ahead");
+  return at;
+}
+
+type HoursBody = z.infer<typeof Hours>;
+
+export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  app.openapi(enterRoute, async (c) => {
+    const p = caller(c);
+    const { driverId: named, ...hours } = c.req.valid("json");
+    const authority = authorityFor(deps, c, p, SCOPE.hosWriteSelf);
+    const { body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      "POST",
+      "/v1/hos/hours",
+      async (tx, current) => {
+        const own = await ownDriverIds(tx, current);
+        const driverId = named ?? (own.length === 1 ? own[0] : undefined);
+        if (!driverId) throw bad("driverId: say whose hours these are");
+        if (!mayEnterHours(current, driverId, own)) throw driverUnavailable("No driver has this id");
+        const row = await recordHours(tx, current, driverId, { ...toInput(hours), notes: hours.notes });
+        return { status: 201, body: presentHours(current, row, own, true) };
+      },
+      authority.config,
+      authority.current,
+    );
+    return c.json(body as HoursBody, 201);
+  });
+
+  app.openapi(listRoute, async (c) => {
+    const p = caller(c);
+    const { limit, cursor, driverId } = c.req.valid("query");
+    const own = await ownDriverIds(deps.db, p);
+    const rows = await listHours(deps.db, {
+      limit,
+      driverId,
+      only: readsAllHours(p) ? "all" : own,
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
+    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map((row) => presentHours(p, row, own) as HoursBody), nextCursor }, 200);
+  });
+
+  app.openapi(availableRoute, async (c) => {
+    const p = caller(c);
+    const { limit, cursor } = c.req.valid("query");
+    const own = await ownDriverIds(deps.db, p);
+    const ids = await activeDriverIds(deps.db, {
+      limit,
+      only: readsAllHours(p) ? "all" : own,
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
+    const { items, nextCursor } = page(ids, limit, (id) => ({ id }));
+    const now = Date.now();
+    const found = await hoursNow(deps.db, items, now);
+    return c.json(
+      {
+        items: found.map((h) => ({
+          driver: h.driver,
+          entered: h.statement ? (presentHours(p, h.statement, own) as HoursBody) : null,
+          now: h.projection.usable ? leftView(hoursLeft(h.projection.clocks, now)) : null,
+          unusable: h.projection.usable ? null : h.projection.reason,
+        })),
+        nextCursor,
+      },
+      200,
+    );
+  });
+
+  app.openapi(planRoute, async (c) => {
+    const p = caller(c);
+    const input = c.req.valid("json");
+    const now = new Date();
+    const tunables = await tenantTunables(deps.db);
+    if (input.driverId) {
+      const own = await ownDriverIds(deps.db, p, now);
+      const [known] = mayReadHours(p, input.driverId, own)
+        ? await hoursNow(deps.db, [input.driverId], now.getTime())
+        : [];
+      if (!known) throw driverUnavailable("No driver has this id");
+    }
+    let given = null;
+    if (input.hours) {
+      const h = toInput(input.hours);
+      const asOf = checkHours(h, CYCLES[tunables.hosCycle].limit, now);
+      given = statementOf({
+        ...h,
+        asOf,
+        breakMinutes: h.breakMinutes ?? null,
+        restingSince: h.restingSince ?? null,
+        recapMinutes: h.recapMinutes ?? [],
+      });
+    }
+    const when = (v: string | undefined) => (v ? new Date(v) : null);
+    const planned = await planTrip(
+      deps.db,
+      {
+        driverId: input.driverId ?? null,
+        given,
+        stops: input.stops.map((s) => ({
+          miles: s.miles,
+          service: (s.serviceMinutes ?? tunables.hosServiceMinutes) * MINUTE,
+          opens: when(s.appointmentStart)?.getTime() ?? null,
+          due: when(s.appointmentEnd ?? s.appointmentStart)?.getTime() ?? null,
+        })),
+      },
+      { now, startAt: startOf(input.startAt, now), mph: input.averageSpeedMph },
+    );
+    const labels = input.stops.map((s) => ({
+      id: null,
+      name: s.name ?? null,
+      zone: planned.zone,
+      start: when(s.appointmentStart),
+      end: when(s.appointmentEnd),
+    }));
+    return c.json(planView(planned, labels), 200);
+  });
+
+  app.openapi(tripPlanRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const query = c.req.valid("query");
+    for (const [plain, self] of [
+      [SCOPE.tripsRead, SCOPE.tripsReadSelf],
+      [SCOPE.stopsRead, SCOPE.stopsReadSelf],
+    ] as const) {
+      if (!hasScope(p.scopes, plain) && !hasScope(p.scopes, self)) {
+        throw insufficientScope(plain, c.get("scopePrefix"), [self]);
+      }
+    }
+    const now = new Date();
+    const row = id ? await findTrip(deps.db, id) : undefined;
+    if (!row || !canPlanTrip(p, row)) throw notFound("Trip not found");
+    const planned = await planTrip(
+      deps.db,
+      { trip: row },
+      { now, startAt: startOf(query.startAt, now), mph: query.averageSpeedMph },
+    );
+    const labels = planned.refs.map((s) => ({
+      id: s.id,
+      name: s.label ?? s.loadStop?.label ?? s.place.name,
+      zone: s.zone,
+      start: s.plannedStart,
+      end: s.plannedEnd,
+    }));
+    return c.json(planView(planned, labels), 200);
+  });
+}

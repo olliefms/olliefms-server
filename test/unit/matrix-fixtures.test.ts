@@ -1,6 +1,7 @@
 // The multi-IdP matrix's fixtures, rendered without Docker on every PR: they
 // are generated from the catalog and the bundles, so they cannot drift.
 import { describe, expect, it } from "vitest";
+import { SCOPE_CATALOG } from "../../src/core/auth/scopes.js";
 import {
   authentikBlueprint,
   FILTER_EXPRESSION,
@@ -48,7 +49,9 @@ describe("matrix bundles", () => {
     for (const name of ALL_WIRE) {
       expect(name).toMatch(WIRE);
       expect(name).not.toContain("*");
-      expect(name).not.toMatch(/:hos:/);
+    }
+    for (const [scope, def] of Object.entries(SCOPE_CATALOG)) {
+      if (def.backlog || def.retired) expect(OFFERED).not.toContain(scope);
     }
     for (const scope of OFFERED) expect(scope).toMatch(/^[a-z0-9-]+(:[a-z0-9-]+)+$/);
   });

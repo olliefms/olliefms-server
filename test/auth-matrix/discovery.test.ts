@@ -11,6 +11,7 @@ import { principal as principalTable } from "../../src/db/schema/index.js";
 import { fields, internal } from "../../src/policy/present.js";
 import { ALLOW, deny } from "../../src/policy/types.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { BACKLOG_SCOPE } from "../helpers/backlogScope.js";
 import { endPool } from "../helpers/db.js";
 import { LocalIssuer, signingKey } from "./localIssuer.js";
 
@@ -142,7 +143,9 @@ describe("the protected-resource metadata", () => {
       for (const [scope, def] of Object.entries(SCOPE_CATALOG)) {
         if (def.backlog || def.retired) expect(metadata.scopes_supported).not.toContain(`${prefix}${scope}`);
       }
-      expect(version.scopes.some((s) => s.status === "backlog")).toBe(true);
+      expect(version.scopes.filter((s) => s.status === "backlog").map((s) => s.name)).toEqual([
+        `${prefix}${BACKLOG_SCOPE}`,
+      ]);
     },
   );
 

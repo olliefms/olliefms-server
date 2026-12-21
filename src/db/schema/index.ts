@@ -12,6 +12,7 @@ export * from "./events.js";
 export * from "./expense.js";
 export * from "./facility.js";
 export * from "./factoring.js";
+export * from "./hos.js";
 export * from "./idempotency.js";
 export * from "./idp.js";
 export * from "./ifta.js";

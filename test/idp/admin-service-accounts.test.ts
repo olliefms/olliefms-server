@@ -7,6 +7,7 @@ import { principal as principalTable } from "../../src/db/schema/index.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
 import { hashSecret } from "../../src/idp/secrets.js";
 import { type TestApp, testApp } from "../helpers/app.js";
+import { BACKLOG_SCOPE } from "../helpers/backlogScope.js";
 import { auditDuring, SECRETS } from "../helpers/cli.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -144,9 +145,9 @@ describe("POST /v1/idp/clients with kind service", () => {
         })
       ).status,
     ).toBe(400);
-    const hos = await create({ name: "H", scopes: ["hos:read"] });
-    expect(hos.status).toBe(422);
-    expect(hos.body.type).toBe(`${TYPE}unavailable-scope`);
+    const none = await create({ name: "H", scopes: [BACKLOG_SCOPE] });
+    expect(none.status).toBe(422);
+    expect(none.body.type).toBe(`${TYPE}unavailable-scope`);
     expect((await t.db.select().from(oauthClient)).length).toBe(before);
   });
 
@@ -375,7 +376,7 @@ describe("review fixes (S1, minors)", () => {
   });
 
   it("refuses a backlog scope no role or service account may hold", async () => {
-    const res = await create({ name: "Nobody's", scopes: ["hos:read"] });
+    const res = await create({ name: "Nobody's", scopes: [BACKLOG_SCOPE] });
     expect(res.status).toBe(422);
     expect(res.body.type).toBe(`${TYPE}unavailable-scope`);
   });

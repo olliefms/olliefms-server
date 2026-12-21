@@ -92,9 +92,10 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `compliance:write` | `olliefms:compliance:write` | all | O F S | in use | Create, update, renew and archive permits, filings and insurance records |
 | `ifta:read` | `olliefms:ifta:read` | all | O F B S | in use | Read the IFTA profile, miles per state and province, crossings, trip sheets, tax rates, quarterly returns, filings and the carrier check |
 | `ifta:write` | `olliefms:ifta:write` | all | O F B S | in use | Set the IFTA profile, keep trip sheets, recompute miles from positions and record filed returns |
-| `hos:read` | `olliefms:hos:read` | all | - | backlog | Deferred: read hours-of-service records |
-| `hos:write` | `olliefms:hos:write` | all | - | backlog | Deferred: write hours-of-service records |
-| `hos:read:self` | `olliefms:hos:read:self` | own | - | backlog | Deferred: read own hours-of-service records |
+| `hos:read` | `olliefms:hos:read` | all | O F D S | in use | Read drivers' hours available and plan trips against them |
+| `hos:write` | `olliefms:hos:write` | all | O F D S | in use | Enter hours available for any driver |
+| `hos:read:self` | `olliefms:hos:read:self` | own | O F V T | in use | Read own hours available and plan own trips against them |
+| `hos:write:self` | `olliefms:hos:write:self` | own | O F V T | in use | Enter own hours available, or on a truck device those of the drivers seated in the truck |
 | `scale-tickets:read` | `olliefms:scale-tickets:read` | all | O F D | reserved: BACKFILL #402 | Read scale ticket records |
 | `scale-tickets:write` | `olliefms:scale-tickets:write` | all | O F D | reserved: BACKFILL #402 | Create and update scale tickets |
 | `scale-tickets:read:self` | `olliefms:scale-tickets:read:self` | own | O F V | reserved: BACKFILL #402 | Read scale tickets on own trips |

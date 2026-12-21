@@ -81,6 +81,7 @@ export const SCOPE = {
   hosRead: "hos:read",
   hosWrite: "hos:write",
   hosReadSelf: "hos:read:self",
+  hosWriteSelf: "hos:write:self",
   scaleTicketsRead: "scale-tickets:read",
   scaleTicketsWrite: "scale-tickets:write",
   scaleTicketsReadSelf: "scale-tickets:read:self",
@@ -394,12 +395,18 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   },
 
   // Backfill domains
-  [SCOPE.hosRead]: { description: "Deferred: read hours-of-service records", reach: "all", backlog: true },
-  [SCOPE.hosWrite]: { description: "Deferred: write hours-of-service records", reach: "all", backlog: true },
+  [SCOPE.hosRead]: {
+    description: "Read drivers' hours available and plan trips against them",
+    reach: "all",
+  },
+  [SCOPE.hosWrite]: { description: "Enter hours available for any driver", reach: "all" },
   [SCOPE.hosReadSelf]: {
-    description: "Deferred: read own hours-of-service records",
+    description: "Read own hours available and plan own trips against them",
     reach: "own",
-    backlog: true,
+  },
+  [SCOPE.hosWriteSelf]: {
+    description: "Enter own hours available, or on a truck device those of the drivers seated in the truck",
+    reach: "own",
   },
   [SCOPE.scaleTicketsRead]: {
     description: "Read scale ticket records",

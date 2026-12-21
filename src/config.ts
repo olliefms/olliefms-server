@@ -874,6 +874,23 @@ function maintenanceConfig(env: NodeJS.ProcessEnv) {
   };
 }
 
+export const HOS_CYCLES = ["70_8", "60_7"] as const;
+export type HosCycle = (typeof HOS_CYCLES)[number];
+
+// Hours of service planning (src/hos/, docs/operations/hours-of-service.md):
+// the carrier's 60/7 or 70/8 rule and what a trip plan assumes. All four are
+// tunables a tenant may override.
+function hosConfig(env: NodeJS.ProcessEnv) {
+  const cycle = isSet(env.HOS_CYCLE) ? (env.HOS_CYCLE as string) : "70_8";
+  if (!(HOS_CYCLES as readonly string[]).includes(cycle)) fail("HOS_CYCLE", "must be 70_8 or 60_7");
+  return {
+    cycle: cycle as HosCycle,
+    averageSpeedMph: wholeIn("HOS_AVERAGE_SPEED_MPH", env.HOS_AVERAGE_SPEED_MPH, 20, 75, 50),
+    serviceMinutes: wholeIn("HOS_SERVICE_MINUTES", env.HOS_SERVICE_MINUTES, 0, 1440, 120),
+    preTripMinutes: wholeIn("HOS_PRE_TRIP_MINUTES", env.HOS_PRE_TRIP_MINUTES, 0, 120, 15),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv) {
   const parsed = schema.safeParse(env);
   if (!parsed.success) {
@@ -932,6 +949,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     email: emailConfig(env),
     tracking: trackingConfig(env),
     maintenance: maintenanceConfig(env),
+    hos: hosConfig(env),
     modules: modulesConfig(env),
   };
 }

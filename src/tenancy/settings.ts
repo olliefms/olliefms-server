@@ -1,5 +1,5 @@
 import { eq, like } from "drizzle-orm";
-import { type Config, GEOFENCE_MODES, type GeofenceMode } from "../config.js";
+import { type Config, GEOFENCE_MODES, type GeofenceMode, HOS_CYCLES, type HosCycle } from "../config.js";
 import type { Db } from "../db/client.js";
 import { tenantSetting } from "../db/schema/index.js";
 import { currentTenantId } from "./context.js";
@@ -22,6 +22,10 @@ export type Tunables = {
   maintenanceDueSoonDays: number;
   maintenanceDueSoonMiles: number;
   maintenanceDueSoonEngineHours: number;
+  hosCycle: HosCycle;
+  hosAverageSpeedMph: number;
+  hosServiceMinutes: number;
+  hosPreTripMinutes: number;
 };
 
 type Def = {
@@ -116,6 +120,33 @@ export const TENANT_TUNABLES = {
     parse: whole(0, 10000),
     show: String,
   },
+  HOS_CYCLE: {
+    field: "hosCycle",
+    summary: "the on-duty limit: 70_8 (70 hours in 8 days) or 60_7 (60 hours in 7 days)",
+    parse: (raw) =>
+      (HOS_CYCLES as readonly string[]).includes(raw)
+        ? { value: raw as HosCycle }
+        : { error: "must be 70_8 or 60_7" },
+    show: (v: HosCycle) => v,
+  },
+  HOS_AVERAGE_SPEED_MPH: {
+    field: "hosAverageSpeedMph",
+    summary: "the average speed an hours of service plan drives at",
+    parse: whole(20, 75),
+    show: String,
+  },
+  HOS_SERVICE_MINUTES: {
+    field: "hosServiceMinutes",
+    summary: "minutes a plan allows at a pickup, delivery, relay or empty move with no history",
+    parse: whole(0, 1440),
+    show: String,
+  },
+  HOS_PRE_TRIP_MINUTES: {
+    field: "hosPreTripMinutes",
+    summary: "on-duty minutes a plan allows before driving after a 10-hour rest",
+    parse: whole(0, 120),
+    show: String,
+  },
 } as const satisfies { [name: string]: Def };
 
 export type TunableName = keyof typeof TENANT_TUNABLES;
@@ -136,6 +167,10 @@ let instance: Tunables = {
   maintenanceDueSoonDays: 14,
   maintenanceDueSoonMiles: 1000,
   maintenanceDueSoonEngineHours: 50,
+  hosCycle: "70_8",
+  hosAverageSpeedMph: 50,
+  hosServiceMinutes: 120,
+  hosPreTripMinutes: 15,
 };
 export function setInstanceTunables(values: Tunables): void {
   instance = { ...values, complianceNoticeDays: [...values.complianceNoticeDays] };
@@ -147,11 +182,13 @@ export function setInstanceTunablesFrom(config: {
   notifications?: Partial<Config["notifications"]>;
   tracking?: Partial<Config["tracking"]>;
   maintenance?: Partial<Config["maintenance"]>;
+  hos?: Partial<Config["hos"]>;
 }): void {
   const p = config.positions ?? {};
   const n = config.notifications ?? {};
   const t = config.tracking ?? {};
   const m = config.maintenance ?? {};
+  const h = config.hos ?? {};
   setInstanceTunables({
     geofence: p.geofence ?? instance.geofence,
     geofenceRadiusMeters: p.geofenceRadiusMeters ?? instance.geofenceRadiusMeters,
@@ -163,6 +200,10 @@ export function setInstanceTunablesFrom(config: {
     maintenanceDueSoonDays: m.dueSoonDays ?? instance.maintenanceDueSoonDays,
     maintenanceDueSoonMiles: m.dueSoonMiles ?? instance.maintenanceDueSoonMiles,
     maintenanceDueSoonEngineHours: m.dueSoonEngineHours ?? instance.maintenanceDueSoonEngineHours,
+    hosCycle: h.cycle ?? instance.hosCycle,
+    hosAverageSpeedMph: h.averageSpeedMph ?? instance.hosAverageSpeedMph,
+    hosServiceMinutes: h.serviceMinutes ?? instance.hosServiceMinutes,
+    hosPreTripMinutes: h.preTripMinutes ?? instance.hosPreTripMinutes,
   });
 }
 export function instanceTunables(): Tunables {

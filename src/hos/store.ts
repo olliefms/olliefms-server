@@ -1,0 +1,284 @@
+import { and, asc, desc, eq, inArray, isNull, lt, type SQL, sql } from "drizzle-orm";
+import { rosterAt } from "../assets/store.js";
+import type { SignedIn } from "../core/auth/principal.js";
+import type { Tx } from "../db/client.js";
+import { driver, driverHours, type HosDutyStatus, terminal } from "../db/schema/index.js";
+import { currentTruckOf } from "../drivers/store.js";
+import { writeEvent } from "../events/journal.js";
+import { fleetZone } from "../fleet/common.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import { driverUnavailable, Problem } from "../http/problems.js";
+import { tenantTunables } from "../tenancy/settings.js";
+import {
+  ACTIVITY_SLACK,
+  type Activity,
+  CYCLES,
+  HOUR,
+  isResting,
+  MINUTE,
+  midnights,
+  type Projection,
+  project,
+  type Statement,
+} from "./rules.js";
+
+// Every write to driver_hours, and what is read back from it: the hours each
+// driver has now, worked out from the last ones entered. Entries are a log,
+// never changed or deleted.
+
+export const HOURS_KIND = "driver_hours" as const;
+const FUTURE_SLACK_MS = 15 * MINUTE;
+const OLDEST_MS = 30 * 24 * HOUR;
+
+export type HoursRow = typeof driverHours.$inferSelect;
+
+export type HoursInput = {
+  asOf?: Date | undefined;
+  status: HosDutyStatus;
+  driveMinutes: number;
+  windowMinutes: number;
+  cycleMinutes: number;
+  breakMinutes?: number | null | undefined;
+  restingSince?: Date | null | undefined;
+  recapMinutes?: number[] | undefined;
+  notes?: string | null | undefined;
+};
+
+const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
+
+// What the shape alone can't say, for hours entered or given to a plan.
+export function checkHours(input: HoursInput, cycleLimit: number, now: Date) {
+  const asOf = input.asOf ?? now;
+  if (asOf.getTime() > now.getTime() + FUTURE_SLACK_MS) throw badInput("asOf: must not be in the future");
+  if (asOf.getTime() < now.getTime() - OLDEST_MS) throw badInput("asOf: must be within the last 30 days");
+  if (input.cycleMinutes * MINUTE > cycleLimit) {
+    throw badInput(`cycleMinutes: the carrier's limit is ${cycleLimit / MINUTE} minutes`);
+  }
+  if (input.restingSince) {
+    if (!isResting(input.status)) throw badInput("restingSince: only with status off_duty or sleeper");
+    if (input.restingSince > asOf) throw badInput("restingSince: must not be after asOf");
+  }
+  return asOf;
+}
+
+export const statementOf = (
+  row: Pick<
+    HoursRow,
+    | "asOf"
+    | "status"
+    | "driveMinutes"
+    | "windowMinutes"
+    | "cycleMinutes"
+    | "breakMinutes"
+    | "restingSince"
+    | "recapMinutes"
+  >,
+): Statement => ({
+  asOf: row.asOf.getTime(),
+  status: row.status,
+  drive: row.driveMinutes * MINUTE,
+  window: row.windowMinutes * MINUTE,
+  cycle: row.cycleMinutes * MINUTE,
+  breakIn: row.breakMinutes === null ? null : row.breakMinutes * MINUTE,
+  restingSince: row.restingSince?.getTime() ?? null,
+  recap: row.recapMinutes.map((m) => m * MINUTE),
+});
+
+// The drivers a :self caller speaks for: a driver, themselves; a truck
+// device, whoever is seated in its truck now.
+export async function ownDriverIds(db: Pick<Tx, "select">, p: SignedIn, now = new Date()): Promise<string[]> {
+  if (p.kind === "device") return rosterAt(db, p.truckId, now);
+  return p.driverProfileId ? [p.driverProfileId] : [];
+}
+
+export async function recordHours(
+  tx: Tx,
+  actor: SignedIn,
+  driverId: string,
+  input: HoursInput,
+  now = new Date(),
+): Promise<HoursRow> {
+  const { hosCycle } = await tenantTunables(tx);
+  const asOf = checkHours(input, CYCLES[hosCycle].limit, now);
+  const [who] = await tx
+    .select({ archivedAt: driver.archivedAt, name: driver.name })
+    .from(driver)
+    .where(eq(driver.id, driverId))
+    .for("share");
+  if (!who) throw driverUnavailable("No driver has this id");
+  if (who.archivedAt) throw driverUnavailable(`Driver ${who.name} is archived`);
+  const [row] = await tx
+    .insert(driverHours)
+    .values({
+      driverId,
+      asOf,
+      status: input.status,
+      driveMinutes: input.driveMinutes,
+      windowMinutes: input.windowMinutes,
+      cycleMinutes: input.cycleMinutes,
+      breakMinutes: input.breakMinutes ?? null,
+      restingSince: input.restingSince ?? null,
+      recapMinutes: input.recapMinutes ?? [],
+      source:
+        actor.kind === "device" ? "device" : actor.driverProfileId === driverId ? DRIVER_KIND : "office",
+      notes: input.notes ?? null,
+      createdBy: actor.principalId,
+    })
+    .returning();
+  if (!row) throw new Error("recordHours: insert returned no row");
+  writeEvent(tx, {
+    type: `${HOURS_KIND}.created`,
+    entityKind: HOURS_KIND,
+    entityId: row.id,
+    actor,
+    payload: {
+      driverId,
+      asOf: row.asOf.toISOString(),
+      status: row.status,
+      driveMinutes: row.driveMinutes,
+      windowMinutes: row.windowMinutes,
+      cycleMinutes: row.cycleMinutes,
+      owners: { driverIds: [driverId], truckId: await currentTruckOf(tx, driverId) },
+    },
+  });
+  return row;
+}
+
+// Newest first, by id (the order they were entered).
+export async function listHours(
+  db: Pick<Tx, "select">,
+  q: { limit: number; after?: string | undefined; driverId?: string | undefined; only: string[] | "all" },
+): Promise<HoursRow[]> {
+  if (q.only !== "all" && !q.only.length) return [];
+  return db
+    .select()
+    .from(driverHours)
+    .where(
+      and(
+        q.only === "all" ? undefined : inArray(driverHours.driverId, q.only),
+        q.driverId ? eq(driverHours.driverId, q.driverId) : undefined,
+        q.after ? lt(driverHours.id, q.after) : undefined,
+      ),
+    )
+    .orderBy(desc(driverHours.id))
+    .limit(q.limit + 1);
+}
+
+// The hours that count for each driver: the latest asOf, then the last entered.
+async function latestHours(db: Pick<Tx, "select">, driverIds: string[]): Promise<Map<string, HoursRow>> {
+  const out = new Map<string, HoursRow>();
+  if (!driverIds.length) return out;
+  const newest = sql`${driverHours.id} = (select h.id from driver_hours h
+    where h.driver_id = ${driverHours}.driver_id order by h.as_of desc, h.id desc limit 1)`;
+  const rows = await db
+    .select()
+    .from(driverHours)
+    .where(and(inArray(driverHours.driverId, driverIds), newest));
+  for (const row of rows) out.set(row.driverId, row);
+  return out;
+}
+
+// The first stop time recorded on each driver's trips after a moment of theirs.
+async function activityAfter(
+  db: Pick<Tx, "execute">,
+  asked: Array<{ driverId: string; after: Date }>,
+): Promise<Map<string, Activity>> {
+  const out = new Map<string, Activity>();
+  if (!asked.length) return out;
+  const since = sql.join(
+    asked.map((a) => sql`(${a.driverId}::uuid, ${a.after.toISOString()}::timestamptz)`),
+    sql`, `,
+  );
+  const result = await db.execute(sql`
+    select d.id, min(s.actual_arrival) filter (where s.actual_arrival > d.since) as arrived,
+           min(s.actual_departure) filter (where s.actual_departure > d.since) as departed
+    from (values ${since}) as d(id, since)
+    join trip t on (t.driver_id = d.id or t.co_driver_id = d.id)
+    join trip_stop s on s.trip_id = t.id and (s.actual_arrival > d.since or s.actual_departure > d.since)
+    group by d.id`);
+  for (const r of result.rows as Array<{ id: string; arrived: Date | null; departed: Date | null }>) {
+    const arrived = r.arrived ? new Date(r.arrived).getTime() : Number.POSITIVE_INFINITY;
+    const departed = r.departed ? new Date(r.departed).getTime() : Number.POSITIVE_INFINITY;
+    out.set(r.id, departed < arrived ? { at: departed, departed: true } : { at: arrived, departed: false });
+  }
+  return out;
+}
+
+// How far back and ahead the days of a plan reach: hours entered stay usable
+// a week, a plan starts within two weeks and runs at most thirty days, and
+// hours worked come back eight days later.
+export const DAYS_BACK = 8;
+export const MAX_START_AHEAD = 14 * 24 * HOUR;
+export const MAX_PLAN = 30 * 24 * HOUR;
+const DAYS_COUNT = DAYS_BACK + 14 + 30 + 10;
+
+export const planDays = (now: number, zone: string) =>
+  midnights(now - DAYS_BACK * 24 * HOUR, DAYS_COUNT, zone);
+
+export type DriverHours = {
+  driver: { id: string; name: string };
+  // The time zone of the driver's home terminal, else the fleet's: its days
+  // are what the 60 and 70 hour limits count.
+  zone: string;
+  days: number[];
+  statement: HoursRow | null;
+  projection: Projection;
+};
+
+// Each driver's hours now, in the order asked for; an unknown driver is left out.
+export async function hoursNow(
+  db: Pick<Tx, "select" | "execute">,
+  driverIds: string[],
+  now: number,
+): Promise<DriverHours[]> {
+  if (!driverIds.length) return [];
+  const { hosCycle } = await tenantTunables(db);
+  const drivers = await db
+    .select({ id: driver.id, name: driver.name, zone: terminal.timezone })
+    .from(driver)
+    .leftJoin(terminal, eq(terminal.id, driver.terminalId))
+    .where(inArray(driver.id, driverIds));
+  const latest = await latestHours(db, driverIds);
+  const activity = await activityAfter(
+    db,
+    [...latest.values()]
+      .filter((r) => isResting(r.status))
+      .map((r) => ({ driverId: r.driverId, after: new Date(r.asOf.getTime() + ACTIVITY_SLACK) })),
+  );
+  const fallback = await fleetZone(db);
+  const daysOf = new Map<string, number[]>();
+  const out: DriverHours[] = [];
+  for (const id of driverIds) {
+    const d = drivers.find((x) => x.id === id);
+    if (!d) continue;
+    const zone = d.zone ?? fallback;
+    const days = daysOf.get(zone) ?? planDays(now, zone);
+    daysOf.set(zone, days);
+    const row = latest.get(id) ?? null;
+    const statement = row ? statementOf(row) : null;
+    out.push({
+      driver: { id: d.id, name: d.name },
+      zone,
+      days,
+      statement: row,
+      projection: project(statement, activity.get(id) ?? null, now, CYCLES[hosCycle], days),
+    });
+  }
+  return out;
+}
+
+// Active drivers a page at a time, by id.
+export async function activeDriverIds(
+  db: Pick<Tx, "select">,
+  q: { limit: number; after?: string | undefined; only: string[] | "all" },
+): Promise<string[]> {
+  if (q.only !== "all" && !q.only.length) return [];
+  const only: SQL | undefined = q.only === "all" ? undefined : inArray(driver.id, q.only);
+  const rows = await db
+    .select({ id: driver.id })
+    .from(driver)
+    .where(and(isNull(driver.archivedAt), only, q.after ? sql`${driver.id} > ${q.after}` : undefined))
+    .orderBy(asc(driver.id))
+    .limit(q.limit + 1);
+  return rows.map((r) => r.id);
+}

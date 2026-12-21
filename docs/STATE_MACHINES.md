@@ -1763,3 +1763,26 @@ Invariants:
 - **IF-8.** A filing (`ifta_return`) freezes the draft as it stood (`figures`) and is never changed or deleted; the next filing of a quarter is the next `version` (an amendment), taken under the tenant's `IFTA_RETURN_LOCK` and, shared, `IFTA_DISTANCE_LOCK` (no rewrite of GPS days while it reads). `filedOn` is after the quarter and not in the future; the quarter is within the 52-month record period; a filing is refused while a line lacks a rate, or when it repeats the latest version exactly. A quarter's status is derived: `draft` (no filing), `filed`, or `changed_since_filed` (the draft differs from the latest filing, line by line).
 - **IF-9.** `ifta_rate` is an instance table (no tenant), written only by `olliefms ifta rates import`.
 - **IF-10.** Exports (`src/ifta/output.ts`) print a filed version as filed, else the draft, read in one snapshot: CSV, PDF and the audit package (ZIP: the return, GPS days, crossings, trip sheets, and fuel purchases only with `expenses:read`; crossing times and places only with `positions:read`). In a filed version's package only `return.csv` is frozen; the supporting files are current records, and the README says so. A truck's raw GPS CSV needs `positions:read`, covers the fleet's local days of the quarter and is streamed page by page, each page its own query in the caller's tenant. The `compliance.scan` job raises `ifta.due` (section 17) at most once a local day per tenant (tenant setting `ifta.due.scan`) and once per quarter and stage (tenant setting `ifta.due.sent`, dedupe key `ifta.due:<quarter>:<soon|overdue>`), only while the tenant has a profile and an `own` truck and the quarter has no filing; the due date moves past a weekend.
+
+## 46. Hours of service: hours entered and plans
+
+Since migration 0066 (decisions HS1 to HS13; operations: docs/operations/hours-of-service.md). `driver_hours` is a log: `POST /v1/hos/hours` adds a row, nothing changes or deletes one. The row that counts for a driver is the one with the latest `as_of`, then the last entered. What it gives now is derived when read (`project`, src/hos/rules.ts):
+
+| Counting row | Since | Now |
+| --- | --- | --- |
+| none | | unusable, `none` |
+| `driving` or `on_duty` | up to 14 hours | its hours, less the time since, all counted as driving |
+| `driving` or `on_duty` | longer | unusable, `too_old` |
+| `off_duty` or `sleeper` | up to 7 days, no trip stop time after it | its hours after resting ever since (`resting_since`, else `as_of`) |
+| `off_duty` or `sleeper` | a trip stop was left after it, up to 14 hours ago | rest until then, driving since |
+| `off_duty` or `sleeper` | a trip stop was arrived at first after it | unusable, `moved_since` |
+| `off_duty` or `sleeper` | longer than either | unusable, `too_old` |
+
+Invariants:
+
+- **H1.** A stop time counts against a rest only when more than 30 minutes after `as_of`. `as_of` is within the last 30 days and at most 15 minutes ahead; `cycle_minutes` is at most the tenant's cycle; `resting_since` needs a resting status and is not after `as_of`. An archived driver takes no entry (409 `driver-unavailable`).
+- **H2.** `hos:write` enters for any driver; `hos:write:self` for the caller's own driver profile or, for a truck device, a driver seated in its truck now. `source` says which (`driver`, `device`, `office`). Reads follow the same reach; the event `driver_hours.created` too, by its `owners`.
+- **H3.** The rules (49 CFR 395.3): 11 hours driving in a 14-hour window after 10 hours off; 30 minutes not driving after 8 hours driving; 60 hours in 7 days or 70 in 8, days starting at midnight in the driver's home terminal's zone; 34 hours off restarts the cycle. On-duty time that is not driving may pass the 14 hours; driving never does. Hours come back at midnight only as entered (`recap_minutes`) or as worked in the plan.
+- **H4.** A plan is worked out from the trip, the truck's last position and the counting rows on every read and never stored. It starts after the trip its driver is on and the chain of earlier trips. A trip that is delivered, completed or cancelled is not planned (409 `trip-state`); one without miles for a leg, without a stop left, longer than 30 days, or given `startAt` while under way or after another trip is refused (409 `hours-plan`).
+- **H5.** The verdict is `late` when an appointment is missed, else `unknown` when a driver was assumed rested, miles are unknown, a stop has no appointment booked or nothing is due, else `on_time`.
+- **H6.** Dispatch (section 27) adds one warning when every driver's hours are usable and the plan is late; it never refuses for hours.

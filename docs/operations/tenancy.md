@@ -152,7 +152,7 @@ tenant's push subscriptions, whichever `--tenant` it runs in, and its
 
 ## Settings per tenant
 
-Environment variables are the instance's settings. Ten of them are fleet
+Environment variables are the instance's settings. Fourteen of them are fleet
 preferences, and a tenant may set its own value, which wins for that tenant:
 
 | Setting | What it is |
@@ -167,6 +167,10 @@ preferences, and a tenant may set its own value, which wins for that tenant:
 | `MAINTENANCE_DUE_SOON_DAYS` | days before a maintenance service is due to call it due soon |
 | `MAINTENANCE_DUE_SOON_MILES` | miles before a maintenance service is due to call it due soon |
 | `MAINTENANCE_DUE_SOON_ENGINE_HOURS` | engine hours before a maintenance service is due to call it due soon |
+| `HOS_CYCLE` | the hours of service cycle: `70_8` or `60_7` |
+| `HOS_AVERAGE_SPEED_MPH` | the speed hours of service plans drive at |
+| `HOS_SERVICE_MINUTES` | time on duty at a pickup or delivery with no usual time yet |
+| `HOS_PRE_TRIP_MINUTES` | time on duty before setting off, and after each 10-hour rest |
 
 ```bash
 olliefms --tenant acme tenant settings list            # its value and the instance's

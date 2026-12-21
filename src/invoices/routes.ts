@@ -25,6 +25,7 @@ import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadInvoice, canReadInvoicePdf, canReadInvoices, presentInvoice } from "../policy/invoices.js";
+import { clearPayments, payInFull } from "../receivables/store.js";
 import {
   type DeliveryRow,
   deliveryMethodOf,
@@ -36,12 +37,10 @@ import {
   sendInvoice,
 } from "./delivery.js";
 import {
-  clearPayment,
   findInvoice,
   type InvoiceRecord,
   issueInvoice,
   listInvoices,
-  recordPayment,
   updateInvoice,
   voidInvoice,
 } from "./store.js";
@@ -66,9 +65,9 @@ const Invoice = z
         "standard: one load. summary: several loads of one customer. supplemental: lines added to an invoice's " +
         "loads after it was issued (supplements names it)",
     }),
-    overdue: z
-      .boolean()
-      .openapi({ description: "Issued, and its due date is before today where the fleet is" }),
+    overdue: z.boolean().openapi({
+      description: "Still owed (issued or partial), and its due date is before today where the fleet is",
+    }),
     load: z
       .object({ id: z.string(), loadNumber: z.string() })
       .openapi({ description: "The first load it bills (the only one, but for a summary invoice)" }),
@@ -111,6 +110,17 @@ const Invoice = z
       .optional()
       .openapi({ description: "The load's revenue lines when it was issued. Answered only with rates:read" }),
     total: z.number().optional().openapi({ description: "Answered only with rates:read" }),
+    balance: z.number().optional().openapi({
+      description:
+        "What is still owed: the total less live payments applied and adjustments. Answered only with rates:read",
+    }),
+    amountPaid: z
+      .number()
+      .optional()
+      .openapi({ description: "Live payments applied to it. Answered only with rates:read" }),
+    amountAdjusted: z.number().optional().openapi({
+      description: "Live short pays, discounts, write-offs and bad debt. Answered only with rates:read",
+    }),
     notes: z.string().nullable(),
     payment: z
       .object({ paidOn: z.string(), recordedAt: z.string().datetime(), recordedBy: z.string() })
@@ -255,7 +265,7 @@ const ListQuery = listParamsSchema.extend({
   overdue: z
     .enum(["true"])
     .optional()
-    .openapi({ description: "true: only issued invoices past their due date" }),
+    .openapi({ description: "true: only invoices still owed (issued or partial) past their due date" }),
   customerId: idField.optional(),
   loadId: idField.optional(),
   q: singleLine(64).optional().openapi({ description: "Text found anywhere in the number, ignoring case" }),
@@ -394,7 +404,11 @@ const payRoute = classifyRoute(
     tags: ["invoices"],
     operationId: "invoices.recordPayment",
     summary: "Record that an invoice was paid, or correct the date",
-    description: `Paid in full on the date given. A void invoice is refused (409 invoice-void). ${IDEMPOTENT}`,
+    description:
+      "A shortcut for one invoice paid in full: records a payment (method other) for what it still owes, " +
+      "received on the date given, and applies it. An invoice paid by such a shortcut on another date has " +
+      "it taken off first, so the date can be corrected; one paid by recorded payments (POST /v1/payments) " +
+      `is refused (409 invoice-paid). A void invoice is refused (409 invoice-void). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: InvoiceId, body: { content: json(PaymentBody), required: true } },
     responses: {
@@ -415,7 +429,10 @@ const unpayRoute = classifyRoute(
     tags: ["invoices"],
     operationId: "invoices.clearPayment",
     summary: "Take a recorded payment off an invoice",
-    description: `The invoice is issued (owed) again. An invoice not paid is left as it is. ${IDEMPOTENT}`,
+    description:
+      "Every payment applied to the invoice is taken off (the applications are reversed and kept): a " +
+      "shortcut payment left applying nothing is voided, any other payment's amount goes back on account " +
+      `as the customer's credit. Adjustments stay. An invoice with nothing applied is left as it is. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: InvoiceId },
     responses: {
@@ -638,7 +655,7 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     const id = idOf(c.req.valid("param").id);
     const { paidOn } = c.req.valid("json");
     const body = await write(c, "PUT", invoicePath(c, id, "/payment"), 200, (tx, current) =>
-      id === null ? Promise.resolve(undefined) : recordPayment(tx, current, id, paidOn),
+      id === null ? Promise.resolve(undefined) : payInFull(tx, current, id, paidOn),
     );
     return c.json(body, 200);
   });
@@ -646,7 +663,7 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
   app.openapi(unpayRoute, async (c) => {
     const id = idOf(c.req.valid("param").id);
     const body = await write(c, "DELETE", invoicePath(c, id, "/payment"), 200, (tx, current) =>
-      id === null ? Promise.resolve(undefined) : clearPayment(tx, current, id),
+      id === null ? Promise.resolve(undefined) : clearPayments(tx, current, id),
     );
     return c.json(body, 200);
   });

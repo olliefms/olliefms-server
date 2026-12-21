@@ -210,6 +210,20 @@ export const NOTIFICATION_TYPES = {
       `${str(d.accountName, "Escrow")} still holds ${dollars(d.balance)}. It is due back within 45 days of the lease ending (49 CFR 376.12(k)).`,
     path: (e) => `/escrow-accounts/${e.id}`,
   },
+  "receivables.follow_up": {
+    scopes: [SCOPE.revenueSettlementsRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) =>
+      d.reason === "promise_broken"
+        ? `${str(d.customerName, "A customer")} missed its promise to pay ${str(d.invoiceNumber, "an invoice")}`
+        : `Follow up on ${str(d.invoiceNumber, "an invoice")} with ${str(d.customerName, "the customer")}`,
+    body: (d) =>
+      d.reason === "promise_broken"
+        ? `Promised by ${str(d.promisedOn)}; ${dollars(d.balance)} is still owed.`
+        : `${dollars(d.balance)} owed, due ${str(d.dueOn)}. Last note: ${str(d.note, "none")}`.slice(0, 200),
+    path: (_e, d) => `/invoices/${str(d.invoiceId)}`,
+  },
   "webhook.disabled": {
     scopes: [SCOPE.notificationsRead],
     webhook: false,

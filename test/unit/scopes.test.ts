@@ -77,7 +77,7 @@ describe("scope catalog", () => {
       [/^webhooks:/, undefined],
       [/^(loads:|rates:|customers:)/, undefined],
       [/^pay:/, undefined],
-      [/^revenue-settlements:/, "BACKFILL #396"],
+      [/^revenue-settlements:/, undefined],
       [/^driver-settlements:/, undefined],
       [/^(trips|stops):/, undefined],
       [/^(check-calls|positions):/, undefined],

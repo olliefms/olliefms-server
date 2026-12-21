@@ -10,7 +10,7 @@ import { scopeMask } from "./scopeMask.js";
 
 // Who may see invoices, and what of one is shown. An invoice is part of the
 // load it bills: loads:read (every load, not :self) sees it, its number,
-// dates, bill-to and payment; its lines and total need rates:read as well,
+// dates, bill-to and payment; its lines, total and balance need rates:read as well,
 // as a load's revenue lines do. Writes need loads:invoice (the routes).
 
 export type InvoiceLineView = {
@@ -43,6 +43,9 @@ export type InvoiceView = {
   };
   lines: InvoiceLineView[];
   total: number;
+  balance: number;
+  amountPaid: number;
+  amountAdjusted: number;
   notes: string | null;
   payment: { paidOn: string; recordedAt: string; recordedBy: string } | null;
   voided: { reason: string; voidedAt: string; voidedBy: string } | null;
@@ -78,7 +81,7 @@ const BASE = fields<InvoiceView>()(
   "updatedAt",
 );
 // The PDF prints the lines and total, so it is shown with them.
-const RATES = fields<InvoiceView>()("lines", "total", "pdf");
+const RATES = fields<InvoiceView>()("lines", "total", "balance", "amountPaid", "amountAdjusted", "pdf");
 const NOTHING = fields<InvoiceView>()();
 
 export const invoiceFieldMask = (p: SignedIn) =>
@@ -98,7 +101,7 @@ function viewOf(row: InvoiceRecord, today: string): InvoiceView {
     id: row.id,
     invoiceNumber: row.invoiceNumber,
     status: row.status,
-    overdue: row.status === "issued" && row.dueOn < today,
+    overdue: (row.status === "issued" || row.status === "partial") && row.dueOn < today,
     kind: row.kind,
     load: { id: row.loads[0]?.id ?? "", loadNumber: row.loads[0]?.loadNumber ?? "" },
     loads: row.loads.map((l) => ({ id: l.id, loadNumber: l.loadNumber })),
@@ -132,6 +135,9 @@ function viewOf(row: InvoiceRecord, today: string): InvoiceView {
       amount: Number(l.amount),
     })),
     total: Number(row.total),
+    balance: Number(row.balance),
+    amountPaid: row.amountPaid,
+    amountAdjusted: row.amountAdjusted,
     notes: row.notes,
     payment:
       row.paidOn && row.paidAt && row.paidBy

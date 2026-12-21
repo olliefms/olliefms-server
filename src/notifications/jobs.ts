@@ -14,6 +14,7 @@ import { DRIVER_KIND } from "../fleet/kinds.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { scanMaintenanceDue } from "../maintenance/due.js";
+import { scanReceivables } from "../receivables/scan.js";
 import { scanSettlements } from "../settlements/scan.js";
 import { asSystem } from "../tenancy/context.js";
 import { tenantOverrides } from "../tenancy/settings.js";
@@ -198,6 +199,8 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
         raised += await scanMaintenanceDue(db, now, SCAN_HOUR);
         // Settlement pay due and escrow notices (ST13, ST14) too.
         raised += await scanSettlements(db, now, SCAN_HOUR);
+        // Collections follow-ups (RC11) too.
+        raised += await scanReceivables(db, now, SCAN_HOUR);
       });
       if (raised) wake?.();
       await queueComplianceScan(db, nextHour(now));

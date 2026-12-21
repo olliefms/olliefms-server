@@ -40,8 +40,8 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `customers:write` | `olliefms:customers:write` | all | O F D B | in use | Create and update customers |
 | `pay:read` | `olliefms:pay:read` | field | O F | in use | Unmask driver-side pay rates and pay fields |
 | `pay:write` | `olliefms:pay:write` | field | O F | in use | Set driver-side pay rates and pay fields |
-| `revenue-settlements:read` | `olliefms:revenue-settlements:read` | all | O F B | reserved: BACKFILL #396 | List and read customer receivables and payments received |
-| `revenue-settlements:write` | `olliefms:revenue-settlements:write` | all | O F B | reserved: BACKFILL #396 | Create and adjust receivables; record and apply payments received |
+| `revenue-settlements:read` | `olliefms:revenue-settlements:read` | all | O F B | in use | List and read payments received, adjustments, collection notes, aging, customer accounts and statements |
+| `revenue-settlements:write` | `olliefms:revenue-settlements:write` | all | O F B | in use | Record, apply, void and refund payments received; adjust invoice balances; log collection notes; make and send statements |
 | `driver-settlements:read` | `olliefms:driver-settlements:read` | all | O F B | in use | List and read driver settlement statements, pay adjustments, recurring deductions and escrow accounts |
 | `driver-settlements:write` | `olliefms:driver-settlements:write` | all | O F B | in use | Draft, approve, reopen and pay driver settlement statements; keep pay adjustments, recurring deductions, escrow accounts and pay schedules |
 | `driver-settlements:read:self` | `olliefms:driver-settlements:read:self` | own | O F V | in use | Read own approved settlement statements, with the pay rates and revenue lines they show, and own deductions and escrow balances |

@@ -414,6 +414,13 @@
       "when": 1797866122469,
       "tag": "0058_invoice_loads",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797867816923,
+      "tag": "0059_receivables",
+      "breakpoints": true
     }
   ]
 }

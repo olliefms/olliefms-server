@@ -159,7 +159,9 @@ holders); `trailer.added_by_driver` (`trailerId`, `unitNumber`, `ownerName`; to 
 `invoice.delivery_failed` (`invoiceNumber`, `loadNumber`, `reason`; to `loads:invoice` holders);
 `settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `settlement.pay_due` (`number`,
 `dueOn`, `netPay`, `driverName`), `escrow.interest_due` and `escrow.return_due` (`accountName`, `balance`, `dueOn`;
-once a day to `driver-settlements:read` holders); `webhook.disabled` (to the webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
+once a day to `driver-settlements:read` holders); `receivables.follow_up` (`reason` follow_up|promise_broken,
+`invoiceId`, `invoiceNumber`, `customerName`, `balance`, `promisedOn`; once a day to `revenue-settlements:read`
+holders); `webhook.disabled` (to the webhook's owner). `payload` holds small facts (ids, numbers, names). Who gets one is worked out from each
 principal's scopes as last seen on these routes or GET /v1/me, so a client should call one of them at sign-in.
 Every path shows the caller's own notifications only.
 
@@ -392,8 +394,8 @@ manager, dispatcher, billing). `billingAddress` is shaped like a facility's addr
 `invoiceEmails` is the whole list (up to 10, stored lowercase, each once). `paymentTermsDays` (0 to 365, or null
 for due on receipt) sets an invoice's due date. `mcNumber` and `dotNumber` are stored as digits ("MC-123456" is
 123456). `creditLimit` is shown, never enforced: with `rates:read` a customer also answers `creditExposure`
-`{overdue, invoiced, uninvoiced, total, overLimit}`: issued invoices past due, issued invoices not yet due, and the
-revenue of open loads not invoiced. Names are unique among active customers, ignoring case (409 `name-taken`).
+`{overdue, invoiced, uninvoiced, total, overLimit}`: what is still owed on invoices past due, what is owed on ones not
+yet due, and revenue lines no live invoice bills (open loads', and lines added to invoiced loads). Names are unique among active customers, ignoring case (409 `name-taken`).
 `archived: true` archives: the customer keeps its loads but gets no new ones (409 `customer-unavailable`). There is
 no delete. `requiredDocuments` (document types, any but `other`, each once) are needed on a delivered freight load
 before it is invoiced; `podFromBol: true` lets a BOL stand in for the POD. A new customer that names neither takes
@@ -593,7 +595,7 @@ An invoice bills loads: `kind` standard (one load), summary (several loads of on
 lines added to an invoice's loads after it was issued; `supplements` `{id, invoiceNumber}` names it, else null).
 `loads` lists every load billed in order (`load` is the first); each line has `loadId` and `rateItemId` (the load's
 revenue line it bills; null once that line is gone). GET /v1/invoices (cursor pages, oldest first; `status`
-issued|paid|void; `kind`; `supplementsId`; `overdue=true` for issued invoices past due; `customerId`; `loadId` (any
+issued|partial|paid|void; `kind`; `supplementsId`; `overdue=true` for issued or partial invoices past due; `customerId`; `loadId` (any
 invoice billing it); `q` finds text in the number) and GET /v1/invoices/{id} need
 `loads:read`; `lines` and `total` are answered only with `rates:read`. Writes need `loads:invoice` (owner, fleet
 manager, dispatcher, billing). POST /v1/invoices takes exactly one of `loadId`, `loadIds` (up to 100 loads of one
@@ -620,8 +622,13 @@ notes?}` changes only what it names (a new date does not move the due date). POS
 `{reason}` voids it: it stays, under its number, and the load is open again (or cancelled, for a TONU) to be
 corrected and invoiced anew; a paid invoice is refused (409 `invoice-paid`), and so is one a live supplemental
 invoice adds to (409 `invoice-has-supplementals`). Voiding a supplemental invoice leaves its lines unbilled. A void invoice takes `notes` only (409
-`invoice-void`). PUT /v1/invoices/{id}/payment `{paidOn}` records payment in full (status `paid`); DELETE takes it
-off. `overdue` is true for an issued invoice whose `dueOn` is before today where the fleet is.
+`invoice-void`). Status is issued (owed in full), partial, paid or void, from the stored `balance` (the total less
+live payments applied and adjustments; `balance`, `amountPaid`, `amountAdjusted` need `rates:read`); an invoice with
+any money on it can't be voided (409 `invoice-paid`). PUT /v1/invoices/{id}/payment `{paidOn}` is a shortcut: a
+payment (method other) for what it still owes, applied; on an invoice paid only by such shortcuts it corrects the
+date, else 409 `invoice-paid`. DELETE takes every payment off it (shortcut payments left paying nothing are voided;
+others keep the money as credit). `overdue` is true for an issued or partial invoice whose `dueOn` is before today
+where the fleet is.
 
 Invoice PDF and delivery: an invoice is rendered as a PDF at issue and again when a PATCH changes what it prints; the
 invoice shows `pdf {version, url}` (with `rates:read`) and `lastSentAt`. GET /v1/invoices/{id}/pdf (`?version=`; needs
@@ -634,6 +641,38 @@ done by hand (status recorded). 409 `invoice-void`, `delivery-none`, `delivery-u
 `no-recipients`, `email-off`, `attachments-too-large` (over 20 MB). POST /v1/invoices `{..., send: true}` issues and
 emails in one call (409 `delivery-not-email` for other methods); a customer with `autoSend` is emailed on issue. GET
 /v1/invoices/{id}/deliveries lists every sending, newest first.
+
+## Receivables
+
+Money in (`revenue-settlements:read` to read, `revenue-settlements:write` to write; owner, fleet manager, billing).
+Nothing is deleted: a mistake is reversed or voided and stays. POST /v1/payments `{customerId, method
+check|ach|wire|card|cash|other, reference?, receivedOn, amount, notes?, documentId?, applications?: [{invoiceId,
+amount, appliedOn?}], adjustments?: [{invoiceId, kind short_pay|discount|write_off|bad_debt, reason
+rate_dispute|accessorial_denied|detention_denied|lumper_not_reimbursed|late_delivery|damage_claim|quick_pay_discount|missing_documents|other,
+note? (needed for other), amount, adjustedOn?}]}` records one payment and what it pays; the rest stays on account
+(`unapplied`, the customer's credit). 409 `invoice-overpaid` (more than an invoice owes), `payment-overapplied` (more
+than the payment has), `payment-customer-mismatch`, `invoice-void`. GET /v1/payments (`customerId`, `receivedFrom`,
+`receivedTo`, `unapplied=true`, `includeVoid=true`, `q` in reference or notes), GET /v1/payments/{id}. POST
+/v1/payments/{id}/applications `{applications?, adjustments?}` applies credit; POST
+/v1/payments/{id}/applications/{applicationId}/reverse `{reason}` takes one off; POST /v1/payments/{id}/void
+`{reason}` reverses everything it did (409 `payment-refunded` while a refund stands); POST /v1/payments/{id}/refunds
+`{amount, refundedOn, reference?, note?}` pays credit back, POST …/refunds/{refundId}/reverse undoes one. POST
+/v1/payments/match `{customerId?, lines: [{reference, amount?}] | csv}` matches each remittance line to invoices still
+owed by invoice number, load number, customer reference or stop reference (case, spaces and punctuation ignored) and
+suggests `pay`, `short_pay` (`shortBy`), `overpay` (`overBy`), `ambiguous` or `none`; it writes nothing. GET
+/v1/invoices/{id}/payments lists an invoice's applications and adjustments; POST /v1/invoices/{id}/adjustments
+`{kind, reason, note?, amount, adjustedOn?, paymentId?}` (201) and POST …/adjustments/{adjustmentId}/reverse
+`{reason}`. GET|POST /v1/invoices/{id}/collection-notes `{note, contact?, promisedOn?, followUpOn?}` (never changed).
+GET /v1/receivables/aging (`asOf` default today, `basis` due|invoice, `customerId`, `detail=true`): per customer
+buckets current, days1to30, days31to60, days61to90, over90, total and credit as of the end of that day (later money
+does not change a past day). GET /v1/receivables/short-pays (`from`, `to`, `customerId`) by reason and customer. GET
+/v1/customers/{id}/account: open balance, overdue, credit, buckets, exposure, pay history over 90 days (average days
+to pay and late, short pays) and the open invoices. POST /v1/customers/{id}/statements `{asOf?, send?, to?}` (201)
+makes a statement PDF, kept, and emails it when `send` (409 `email-unavailable`, `no-recipients`); GET
+/v1/customers/{id}/statements, GET /v1/customers/{id}/statements/{statementId}/pdf. Events `payment.created`,
+`payment.applied`, `payment.unapplied`, `payment.refunded`, `payment.voided`, `invoice_collection_note.created`,
+`customer_statement.created` go to `revenue-settlements:read`; an invoice whose balance changes writes
+`invoice.updated` (`balance`, and `status` and `payment` when they change).
 
 ## Expenses
 

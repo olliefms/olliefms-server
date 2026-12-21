@@ -211,14 +211,14 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "field",
   },
   [SCOPE.revenueSettlementsRead]: {
-    description: "List and read customer receivables and payments received",
+    description:
+      "List and read payments received, adjustments, collection notes, aging, customer accounts and statements",
     reach: "all",
-    reserved: "BACKFILL #396",
   },
   [SCOPE.revenueSettlementsWrite]: {
-    description: "Create and adjust receivables; record and apply payments received",
+    description:
+      "Record, apply, void and refund payments received; adjust invoice balances; log collection notes; make and send statements",
     reach: "all",
-    reserved: "BACKFILL #396",
   },
   [SCOPE.driverSettlementsRead]: {
     description:

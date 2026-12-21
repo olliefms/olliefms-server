@@ -54,8 +54,12 @@ Migration 0058 changes existing rows, in one transaction, and adds no setting:
   invoice (voided ones included), and every invoice is `kind` `standard`.
 - Each invoice line gets the load it bills (`invoice_line.load_id`) and, for
   an invoice that is not void, the load's revenue line it bills
-  (`rate_item_id`), matched by position (an invoiced load's lines could not
-  change, so they match). A voided invoice's lines name no revenue line.
+  (`rate_item_id`), matched by position, type and amount (an invoiced load's
+  lines could not change, so they match). A voided invoice's lines name no
+  revenue line. If a live invoice's line matches none, the migration stops
+  with "a live invoice line matches no revenue line" and changes nothing:
+  void that invoice on the older server (or put the load's lines back as
+  billed) and upgrade again.
 - The unique index on `load.invoice_id` becomes a plain index: several loads
   now point at the same summary invoice.
 

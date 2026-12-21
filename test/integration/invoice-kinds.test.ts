@@ -218,4 +218,37 @@ describe("supplemental invoices", () => {
     const s2 = await ok(send("POST", "/v1/invoices", { supplementsId: sum.id }), 201);
     expect(s2).toMatchObject({ invoiceNumber: `${sum.invoiceNumber}-S2`, total: 100 });
   });
+
+  it("bills a load cancelled as a TONU for its fee only, supplemental or not", async () => {
+    const c = await newCustomer();
+    const l = await billable(c.id, 1000);
+    await ok(send("PUT", `/v1/loads/${l.id}/cancellation`, { reason: "tonu" }));
+    await ok(send("PATCH", `/v1/loads/${l.id}`, { rateItems: [{ type: "tonu", amount: 250 }] }));
+    const inv = await ok(send("POST", "/v1/invoices", { loadId: l.id }), 201);
+    const [fee] = await lines(l.id);
+    await ok(
+      send("PATCH", `/v1/loads/${l.id}`, {
+        rateItems: [{ id: fee?.id }, { type: "linehaul", amount: 1000 }],
+      }),
+    );
+    await refused(send("POST", "/v1/invoices", { supplementsId: inv.id }), 409, "load-tonu-lines");
+  });
+
+  it("takes an unchanged list of lines without ids on an invoiced load", async () => {
+    const c = await newCustomer();
+    const l = await billable(c.id, 100);
+    await ok(send("POST", "/v1/invoices", { loadId: l.id }), 201);
+    await ok(
+      send("PATCH", `/v1/loads/${l.id}`, {
+        rateItems: [{ type: "other", description: "Guarantee", amount: 100 }],
+      }),
+    );
+    await refused(
+      send("PATCH", `/v1/loads/${l.id}`, {
+        rateItems: [{ type: "other", description: "Guarantee", amount: 101 }],
+      }),
+      409,
+      "load-invoiced",
+    );
+  });
 });

@@ -243,17 +243,19 @@ export async function findRendition(
 type Page = { sha256: string; size: number; mediaType: string; filename: string | null };
 type Attachment = { documentId: string; type: DocumentType; pages: Page[] };
 
-// The documents an email carries (IV3): for each of the customer's required
-// types in its order, the load's documents of that type (a BOL standing in
-// for the POD where the customer allows it).
+// The documents an email carries (IV3): for each load in the invoice's order,
+// for each of the customer's required types in its order, the load's
+// documents of that type (a BOL standing in for that load's POD where the
+// customer allows it). Each is named by the load it is for.
 async function documentsToSend(db: Pick<Tx, "select">, inv: InvoiceRecord, c: CustomerRow) {
-  const all = [];
-  for (const l of inv.loads) all.push(...(await documentsOfLoad(db, l.id)));
-  const out: Array<{ id: string; type: DocumentType }> = [];
-  for (const t of c.requiredDocuments) {
-    let of = all.filter((d) => d.type === t);
-    if (!of.length && t === "pod" && c.podFromBol) of = all.filter((d) => d.type === "bol");
-    for (const d of of) if (!out.some((o) => o.id === d.id)) out.push(d);
+  const out: Array<{ id: string; type: DocumentType; loadNumber: string }> = [];
+  for (const l of inv.loads) {
+    const all = await documentsOfLoad(db, l.id);
+    for (const t of c.requiredDocuments) {
+      let of = all.filter((d) => d.type === t);
+      if (!of.length && t === "pod" && c.podFromBol) of = all.filter((d) => d.type === "bol");
+      for (const d of of) if (!out.some((o) => o.id === d.id)) out.push({ ...d, loadNumber: l.loadNumber });
+    }
   }
   return out;
 }
@@ -297,14 +299,23 @@ const EXT: Record<string, string> = {
 const MERGEABLE = new Set(["application/pdf", "image/jpeg", "image/png"]);
 
 // The file names a delivery sends.
-function fileNames(inv: InvoiceRecord, docs: Attachment[], packaging: "combined" | "separate") {
-  const base = `Invoice-${safe(inv.invoiceNumber)}-Load-${safe(inv.loadNumber)}`;
+function fileNames(
+  inv: InvoiceRecord,
+  docs: Attachment[],
+  packaging: "combined" | "separate",
+  loadOf: Map<string, string>,
+) {
+  const base =
+    inv.loads.length > 1
+      ? `Invoice-${safe(inv.invoiceNumber)}`
+      : `Invoice-${safe(inv.invoiceNumber)}-Load-${safe(inv.loadNumber)}`;
   const names = [`${base}.pdf`];
   for (const [i, d] of docs.entries()) {
     for (const [j, p] of d.pages.entries()) {
       if (packaging === "combined" && MERGEABLE.has(p.mediaType)) continue;
       const part = d.pages.length > 1 ? `-${j + 1}` : "";
-      names.push(`${safe(d.type)}-${safe(inv.loadNumber)}-${i + 1}${part}.${EXT[p.mediaType] ?? "bin"}`);
+      const loadNumber = loadOf.get(d.documentId) ?? inv.loadNumber;
+      names.push(`${safe(d.type)}-${safe(loadNumber)}-${i + 1}${part}.${EXT[p.mediaType] ?? "bin"}`);
     }
   }
   return names;
@@ -398,9 +409,10 @@ export async function sendInvoice(
       );
     }
     if (!ctx.emailOn) throw conflict("email-off", "This tenant cannot send email: no SMTP server is set");
+    const toSend = await documentsToSend(tx, inv, c);
     const docs = await pagesOf(
       tx,
-      (await documentsToSend(tx, inv, c)).map((d) => d.id),
+      toSend.map((d) => d.id),
     );
     const size = rendition.pdf.length + docs.flatMap((d) => d.pages).reduce((sum, p) => sum + p.size, 0);
     if (size > DELIVERY_MAX_BYTES) {
@@ -426,7 +438,7 @@ export async function sendInvoice(
             size: pg.size,
           })),
         ),
-        files: fileNames(inv, docs, c.invoiceAttachments),
+        files: fileNames(inv, docs, c.invoiceAttachments, new Map(toSend.map((d) => [d.id, d.loadNumber]))),
         status: "queued",
         note: input.note ?? null,
       })
@@ -450,7 +462,7 @@ export async function sendInvoice(
         {
           to: address,
           purpose: "invoice",
-          subject: `Invoice ${inv.invoiceNumber} - Load ${inv.loadNumber} - ${brand.name}`,
+          subject: `Invoice ${inv.invoiceNumber} - ${inv.loads.length > 1 ? `${inv.loads.length} loads` : `Load ${inv.loadNumber}`} - ${brand.name}`,
           text: r.text,
           html: r.html,
           attachments: [
@@ -481,7 +493,7 @@ export async function sendInvoice(
       .values({
         ...base,
         packaging: c.invoiceAttachments,
-        files: [`Invoice-${safe(inv.invoiceNumber)}-Load-${safe(inv.loadNumber)}.pdf`],
+        files: fileNames(inv, [], c.invoiceAttachments, new Map()),
         status: "recorded",
         reference: input.reference ?? null,
         sentOn: input.sentOn ?? ctx.today,

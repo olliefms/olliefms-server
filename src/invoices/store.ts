@@ -317,6 +317,15 @@ export async function issueInvoice(
   for (const row of ordered)
     for (const line of await unbilledLines(tx, row.id)) lines.push({ loadId: row.id, row: line });
   const total = lines.reduce((sum, l) => sum + cents(l.row.amount), 0);
+  // A load cancelled as a TONU is billed for the TONU fee only, on any invoice.
+  const tonuBreach = lines.find(
+    (l) => byId.get(l.loadId)?.cancelledAt !== null && ["linehaul", "fuel_surcharge"].includes(l.row.type),
+  );
+  if (tonuBreach) {
+    throw loadTonuLines(
+      "A load cancelled as a TONU is billed for the TONU fee only: remove its linehaul and fuel_surcharge lines",
+    );
+  }
   if (kind === "supplemental" && (!lines.length || total <= 0)) {
     throw conflict409(
       "no-unbilled-lines",

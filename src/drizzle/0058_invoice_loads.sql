@@ -36,7 +36,20 @@ UPDATE "invoice_line" l SET "load_id" = i."load_id" FROM "invoice" i WHERE i."id
 UPDATE "invoice_line" l SET "rate_item_id" = r."id"
   FROM "invoice" i, "load" ld, "load_rate_item" r
   WHERE i."id" = l."invoice_id" AND ld."id" = i."load_id" AND ld."invoice_id" = i."id"
-    AND r."load_id" = ld."id" AND r."position" = l."position";--> statement-breakpoint
+    AND r."load_id" = ld."id" AND r."position" = l."position"
+    AND r."type" = l."type" AND r."amount" = l."amount";--> statement-breakpoint
+-- An invoiced load's lines could not change, so every live line matched. If
+-- one did not, stop here: a live line naming no revenue line would be billed
+-- again and counted twice in percent pay.
+DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM "invoice_line" l JOIN "invoice" i ON i."id" = l."invoice_id"
+      JOIN "load" ld ON ld."invoice_id" = i."id"
+    WHERE l."rate_item_id" IS NULL
+  ) THEN
+    RAISE EXCEPTION 'migration 0058: a live invoice line matches no revenue line of its load; see docs/operations/loads-and-customers.md';
+  END IF;
+END $$;--> statement-breakpoint
 ALTER TABLE "invoice_line" ALTER COLUMN "load_id" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "invoice" DROP COLUMN "load_id";--> statement-breakpoint
 ALTER TABLE "invoice" ADD CONSTRAINT "invoice_kind_known" CHECK ("invoice"."kind" in ('standard', 'summary', 'supplemental'));--> statement-breakpoint

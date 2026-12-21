@@ -757,6 +757,9 @@ export async function updateLoad(
   }
   if (touchesRates) {
     const plan = await planRateItems(tx, id, patch.rateItems as RateItemInput[]);
+    // An unchanged list (ids given or not) is no change, wherever the load stands.
+    if (unchanged(plan.before, plan.planned))
+      plan.planned = plan.before.map((r) => ({ id: r.id, values: r }));
     // A line a live invoice bills stays as it is, wherever the load stands;
     // the others (lines added after billing, for a supplemental invoice) can
     // change (RC3).

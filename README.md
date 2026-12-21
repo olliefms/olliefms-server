@@ -1035,7 +1035,10 @@ filing freezes it; later changes show as "changed since filed" with the
 difference, and filing again records an amendment. For owner-operators
 leased to a carrier that files, the carrier check sets the fuel tax their
 own miles and fuel come to against what the carrier charged (`fuel_tax`
-expenses).
+expenses). The return prints as CSV or PDF, the audit package bundles the
+GPS days, crossings, trip sheets and fuel purchases as CSV files in one ZIP,
+each truck's raw GPS readings download as CSV, and `ifta.due` reminds the
+office 15 days before an unfiled return is due.
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|

@@ -177,6 +177,13 @@ export function presentFigures(p: SignedIn, f: ReturnFigures): ReturnFigures {
   return { ...f, warnings: f.warnings.map(({ expenseId: _, ...w }) => w) };
 }
 
+// What an export may hold beyond the return: crossing times and places and
+// raw GPS readings (positions:read), fuel purchases (expenses:read).
+export const outputAccess = (p: SignedIn) => ({
+  positions: hasScope(p.scopes, SCOPE.positionsRead),
+  expenses: hasScope(p.scopes, SCOPE.expensesRead),
+});
+
 // A filing: to ifta:read, and to ifta:write (who just recorded it).
 export const presentFiling = (p: SignedIn, row: FilingRow) =>
   mayReadIfta(p) || hasScope(p.scopes, SCOPE.iftaWrite)

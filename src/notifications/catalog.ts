@@ -100,6 +100,20 @@ export const NOTIFICATION_TYPES = {
     body: (d) => `${str(d.subject)}: ${str(d.expiresOn)}`,
     path: (_e, d) => str(d.path, "/"),
   },
+  "ifta.due": {
+    scopes: [SCOPE.iftaRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) =>
+      d.stage === "overdue"
+        ? `The ${str(d.quarter)} IFTA return is past due`
+        : `The ${str(d.quarter)} IFTA return is due ${str(d.dueOn)}`,
+    body: (d) =>
+      d.stage === "overdue"
+        ? `It was due on ${str(d.dueOn)} and no filing is recorded. File it, then record the filing.`
+        : "No filing is recorded yet. Clear the return's warnings, file it, then record the filing.",
+    path: (_e, d) => `/ifta/returns/${str(d.quarter)}`,
+  },
   "expense.reviewed": {
     scopes: [SCOPE.expensesReadSelf, SCOPE.expensesRead],
     webhook: true,

@@ -212,6 +212,30 @@ describe("sending (IV1, IV3 to IV5)", () => {
     expect(files.map((f) => f.contentType)).toEqual(["application/pdf", "image/png"]);
   });
 
+  it("sends a summary invoice with each load's own documents, named by load", async () => {
+    const c = await newCustomer({
+      invoiceEmails: ["ap@summary.example"],
+      requiredDocuments: ["pod"],
+      podFromBol: true,
+      invoiceDelivery: { attachments: "separate" },
+    });
+    const a = await billable(c.id);
+    const b = await billable(c.id);
+    await ok(upload({ type: "pod", links: [{ kind: "load", id: a.id }] }, [PNG]), 201);
+    await ok(upload({ type: "bol", links: [{ kind: "load", id: b.id }] }, [PNG]), 201);
+    const inv = await ok(send(owner, "POST", "/v1/invoices", { loadIds: [a.id, b.id] }), 201);
+    const d = await ok(send(owner, "POST", `/v1/invoices/${inv.id}/send`, {}), 201);
+    expect(d.files).toEqual([
+      `Invoice-${inv.invoiceNumber}.pdf`,
+      `pod-${a.loadNumber}-1.png`,
+      `bol-${b.loadNumber}-2.png`,
+    ]);
+    await drain();
+    const mail = sent.find((m) => m.to === "ap@summary.example");
+    expect(mail?.subject).toContain("2 loads");
+    expect(mail?.attachments.filter((x) => !x.cid)).toHaveLength(3);
+  });
+
   it("issues and sends in one call, or on issue when the customer is set to", async () => {
     const auto = await newCustomer({
       invoiceEmails: ["ap@auto.example"],

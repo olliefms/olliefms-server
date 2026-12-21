@@ -125,7 +125,8 @@ export const load = pgTable(
         and (${table.cancelledAt} is not null or ${table.cancelNote} is null)`,
     ),
     check("load_cancel_other_note", sql`${table.cancelReason} <> 'other' or ${table.cancelNote} is not null`),
-    uniqueIndex("load_invoice_unique").on(table.invoiceId),
+    // Several loads share a summary invoice (RC2).
+    index("load_invoice_idx").on(table.invoiceId),
     // A cancelled load is invoiced only for a truck ordered and not used.
     check(
       "load_invoice_after_cancel",
@@ -306,8 +307,13 @@ export const loadNumberCounter = pgTable(
 export const INVOICE_STATUSES = ["issued", "paid", "void"] as const;
 export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
 
-// A bill sent to a customer: for one load for now (summary invoices covering
-// several loads can come later through a link table). Its number is unique
+// standard: one load. summary: several loads of one customer on one bill.
+// supplemental: lines added to loads after they were billed, naming the
+// invoice it supplements (decision RC3).
+export const INVOICE_KINDS = ["standard", "summary", "supplemental"] as const;
+export type InvoiceKind = (typeof INVOICE_KINDS)[number];
+
+// A bill sent to a customer, for the loads its invoice_load rows name. Its number is unique
 // for ever, a voided invoice included, and never reused. The bill-to party and
 // the lines are copied in when it is issued, so changing the customer or the
 // load later never changes an invoice that went out. Voiding keeps the row.
@@ -322,9 +328,9 @@ export const invoice = pgTable(
     customerId: uuid("customer_id")
       .notNull()
       .references(() => customer.id),
-    loadId: uuid("load_id")
-      .notNull()
-      .references((): AnyPgColumn => load.id),
+    kind: text("kind", { enum: INVOICE_KINDS }).notNull().default("standard"),
+    // The invoice a supplemental one adds to; null for any other kind.
+    supplementsId: uuid("supplements_id").references((): AnyPgColumn => invoice.id),
     invoicedOn: date("invoiced_on").notNull(),
     dueOn: date("due_on").notNull(),
     // The customer's payment terms when it was issued (null: due on receipt).
@@ -367,9 +373,12 @@ export const invoice = pgTable(
   },
   (table) => [
     uniqueIndex("invoice_number_unique").on(TENANT_COLUMN, sql`lower(${table.invoiceNumber})`),
-    // A load is on at most one invoice that is not void.
-    uniqueIndex("invoice_load_live").on(table.loadId).where(sql`${table.voidedAt} is null`),
-    index("invoice_load_idx").on(table.loadId),
+    index("invoice_supplements_idx").on(table.supplementsId),
+    check("invoice_kind_known", sql`${table.kind} in (${listOf(INVOICE_KINDS)})`),
+    check(
+      "invoice_supplements_kind",
+      sql`(${table.kind} = 'supplemental') = (${table.supplementsId} is not null)`,
+    ),
     index("invoice_customer_idx").on(table.customerId),
     index("invoice_status_idx").on(table.status),
     index("invoice_number_trgm_idx").using("gin", table.invoiceNumber.op("gin_trgm_ops")),
@@ -389,8 +398,36 @@ export const invoice = pgTable(
   ],
 );
 
-// One line of an invoice, copied from the load's revenue lines when the
-// invoice was issued and never changed after.
+// The loads an invoice bills (decision RC2): one for a standard invoice, one
+// or more for a summary or supplemental one. Written only when the invoice is
+// issued; never changed or deleted after. That a load is on at most one live
+// standard or summary invoice is load.invoice_id, set under the load's lock.
+export const invoiceLoad = pgTable(
+  "invoice_load",
+  {
+    tenantId: tenantId(),
+    invoiceId: uuid("invoice_id")
+      .notNull()
+      .references(() => invoice.id),
+    loadId: uuid("load_id")
+      .notNull()
+      .references((): AnyPgColumn => load.id),
+    // 1 is the first load, in the order the loads were given.
+    position: integer("position").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.invoiceId, t.loadId] }),
+    uniqueIndex("invoice_load_position").on(t.invoiceId, t.position),
+    index("invoice_load_load_idx").on(t.loadId),
+  ],
+);
+
+// One line of an invoice, copied from a load's revenue line when the invoice
+// was issued and never changed after. rate_item_id names the line it bills
+// while that line exists (null for lines issued before migration 0058 on
+// invoices since voided, and once the load's line is removed after a void):
+// a revenue line is billed on at most one invoice that is not void, which the
+// invoice store checks under the load's row lock.
 export const invoiceLine = pgTable(
   "invoice_line",
   {
@@ -400,6 +437,10 @@ export const invoiceLine = pgTable(
     invoiceId: uuid("invoice_id")
       .notNull()
       .references(() => invoice.id, { onDelete: "cascade" }),
+    loadId: uuid("load_id")
+      .notNull()
+      .references((): AnyPgColumn => load.id),
+    rateItemId: uuid("rate_item_id").references((): AnyPgColumn => loadRateItem.id, { onDelete: "set null" }),
     position: integer("position").notNull(),
     type: text("type", { enum: RATE_ITEM_TYPES }).notNull(),
     description: text("description"),
@@ -407,6 +448,8 @@ export const invoiceLine = pgTable(
   },
   (table) => [
     uniqueIndex("invoice_line_position").on(table.invoiceId, table.position),
+    index("invoice_line_rate_item_idx").on(table.rateItemId),
+    index("invoice_line_load_idx").on(table.loadId),
     check("invoice_line_position_range", sql`${table.position} >= 1`),
     check("invoice_line_type_known", sql`${table.type} in (${listOf(RATE_ITEM_TYPES)})`),
   ],

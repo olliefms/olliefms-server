@@ -23,9 +23,14 @@ For whoever sets up and administers an olliefms server. The rules are in
   actual times as `trip`.
 - **Revenue lines**: what the customer pays, line by line (linehaul, fuel
   surcharge, detention, layover, lumper, stop-off, TONU, accessorial, other).
-- **Invoices** (`/v1/invoices`): one per load billed, with a number unique for
-  ever, an invoice date and a due date, and the customer's billing details and
-  the load's revenue lines as they were when it was issued.
+- **Invoices** (`/v1/invoices`): bills, each with a number unique for ever, an
+  invoice date and a due date, and the customer's billing details and the
+  revenue lines as they were when it was issued. A standard invoice bills one
+  load, a summary invoice several loads of one customer, and a supplemental
+  invoice the revenue lines added to an invoice's loads after it was issued
+  (a detention or lumper charge found after billing), numbered after the
+  original (`1001-S1`). Each revenue line shows the live invoice billing it
+  (`billedOn`); a billed line cannot change while that invoice stands.
 
 A load's status is `open`, `cancelled` or `invoiced`. Nothing on the load
 records whether it is dispatched or delivered: its trips say that, so it can
@@ -40,6 +45,30 @@ tables (`customer`, `load`, `load_stop`, `load_rate_item`,
 (`invoice`, `invoice_line`, `invoice_number_counter`) and the customer billing
 fields come with migration 0040. Stop servers running the older version before
 migrating, as usual: an older server writes the invoice columns 0040 removes.
+
+### Upgrading past migration 0058
+
+Migration 0058 changes existing rows, in one transaction, and adds no setting:
+
+- `invoice.load_id` becomes a row in the new `invoice_load` table for each
+  invoice (voided ones included), and every invoice is `kind` `standard`.
+- Each invoice line gets the load it bills (`invoice_line.load_id`) and, for
+  an invoice that is not void, the load's revenue line it bills
+  (`rate_item_id`), matched by position, type and amount (an invoiced load's
+  lines could not change, so they match). A voided invoice's lines name no
+  revenue line. If a live invoice's line matches none, the migration stops
+  with "a live invoice line matches no revenue line" and changes nothing:
+  void that invoice on the older server (or put the load's lines back as
+  billed) and upgrade again.
+- The unique index on `load.invoice_id` becomes a plain index: several loads
+  now point at the same summary invoice.
+
+Stop servers running the older version before migrating: an older server
+reads `invoice.load_id`, which 0058 removes. Clients that read an invoice's
+`load` keep working (it is the first load); `loads` lists them all. To check
+afterwards that every invoice kept its load:
+`select count(*) from invoice i where not exists (select 1 from invoice_load l where l.invoice_id = i.id)`
+answers 0.
 
 ### Upgrading past migration 0040
 

@@ -13,14 +13,24 @@ import { scopeMask } from "./scopeMask.js";
 // dates, bill-to and payment; its lines and total need rates:read as well,
 // as a load's revenue lines do. Writes need loads:invoice (the routes).
 
-export type InvoiceLineView = { id: string; type: string; description: string | null; amount: number };
+export type InvoiceLineView = {
+  id: string;
+  loadId: string;
+  rateItemId: string | null;
+  type: string;
+  description: string | null;
+  amount: number;
+};
 
 export type InvoiceView = {
   id: string;
   invoiceNumber: string;
   status: string;
+  kind: string;
   overdue: boolean;
   load: { id: string; loadNumber: string };
+  loads: Array<{ id: string; loadNumber: string }>;
+  supplements: { id: string; invoiceNumber: string } | null;
   customerId: string;
   invoicedOn: string;
   dueOn: string;
@@ -48,8 +58,11 @@ const BASE = fields<InvoiceView>()(
   "id",
   "invoiceNumber",
   "status",
+  "kind",
   "overdue",
   "load",
+  "loads",
+  "supplements",
   "customerId",
   "invoicedOn",
   "dueOn",
@@ -86,7 +99,10 @@ function viewOf(row: InvoiceRecord, today: string): InvoiceView {
     invoiceNumber: row.invoiceNumber,
     status: row.status,
     overdue: row.status === "issued" && row.dueOn < today,
-    load: { id: row.loadId, loadNumber: row.loadNumber },
+    kind: row.kind,
+    load: { id: row.loads[0]?.id ?? "", loadNumber: row.loads[0]?.loadNumber ?? "" },
+    loads: row.loads.map((l) => ({ id: l.id, loadNumber: l.loadNumber })),
+    supplements: row.supplements,
     customerId: row.customerId,
     invoicedOn: row.invoicedOn,
     dueOn: row.dueOn,
@@ -109,6 +125,8 @@ function viewOf(row: InvoiceRecord, today: string): InvoiceView {
     },
     lines: row.lines.map((l) => ({
       id: l.id,
+      loadId: l.loadId,
+      rateItemId: l.rateItemId,
       type: l.type,
       description: l.description,
       amount: Number(l.amount),

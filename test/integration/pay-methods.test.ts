@@ -346,6 +346,19 @@ describe("pay methods (settlements ST2 to ST4)", () => {
       percent: { loads: [{ source: "invoice" }], amount: 600 },
     });
     expect(trip.loadRevenue).toMatchObject([{ source: "invoice", revenue: 1200 }]);
+    // A charge added after billing counts once, unbilled or on its supplemental invoice.
+    const [billed] = (await ok(send(owner, "GET", `/v1/loads/${l.id}`))).rateItems as Array<{ id: string }>;
+    await ok(
+      send(owner, "PATCH", `/v1/loads/${l.id}`, {
+        rateItems: [{ id: billed?.id }, { type: "linehaul", description: "Rate correction", amount: 200 }],
+      }),
+    );
+    trip = await ok(send(owner, "GET", `/v1/trips/${trip.id}`));
+    expect(payOf(trip)).toMatchObject({ percent: { amount: 700 } });
+    const original = (await ok(send(owner, "GET", `/v1/loads/${l.id}`))).invoice as { id: string };
+    await ok(send(owner, "POST", "/v1/invoices", { supplementsId: original.id }), 201);
+    trip = await ok(send(owner, "GET", `/v1/trips/${trip.id}`));
+    expect(payOf(trip)).toMatchObject({ percent: { amount: 700 } });
   });
 
   it("pays a TONU under percent pay from the load's TONU revenue only", async () => {

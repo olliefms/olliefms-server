@@ -383,11 +383,13 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "all",
   },
   [SCOPE.iftaRead]: {
-    description: "Read the IFTA profile, miles per state and province, crossings and trip sheets",
+    description:
+      "Read the IFTA profile, miles per state and province, crossings, trip sheets, tax rates, quarterly returns, filings and the carrier check",
     reach: "all",
   },
   [SCOPE.iftaWrite]: {
-    description: "Set the IFTA profile, keep trip sheets and recompute miles from positions",
+    description:
+      "Set the IFTA profile, keep trip sheets, recompute miles from positions and record filed returns",
     reach: "all",
   },
 

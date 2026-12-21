@@ -3,7 +3,7 @@ import type { Db } from "../db/client.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
-import { prunePositions } from "./store.js";
+import { iftaKeepFromFilings, prunePositions } from "./store.js";
 
 // The positions.prune job: deletes positions older than
 // POSITION_RETENTION_DAYS, a batch at a time, and queues itself again: at once
@@ -28,7 +28,8 @@ export function pruneHandler(db: Db, config: PositionsConfig): JobHandler {
     async run() {
       if (config.retentionDays === 0) return;
       const cutoff = new Date(Date.now() - config.retentionDays * DAY_MS);
-      const gone = await prunePositions(db, cutoff, BATCH);
+      const keepFrom = await iftaKeepFromFilings(db, new Date());
+      const gone = await prunePositions(db, cutoff, BATCH, keepFrom);
       await queuePrune(db, gone >= BATCH ? new Date() : new Date(Date.now() + DAY_MS));
     },
   };

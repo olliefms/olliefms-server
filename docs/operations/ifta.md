@@ -1,9 +1,11 @@
 # IFTA fuel tax
 
 The admin and deployer guide to IFTA: miles per state and province, worked
-out from positions, and the trip sheets that correct them. The decisions are
-IF1 to IF16 in the IFTA decisions record (2026-12-21). The quarterly return
-(tax rates, fuel, filing) and its exports come in later releases.
+out from positions, the trip sheets that correct them, tax rates, the
+quarterly return, its filings, and the check of a carrier's fuel-tax
+charges. The decisions are IF1 to IF16 in the IFTA decisions record
+(2026-12-21). CSV and PDF exports, the audit package and the due-date
+reminder come in a later release.
 
 Upgrading runs migration 0064 (`0064_ifta_distance`), which adds
 `ifta_profile`, `ifta_gps_day`, `ifta_gps_miles`, `ifta_crossing`,
@@ -70,6 +72,112 @@ for the return and IRP.
 with each truck's `coverage` (only `own` trucks go on the fleet's return);
 `GET /v1/ifta/trucks/{id}/days?from=&to=` the days behind them.
 
+## Tax rates (instance operators)
+
+Rates are public and the same for every tenant, so the instance keeps one
+table, `ifta_rate`, loaded by whoever runs the server:
+
+```
+olliefms ifta rates import rates-2026-Q4.csv
+olliefms ifta rates list --quarter 2026-Q4
+```
+
+The CSV has a header and one line per quarter, jurisdiction and fuel type:
+
+```
+quarter,jurisdiction,fuel_type,rate,surcharge
+2026-Q4,KY,diesel,0.2460,0.1050
+2026-Q4,TN,diesel,0.2700,
+```
+
+`rate` and `surcharge` are US dollars per US gallon: the US column of the
+quarterly IFTA tax rate matrix (published by IFTA, Inc. each quarter).
+`fuel_type` is `diesel` or `gasoline`; `surcharge` may be empty. Every line
+is checked before any is written; a rate already held is replaced. The
+import is audited (`admin_audit`, command `ifta rates import`) and applies
+to the whole instance whatever `--tenant` says. Load each quarter's rates
+before fleets file it: a jurisdiction with no rate shows a `missing_rate`
+warning and no tax. Tenants read them at `GET /v1/ifta/rates?quarter=`.
+
+Upgrading runs migration 0065 (`0065_ifta_return`), which adds `ifta_rate`
+(an instance table, no tenant) and `ifta_return` (tenant row-level
+security), and the expense category `fuel_tax`.
+
+## The quarterly return
+
+`GET /v1/ifta/returns/{quarter}` (for example `2026-Q4`) answers the live
+draft, worked out now:
+
+- **Trucks**: those with `iftaCoverage` `own` today (not as it was during
+  the quarter: changing a truck's coverage changes the drafts of earlier
+  quarters too, and a filed quarter then shows `changed_since_filed`), with
+  miles or fuel in the quarter.
+- **Miles**: their miles per jurisdiction (GPS days and trip sheets, as
+  above), whole numbers.
+- **Fuel**: expenses in category `fuel`, `fuelType` `diesel` or `gasoline`,
+  submitted or approved (not rejected or voided), on one of those trucks,
+  with `incurredOn` in the quarter. Litres become US gallons. DEF and reefer
+  fuel are left out. Fuel with no `fuelType` counts as diesel, with a
+  warning. A truck burns gasoline when all its typed fuel that quarter was
+  gasoline, else diesel; fuel of its other type (gasoline in a diesel
+  truck) has no miles to set against and is left out, with a warning.
+- **MPG** per fuel type: all its miles (non-member jurisdictions and exempt
+  miles included) over all its gallons, to 2 places.
+- **Per member jurisdiction**: taxable gallons = taxable miles / MPG;
+  tax-paid gallons = gallons bought there; net = taxable - tax-paid; tax =
+  net x rate (negative: a credit); surcharge = taxable gallons x surcharge
+  (never credited); due = tax + surcharge. The total due is what goes on
+  the base state's return (before any interest or penalty for filing late,
+  which the base state works out).
+
+The draft lists warnings to clear before filing: fuel with no state, no
+quantity, no truck or no fuel type; fuel of a truck's other fuel type; fuel bought somewhere the truck had no miles that day
+or the days either side (a mistyped state, or a card used on the wrong
+truck); fuel on a truck with no miles; miles with no fuel; estimated miles
+and track jumps per truck; a missing rate; and an `own` truck of 2 axles and
+26,000 lb or less (not an IFTA qualified vehicle on its own). A warning
+names its fuel expense's id only to callers with `expenses:read`.
+
+The draft is read in one snapshot (repeatable read), so miles and fuel are
+consistent with each other.
+
+## Filing and amendments
+
+The server does not file: file in the base state's portal, then record it
+with `POST /v1/ifta/returns/{quarter}/filings {filedOn, confirmation?,
+amountPaid?, notes?}`. That freezes the draft as it stood. From then on the
+return shows `status` `filed`, or `changed_since_filed` with the difference
+line by line once late positions, a trip sheet, a fuel expense or a rate
+changes it: what an amended return needs. Recording another filing of the
+same quarter freezes the next version (an amendment); earlier versions stay
+at `GET /v1/ifta/returns/{quarter}/filings/{version}`.
+
+A filing is refused (409 `ifta-state`) while a jurisdiction on the return
+has no rate loaded, and when it would repeat the latest version exactly
+(same day, same figures). `filedOn` must be after the quarter and not in the
+future, and a quarter older than the 52-month record period can't be filed
+(400). While a filing reads its figures, the `ifta.distance` job waits, so
+a filing never freezes half a recompute.
+
+A filing also sets how long its records are kept: until 4 years after the
+later of the due date and the filing date (`keepUntil`). A return filed late
+keeps its quarter's positions past the usual 52 months.
+
+## Leased owner-operators: checking the carrier's charges
+
+A truck with `iftaCoverage` `carrier` is left out of the fleet's return:
+its carrier files. Record what the carrier charges for fuel tax (usually a
+deduction on the settlement) as expenses in category `fuel_tax` on the
+truck. `GET /v1/ifta/carrier-check/{quarter}` then shows, per such truck,
+what its own miles and fuel come to (the same computation, with the truck's
+own MPG and the instance's rates), what the carrier charged, and the
+difference. A charge counts its approved amount when it was approved in
+part. The charges themselves need `expenses:read`.
+
+Expense amounts are positive, so a month where the carrier passed back a
+credit can't be recorded as a negative charge yet: record the month's net
+charge, and leave a credit month out with a note on the next charge.
+
 ## Trip sheets
 
 A trip sheet (`/v1/ifta/trip-sheets`) is the distance record a driver or the
@@ -105,8 +213,8 @@ return's due date and its filing date, and for GPS-based records the
 readings themselves. While a tenant has an IFTA profile, `positions.prune`
 keeps the positions of its `own` trucks for 52 months (a position is at most
 3 months before its quarter ends, the return is due a month later, plus 4
-years). A return filed late needs the positions kept longer: set
-`POSITION_RETENTION_DAYS` above 52 months, or 0, if that happens. GPS days
+years). A return recorded as filed late keeps its quarter's positions until
+4 years after the filing date. GPS days
 and crossings are never pruned. Size the database for roughly 150,000 to
 180,000 positions a long-haul truck a year (one a minute over 2,500 to 3,000
 driving hours), about 200 bytes each with indexes, kept for 52 months: some
@@ -126,3 +234,9 @@ to build and block position writes meanwhile: run it in a quiet hour.
   wrong.
 - Multi-instance: the job takes a per-tenant advisory lock while it rewrites
   days, so two instances never rewrite the same tenant at once.
+- `ifta_return` rows are the filings, one per quarter and version, with the
+  figures as filed in `figures`; never edit or delete one (record an
+  amendment instead). `ifta_rate` holds the instance's rates.
+- A return that looks wrong: read its `warnings` first. Fuel totals come
+  from expenses, so fix the expense (its state, quantity, truck or fuel
+  type) rather than the return.

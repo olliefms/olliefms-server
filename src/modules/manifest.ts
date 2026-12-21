@@ -57,6 +57,7 @@ export const RESERVED_NAMES = new Set([
   "documents",
   "notifications",
   "compliance",
+  "ifta",
 ]);
 
 const fn = z.custom<(...args: never[]) => unknown>((v) => typeof v === "function", "must be a function");

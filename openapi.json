@@ -5432,6 +5432,7 @@
               "permit",
               "insurance",
               "wash",
+              "fuel_tax",
               "other"
             ]
           },
@@ -8540,6 +8541,7 @@
               "permit",
               "insurance",
               "wash",
+              "fuel_tax",
               "other"
             ]
           },
@@ -8815,6 +8817,7 @@
               "permit",
               "insurance",
               "wash",
+              "fuel_tax",
               "other"
             ]
           },
@@ -8984,6 +8987,7 @@
               "permit",
               "insurance",
               "wash",
+              "fuel_tax",
               "other"
             ]
           },
@@ -12586,6 +12590,329 @@
           }
         },
         "additionalProperties": false
+      },
+      "IftaReturn": {
+        "type": "object",
+        "properties": {
+          "quarter": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["draft", "filed", "changed_since_filed"]
+          },
+          "draft": {
+            "$ref": "#/components/schemas/IftaReturnFigures"
+          },
+          "filed": {
+            "$ref": "#/components/schemas/IftaFiling"
+          },
+          "changedSinceFiled": {
+            "type": ["object", "null"],
+            "properties": {
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "jurisdiction": {
+                      "type": "string"
+                    },
+                    "fuelType": {
+                      "type": "string",
+                      "enum": ["diesel", "gasoline"]
+                    },
+                    "totalMiles": {
+                      "type": "integer"
+                    },
+                    "taxableMiles": {
+                      "type": "integer"
+                    },
+                    "taxPaidGallons": {
+                      "type": "integer"
+                    },
+                    "due": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "jurisdiction",
+                    "fuelType",
+                    "totalMiles",
+                    "taxableMiles",
+                    "taxPaidGallons",
+                    "due"
+                  ]
+                }
+              },
+              "totalDue": {
+                "type": "number"
+              }
+            },
+            "required": ["lines", "totalDue"],
+            "description": "The draft less the latest filing, line by line: what an amendment would change"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "integer"
+                },
+                "filedOn": {
+                  "type": "string"
+                }
+              },
+              "required": ["version", "filedOn"]
+            }
+          }
+        },
+        "required": ["quarter", "status", "draft", "filed", "changedSinceFiled", "versions"]
+      },
+      "IftaReturnFigures": {
+        "type": "object",
+        "properties": {
+          "quarter": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "dueOn": {
+            "type": "string"
+          },
+          "baseJurisdiction": {
+            "type": ["string", "null"]
+          },
+          "trucks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fuel": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fuelType": {
+                  "type": "string",
+                  "enum": ["diesel", "gasoline"]
+                },
+                "trucks": {
+                  "type": "integer"
+                },
+                "totalMiles": {
+                  "type": "integer"
+                },
+                "taxableMiles": {
+                  "type": "integer"
+                },
+                "gallons": {
+                  "type": "integer"
+                },
+                "mpg": {
+                  "type": ["number", "null"]
+                }
+              },
+              "required": ["fuelType", "trucks", "totalMiles", "taxableMiles", "gallons", "mpg"]
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "jurisdiction": {
+                  "type": "string"
+                },
+                "fuelType": {
+                  "type": "string",
+                  "enum": ["diesel", "gasoline"]
+                },
+                "member": {
+                  "type": "boolean"
+                },
+                "totalMiles": {
+                  "type": "integer"
+                },
+                "taxableMiles": {
+                  "type": "integer"
+                },
+                "estimatedMiles": {
+                  "type": "integer"
+                },
+                "taxableGallons": {
+                  "type": "integer"
+                },
+                "taxPaidGallons": {
+                  "type": "integer"
+                },
+                "netTaxableGallons": {
+                  "type": "integer",
+                  "description": "Negative: a credit"
+                },
+                "rate": {
+                  "type": ["number", "null"],
+                  "description": "US dollars per gallon; null: no rate held"
+                },
+                "surchargeRate": {
+                  "type": ["number", "null"]
+                },
+                "tax": {
+                  "type": "number"
+                },
+                "surcharge": {
+                  "type": "number"
+                },
+                "due": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "jurisdiction",
+                "fuelType",
+                "member",
+                "totalMiles",
+                "taxableMiles",
+                "estimatedMiles",
+                "taxableGallons",
+                "taxPaidGallons",
+                "netTaxableGallons",
+                "rate",
+                "surchargeRate",
+                "tax",
+                "surcharge",
+                "due"
+              ]
+            }
+          },
+          "totalMiles": {
+            "type": "integer"
+          },
+          "taxableMiles": {
+            "type": "integer"
+          },
+          "gallons": {
+            "type": "integer"
+          },
+          "tax": {
+            "type": "number"
+          },
+          "surcharge": {
+            "type": "number"
+          },
+          "totalDue": {
+            "type": "number",
+            "description": "Negative: a refund or credit"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "description": "missing_rate, fuel_without_jurisdiction, fuel_unknown_jurisdiction, fuel_without_quantity, fuel_without_truck, fuel_where_truck_was_not, fuel_without_miles, miles_without_fuel, estimated_miles, jumps, not_qualified"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "truckId": {
+                  "type": "string"
+                },
+                "expenseId": {
+                  "type": "string"
+                },
+                "jurisdiction": {
+                  "type": "string"
+                },
+                "fuelType": {
+                  "type": "string",
+                  "enum": ["diesel", "gasoline"]
+                }
+              },
+              "required": ["code", "message"]
+            }
+          }
+        },
+        "required": [
+          "quarter",
+          "from",
+          "to",
+          "dueOn",
+          "baseJurisdiction",
+          "trucks",
+          "fuel",
+          "lines",
+          "totalMiles",
+          "taxableMiles",
+          "gallons",
+          "tax",
+          "surcharge",
+          "totalDue",
+          "warnings"
+        ],
+        "description": "Worked out now from miles, fuel and rates"
+      },
+      "IftaFiling": {
+        "type": ["object", "null"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "quarter": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "description": "1: the original; later versions are amendments"
+          },
+          "filedOn": {
+            "type": "string"
+          },
+          "confirmation": {
+            "type": ["string", "null"]
+          },
+          "amountPaid": {
+            "type": ["number", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "keepUntil": {
+            "type": "string",
+            "description": "Its records are kept until this day (IF14)"
+          },
+          "filedBy": {
+            "type": ["string", "null"]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "figures": {
+            "$ref": "#/components/schemas/IftaReturnFigures"
+          }
+        },
+        "required": [
+          "id",
+          "quarter",
+          "version",
+          "filedOn",
+          "confirmation",
+          "amountPaid",
+          "notes",
+          "keepUntil",
+          "filedBy",
+          "createdAt",
+          "figures"
+        ],
+        "description": "The latest filing, if any"
       },
       "Trip": {
         "type": "object",
@@ -50361,6 +50688,7 @@
                 "permit",
                 "insurance",
                 "wash",
+                "fuel_tax",
                 "other"
               ]
             },
@@ -66640,6 +66968,941 @@
           }
         ],
         "x-required-scopes": ["olliefms:ifta:write"]
+      }
+    },
+    "/v1/ifta/rates": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.rates.list",
+        "summary": "The instance's IFTA tax rates for a quarter",
+        "description": "Loaded by the operator with `olliefms ifta rates import`; the same for every tenant.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "2026-Q4"
+            },
+            "required": true,
+            "name": "quarter",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "quarter": {
+                            "type": "string"
+                          },
+                          "jurisdiction": {
+                            "type": "string"
+                          },
+                          "fuelType": {
+                            "type": "string",
+                            "enum": ["diesel", "gasoline"]
+                          },
+                          "rate": {
+                            "type": "number"
+                          },
+                          "surcharge": {
+                            "type": "number"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": ["quarter", "jurisdiction", "fuelType", "rate", "surcharge", "updatedAt"]
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A quarter that is not YYYY-Qn (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
+      }
+    },
+    "/v1/ifta/returns/{quarter}": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.returns.get",
+        "summary": "A quarter's return: the live draft, the latest filing and what changed since",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "2026-Q4"
+            },
+            "required": true,
+            "name": "quarter",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The return",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IftaReturn"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A quarter that is not YYYY-Qn (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
+      }
+    },
+    "/v1/ifta/returns/{quarter}/filings": {
+      "post": {
+        "tags": ["ifta"],
+        "operationId": "ifta.returns.file",
+        "summary": "Record that the quarter's return was filed",
+        "description": "Freezes the live draft as the next version: the first filing is the original return, each later one an amendment. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "2026-Q4"
+            },
+            "required": true,
+            "name": "quarter",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "filedOn": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "The day the return was filed, YYYY-MM-DD"
+                  },
+                  "confirmation": {
+                    "type": ["string", "null"],
+                    "maxLength": 200
+                  },
+                  "amountPaid": {
+                    "type": ["number", "null"],
+                    "minimum": -10000000,
+                    "maximum": 10000000
+                  },
+                  "notes": {
+                    "type": ["string", "null"],
+                    "maxLength": 2000
+                  }
+                },
+                "required": ["filedOn"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Filed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IftaFiling"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "validation",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "IFTA is not set up (ifta-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:write"]
+      }
+    },
+    "/v1/ifta/returns/{quarter}/filings/{version}": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.returns.filing",
+        "summary": "One filed version of a quarter's return, as filed",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "2026-Q4"
+            },
+            "required": true,
+            "name": "quarter",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "required": true,
+            "name": "version",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The filing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IftaFiling"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A quarter that is not YYYY-Qn (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not-found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
+      }
+    },
+    "/v1/ifta/carrier-check/{quarter}": {
+      "get": {
+        "tags": ["ifta"],
+        "operationId": "ifta.carrierCheck",
+        "summary": "For trucks whose carrier files: the fuel tax their miles and fuel come to, against what was charged",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "2026-Q4"
+            },
+            "required": true,
+            "name": "quarter",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One entry per carrier-reported truck",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "truckId": {
+                            "type": "string"
+                          },
+                          "unitNumber": {
+                            "type": "string"
+                          },
+                          "expected": {
+                            "type": "number",
+                            "description": "Fuel tax the truck's own miles and fuel come to"
+                          },
+                          "charged": {
+                            "type": "number",
+                            "description": "fuel_tax expenses on the truck in the quarter"
+                          },
+                          "difference": {
+                            "type": "number",
+                            "description": "charged - expected: positive, the carrier charged more"
+                          },
+                          "charges": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "incurredOn": {
+                                  "type": "string"
+                                },
+                                "amount": {
+                                  "type": "number"
+                                },
+                                "vendor": {
+                                  "type": ["string", "null"]
+                                }
+                              },
+                              "required": ["id", "incurredOn", "amount", "vendor"]
+                            },
+                            "description": "Shown with expenses:read"
+                          },
+                          "figures": {
+                            "$ref": "#/components/schemas/IftaReturnFigures"
+                          }
+                        },
+                        "required": [
+                          "truckId",
+                          "unitNumber",
+                          "expected",
+                          "charged",
+                          "difference",
+                          "charges",
+                          "figures"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A quarter that is not YYYY-Qn (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:ifta:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:ifta:read"]
       }
     },
     "/v1/trips": {

@@ -2,6 +2,7 @@ import type { Principal, SignedIn } from "../core/auth/principal.js";
 import { hasScope, SCOPE } from "../core/auth/scopes.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
+import { type CarrierCheck, type FilingRow, IFTA_RETURN_KIND, type ReturnFigures } from "../ifta/returns.js";
 import {
   IFTA_PROFILE_KIND,
   IFTA_SHEET_KIND,
@@ -14,11 +15,16 @@ import { fields, internal, present } from "./present.js";
 import type { FieldSet } from "./types.js";
 
 // Who may see and change IFTA records (decision IF16).
-// - ifta:read reads the profile, miles per jurisdiction, GPS days and trip
-//   sheets. Where a truck crossed a border (latitude, longitude) is a
-//   position, so it is shown only with positions:read too; without it a
-//   crossing shows its time, jurisdictions and odometer.
-// - ifta:write sets the profile, keeps trip sheets and asks for a recompute.
+// - ifta:read reads the profile, miles per jurisdiction, GPS days, trip
+//   sheets, rates, returns, filings and the carrier check. When and where a
+//   truck crossed a border, and a day's first and last fix, are positions,
+//   so they are shown only with positions:read too; without it a crossing
+//   shows its jurisdictions and odometer.
+// - The carrier check's charges (expense ids, vendors, amounts), and the
+//   expense ids in a return's warnings, need expenses:read; totals are part
+//   of the return and the check.
+// - ifta:write sets the profile, keeps trip sheets, asks for a recompute and
+//   records filings.
 
 export const mayReadIfta = (p: SignedIn) => hasScope(p.scopes, SCOPE.iftaRead);
 
@@ -164,9 +170,45 @@ export function presentTruckDays(p: SignedIn, days: TruckDay[]) {
   }));
 }
 
+// A return's figures. Its warnings name fuel expenses; without
+// expenses:read they keep their message but not the expense's id.
+export function presentFigures(p: SignedIn, f: ReturnFigures): ReturnFigures {
+  if (hasScope(p.scopes, SCOPE.expensesRead)) return f;
+  return { ...f, warnings: f.warnings.map(({ expenseId: _, ...w }) => w) };
+}
+
+// A filing: to ifta:read, and to ifta:write (who just recorded it).
+export const presentFiling = (p: SignedIn, row: FilingRow) =>
+  mayReadIfta(p) || hasScope(p.scopes, SCOPE.iftaWrite)
+    ? {
+        id: row.id,
+        quarter: row.quarter,
+        version: row.version,
+        filedOn: row.filedOn,
+        confirmation: row.confirmation,
+        amountPaid: row.amountPaid === null ? null : Number(row.amountPaid),
+        notes: row.notes,
+        keepUntil: row.keepUntil,
+        filedBy: row.filedBy,
+        createdAt: row.createdAt.toISOString(),
+        figures: presentFigures(p, row.figures as ReturnFigures),
+      }
+    : null;
+
+export const presentCarrierCheck = (p: SignedIn, rows: CarrierCheck[]) => {
+  if (!mayReadIfta(p)) return [];
+  const charges = hasScope(p.scopes, SCOPE.expensesRead);
+  return rows.map((r) => ({
+    ...r,
+    figures: presentFigures(p, r.figures),
+    charges: charges ? r.charges : [],
+  }));
+};
+
 const visible = (p: Principal) => p.kind !== "anonymous" && hasScope(p.scopes, SCOPE.iftaRead);
 registerEventVisibility(IFTA_PROFILE_KIND, visible);
 registerEventVisibility(IFTA_SHEET_KIND, visible);
+registerEventVisibility(IFTA_RETURN_KIND, visible);
 registerChangeView<ProfileView>(IFTA_PROFILE_KIND, {
   view: (row) => ({
     baseJurisdiction: row.baseJurisdiction,

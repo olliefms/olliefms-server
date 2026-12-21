@@ -90,8 +90,8 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `maintenance:write:self` | `olliefms:maintenance:write:self` | own | O F V T | in use | Report a defect on own truck or a trailer hooked to it, and acknowledge open ones |
 | `compliance:read` | `olliefms:compliance:read` | all | O F D S | in use | Unmask a driver's date of birth and licence number; read permits, filings and insurance records |
 | `compliance:write` | `olliefms:compliance:write` | all | O F S | in use | Create, update, renew and archive permits, filings and insurance records |
-| `ifta:read` | `olliefms:ifta:read` | all | O F B S | in use | Read the IFTA profile, miles per state and province, crossings and trip sheets |
-| `ifta:write` | `olliefms:ifta:write` | all | O F B S | in use | Set the IFTA profile, keep trip sheets and recompute miles from positions |
+| `ifta:read` | `olliefms:ifta:read` | all | O F B S | in use | Read the IFTA profile, miles per state and province, crossings, trip sheets, tax rates, quarterly returns, filings and the carrier check |
+| `ifta:write` | `olliefms:ifta:write` | all | O F B S | in use | Set the IFTA profile, keep trip sheets, recompute miles from positions and record filed returns |
 | `hos:read` | `olliefms:hos:read` | all | - | backlog | Deferred: read hours-of-service records |
 | `hos:write` | `olliefms:hos:write` | all | - | backlog | Deferred: write hours-of-service records |
 | `hos:read:self` | `olliefms:hos:read:self` | own | - | backlog | Deferred: read own hours-of-service records |

@@ -709,7 +709,7 @@ reserveHeld, costPercent, chargebackPercent, per customer). A debtor's payment t
 
 ## Expenses
 
-One ledger for every cost: `category` fuel|toll|scale|lumper|parking|repair|parts|supplies|permit|wash|other. GET
+One ledger for every cost: `category` fuel|toll|scale|lumper|parking|repair|parts|supplies|permit|insurance|wash|fuel_tax|other. GET
 /v1/expenses (cursor pages, oldest first; filters `status` submitted|approved|rejected|voided, `category`, `driverId`,
 `truckId`, `trailerId`, `tripId`, `loadId`, `paidBy`, `chargeTo`, `billable`, `from`/`to` on `incurredOn`;
 `status=submitted` is the review queue) and GET /v1/expenses/{id} need `expenses:read`, or `expenses:read:self` for
@@ -854,15 +854,29 @@ in IFTA), licenseRecordId? (an ifta_license compliance record), notes?}`, answer
 per jurisdiction in the fleet's time zone, gaps over 10 minutes counted in a straight line or by odometer and marked
 estimated, border crossings) and own trucks' positions are kept 52 months whatever POSITION_RETENTION_DAYS says. GET
 /v1/ifta/distance?from=&to=&truckId= (at most 400 days) `{items: [{truckId, jurisdiction, member, miles, exemptMiles,
-taxableMiles, estimatedMiles, gpsMiles, tripSheetMiles}]}`; GET /v1/ifta/trucks/{id}/days?from=&to= `{items: [{day,
-source gps|trip_sheet, tripSheetId?, fixes, gaps, miles, estimatedMiles, odometerMiles, odometerStart?, odometerEnd?,
+taxableMiles, estimatedMiles, gpsMiles, tripSheetMiles, coverage}]}`; GET /v1/ifta/trucks/{id}/days?from=&to= `{items: [{day,
+source gps|trip_sheet, tripSheetId?, fixes, gaps, jumps, miles, estimatedMiles, odometerMiles, odometerStart?, odometerEnd?,
 firstFixAt?, lastFixAt?, jurisdictions: [{jurisdiction, miles, estimatedMiles}], crossings: [{at, from, to, odometer?,
-estimated, lat?, lng?}]}]}` (lat and lng need `positions:read` too); POST /v1/ifta/distance/recompute `{from, to,
+estimated, lat?, lng?}]}]}` (crossing at, lat and lng and the fix times need `positions:read` too); POST /v1/ifta/distance/recompute `{from, to,
 truckId?}` (202). Trip sheets GET|POST /v1/ifta/trip-sheets, GET|PATCH /v1/ifta/trip-sheets/{id} `{truckId, driverId?,
 startOn, endOn (same quarter), origin?, destination?, route?, odometerStart?, odometerEnd?, notes?, lines:
 [{jurisdiction, miles, exemptMiles, exemptReason? (needed with exempt miles)}], archived?}`: a live sheet replaces the
 truck's GPS days it covers and counts in the range holding its endOn; two live sheets of a truck never share a day
-(409 `ifta-state`). Events `ifta_profile.created|updated`, `ifta_trip_sheet.created|updated`, shown to `ifta:read`.
+(409 `ifta-state`). GET /v1/ifta/rates?quarter=YYYY-Qn (instance-wide, loaded by `olliefms ifta rates import`)
+`{items: [{quarter, jurisdiction, fuelType diesel|gasoline, rate, surcharge}]}`. GET /v1/ifta/returns/{quarter}
+`{quarter, status draft|filed|changed_since_filed, draft, filed?, changedSinceFiled? {lines: [{jurisdiction, fuelType,
+totalMiles, taxableMiles, taxPaidGallons, due}], totalDue}, versions}`, draft and filed.figures being `{quarter, from,
+to, dueOn, baseJurisdiction, trucks, fuel: [{fuelType, trucks, totalMiles, taxableMiles, gallons, mpg}], lines:
+[{jurisdiction, fuelType, member, totalMiles, taxableMiles, estimatedMiles, taxableGallons, taxPaidGallons,
+netTaxableGallons, rate?, surchargeRate?, tax, surcharge, due}], totalMiles, taxableMiles, gallons, tax, surcharge,
+totalDue, warnings: [{code, message, truckId?, expenseId?, jurisdiction?, fuelType?}]}`; fuel comes from `fuel` expenses
+(diesel or gasoline, not rejected or voided) on `own` trucks. POST /v1/ifta/returns/{quarter}/filings (`ifta:write`)
+`{filedOn, confirmation?, amountPaid?, notes?}` freezes the draft as the next version (2+ = amendments; 409 `ifta-state`
+while a rate is missing or when it repeats the latest version); GET
+/v1/ifta/returns/{quarter}/filings/{version}. GET /v1/ifta/carrier-check/{quarter} `{items: [{truckId, unitNumber,
+expected, charged, difference, charges (need expenses:read), figures}]}` for `carrier` trucks, charged being their
+`fuel_tax` expenses. Events `ifta_profile.created|updated`, `ifta_trip_sheet.created|updated`, `ifta_return.filed`,
+shown to `ifta:read`.
 
 Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:

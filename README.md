@@ -1025,17 +1025,30 @@ the split. Gaps in the positions are counted and marked, border crossings are
 logged, and a trip sheet entered by hand replaces the GPS days it covers, with
 exempt miles and the reason. Each truck says who reports its fuel tax: this
 fleet (`own`), the carrier it is leased onto (`carrier`), or nobody (`none`).
-The quarterly return comes next.
+
+The quarterly return is worked out live from those miles, fuel expenses and
+the tax rates the operator loads for the whole instance (`olliefms ifta rates
+import <csv>`): MPG per fuel type, taxable and tax-paid gallons, tax and
+surcharge per state and province, and warnings to clear first (fuel bought
+where the truck never was, missing rates, estimated miles). Recording a
+filing freezes it; later changes show as "changed since filed" with the
+difference, and filing again records an amendment. For owner-operators
+leased to a carrier that files, the carrier check sets the fuel tax their
+own miles and fuel come to against what the carrier charged (`fuel_tax`
+expenses).
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|
 | Read profile, miles, days, trip sheets (`ifta:read`) | yes | yes | no | yes | yes | no |
-| Set the profile, keep trip sheets, recompute (`ifta:write`) | yes | yes | no | yes | yes | no |
+| Read returns, filings, rates, carrier check (`ifta:read`) | yes | yes | no | yes | yes | no |
+| Set the profile, keep trip sheets, recompute, record filings (`ifta:write`) | yes | yes | no | yes | yes | no |
 
 No settings. With a profile, positions of trucks reported in the fleet's own
 return are kept 52 months (the IFTA record period) whatever
-`POSITION_RETENTION_DAYS` says. Migration 0064 adds the tables and three
-truck columns. The admin guide: [docs/operations/ifta.md](docs/operations/ifta.md).
+`POSITION_RETENTION_DAYS` says, and a quarter filed late until 4 years after
+its filing. Migration 0064 adds the distance tables and three truck columns;
+0065 adds the rate table, filings and the `fuel_tax` expense category. Load
+each quarter's rates with `olliefms ifta rates import`. The admin guide: [docs/operations/ifta.md](docs/operations/ifta.md).
 
 ## Modules
 

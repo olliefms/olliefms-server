@@ -24,6 +24,7 @@ import { expense } from "./expense.js";
 import { load, loadStop } from "./load.js";
 import { maintenanceDefect, maintenanceRecord } from "./maintenance.js";
 import { principal } from "./principal.js";
+import { scaleTicket } from "./scaleTicket.js";
 import { tenantId } from "./tenant.js";
 import { terminal } from "./terminal.js";
 import { trip, tripStop } from "./trip.js";
@@ -222,6 +223,8 @@ export const documentLink = pgTable(
     complianceRecordId: uuid("compliance_record_id").references(() => complianceRecord.id, {
       onDelete: "cascade",
     }),
+    // A photo of a scale ticket (SC13). It reaches what the ticket's trip does.
+    scaleTicketId: uuid("scale_ticket_id").references(() => scaleTicket.id, { onDelete: "cascade" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -239,16 +242,19 @@ export const documentLink = pgTable(
     index("document_link_compliance_record_idx")
       .on(table.complianceRecordId)
       .where(sql`${table.complianceRecordId} is not null`),
+    index("document_link_scale_ticket_idx")
+      .on(table.scaleTicketId)
+      .where(sql`${table.scaleTicketId} is not null`),
     index("document_link_maintenance_idx")
       .on(table.maintenanceId)
       .where(sql`${table.maintenanceId} is not null`),
     uniqueIndex("document_link_once").on(
       table.documentId,
-      sql`coalesce(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}, ${table.complianceRecordId})`,
+      sql`coalesce(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}, ${table.complianceRecordId}, ${table.scaleTicketId})`,
     ),
     check(
       "document_link_one_record",
-      sql`num_nonnulls(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}, ${table.complianceRecordId}) = 1`,
+      sql`num_nonnulls(${table.loadId}, ${table.loadStopId}, ${table.tripId}, ${table.tripStopId}, ${table.driverId}, ${table.truckId}, ${table.trailerId}, ${table.customerId}, ${table.expenseId}, ${table.maintenanceId}, ${table.defectId}, ${table.complianceRecordId}, ${table.scaleTicketId}) = 1`,
     ),
   ],
 );
@@ -266,6 +272,7 @@ export const LINK_KINDS = [
   "maintenance",
   "defect",
   "complianceRecord",
+  "scaleTicket",
 ] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 

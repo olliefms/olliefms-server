@@ -161,6 +161,18 @@ export const NOTIFICATION_TYPES = {
     body: (d) => `${str(d.category).replaceAll("_", " ")}: ${str(d.description)}`.replace(/^: /, ""),
     path: (_e, d) => `/maintenance/defects/${str(d.defectId)}`,
   },
+  "scale_ticket.overweight": {
+    scopes: [SCOPE.scaleTicketsRead],
+    webhook: true,
+    urgency: "high",
+    title: (d) => `Truck ${str(d.truckNumber, "?")} weighed over the limit`,
+    body: (d) => {
+      const pounds = (Number(d.overLbs) || 0).toLocaleString("en-US");
+      const where = d.over === "gross" ? "gross" : `on the ${str(d.over, "axle")} axles`;
+      return `${pounds} lb over ${where}${d.tripNumber ? `, trip ${str(d.tripNumber)}` : ""}. The ticket says what to move.`;
+    },
+    path: (e) => `/scale-tickets/${e.id}`,
+  },
   "trailer.added_by_driver": {
     scopes: [SCOPE.assetsWrite],
     webhook: true,

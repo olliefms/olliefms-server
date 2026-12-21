@@ -96,7 +96,7 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `hos:write` | `olliefms:hos:write` | all | O F D S | in use | Enter hours available for any driver |
 | `hos:read:self` | `olliefms:hos:read:self` | own | O F V T | in use | Read own hours available and plan own trips against them |
 | `hos:write:self` | `olliefms:hos:write:self` | own | O F V T | in use | Enter own hours available, or on a truck device those of the drivers seated in the truck |
-| `scale-tickets:read` | `olliefms:scale-tickets:read` | all | O F D | reserved: BACKFILL #402 | Read scale ticket records |
-| `scale-tickets:write` | `olliefms:scale-tickets:write` | all | O F D | reserved: BACKFILL #402 | Create and update scale tickets |
-| `scale-tickets:read:self` | `olliefms:scale-tickets:read:self` | own | O F V | reserved: BACKFILL #402 | Read scale tickets on own trips |
-| `scale-tickets:write:self` | `olliefms:scale-tickets:write:self` | own | O F V | reserved: BACKFILL #402 | Submit scale tickets on own trips |
+| `scale-tickets:read` | `olliefms:scale-tickets:read` | all | O F D S | in use | Read every scale ticket: axle weights, limits and advice |
+| `scale-tickets:write` | `olliefms:scale-tickets:write` | all | O F D S | in use | Enter, correct and void any scale ticket |
+| `scale-tickets:read:self` | `olliefms:scale-tickets:read:self` | own | O F V T | in use | Read scale tickets of own trips and truck |
+| `scale-tickets:write:self` | `olliefms:scale-tickets:write:self` | own | O F V T | in use | Enter scale tickets on own trips and truck, and correct or void the ones entered |

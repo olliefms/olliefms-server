@@ -9,6 +9,7 @@ import {
   expense,
   MONEY_DOCUMENT_TYPES,
   maintenanceDefect,
+  scaleTicket,
 } from "../db/schema/index.js";
 import {
   type AudienceRef,
@@ -30,7 +31,7 @@ import { fields, internal, present } from "./present.js";
 //   rates:read as well, whatever the reach: without it they are not there.
 // - blobs:write uploads and changes any document; blobs:write:self uploads a
 //   driver's paper types to its own trips and expenses (and photos to defects it
-//   reported), and changes its own upload for a
+//   reported or scale tickets it entered), and changes its own upload for a
 //   day after.
 // - blobs:delete archives any document; an uploader archives its own for a
 //   day after (src/documents/store.ts refuses one that backs a live invoice).
@@ -91,6 +92,15 @@ async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]
         .from(maintenanceDefect)
         .where(eq(maintenanceDefect.id, link.id));
       if (!row || row.reportedBy !== p.principalId) return false;
+      continue;
+    }
+    // The photo of a scale ticket the caller entered (SC13).
+    if (link.kind === "scaleTicket") {
+      const [row] = await db
+        .select({ createdBy: scaleTicket.createdBy })
+        .from(scaleTicket)
+        .where(eq(scaleTicket.id, link.id));
+      if (!row || row.createdBy !== p.principalId) return false;
       continue;
     }
     if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;

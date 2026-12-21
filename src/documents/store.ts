@@ -38,6 +38,7 @@ import {
   loadStop,
   maintenanceDefect,
   maintenanceRecord,
+  scaleTicket,
   terminal,
   trailer,
   trailerHitch,
@@ -49,6 +50,7 @@ import {
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { Problem } from "../http/problems.js";
+import { ownTickets, ticketsOfTrips } from "../scaleTickets/reach.js";
 import { carriedBy } from "../trips/coverage.js";
 
 // Every write to the document tables, and their reads. A document is one
@@ -159,6 +161,7 @@ const COLUMN: Record<LinkKind, keyof typeof documentLink.$inferInsert> = {
   maintenance: "maintenanceId",
   defect: "defectId",
   complianceRecord: "complianceRecordId",
+  scaleTicket: "scaleTicketId",
 };
 
 const badLink = (detail: string) =>
@@ -200,6 +203,7 @@ async function checkLinks(tx: Tx, links: LinkRef[]) {
     maintenance: [maintenanceRecord, maintenanceRecord.id],
     defect: [maintenanceDefect, maintenanceDefect.id],
     complianceRecord: [complianceRecord, complianceRecord.id],
+    scaleTicket: [scaleTicket, scaleTicket.id],
   } as const;
   for (const kind of LINK_KINDS) {
     const ids = links.filter((l) => l.kind === kind).map((l) => l.id);
@@ -460,6 +464,15 @@ async function backsInvoice(tx: Tx, id: string): Promise<boolean> {
     if (l.tripStopId) tripStopIds.push(l.tripStopId);
     if (l.tripId) tripIds.push(l.tripId);
   }
+  // A scale ticket's papers go where its trip does, voided or not.
+  const ticketIds = links.flatMap((l) => (l.scaleTicketId ? [l.scaleTicketId] : []));
+  if (ticketIds.length > 0) {
+    const tickets = await tx
+      .select({ tripId: scaleTicket.tripId })
+      .from(scaleTicket)
+      .where(inArray(scaleTicket.id, ticketIds));
+    for (const t of tickets) if (t.tripId) tripIds.push(t.tripId);
+  }
   if (tripStopIds.length > 0 || tripIds.length > 0) {
     const served = await tx
       .select({ loadStopId: tripStop.loadStopId })
@@ -651,6 +664,12 @@ export function ownDocuments(
             .where(eq(expense.driverId, who.driverId)),
         )
       : undefined;
+  // The papers of the caller's own scale tickets (SC13).
+  const viaTicket = db
+    .select({ id: documentLink.documentId })
+    .from(documentLink)
+    .innerJoin(scaleTicket, eq(scaleTicket.id, documentLink.scaleTicketId))
+    .where(ownTickets(db, who));
   // A device also sees what is linked to its own truck (its registration,
   // permits).
   const viaOwnTruck =
@@ -668,6 +687,7 @@ export function ownDocuments(
     inArray(document.id, viaTrip),
     inArray(document.id, viaLoad),
     inArray(document.id, viaAudience),
+    inArray(document.id, viaTicket),
     viaExpense,
     viaOwnTruck,
   ) as SQL;
@@ -728,7 +748,8 @@ export async function isOwnDocument(db: Pick<Tx, "select">, id: string, own: SQL
 }
 
 // The document types a load has: documents not archived linked to the load,
-// one of its stops, a trip stop on one of its stops, or a trip that carries it.
+// one of its stops, a trip stop on one of its stops, a trip that carries it, or
+// a scale ticket (not voided) of such a trip.
 export async function documentTypesOfLoad(
   db: Pick<Tx, "select">,
   loadId: string,
@@ -775,6 +796,7 @@ export async function documentsOfLoad(
           inArray(documentLink.loadStopId, stops),
           inArray(documentLink.tripStopId, tripStops),
           inArray(documentLink.tripId, trips),
+          inArray(documentLink.scaleTicketId, ticketsOfTrips(db, trips)),
         ),
       ),
     )

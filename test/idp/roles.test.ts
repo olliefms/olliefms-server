@@ -103,6 +103,8 @@ const SAFETY: Scope[] = [
   "maintenance:write",
   "hos:read",
   "hos:write",
+  "scale-tickets:read",
+  "scale-tickets:write",
   "facilities:read",
   "terminals:read",
   "blobs:read",
@@ -153,6 +155,8 @@ const TRUCK: Scope[] = [
   "maintenance:write:self",
   "hos:read:self",
   "hos:write:self",
+  "scale-tickets:read:self",
+  "scale-tickets:write:self",
 ];
 
 const sorted = (scopes: readonly string[]) => [...scopes].sort();
@@ -231,7 +235,7 @@ describe("role bundles", () => {
   });
 
   it("truck device bundle is fixed", () => {
-    expect(TRUCK_DEVICE_SCOPES).toHaveLength(15);
+    expect(TRUCK_DEVICE_SCOPES).toHaveLength(17);
     expect(sorted(TRUCK_DEVICE_SCOPES)).toEqual(sorted(TRUCK));
   });
 

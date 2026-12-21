@@ -470,6 +470,13 @@
       "when": 1797888649158,
       "tag": "0066_hours_of_service",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797892844609,
+      "tag": "0067_scale_tickets",
+      "breakpoints": true
     }
   ]
 }

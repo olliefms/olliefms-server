@@ -156,6 +156,8 @@ cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLe
 holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`
 holders); `trailer.added_by_driver` (`trailerId`, `unitNumber`, `ownerName`; to `assets:write` holders);
 `trailer.moved_by_driver` (`trailerId`, `truckNumber`, `fromTruckNumber`; to `trips:read` holders);
+`scale_ticket.overweight` (`scaleTicketId`, `truckNumber`, `tripId`, `tripNumber`, `over` gross or the axle groups,
+`weightLbs`, `limitLbs`, `overLbs`; weighed in the last 24 hours, once per ticket, to `scale-tickets:read` holders);
 `invoice.delivery_failed` (`invoiceNumber`, `loadNumber`, `reason`; to `loads:invoice` holders); `ifta.due` (`quarter`,
 `dueOn`, `daysLeft`, `stage` soon|overdue; to `ifta:read` holders while the tenant has an `own` truck and the quarter has no filing; once per stage);
 `settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `settlement.pay_due` (`number`,
@@ -569,7 +571,7 @@ GET /v1/check-calls `{tripId?, since?, cursor?, limit?}` (oldest first) and GET 
 A document is one paper (`type`: rate_confirmation, bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
 toll_receipt, parking_receipt, receipt, accessorial, invoice_backup, permit, registration, insurance, inspection,
 ifta, license, medical_card, manual, policy, other) with ordered `pages` and `links` to what it is about
-(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer, expense, maintenance). POST /v1/documents is
+(`{kind, id}`, kind load, loadStop, trip, tripStop, driver, truck, trailer, customer, expense, maintenance, scaleTicket). POST /v1/documents is
 multipart: a `metadata` part (JSON `{type, title?, notes?, tags?, expiresOn?, links?, audience?}`) and one `file`
 part per page, in order (PDF, JPEG, PNG, HEIC, WebP, TIFF, judged by their bytes, else 415
 `unsupported-media-type`; at most 50 pages and DOCUMENT_MAX_MB in all, else 413). GET /v1/documents (cursor pages,
@@ -581,9 +583,9 @@ archived document leaves the lists unless `archived=true`, and a `:self` caller 
 `blobs:write` changes any document and `blobs:delete` archives any; others change and archive their own upload for
 24 hours. Money documents (rate_confirmation, accessorial, invoice_backup) also need `rates:read`, else they are
 absent. A `:self` caller (driver, truck device) sees what it uploaded, what is linked to its own trips not
-cancelled (and their trip stops, and the loads and load stops they carry on stops not skipped), and driver
+cancelled (and their trip stops, and the loads and load stops they carry on stops not skipped) or its own scale tickets, and driver
 resources whose audience reaches it; it uploads bol, pod, lumper_receipt, scale_ticket, fuel_receipt,
-toll_receipt, parking_receipt, receipt and other to those trips only, and a device's upload records `onBehalfOf`.
+toll_receipt, parking_receipt, receipt and other to those trips and scale tickets it entered only, and a device's upload records `onBehalfOf`.
 `audience` (`blobs:write` holders only) is a list of `{kind: allDrivers}`, `{kind: driver|terminal|truck|trailer,
 id}`: a terminal reaches its drivers, a truck the drivers seated in it now and its device, a trailer the drivers
 whose truck has it hitched now. `expired` is true past `expiresOn`; the document stays visible.
@@ -899,6 +901,24 @@ departAt, lateMinutes, miles, hoursOnArrival (one per driver)}], events: [{type
 drive|pre_trip|service|wait|break|rest|recap|restart, from, to, driver?, stop?, miles, milesToStop}], warnings: [{code,
 message}]}`; 409 `hours-plan` when it can't be planned. Never `on_time` with hours or miles missing or guessed; `after` ids and warning details are blank for a trip the caller can't read. Nothing is stored.
 Dispatch `warnings` say when the hours entered would miss an appointment. Event `driver_hours.created`.
+
+Scale tickets (decisions SC1-SC14; federal Interstate limits only, `weights.notice` says what is left out). POST
+/v1/scale-tickets (`scale-tickets:write`, or `:self` for a driver's own trips and trucks or a device's truck;
+Idempotency-Key) `{grossLbs? | axleGroups? [{kind steer|drive|trailer, axles? (1, the truck's others or 2, 2), weightLbs,
+spreadFeet?, gapFeet?}] (every group, front to back, within 2% of the gross), weighedAt? (now), truckId?, tripId?,
+trailerIds? ([] bobtail), driverId? (office only), loaded? (true), scaleKind? public|shipper|enforcement|onboard|other,
+scaleCompany?, scaleNumber?, ticketNumber?, city?, state?, reweighOfId?, documentIds?, notes?, fee? {amount, paidBy
+company|driver} (also a `scale` expense; needs expenses write) | expenseId?}`; what is left out fills in from the trip or
+seat at that time. Answers `{..., weights: {verdict over|within|incomplete, checks: [{scope group|bridge|gross, from?,
+to?, weightLbs, limitLbs, overLbs}], notChecked: [axle_weights|group_spread|bridge], advice?: {action
+slide_tandems_forward|slide_tandems_back|remove_weight|reload, minLbs?, maxLbs?, holes? {fourInch?, sixInch?}},
+checkSteerRating, notice}, cargo? {weightLbs, emptyTicketId, ...} (gross less the latest `loaded: false` ticket of the
+same truck and trailers within a year), declaredLbs? (with loads read), overweightPermitIds (with compliance:read;
+only when over), reweighedById?}`. 409 `scale-ticket-exists` (same number, company and scale), `scale-ticket-state`
+(voided, or weighed again already). GET /v1/scale-tickets?truckId=&trailerId=&driverId=&tripId=&loadId=&loaded=&voided=
+&from=&to= and /v1/scale-tickets/{id} (`scale-tickets:read` or `:self`; the list leaves out cargo, declaredLbs and
+permits). PATCH /v1/scale-tickets/{id} changes the fields named; POST /v1/scale-tickets/{id}/void `{reason}`; `:self` only
+what it entered, for 24 hours. Events `scale_ticket.created|updated|voided`, shown to `scale-tickets:read`.
 
 Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:

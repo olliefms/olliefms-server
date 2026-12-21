@@ -409,24 +409,20 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "own",
   },
   [SCOPE.scaleTicketsRead]: {
-    description: "Read scale ticket records",
+    description: "Read every scale ticket: axle weights, limits and advice",
     reach: "all",
-    reserved: "BACKFILL #402",
   },
   [SCOPE.scaleTicketsWrite]: {
-    description: "Create and update scale tickets",
+    description: "Enter, correct and void any scale ticket",
     reach: "all",
-    reserved: "BACKFILL #402",
   },
   [SCOPE.scaleTicketsReadSelf]: {
-    description: "Read scale tickets on own trips",
+    description: "Read scale tickets of own trips and truck",
     reach: "own",
-    reserved: "BACKFILL #402",
   },
   [SCOPE.scaleTicketsWriteSelf]: {
-    description: "Submit scale tickets on own trips",
+    description: "Enter scale tickets on own trips and truck, and correct or void the ones entered",
     reach: "own",
-    reserved: "BACKFILL #402",
   },
 };
 

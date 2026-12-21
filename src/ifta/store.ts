@@ -72,7 +72,7 @@ export function quarterDue(q: Quarter): string {
 export const quarterName = (q: Quarter) => `${q.year}-Q${q.quarter}`;
 
 export function parseQuarter(s: string): Quarter | null {
-  const m = /^(\d{4})-Q([1-4])$/.exec(s);
+  const m = /^(20\d{2})-Q([1-4])$/.exec(s);
   return m ? { year: Number(m[1]), quarter: Number(m[2]) as 1 | 2 | 3 | 4 } : null;
 }
 

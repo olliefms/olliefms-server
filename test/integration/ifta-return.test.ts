@@ -174,6 +174,29 @@ describe("the return", () => {
     );
     await refused(send(dispatcher, "GET", "/v1/ifta/returns/2026-Q3"), 403, "insufficient_scope");
     await refused(send(owner, "GET", "/v1/ifta/returns/2026-Q9"), 400, "validation");
+    await refused(send(owner, "GET", "/v1/ifta/returns/1999-Q4"), 400, "validation");
+    // Safety reads IFTA but not expenses: warnings without expense ids.
+    const s = await ok(send(safety, "GET", "/v1/ifta/returns/2026-Q3"));
+    const sw = ((s.draft as Rec).warnings as Rec[]).find((w) => w.code === "fuel_where_truck_was_not");
+    expect(sw).toBeDefined();
+    expect(sw?.expenseId).toBeUndefined();
+  });
+
+  it("warns of fuel it cannot count, and leaves out the other fuel type", async () => {
+    const before = (await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"))).draft as Rec;
+    const untyped = await fuel(own, { quantity: 4, jurisdiction: "TN", fuelType: undefined });
+    const truckless = await fuel(own, { quantity: 3, jurisdiction: "TN", truckId: undefined });
+    const gas = await fuel(own, { quantity: 7, jurisdiction: "TN", fuelType: "gasoline" });
+    const d = (await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"))).draft as Rec;
+    const codes = (d.warnings as Rec[]).map((w) => [w.code, w.expenseId ?? null]);
+    expect(codes).toContainEqual(["fuel_without_type", untyped.id]);
+    expect(codes).toContainEqual(["fuel_without_truck", truckless.id]);
+    expect(codes).toContainEqual(["mixed_fuel", gas.id]);
+    // The untyped fuel counts as diesel; the gasoline and the truckless fuel do not count.
+    expect(lineOf(d, "TN").taxPaidGallons).toBe((lineOf(before, "TN").taxPaidGallons as number) + 4);
+    expect((d.lines as Line[]).some((l) => l.fuelType === "gasoline")).toBe(false);
+    for (const e of [untyped, truckless, gas])
+      await ok(send(owner, "POST", `/v1/expenses/${e.id}/void`, { reason: "test" }));
   });
 
   it("is filed, frozen, shows what changed since, and is amended as the next version", async () => {
@@ -191,6 +214,27 @@ describe("the return", () => {
       201,
     );
     expect(filed).toMatchObject({ version: 1, keepUntil: "2030-10-31", confirmation: "TN-778812" });
+    // The same filing again is refused, not a second version.
+    await refused(
+      send(owner, "POST", "/v1/ifta/returns/2026-Q3/filings", { filedOn: "2026-10-20" }),
+      409,
+      "ifta-state",
+    );
+    // Too old to file, and a quarter with no rates loaded.
+    await refused(
+      send(owner, "POST", "/v1/ifta/returns/2020-Q1/filings", { filedOn: "2020-05-01" }),
+      400,
+      "validation",
+    );
+    const elsewhere = (await newTruck()).id;
+    await drive(elsewhere, MEMPHIS, LITTLE_ROCK, new Date("2026-05-05T14:00:00Z"));
+    await runDistance(t.db, { from: "2026-05-05", to: "2026-05-05" }, new Date(), true);
+    await fuel(elsewhere, { quantity: 30, jurisdiction: "TN", incurredOn: "2026-05-05" });
+    await refused(
+      send(owner, "POST", "/v1/ifta/returns/2026-Q2/filings", { filedOn: "2026-07-20" }),
+      409,
+      "ifta-state",
+    );
     let r = await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"));
     expect(r.status).toBe("filed");
     expect(r.changedSinceFiled).toBeNull();

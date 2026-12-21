@@ -108,14 +108,19 @@ security), and the expense category `fuel_tax`.
 `GET /v1/ifta/returns/{quarter}` (for example `2026-Q4`) answers the live
 draft, worked out now:
 
-- **Trucks**: those with `iftaCoverage` `own` today.
+- **Trucks**: those with `iftaCoverage` `own` today (not as it was during
+  the quarter: changing a truck's coverage changes the drafts of earlier
+  quarters too, and a filed quarter then shows `changed_since_filed`), with
+  miles or fuel in the quarter.
 - **Miles**: their miles per jurisdiction (GPS days and trip sheets, as
   above), whole numbers.
 - **Fuel**: expenses in category `fuel`, `fuelType` `diesel` or `gasoline`,
   submitted or approved (not rejected or voided), on one of those trucks,
   with `incurredOn` in the quarter. Litres become US gallons. DEF and reefer
-  fuel are left out. A truck burns gasoline when all its fuel that quarter
-  was gasoline, else diesel.
+  fuel are left out. Fuel with no `fuelType` counts as diesel, with a
+  warning. A truck burns gasoline when all its typed fuel that quarter was
+  gasoline, else diesel; fuel of its other type (gasoline in a diesel
+  truck) has no miles to set against and is left out, with a warning.
 - **MPG** per fuel type: all its miles (non-member jurisdictions and exempt
   miles included) over all its gallons, to 2 places.
 - **Per member jurisdiction**: taxable gallons = taxable miles / MPG;
@@ -126,11 +131,15 @@ draft, worked out now:
   which the base state works out).
 
 The draft lists warnings to clear before filing: fuel with no state, no
-quantity or no truck; fuel bought somewhere the truck had no miles that day
+quantity, no truck or no fuel type; fuel of a truck's other fuel type; fuel bought somewhere the truck had no miles that day
 or the days either side (a mistyped state, or a card used on the wrong
 truck); fuel on a truck with no miles; miles with no fuel; estimated miles
 and track jumps per truck; a missing rate; and an `own` truck of 2 axles and
-26,000 lb or less (not an IFTA qualified vehicle on its own).
+26,000 lb or less (not an IFTA qualified vehicle on its own). A warning
+names its fuel expense's id only to callers with `expenses:read`.
+
+The draft is read in one snapshot (repeatable read), so miles and fuel are
+consistent with each other.
 
 ## Filing and amendments
 
@@ -142,6 +151,13 @@ line by line once late positions, a trip sheet, a fuel expense or a rate
 changes it: what an amended return needs. Recording another filing of the
 same quarter freezes the next version (an amendment); earlier versions stay
 at `GET /v1/ifta/returns/{quarter}/filings/{version}`.
+
+A filing is refused (409 `ifta-state`) while a jurisdiction on the return
+has no rate loaded, and when it would repeat the latest version exactly
+(same day, same figures). `filedOn` must be after the quarter and not in the
+future, and a quarter older than the 52-month record period can't be filed
+(400). While a filing reads its figures, the `ifta.distance` job waits, so
+a filing never freezes half a recompute.
 
 A filing also sets how long its records are kept: until 4 years after the
 later of the due date and the filing date (`keepUntil`). A return filed late
@@ -155,7 +171,12 @@ deduction on the settlement) as expenses in category `fuel_tax` on the
 truck. `GET /v1/ifta/carrier-check/{quarter}` then shows, per such truck,
 what its own miles and fuel come to (the same computation, with the truck's
 own MPG and the instance's rates), what the carrier charged, and the
-difference. The charges themselves need `expenses:read`.
+difference. A charge counts its approved amount when it was approved in
+part. The charges themselves need `expenses:read`.
+
+Expense amounts are positive, so a month where the carrier passed back a
+credit can't be recorded as a negative charge yet: record the month's net
+charge, and leave a credit month out with a note on the next charge.
 
 ## Trip sheets
 

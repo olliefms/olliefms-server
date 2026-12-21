@@ -21,6 +21,7 @@ import { classifyRoute } from "../policy/credentials.js";
 import {
   presentCarrierCheck,
   presentDistance,
+  presentFigures,
   presentFiling,
   presentIftaProfile,
   presentTripSheet,
@@ -623,9 +624,11 @@ const carrierGet = route(
   R,
 );
 
+const REPEATABLE = { isolationLevel: "repeatable read" } as const;
+
 function quarterParam(s: string): Quarter {
   const q = parseQuarter(s.toUpperCase());
-  if (!q) throw badInput("quarter", "must be YYYY-Qn, for example 2026-Q4");
+  if (!q) throw badInput("quarter", "must be YYYY-Qn from 2000, for example 2026-Q4");
   return q;
 }
 
@@ -826,12 +829,13 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       return {
         quarter: draft.quarter,
         status: !latest ? ("draft" as const) : moved ? ("changed_since_filed" as const) : ("filed" as const),
-        draft,
+        draft: presentFigures(caller(c), draft),
         filed: latest ? presentFiling(caller(c), latest) : null,
         changedSinceFiled: moved ? changed : null,
         versions: all.map((f) => ({ version: f.version, filedOn: f.filedOn })).reverse(),
       };
-    });
+      // One snapshot: miles, fuel and filings read as of one moment.
+    }, REPEATABLE);
     return c.json(out as z.infer<typeof ReturnOut>, 200);
   });
 
@@ -859,7 +863,7 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(carrierGet, async (c) => {
     const q = quarterParam(c.req.valid("param").quarter);
-    const rows = await deps.db.transaction((tx) => carrierCheck(tx, q));
+    const rows = await deps.db.transaction((tx) => carrierCheck(tx, q), REPEATABLE);
     return c.json(
       { items: presentCarrierCheck(caller(c), rows) } as { items: z.infer<typeof CarrierCheck_>[] },
       200,

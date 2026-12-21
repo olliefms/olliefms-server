@@ -1,7 +1,8 @@
-import { and, asc, between, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
+import { and, asc, between, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
-import { lockForTenant } from "../db/locks.js";
+import { lockForTenant, lockForTenantShared } from "../db/locks.js";
 import {
   expense,
   IFTA_FUEL_TYPES,
@@ -16,12 +17,14 @@ import {
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { iftaState } from "../http/problems.js";
+import { IFTA_KEEP_MONTHS, iftaKeepFrom } from "../positions/store.js";
 import { isIftaMember, knownJurisdiction } from "./jurisdictions.js";
 import {
   badInput,
   daysFrom,
   distanceFor,
   findProfile,
+  IFTA_DISTANCE_LOCK,
   type JurisdictionMiles,
   type Quarter,
   quarterDays,
@@ -60,6 +63,8 @@ export type Warning = {
     | "fuel_unknown_jurisdiction"
     | "fuel_without_quantity"
     | "fuel_without_truck"
+    | "fuel_without_type"
+    | "mixed_fuel"
     | "fuel_where_truck_was_not"
     | "fuel_without_miles"
     | "miles_without_fuel"
@@ -127,10 +132,21 @@ type Purchase = {
   incurredOn: string;
   jurisdiction: string | null;
   fuelType: IftaFuelType;
+  // False: the expense named no fuel type, and counts as diesel.
+  typed: boolean;
   gallons: number | null;
 };
 
-async function purchases(tx: Pick<Tx, "select">, from: string, to: string, truckIds: string[] | null) {
+// Fuel purchases in the range: on the trucks named, and with noTruck those
+// naming no truck too (for warnings only). A fuel expense with no fuel type
+// counts as diesel, with a warning.
+async function purchases(
+  tx: Pick<Tx, "select">,
+  from: string,
+  to: string,
+  truckIds: string[],
+  noTruck = false,
+) {
   const rows = await tx
     .select({
       id: expense.id,
@@ -145,10 +161,13 @@ async function purchases(tx: Pick<Tx, "select">, from: string, to: string, truck
     .where(
       and(
         eq(expense.category, "fuel"),
-        inArray(expense.fuelType, [...IFTA_FUEL_TYPES]),
+        or(isNull(expense.fuelType), inArray(expense.fuelType, [...IFTA_FUEL_TYPES])),
         inArray(expense.status, ["submitted", "approved"]),
         between(expense.incurredOn, from, to),
-        truckIds ? (truckIds.length ? inArray(expense.truckId, truckIds) : sql`false`) : undefined,
+        or(
+          truckIds.length ? inArray(expense.truckId, truckIds) : sql`false`,
+          noTruck ? isNull(expense.truckId) : sql`false`,
+        ),
       ),
     )
     .orderBy(asc(expense.incurredOn), asc(expense.id));
@@ -158,7 +177,8 @@ async function purchases(tx: Pick<Tx, "select">, from: string, to: string, truck
       truckId: r.truckId,
       incurredOn: r.incurredOn,
       jurisdiction: r.jurisdiction,
-      fuelType: r.fuelType as IftaFuelType,
+      fuelType: (r.fuelType ?? "diesel") as IftaFuelType,
+      typed: r.fuelType !== null,
       gallons: r.quantity === null ? null : gallonsOf(r.quantity, r.unit),
     }),
   );
@@ -232,7 +252,7 @@ export function compute(i: Inputs, baseJurisdiction: string | null): ReturnFigur
   // Which fuel each truck burns.
   const bought = new Map<string, Set<IftaFuelType>>();
   for (const p of i.fuel) {
-    if (!p.truckId) continue;
+    if (!p.truckId || !p.typed) continue;
     const s = bought.get(p.truckId) ?? new Set();
     s.add(p.fuelType);
     bought.set(p.truckId, s);
@@ -249,6 +269,25 @@ export function compute(i: Inputs, baseJurisdiction: string | null): ReturnFigur
     const ref = { expenseId: p.id, fuelType: p.fuelType };
     if (!p.truckId) {
       warnings.push({ code: "fuel_without_truck", message: "A fuel purchase names no truck", ...ref });
+      continue;
+    }
+    if (!p.typed)
+      warnings.push({
+        code: "fuel_without_type",
+        message: `Fuel for ${unit(p.truckId)} on ${p.incurredOn} names no fuel type: counted as diesel`,
+        truckId: p.truckId,
+        ...ref,
+      });
+    if (p.fuelType !== fuelOf(p.truckId)) {
+      // A truck's miles go under one fuel type; fuel of the other type
+      // (gasoline for a reefer generator, a mistyped expense) has no miles
+      // to set it against, so it neither counts toward MPG nor earns credit.
+      warnings.push({
+        code: "mixed_fuel",
+        message: `${unit(p.truckId)} burns ${fuelOf(p.truckId)}, but fuel on ${p.incurredOn} was ${p.fuelType}: left out`,
+        truckId: p.truckId,
+        ...ref,
+      });
       continue;
     }
     if (p.gallons === null) {
@@ -332,7 +371,12 @@ export function compute(i: Inputs, baseJurisdiction: string | null): ReturnFigur
       truckId,
     });
   }
-  for (const truckId of i.truckIds) {
+  // The trucks this quarter is about: those with miles or fuel in it.
+  const active = new Set([
+    ...i.miles.map((m) => m.truckId),
+    ...i.fuel.flatMap((p) => (p.truckId ? [p.truckId] : [])),
+  ]);
+  for (const truckId of active) {
     const t = i.trucks.get(truckId);
     if (
       t &&
@@ -430,7 +474,7 @@ export function compute(i: Inputs, baseJurisdiction: string | null): ReturnFigur
     to: i.to,
     dueOn: quarterDue(i.q),
     baseJurisdiction,
-    trucks: [...i.truckIds].sort(),
+    trucks: [...active].sort(),
     fuel,
     lines,
     totalMiles: fuel.reduce((s, f) => s + f.totalMiles, 0),
@@ -453,7 +497,12 @@ export async function ratesFor(tx: Pick<Tx, "select">, quarter: string) {
   );
 }
 
-async function inputsFor(tx: Pick<Tx, "select">, q: Quarter, truckIds: string[]): Promise<Inputs> {
+async function inputsFor(
+  tx: Pick<Tx, "select">,
+  q: Quarter,
+  truckIds: string[],
+  noTruck = false,
+): Promise<Inputs> {
   const { from, to } = quarterDays(q);
   const trucks = truckIds.length
     ? await tx
@@ -479,11 +528,26 @@ async function inputsFor(tx: Pick<Tx, "select">, q: Quarter, truckIds: string[])
     to,
     truckIds,
     miles: truckIds.length ? await distanceFor(tx as Tx, from, to, truckIds) : [],
-    fuel: await purchases(tx, from, to, truckIds),
+    fuel: await purchases(tx, from, to, truckIds, noTruck),
     rates: await ratesFor(tx, quarterName(q)),
     where: await wherePerDay(tx, truckIds, shift(from, -1), shift(to, 1)),
     jumps: new Map(jumpRows.filter((r) => r.n > 0).map((r) => [r.truckId, r.n])),
     trucks: new Map(trucks.map((t) => [t.id, t])),
+  };
+}
+
+// One truck's part of inputs loaded for many.
+function inputsOfTruck(i: Inputs, truckId: string): Inputs {
+  const truckRow = i.trucks.get(truckId);
+  const jumps = i.jumps.get(truckId);
+  return {
+    ...i,
+    truckIds: [truckId],
+    miles: i.miles.filter((m) => m.truckId === truckId),
+    fuel: i.fuel.filter((p) => p.truckId === truckId),
+    where: new Map([...i.where].filter(([k]) => k.startsWith(`${truckId}:`))),
+    jumps: jumps ? new Map([[truckId, jumps]]) : new Map(),
+    trucks: truckRow ? new Map([[truckId, truckRow]]) : new Map(),
   };
 }
 
@@ -494,7 +558,7 @@ const trucksCovered = async (tx: Pick<Tx, "select">, coverage: "own" | "carrier"
 export async function draftReturn(tx: Tx, q: Quarter): Promise<ReturnFigures> {
   const profile = await findProfile(tx);
   const own = await trucksCovered(tx, "own");
-  return compute(await inputsFor(tx, q, own), profile?.baseJurisdiction ?? null);
+  return compute(await inputsFor(tx, q, own, true), profile?.baseJurisdiction ?? null);
 }
 
 // ---- filing (IF12) ----
@@ -560,12 +624,29 @@ export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: Fil
   const { to } = quarterDays(q);
   if (input.filedOn <= to) throw badInput("filedOn", "a return is filed after its quarter ends");
   if (input.filedOn > now.toISOString().slice(0, 10)) throw badInput("filedOn", "must not be in the future");
+  if (to < iftaKeepFrom(now).toISOString().slice(0, 10))
+    throw badInput("quarter", `older than the ${IFTA_KEEP_MONTHS}-month IFTA record period`);
   const profile = await findProfile(tx);
   if (!profile) throw iftaState("IFTA is not set up: put the profile first");
-  // One filing at a time per tenant and quarter: versions stay in order.
+  // One filing at a time per tenant: versions stay in order. The shared
+  // distance lock keeps the ifta.distance job from rewriting days while the
+  // figures are read, so a filing never freezes half a rewrite.
   await lockForTenant(tx, IFTA_RETURN_LOCK);
+  await lockForTenantShared(tx, IFTA_DISTANCE_LOCK);
   const [latest] = await filings(tx, quarter);
   const figures = await draftReturn(tx, q);
+  const missing = figures.warnings.filter((w) => w.code === "missing_rate");
+  if (missing.length)
+    throw iftaState(
+      `No rate held for ${missing.map((w) => `${w.jurisdiction} ${w.fuelType}`).join(", ")} in ${quarter}: ` +
+        "the operator loads rates with olliefms ifta rates import",
+    );
+  if (
+    latest &&
+    latest.filedOn === input.filedOn &&
+    isDeepStrictEqual(latest.figures, JSON.parse(JSON.stringify(figures)))
+  )
+    throw iftaState(`Version ${latest.version} already records this filing`);
   const due = quarterDue(q);
   const later = input.filedOn > due ? input.filedOn : due;
   const [row] = await tx
@@ -612,29 +693,33 @@ export type CarrierCheck = {
 export async function carrierCheck(tx: Tx, q: Quarter): Promise<CarrierCheck[]> {
   const { from, to } = quarterDays(q);
   const trucks = await trucksCovered(tx, "carrier");
+  if (!trucks.length) return [];
+  const all = await inputsFor(tx, q, trucks);
+  const charges = await tx
+    .select({
+      id: expense.id,
+      truckId: expense.truckId,
+      incurredOn: expense.incurredOn,
+      amount: sql<string>`coalesce(${expense.approvedAmount}, ${expense.amount})`,
+      vendor: expense.vendor,
+    })
+    .from(expense)
+    .where(
+      and(
+        eq(expense.category, "fuel_tax"),
+        inArray(expense.truckId, trucks),
+        inArray(expense.status, ["submitted", "approved"]),
+        between(expense.incurredOn, from, to),
+      ),
+    )
+    .orderBy(asc(expense.incurredOn), asc(expense.id));
   const out: CarrierCheck[] = [];
   for (const truckId of trucks) {
-    const inputs = await inputsFor(tx, q, [truckId]);
-    const charges = await tx
-      .select({
-        id: expense.id,
-        incurredOn: expense.incurredOn,
-        amount: expense.amount,
-        vendor: expense.vendor,
-      })
-      .from(expense)
-      .where(
-        and(
-          eq(expense.category, "fuel_tax"),
-          eq(expense.truckId, truckId),
-          inArray(expense.status, ["submitted", "approved"]),
-          between(expense.incurredOn, from, to),
-        ),
-      )
-      .orderBy(asc(expense.incurredOn));
-    if (!inputs.miles.length && !inputs.fuel.length && !charges.length) continue;
+    const inputs = inputsOfTruck(all, truckId);
+    const mine = charges.filter((c) => c.truckId === truckId);
+    if (!inputs.miles.length && !inputs.fuel.length && !mine.length) continue;
     const figures = compute(inputs, null);
-    const charged = cents(charges.reduce((s, c) => s + Number(c.amount), 0));
+    const charged = cents(mine.reduce((s, c) => s + Number(c.amount), 0));
     out.push({
       truckId,
       unitNumber: inputs.trucks.get(truckId)?.unitNumber ?? truckId,
@@ -642,7 +727,12 @@ export async function carrierCheck(tx: Tx, q: Quarter): Promise<CarrierCheck[]> 
       expected: figures.totalDue,
       charged,
       difference: cents(charged - figures.totalDue),
-      charges: charges.map((c) => ({ ...c, amount: Number(c.amount) })),
+      charges: mine.map((c) => ({
+        id: c.id,
+        incurredOn: c.incurredOn,
+        amount: Number(c.amount),
+        vendor: c.vendor,
+      })),
     });
   }
   return out;

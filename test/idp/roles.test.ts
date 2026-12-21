@@ -76,6 +76,8 @@ const BILLING: Scope[] = [
   "expenses:read",
   "driver-settlements:read",
   "driver-settlements:write",
+  "ifta:read",
+  "ifta:write",
 ];
 
 const SAFETY: Scope[] = [
@@ -93,6 +95,8 @@ const SAFETY: Scope[] = [
   "assets:write",
   "compliance:read",
   "compliance:write",
+  "ifta:read",
+  "ifta:write",
   "maintenance:read",
   "maintenance:write",
   "facilities:read",
@@ -156,12 +160,12 @@ describe("role bundles", () => {
   it("owner holds every scope a person can hold, :self forms included", () => {
     const withheld: Scope[] = ["positions:write", "hos:read", "hos:write", "hos:read:self"];
     const expected = ALL_SCOPES.filter((s) => !withheld.includes(s));
-    expect(roleScopes("owner")).toHaveLength(77);
+    expect(roleScopes("owner")).toHaveLength(79);
     expect(sorted(roleScopes("owner"))).toEqual(sorted(expected));
   });
 
   it("fleet_manager is owner without system:admin", () => {
-    expect(roleScopes("fleet_manager")).toHaveLength(76);
+    expect(roleScopes("fleet_manager")).toHaveLength(78);
     expect(sorted(roleScopes("fleet_manager"))).toEqual(
       sorted(roleScopes("owner").filter((s) => s !== SCOPE.systemAdmin)),
     );

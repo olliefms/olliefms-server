@@ -205,7 +205,8 @@ export class Clocks {
 // How long hours entered on duty stay usable, and hours entered at rest.
 export const ON_DUTY_USABLE = 14 * HOUR;
 export const RESTING_USABLE = 7 * 24 * HOUR;
-// A stop time this soon after the statement does not contradict a rest.
+// An arrival this soon after the statement does not contradict a rest: the
+// driver parked and then said so. Leaving a stop always ends one.
 export const ACTIVITY_SLACK = 30 * MINUTE;
 
 // The first stop time recorded for the driver after the statement.
@@ -239,7 +240,9 @@ export function project(
     drivenSince(clocks, from, now);
     return { usable: true, clocks, assumedWorkedSince: from };
   }
-  if (activity && activity.at > s.asOf + ACTIVITY_SLACK && activity.at <= now) {
+  const slack = activity?.departed ? 0 : ACTIVITY_SLACK;
+  if (activity && activity.at > s.asOf + slack && activity.at <= now) {
+    if (activity.at - from > RESTING_USABLE) return { usable: false, reason: "too_old" };
     if (!activity.departed) return { usable: false, reason: "moved_since" };
     if (now - activity.at > ON_DUTY_USABLE) return { usable: false, reason: "too_old" };
     clocks.rest(from, activity.at);

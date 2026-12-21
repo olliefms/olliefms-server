@@ -1061,7 +1061,7 @@ window, the 60 or 70 hour cycle and, if known, the time to the next break and
 the hours coming back each midnight. `GET /v1/hos/available` then shows what
 each driver has now, and `GET /v1/trips/{id}/hours-plan` plans a trip against
 it: every break, 10-hour rest, wait and restart, when each stop is reached,
-the hours left on arrival, the latest time to leave, and whether the
+the hours left on arrival, how late the driver can leave, and whether the
 appointments are made. It counts from the truck's last position once under
 way, starts after the trip the driver is on, plans teams, and never says "on
 time" when hours or miles are missing. `POST /v1/hos/plan` does the same for a

@@ -897,7 +897,7 @@ serviceMinutes?, appointmentStart?, appointmentEnd?}]}` answer `{verdict on_time
 (trips finished first), startAt, finishAt, miles, drivingMinutes, cycleStrategy? recap|restart, leaveBy?, stops: [{arriveAt,
 departAt, lateMinutes, miles, hoursOnArrival (one per driver)}], events: [{type
 drive|pre_trip|service|wait|break|rest|recap|restart, from, to, driver?, stop?, miles, milesToStop}], warnings: [{code,
-message}]}`; 409 `hours-plan` when it can't be planned. Never `on_time` with hours or miles missing. Nothing is stored.
+message}]}`; 409 `hours-plan` when it can't be planned. Never `on_time` with hours or miles missing or guessed; `after` ids and warning details are blank for a trip the caller can't read. Nothing is stored.
 Dispatch `warnings` say when the hours entered would miss an appointment. Event `driver_hours.created`.
 
 Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:

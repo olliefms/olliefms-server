@@ -200,6 +200,16 @@ describe("hours entered, moved forward to now", () => {
     });
     expect(now(14, rest, { at: h(12), departed: false })).toEqual({ usable: false, reason: "moved_since" });
     expect(now(24 * 8, rest)).toEqual({ usable: false, reason: "too_old" });
+    // Minutes after the rest was entered: an arrival may be the parking itself, a departure ends it.
+    const soon = h(0) + 12 * MINUTE;
+    const parked = now(7, rest, { at: soon, departed: false });
+    expect(parked.usable && parked.assumedWorkedSince).toBeNull();
+    const gone = now(1, rest, { at: soon, departed: true });
+    expect(gone.usable && gone.assumedWorkedSince).toBe(soon);
+    expect(now(24 * 20, rest, { at: h(24 * 20 - 2), departed: true })).toEqual({
+      usable: false,
+      reason: "too_old",
+    });
   });
 
   it("takes the break as due at the worst when it was not entered", () => {

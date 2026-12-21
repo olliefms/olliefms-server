@@ -33,6 +33,7 @@ import { notFound } from "../http/problems.js";
 import { APPOINTMENT_FORMAT } from "../loads/time.js";
 import { PayRatesPatchSchema, PayRatesSchema } from "../pay/rates.js";
 import { classifyRoute } from "../policy/credentials.js";
+import { readsAllHours } from "../policy/hos.js";
 import { checkStopWrite, stopWriteRefusal } from "../policy/stopWrite.js";
 import { canReadTrip, ownersOfTrip, presentTrip, tripReach } from "../policy/trips.js";
 import {
@@ -854,7 +855,7 @@ export function mountTripRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   simple(dispatchRoute, "PUT", "/dispatch", async (tx, current, id) => {
     const row: (TripRecord & { warnings?: string[] }) | undefined = await dispatchTrip(tx, current, id);
     if (!row) return undefined;
-    const late = await hoursWarnings(tx, row);
+    const late = readsAllHours(current) ? await hoursWarnings(tx, row) : [];
     return late.length ? { ...row, warnings: [...(row.warnings ?? []), ...late] } : row;
   });
   simple(undispatchRoute, "DELETE", "/dispatch", (tx, current, id) => undispatchTrip(tx, current, id));

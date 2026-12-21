@@ -13041,7 +13041,7 @@
               "maximum": 1440
             },
             "maxItems": 8,
-            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first. Left out, a plan counts on none coming back"
+            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
           },
           "notes": {
             "type": ["string", "null"],
@@ -13164,10 +13164,10 @@
               "type": "object",
               "properties": {
                 "tripId": {
-                  "type": "string"
+                  "type": ["string", "null"]
                 },
                 "tripNumber": {
-                  "type": "string"
+                  "type": ["string", "null"]
                 },
                 "finishAt": {
                   "type": "string"
@@ -13175,7 +13175,7 @@
               },
               "required": ["tripId", "tripNumber", "finishAt"]
             },
-            "description": "Trips the driver finishes first; this plan starts when they end"
+            "description": "Trips finished first, each with its own drivers; this plan starts when they end. Id and number are null for a trip the caller can't read"
           },
           "startAt": {
             "type": "string"
@@ -13196,7 +13196,7 @@
           },
           "leaveBy": {
             "type": ["string", "null"],
-            "description": "The latest start, to a quarter of an hour, that still makes every appointment, resting until then. Null when late, under way, after another trip, or with nothing due"
+            "description": "A late start, to a quarter of an hour, that still makes every appointment, resting until then; a later one may exist, but this one works. Null when late, under way, after another trip, with nothing due, or with the miles to the first stop unknown"
           },
           "stops": {
             "type": "array",
@@ -13226,8 +13226,9 @@
                     "progress_estimated",
                     "unscheduled",
                     "outside_rules",
-                    "co_driver_busy",
-                    "earlier_trip_unplanned"
+                    "busy_elsewhere",
+                    "earlier_trip_unplanned",
+                    "truck_moved"
                   ]
                 },
                 "message": {
@@ -13327,7 +13328,7 @@
           },
           "stop": {
             "type": ["integer", "null"],
-            "description": "The stop driven toward or worked at, by place in `stops`; null on an earlier trip"
+            "description": "The stop driven toward or worked at, by place in `stops`; null when none"
           },
           "miles": {
             "type": "number"
@@ -13450,7 +13451,7 @@
               "maximum": 1440
             },
             "maxItems": 8,
-            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first. Left out, a plan counts on none coming back"
+            "description": "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together at most the cycle minutes used so far. Left out, a plan counts on none coming back"
           }
         },
         "required": ["status", "driveMinutes", "windowMinutes", "cycleMinutes"],

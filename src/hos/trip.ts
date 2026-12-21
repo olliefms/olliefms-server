@@ -1,6 +1,6 @@
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { facility, SERVICE_STOP_KINDS, trip } from "../db/schema/index.js";
+import { facility, position, SERVICE_STOP_KINDS, trip } from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
 import { hoursPlan, Problem, tripState } from "../http/problems.js";
 import { haversineMiles } from "../ifta/distance.js";
@@ -8,7 +8,7 @@ import { latestTruckPositions } from "../positions/store.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 import { findTrip, findTrips, type TripRecord } from "../trips/store.js";
 import { leaveBy, type PlanInput, type PlanResult, type PlanStop, PlanTooLong, plan } from "./plan.js";
-import { Clocks, CYCLES, HOUR, isResting, MINUTE, project, type Statement } from "./rules.js";
+import { Clocks, CYCLES, HOUR, MINUTE, project, type Statement } from "./rules.js";
 import { type DriverHours, hoursNow, MAX_PLAN, planDays } from "./store.js";
 
 // Plans a trip against its drivers' hours: turns the trip, where its truck is
@@ -22,6 +22,8 @@ const ROAD_FACTOR = 1.2;
 const MOVING_FRESH = 2 * HOUR;
 const START_FRESH = 24 * HOUR;
 const MAX_EARLIER_TRIPS = 5;
+// Miles a truck goes before its drivers' rest is doubted.
+const MOVED = 5;
 // A stop that is not freight work: fuel, a terminal, maintenance.
 const OTHER_STOP = 30 * MINUTE;
 // Past stops at a facility needed before their usual time there is used.
@@ -43,10 +45,23 @@ export const PLAN_WARNINGS = [
   "progress_estimated",
   "unscheduled",
   "outside_rules",
-  "co_driver_busy",
+  "busy_elsewhere",
   "earlier_trip_unplanned",
+  "truck_moved",
 ] as const;
-export type PlanWarning = { code: (typeof PLAN_WARNINGS)[number]; message: string };
+// about: the other trip it speaks of, which not every caller may know of
+// (src/policy/hos.ts presentWarning).
+export type PlanWarning = { code: (typeof PLAN_WARNINGS)[number]; message: string; about?: TripRecord };
+// What leaves a plan guessing too much to say on time.
+const UNSURE: ReadonlySet<PlanWarning["code"]> = new Set([
+  "no_driver",
+  "no_hours",
+  "miles_unknown",
+  "progress_estimated",
+  "busy_elsewhere",
+  "earlier_trip_unplanned",
+  "truck_moved",
+] as const);
 export const PLAN_VERDICTS = ["on_time", "late", "unknown"] as const;
 export type PlanVerdict = (typeof PLAN_VERDICTS)[number];
 
@@ -63,10 +78,8 @@ export type Planned = {
   zone: string;
   crew: Member[];
   mph: number;
-  // Trips the drivers finish first, planned before this one.
-  after: Array<{ id: string; tripNumber: string; finishAt: number }>;
-  // Where this trip's own stops begin in result.stops.
-  offset: number;
+  // Trips finished first, each planned with its own drivers.
+  after: Array<{ trip: TripRecord; finishAt: number }>;
   result: PlanResult;
   leave: PlanResult | null;
   verdict: PlanVerdict;
@@ -84,34 +97,52 @@ const REASON = {
 } as const;
 
 // The drivers' clocks now, a rested driver standing in where hours are missing.
-export function crewFrom(
-  found: DriverHours[],
+export function memberFrom(
+  h: DriverHours,
   cycle: Tunables["hosCycle"],
-  days: readonly number[],
   now: number,
-  warnings: PlanWarning[],
-): Member[] {
-  if (!found.length) {
-    return [{ driver: null, hours: null, clocks: rested(cycle, days, now), assumed: true }];
+  warn: (w: PlanWarning) => void,
+): Member {
+  const p = h.projection;
+  if (!p.usable) {
+    warn({ code: "no_hours", message: `${h.driver.name}: ${REASON[p.reason]}; planned as fully rested` });
+    return { driver: h.driver, hours: h, clocks: rested(cycle, h.days, now), assumed: true };
   }
-  return found.map((h) => {
-    const p = h.projection;
-    if (!p.usable) {
-      warnings.push({
-        code: "no_hours",
-        message: `${h.driver.name}: ${REASON[p.reason]}; planned as fully rested`,
-      });
-      return { driver: h.driver, hours: h, clocks: rested(cycle, h.days, now), assumed: true };
-    }
-    if (p.assumedWorkedSince !== null && now - p.assumedWorkedSince > HOUR) {
-      const hours = Math.round((now - p.assumedWorkedSince) / HOUR);
-      warnings.push({
-        code: "hours_aged",
-        message: `${h.driver.name}: last known on duty ${hours} h ago; counted as driving ever since`,
-      });
-    }
-    return { driver: h.driver, hours: h, clocks: p.clocks, assumed: false };
-  });
+  if (p.assumedWorkedSince !== null && now - p.assumedWorkedSince > HOUR) {
+    const hours = Math.round((now - p.assumedWorkedSince) / HOUR);
+    warn({
+      code: "hours_aged",
+      message: `${h.driver.name}: last known on duty ${hours} h ago; counted as driving ever since`,
+    });
+  }
+  return { driver: h.driver, hours: h, clocks: p.clocks, assumed: false };
+}
+
+// Since when everyone on a trip has been at rest, as entered; null when
+// someone is on duty or not known.
+function stoppedSince(crew: Member[]): number | null {
+  if (!crew.length || crew.some((m) => m.assumed || m.clocks.restSince === null)) return null;
+  return Math.max(...crew.map((m) => m.clocks.restSince as number));
+}
+
+// Whether a truck has gone more than a few miles since its drivers said they
+// were at rest.
+async function movedSince(db: Pick<Tx, "select">, truckId: string, at: Date, truck: Truck) {
+  const [then] = await db
+    .select({ lat: position.lat, lng: position.lng })
+    .from(position)
+    .where(
+      and(
+        eq(position.truckId, truckId),
+        lte(position.recordedAt, at),
+        gte(position.recordedAt, new Date(at.getTime() - START_FRESH)),
+      ),
+    )
+    .orderBy(desc(position.recordedAt))
+    .limit(1);
+  return (
+    !!then && truck.at > at.getTime() && haversineMiles(then.lat, then.lng, truck.lat, truck.lng) > MOVED
+  );
 }
 
 // Hours given with the request itself rather than on file.
@@ -143,16 +174,20 @@ async function usualService(db: Pick<Tx, "execute">, facilityIds: string[], now:
     sql`, `,
   );
   const since = new Date(now - 365 * 24 * HOUR).toISOString();
+  // Two branches, so each finds its stops by an index on the facility.
+  const minutes = sql`extract(epoch from s.actual_departure
+    - greatest(s.actual_arrival, ls.appointment_start, s.appointment_start)) / 60`;
   const result = await db.execute(sql`
     select facility_id, percentile_cont(0.5) within group (order by minutes) as minutes
     from (
-      select coalesce(s.facility_id, ls.facility_id) as facility_id,
-             extract(epoch from s.actual_departure
-               - greatest(s.actual_arrival, ls.appointment_start, s.appointment_start)) / 60 as minutes
+      select s.facility_id, ${minutes} as minutes
       from trip_stop s left join load_stop ls on ls.id = s.load_stop_id
-      where s.actual_departure > ${since}
-        and (s.facility_id in (${ids}) or ls.facility_id in (${ids}))
+      where s.facility_id in (${ids}) and s.actual_departure > ${since}
         and (ls.id is not null or s.kind in ('relay', 'empty_move'))
+      union all
+      select ls.facility_id, ${minutes} as minutes
+      from load_stop ls join trip_stop s on s.load_stop_id = ls.id
+      where ls.facility_id in (${ids}) and s.facility_id is null and s.actual_departure > ${since}
     ) x
     where minutes between 1 and 1440
     group by facility_id having count(*) >= ${LEARNED_FROM}`);
@@ -168,7 +203,7 @@ type Ctx = {
   service: number;
   coords: Coords;
   usual: Map<string, number>;
-  warnings: PlanWarning[];
+  warn: (w: PlanWarning) => void;
 };
 
 const between = (a: Point | undefined, b: Point | undefined) =>
@@ -199,7 +234,14 @@ function legMiles(row: TripRecord, from: Point | undefined, ctx: Ctx) {
 }
 
 // The trip's stops still to be made, with the miles left to each.
-function stopsLeft(row: TripRecord, truck: Truck | null, from: Point | undefined, ctx: Ctx) {
+// `stopped`: since when its drivers have been at rest.
+function stopsLeft(
+  row: TripRecord,
+  truck: Truck | null,
+  from: Point | undefined,
+  stopped: number | null,
+  ctx: Ctx,
+) {
   const { stops, straight, miles, estimated } = legMiles(row, from, ctx);
   const next = stops.findIndex((s) => s.actualDeparture === null);
   if (next < 0) return { left: [], refs: [], rolling: false, unknown: false };
@@ -224,9 +266,10 @@ function stopsLeft(row: TripRecord, truck: Truck | null, from: Point | undefined
       measured = true;
       rolling = left !== null;
     } else if (left !== null && first !== null) {
-      first = Math.max(0, first - ctx.mph * Math.min(11, (ctx.now - left) / HOUR));
+      const until = Math.max(left, Math.min(ctx.now, stopped ?? ctx.now));
+      first = Math.max(0, first - ctx.mph * Math.min(11, (until - left) / HOUR));
       rolling = true;
-      ctx.warnings.push({
+      ctx.warn({
         code: "progress_estimated",
         message: `${row.tripNumber}: no recent position; taken to have driven since leaving the last stop`,
       });
@@ -235,7 +278,7 @@ function stopsLeft(row: TripRecord, truck: Truck | null, from: Point | undefined
   const remaining = stops.slice(next);
   const legs = [first, ...miles.slice(next + 1)];
   if (estimated && !(measured && remaining.length === 1)) {
-    ctx.warnings.push({
+    ctx.warn({
       code: "miles_estimated",
       message: `${row.tripNumber}: miles not entered are estimated from the distance between places`,
     });
@@ -248,14 +291,14 @@ function stopsLeft(row: TripRecord, truck: Truck | null, from: Point | undefined
   }
   const unknown = legs[0] === null;
   if (unknown) {
-    ctx.warnings.push({
+    ctx.warn({
       code: "miles_unknown",
       message: `${row.tripNumber}: the miles to the first stop are not known, and are left out`,
     });
   }
   const unscheduled = remaining.filter((s) => s.unscheduled && !s.actualArrival).length;
   if (unscheduled) {
-    ctx.warnings.push({
+    ctx.warn({
       code: "unscheduled",
       message: `${row.tripNumber}: ${unscheduled} stop${unscheduled === 1 ? " has" : "s have"} no appointment yet`,
     });
@@ -264,7 +307,7 @@ function stopsLeft(row: TripRecord, truck: Truck | null, from: Point | undefined
     ...new Set(remaining.map((s) => s.place.state).filter((s) => !FEDERAL.has(s.toUpperCase()))),
   ];
   if (outside.length) {
-    ctx.warnings.push({
+    ctx.warn({
       code: "outside_rules",
       message: `${row.tripNumber}: other hours of service rules apply in ${outside.join(", ")}`,
     });
@@ -294,56 +337,81 @@ function stopsLeft(row: TripRecord, truck: Truck | null, from: Point | undefined
 const crewIds = (row: Pick<TripRecord, "driverId" | "coDriverId">) =>
   [row.driverId, row.coDriverId].filter((d): d is string => d !== null);
 
+const sameCrew = (a: Member[], b: Member[]) => a.length === b.length && a.every((m) => b.includes(m));
+
 const OPEN = ["planned", "assigned", "dispatched", "in_transit"];
 const UNDER_WAY = ["dispatched", "in_transit"] as const;
 
-// The trips these drivers finish before this one, first to last: the one they
-// are on now, then the chain of previous trips that leads here.
+// The trips finished before this one, first to last: the chain of previous
+// trips that leads here (its truck comes from them, whoever drives), and the
+// one the first of those drivers is on now.
 async function earlierTrips(
   db: Pick<Tx, "select">,
   driverIds: string[],
   target: TripRecord | null,
-  warnings: PlanWarning[],
+  warn: (w: PlanWarning) => void,
 ): Promise<TripRecord[]> {
-  if (!driverIds.length) return [];
   if (target && (UNDER_WAY as readonly string[]).includes(target.status)) return [];
   const chain: TripRecord[] = [];
   let at = target?.previousTripId ?? null;
-  while (at !== null && chain.length < MAX_EARLIER_TRIPS) {
+  while (at !== null) {
     const previous = await findTrip(db, at);
     if (!previous || !OPEN.includes(previous.status)) break;
-    if (!crewIds(previous).includes(driverIds[0] as string)) break;
+    if (chain.length === MAX_EARLIER_TRIPS) {
+      warn({
+        code: "earlier_trip_unplanned",
+        message: `More than ${MAX_EARLIER_TRIPS} trips come before this one; the first are left out`,
+      });
+      break;
+    }
     chain.unshift(previous);
     at = previous.previousTripId;
   }
+  const lead = (chain[0] ? crewIds(chain[0]) : driverIds)[0];
+  const busy = [...new Set([...driverIds, ...chain.flatMap(crewIds)])];
+  const truckId = chain[0] ? chain[0].truckId : (target?.truckId ?? null);
+  if (!busy.length && truckId === null) return chain;
+  const ids = await db
+    .select({ id: trip.id })
+    .from(trip)
+    .where(
+      and(
+        inArray(trip.status, [...UNDER_WAY]),
+        or(
+          busy.length ? inArray(trip.driverId, busy) : undefined,
+          busy.length ? inArray(trip.coDriverId, busy) : undefined,
+          truckId === null ? undefined : eq(trip.truckId, truckId),
+        ),
+      ),
+    );
   const active = await findTrips(
     db,
-    (
-      await db
-        .select({ id: trip.id })
-        .from(trip)
-        .where(
-          and(
-            inArray(trip.status, [...UNDER_WAY]),
-            or(inArray(trip.driverId, driverIds), inArray(trip.coDriverId, driverIds)),
-          ),
-        )
-    ).map((r) => r.id),
+    ids.map((r) => r.id),
   );
+  let joined = false;
   for (const row of active) {
     if (row.id === target?.id || chain.some((c) => c.id === row.id)) continue;
-    if (crewIds(row).includes(driverIds[0] as string)) chain.unshift(row);
-    else {
-      warnings.push({
-        code: "co_driver_busy",
-        message: `The second driver is on trip ${row.tripNumber}, which this plan does not wait for`,
+    if (!joined && lead !== undefined && crewIds(row).includes(lead)) {
+      chain.unshift(row);
+      joined = true;
+    } else {
+      warn({
+        code: "busy_elsewhere",
+        message: `A driver or the truck is still on trip ${row.tripNumber}, which this plan does not wait for`,
+        about: row,
       });
     }
   }
   return chain;
 }
 
-export type PlanOptions = { now?: Date; startAt?: Date | undefined; mph?: number | undefined };
+export type PlanOptions = {
+  now?: Date;
+  startAt?: Date | undefined;
+  mph?: number | undefined;
+  // Without the latest start, for a caller that has no use for it.
+  leave?: boolean;
+};
 
 // What a plan asks for when there is no trip yet: the stops, and either a
 // driver on file or hours given with the request (or neither: a rested driver).
@@ -359,22 +427,42 @@ export async function planTrip(
 ): Promise<Planned & { refs: TripRecord["stops"] }> {
   const now = (options.now ?? new Date()).getTime();
   const tunables = await tenantTunables(db);
+  const cycle = tunables.hosCycle;
   const warnings: PlanWarning[] = [];
+  const warn = (w: PlanWarning) => void warnings.push(w);
   const target = "trip" in what ? what.trip : null;
   if (target && !OPEN.includes(target.status)) throw tripState(`A ${target.status} trip is not planned`);
   const driverIds = target ? crewIds(target) : "trip" in what || !what.driverId ? [] : [what.driverId];
-  const found = await hoursNow(db, driverIds, now);
-  const zone = found[0]?.zone ?? (await fleetZone(db));
-  const days = found[0]?.days ?? planDays(now, zone);
+  const earlier = await earlierTrips(db, driverIds, target, warn);
+
+  const found = new Map(
+    (await hoursNow(db, [...new Set([...driverIds, ...earlier.flatMap(crewIds)])], now)).map((h) => [
+      h.driver.id,
+      h,
+    ]),
+  );
+  const lead = driverIds[0] === undefined ? undefined : found.get(driverIds[0]);
+  const zone = lead?.zone ?? (await fleetZone(db));
+  const days = lead?.days ?? planDays(now, zone);
+  const members = new Map<string, Member>();
+  const crewOf = (ids: string[], about?: TripRecord): Member[] => {
+    const crew = ids.flatMap((id) => {
+      const h = found.get(id);
+      if (!h) return [];
+      const known = members.get(id) ?? memberFrom(h, cycle, now, (w) => warn(about ? { ...w, about } : w));
+      members.set(id, known);
+      return [known];
+    });
+    return crew.length
+      ? crew
+      : [{ driver: null, hours: null, clocks: rested(cycle, days, now), assumed: true }];
+  };
   const crew =
-    "given" in what && what.given
-      ? [givenMember(what.given, tunables.hosCycle, days, now)]
-      : crewFrom(found, tunables.hosCycle, days, now, warnings);
+    "given" in what && what.given ? [givenMember(what.given, cycle, days, now)] : crewOf(driverIds);
   if (target && !driverIds.length) {
-    warnings.push({ code: "no_driver", message: "No driver is assigned; planned for a rested one" });
+    warn({ code: "no_driver", message: "No driver is assigned; planned for a rested one" });
   }
 
-  const earlier = await earlierTrips(db, driverIds, target, warnings);
   const all = target ? [...earlier, target] : earlier;
   const facilities = [...new Set(all.flatMap((t) => t.stops.map((s) => s.place.id)))];
   const coords: Coords = new Map();
@@ -386,28 +474,71 @@ export async function planTrip(
     for (const r of rows) if (r.lat !== null && r.lng !== null) coords.set(r.id, { lat: r.lat, lng: r.lng });
   }
   const mph = options.mph ?? tunables.hosAverageSpeedMph;
-  const ctx: Ctx = {
-    now,
-    mph,
-    service: tunables.hosServiceMinutes * MINUTE,
-    coords,
-    usual: await usualService(db, facilities, now),
-    warnings,
+  const usual = await usualService(db, facilities, now);
+  const service = tunables.hosServiceMinutes * MINUTE;
+  const preTrip = tunables.hosPreTripMinutes * MINUTE;
+  const horizon = Math.max(now, options.startAt?.getTime() ?? now) + MAX_PLAN;
+
+  // Each driver's clocks as the last trip they were planned on left them.
+  const clocks = new Map<Member, { at: number; c: Clocks }>();
+  const readyAt = (m: Member, at: number): Clocks => {
+    const last = clocks.get(m) ?? { at: now, c: m.clocks };
+    if (at <= last.at) return last.c;
+    const c = last.c.copy();
+    c.rest(last.at, at);
+    return c;
+  };
+  const runPlan = (who: Member[], stops: PlanStop[], startAt: number, rolling: boolean) => {
+    const input: PlanInput = {
+      startAt,
+      crew: who.map((m) => readyAt(m, startAt)),
+      stops,
+      mph,
+      preTrip,
+      rolling,
+    };
+    try {
+      const result = plan(input, horizon);
+      who.forEach((m, i) => {
+        clocks.set(m, { at: result.finishAt, c: result.crew[i] as Clocks });
+      });
+      return { input, result };
+    } catch (err) {
+      if (err instanceof PlanTooLong) throw hoursPlan("The stops can't be reached within 30 days");
+      throw err;
+    }
   };
 
-  const stops: PlanStop[] = [];
-  const ends: Array<{ trip: TripRecord; last: number }> = [];
+  const after: Planned["after"] = [];
+  let at = options.startAt ? Math.max(now, options.startAt.getTime()) : now;
+  let stops: PlanStop[] = "stops" in what ? what.stops : [];
   let refs: TripRecord["stops"] = [];
   let rolling = false;
-  let unknown = false;
-  let from: Point | undefined;
   let started = false;
+  let from: Point | undefined;
+  let before: Member[] | null = null;
   for (const [i, row] of all.entries()) {
+    const own = row.id === target?.id;
+    const who = own ? crew : crewOf(crewIds(row), row);
+    if (!own && who.every((m) => m.driver === null)) {
+      warn({ code: "no_driver", message: `${row.tripNumber}: no driver is assigned`, about: row });
+    }
+    const stopped = stoppedSince(who);
     let truck: Truck | null = null;
     if (i === 0 && row.truckId !== null) {
       const [p] = await latestTruckPositions(db, [row.truckId]);
       if (p) truck = { lat: p.lat, lng: p.lng, at: new Date(p.recorded_at).getTime() };
       if (truck && now - truck.at <= START_FRESH) from = truck;
+      if (truck && stopped !== null && row.dispatchedAt !== null) {
+        const said = new Date(Math.max(...who.map((m) => m.hours?.statement?.asOf.getTime() ?? now)));
+        if (await movedSince(db, row.truckId, said, truck)) {
+          warn({
+            code: "truck_moved",
+            message: `${row.tripNumber}: the truck has moved since its driver was entered as at rest; enter the hours again`,
+            ...(own ? {} : { about: row }),
+          });
+        }
+      }
     }
     if (i === 0 && !from && row.previousTripId !== null) {
       const previous = await findTrip(db, row.previousTripId);
@@ -420,93 +551,73 @@ export async function planTrip(
         if (place && place.lat !== null && place.lng !== null) from = { lat: place.lat, lng: place.lng };
       }
     }
-    let part: ReturnType<typeof stopsLeft>;
+    const ctx: Ctx = {
+      now,
+      mph,
+      service,
+      coords,
+      usual,
+      warn: (w) => warn(own ? w : { ...w, about: row }),
+    };
+    let part: ReturnType<typeof stopsLeft> | null = null;
     try {
-      part = stopsLeft(row, truck, from, ctx);
+      part = stopsLeft(row, truck, from, stopped, ctx);
     } catch (err) {
       // An earlier trip that can't be planned leaves its hours out, and says so.
-      if (row.id === target?.id || !(err instanceof Problem)) throw err;
-      warnings.push({
+      if (own || !(err instanceof Problem)) throw err;
+      warn({
         code: "earlier_trip_unplanned",
         message: `${err.detail}; the time it takes is left out of this plan`,
+        about: row,
       });
-      part = { left: [], refs: [], rolling: false, unknown: true };
     }
-    if (i === 0) {
-      rolling = part.rolling;
-      started = part.rolling || row.stops.some((s) => s.actualArrival !== null);
+    if (i === 0) started = !!part?.rolling || row.stops.some((s) => s.actualArrival !== null);
+    // Straight on from the trip before with the same drivers, or already
+    // moving: no pre-trip. Drivers at rest inspect the truck first.
+    const goesOn: boolean =
+      i === 0 ? !!part?.rolling && stopped === null : before !== null && sameCrew(before, who);
+    before = null;
+    if (own) {
+      stops = part?.left ?? [];
+      refs = part?.refs ?? [];
+      rolling = goesOn;
+    } else {
+      if (part?.left.length) {
+        at = runPlan(who, part.left, at, goesOn).result.finishAt;
+        before = who;
+      }
+      after.push({ trip: row, finishAt: at });
     }
-    unknown ||= part.unknown;
-    stops.push(...part.left);
-    if (row.id === target?.id) refs = part.refs;
-    else ends.push({ trip: row, last: stops.length - 1 });
     const last = row.stops.filter((s) => s.skippedAt === null).at(-1);
     from = last ? coords.get(last.place.id) : undefined;
   }
-  const offset = target ? stops.length - refs.length : stops.length;
   if (target && !refs.length) throw hoursPlan("The trip has no stop left to plan");
-  if ("stops" in what) stops.push(...what.stops);
-
-  if (options.startAt && (started || ends.length)) {
+  if (options.startAt && (started || after.length)) {
     throw hoursPlan(
-      started && !ends.length
-        ? "The trip is under way; it is planned from now, not from startAt"
-        : "The driver has an earlier trip to finish; this one is planned from when that ends",
+      after.length
+        ? "The driver has an earlier trip to finish; this one is planned from when that ends"
+        : "The trip is under way; it is planned from now, not from startAt",
     );
   }
-  const startAt = options.startAt ? Math.max(now, options.startAt.getTime()) : now;
-  const lead = crew[0] as Member;
-  const input: PlanInput = {
-    startAt,
-    crew: crew.map((m) => {
-      if (startAt === now) return m.clocks;
-      const c = m.clocks.copy();
-      c.rest(now, startAt);
-      return c;
-    }),
-    stops,
-    mph,
-    preTrip: tunables.hosPreTripMinutes * MINUTE,
-    rolling:
-      rolling &&
-      !(
-        lead.hours?.statement &&
-        !lead.assumed &&
-        isResting(lead.hours.statement.status) &&
-        lead.clocks.restSince !== null
-      ),
-  };
-  const horizon = startAt + MAX_PLAN;
-  let result: PlanResult;
-  try {
-    result = plan(input, horizon);
-  } catch (err) {
-    if (err instanceof PlanTooLong) throw hoursPlan("The stops can't be reached within 30 days");
-    throw err;
-  }
-  const own = result.stops.slice(offset);
-  const due = stops.slice(offset).filter((s) => s.due !== null).length;
-  const verdict: PlanVerdict = own.some((s) => s.lateBy > 0)
+
+  const { input, result } = runPlan(crew, stops, at, rolling);
+  const verdict: PlanVerdict = result.stops.some((s) => s.lateBy > 0)
     ? "late"
-    : crew.some((m) => m.assumed) ||
-        unknown ||
-        due === 0 ||
+    : warnings.some((w) => UNSURE.has(w.code)) ||
+        crew.some((m) => m.assumed) ||
+        stops.every((s) => s.due === null) ||
         refs.some((s) => s.unscheduled && !s.actualArrival)
       ? "unknown"
       : "on_time";
+  const free = !started && !after.length && !warnings.some((w) => w.code === "miles_unknown");
   return {
     now,
     zone,
     crew,
     mph,
-    after: ends.map((e) => ({
-      id: e.trip.id,
-      tripNumber: e.trip.tripNumber,
-      finishAt: e.last < 0 ? startAt : (result.stops[e.last]?.depart ?? startAt),
-    })),
-    offset,
+    after,
     result,
-    leave: !started && !ends.length && verdict !== "late" ? leaveBy(input, horizon) : null,
+    leave: options.leave !== false && free && verdict !== "late" ? leaveBy(input, horizon) : null,
     verdict,
     warnings,
     refs,
@@ -522,9 +633,12 @@ export async function hoursWarnings(
   now = new Date(),
 ): Promise<string[]> {
   try {
-    const planned = await planTrip(db, { trip: row }, { now });
+    // Dispatch holds the fleet's lock: nothing more is read without hours.
+    const hours = await hoursNow(db, crewIds(row), now.getTime());
+    if (!hours.length || hours.some((h) => !h.projection.usable)) return [];
+    const planned = await planTrip(db, { trip: row }, { now, leave: false });
     if (planned.verdict !== "late" || planned.crew.some((m) => m.assumed)) return [];
-    const own = planned.result.stops.slice(planned.offset);
+    const own = planned.result.stops;
     const first = own.findIndex((s) => s.lateBy > 0);
     const stop = planned.refs[first];
     const lateBy = Math.ceil((own[first]?.lateBy ?? 0) / MINUTE);

@@ -3,9 +3,10 @@ import { inReach, reachOf } from "../core/auth/reach.js";
 import { hasScope, SCOPE } from "../core/auth/scopes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { HOURS_KIND, type HoursRow } from "../hos/store.js";
+import type { PlanWarning } from "../hos/trip.js";
 import type { TripRecord } from "../trips/store.js";
 import { fields, internal, present } from "./present.js";
-import { ownersOfTrip, tripReach } from "./trips.js";
+import { canReadTrip, ownersOfTrip, tripReach } from "./trips.js";
 
 // Who may read and enter drivers' hours. hos:read and hos:write reach every
 // driver; their :self forms the caller as a driver, or for a truck device the
@@ -23,6 +24,16 @@ export const canPlanTrip = (p: SignedIn, row: TripRecord) =>
   [tripReach(p), reachOf(p, SCOPE.stopsRead), reachOf(p, SCOPE.hosRead)].every((reach) =>
     inReach(reach, ownersOfTrip(row)),
   );
+
+// A plan waits for trips the caller may have no part in: another driver's,
+// or their own driver's in another truck. When they end shows; which they
+// are, and what is said of them, only to someone who can read them.
+export const presentEarlierTrip = (p: SignedIn, row: TripRecord) =>
+  canReadTrip(p, row) ? { tripId: row.id, tripNumber: row.tripNumber } : { tripId: null, tripNumber: null };
+export const presentWarning = (p: SignedIn, w: PlanWarning) => ({
+  code: w.code,
+  message: w.about && !canReadTrip(p, w.about) ? "About a trip finished first, or one under way" : w.message,
+});
 
 export type HoursView = {
   id: string;

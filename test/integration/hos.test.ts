@@ -248,6 +248,10 @@ describe("hours entered", () => {
     await refused(post({ asOf: ago(3), restingSince: ago(2) }), 400, "validation");
     await refused(post({ driverId: "019b0000-0000-7000-8000-000000000000" }), 409, "driver-unavailable");
     await refused(post({ driverId: "nope" }), 400, "validation");
+    await refused(post({ restingSince: "0000-01-01T00:00:00Z" }), 400, "validation");
+    // Ten hours used can't give back more than ten.
+    await refused(post({ cycleMinutes: 3600, recapMinutes: [600, 60] }), 400, "validation");
+    await ok(post({ cycleMinutes: 3600, recapMinutes: [540, 60] }), 201);
     await ok(send(owner, "PATCH", `/v1/drivers/${who.id}`, { archived: true }));
     await refused(post({}), 409, "driver-unavailable");
     expect(await availableOf(dispatcher, who.id)).toBeUndefined();
@@ -510,6 +514,169 @@ describe("planning a trip", () => {
         .where(eq(tripStop.id, first?.id as string));
     await at({ actualArrival: new Date(ago(4)), arrivalSource: "manual" });
     expect(await availableOf(dispatcher, who.id)).toMatchObject({ now: null, unusable: "moved_since" });
+  });
+
+  const hoursFor = (who: Rec, extra: object = {}) =>
+    ok(enter(dispatcher, { ...FULL, driverId: who.id, ...extra }), 201);
+  const dispatched = async (trip: Rec) => {
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    await t.db
+      .update(tripTable)
+      .set({ dispatchedAt: new Date(ago(40)) })
+      .where(eq(tripTable.id, trip.id));
+  };
+  // The first stop's times, as a person entered them.
+  const firstStop = (trip: Rec, arrival: string, departure?: string) =>
+    ok(
+      send(dispatcher, "PATCH", `/v1/trips/${trip.id}/stops/${(trip.stops as Rec[])[0]?.id}`, {
+        actualArrival: arrival,
+        ...(departure ? { actualDeparture: departure } : {}),
+      }),
+    );
+
+  it("ends a rest at a departure, however soon after it was entered", async () => {
+    const who = await freshDriver();
+    await hoursFor(who, { asOf: ago(7.2), restingSince: ago(18) });
+    const { trip } = await tripFor([who.id], { pickup: ago(18), delivery: ahead(6) });
+    await dispatched(trip);
+    await firstStop(trip, ago(18), ago(7));
+    const now = (await availableOf(dispatcher, who.id))?.now;
+    expect(now?.driveMinutes).toBeGreaterThanOrEqual(239);
+    expect(now?.driveMinutes).toBeLessThanOrEqual(241);
+  });
+
+  it("does not count miles driven while the driver is at rest, nor call a guess on time", async () => {
+    const who = await freshDriver();
+    const { trip } = await tripFor([who.id], {
+      pickup: ago(16),
+      delivery: ahead(20),
+      trip: { loadedMiles: 600 },
+    });
+    await dispatched(trip);
+    await firstStop(trip, ago(16), ago(15));
+    await hoursFor(who, { status: "sleeper", asOf: ago(9), restingSince: ago(10) });
+    const p = await planOf(dispatcher, trip.id, "?averageSpeedMph=50");
+    // Five hours at 50 mph before the rest.
+    expect(p.miles).toBeGreaterThan(348);
+    expect(p.miles).toBeLessThan(352);
+    expect(p.verdict).toBe("unknown");
+  });
+
+  it("doubts a rest when the truck has moved since", async () => {
+    const who = await freshDriver();
+    const { trip, truck } = await tripFor([who.id], { pickup: ago(12), delivery: ahead(30) });
+    await dispatched(trip);
+    await firstStop(trip, ago(12), ago(11.5));
+    const device = await enrol(t, owner, { truckId: truck.id, name: "Cab" });
+    const { headers } = await unlock(t.app, device.device.id, device.secret);
+    const at = (hours: number, lng: number) => ({ recordedAt: ago(hours), lat: 33, lng });
+    const report = (...positions: object[]) => ok(send(headers, "POST", "/v1/positions", { positions }));
+    await report(at(9, -95), at(1, -95.01));
+    await hoursFor(who, { asOf: ago(8.5) });
+    expect((await planOf(dispatcher, trip.id)).verdict).toBe("on_time");
+    await report(at(0.2, -94));
+    const p = await planOf(dispatcher, trip.id);
+    expect(codes(p)).toContain("truck_moved");
+    expect(p.verdict).toBe("unknown");
+  });
+
+  it("plans a team, a sleeper's rest standing while the other is on duty", async () => {
+    const a = await freshDriver();
+    const b = await freshDriver();
+    const { trip } = await tripFor([a.id, b.id], { pickup: ago(6), delivery: ahead(20) });
+    await dispatched(trip);
+    await hoursFor(a, { status: "driving", asOf: ago(5) });
+    await hoursFor(b, { status: "sleeper", asOf: ago(5) });
+    await firstStop(trip, ago(4), ago(3));
+    expect((await availableOf(dispatcher, b.id))?.now?.driveMinutes).toBe(660);
+    const p = await planOf(dispatcher, trip.id);
+    expect(p.drivers.map((d) => [d.id, d.assumedRested])).toEqual([
+      [a.id, false],
+      [b.id, false],
+    ]);
+    // Alone at the wheel, their own stop times count.
+    await hoursFor(a, { status: "off_duty", asOf: ago(4.9) });
+    expect((await availableOf(dispatcher, b.id))?.now).toBeNull();
+  });
+
+  it("plans an earlier trip with its own driver, and hides it from who can't read it", async () => {
+    const solo = await freshDriver();
+    await hoursFor(solo);
+    await ok(enter(eveUser, FULL), 201);
+    const long = { loadedMiles: 1000, deadheadMiles: 0 };
+    const { trip: a, truck } = await tripFor([solo.id], { delivery: ahead(50), trip: long });
+    await ok(send(dispatcher, "PUT", `/v1/trips/${a.id}/dispatch`));
+    const alone = await planOf(dispatcher, a.id);
+    const { trip: b } = await tripFor([solo.id, eve.id], {
+      pickup: ahead(60),
+      delivery: ahead(120),
+      trip: { truckId: truck.id, driverId: solo.id, coDriverId: eve.id },
+    });
+    const p = await planOf(dispatcher, b.id);
+    expect(p.after).toMatchObject([{ tripId: a.id, tripNumber: a.tripNumber }]);
+    const apart = Date.parse(p.after[0]?.finishAt as string) - Date.parse(alone.finishAt);
+    expect(Math.abs(apart)).toBeLessThan(5 * 60_000);
+    const hers = await planOf(eveUser, b.id);
+    expect(hers.after).toMatchObject([{ tripId: null, tripNumber: null }]);
+    expect(JSON.stringify(hers)).not.toContain(a.tripNumber as string);
+  });
+
+  it("does not say on time while a co-driver or the truck is on a trip it does not wait for", async () => {
+    const [a, b, c] = [await freshDriver(), await freshDriver(), await freshDriver()];
+    for (const who of [a, b, c]) await hoursFor(who);
+    const { trip: other, truck } = await tripFor([b.id]);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${other.id}/dispatch`));
+    const { trip: team } = await tripFor([a.id, b.id]);
+    const { trip: sameTruck } = await tripFor([c.id], { trip: { truckId: truck.id, driverId: c.id } });
+    const first = await planOf(dispatcher, team.id);
+    expect(first).toMatchObject({ verdict: "unknown", after: [] });
+    expect(codes(first)).toContain("busy_elsewhere");
+    // The truck's own next trip waits for it, or says it does not.
+    const second = await planOf(dispatcher, sameTruck.id);
+    expect(second.after.length > 0 || codes(second).includes("busy_elsewhere")).toBe(true);
+  });
+
+  it("gives no latest start when the way to the first stop is unknown", async () => {
+    const who = await freshDriver();
+    await hoursFor(who);
+    const { trip } = await tripFor([who.id], { trip: { deadheadMiles: null } });
+    expect(await planOf(dispatcher, trip.id)).toMatchObject({ verdict: "unknown", leaveBy: null });
+  });
+
+  it("shows a truck device its own trip's plan", async () => {
+    const who = await freshDriver();
+    const { trip, truck } = await tripFor([who.id]);
+    const { trip: other } = await tripFor([(await freshDriver()).id]);
+    const device = await enrol(t, owner, { truckId: truck.id, name: "Cab" });
+    const { headers } = await unlock(t.app, device.device.id, device.secret);
+    expect((await planOf(headers, trip.id)).drivers[0]?.id).toBe(who.id);
+    await refused(send(headers, "GET", `/v1/trips/${other.id}/hours-plan`), 404, "not-found");
+  });
+
+  it("uses a facility's usual time once it has three stops there", async () => {
+    const who = await freshDriver();
+    const place = async (name: string) =>
+      (
+        await ok(
+          send(owner, "POST", "/v1/facilities", {
+            name,
+            address: { line1: "1 Main St", city: "Memphis", state: "TN" },
+            timezone: "America/Chicago",
+            ...MEMPHIS,
+          }),
+          201,
+        )
+      ).id;
+    const quick = await place("Quick Dock");
+    for (let i = 0; i < 3; i++) {
+      const { trip } = await tripFor([(await freshDriver()).id], { from: quick, pickup: ago(30) });
+      await dispatched(trip);
+      await firstStop(trip, ago(29), ago(28.5));
+    }
+    const { trip } = await tripFor([who.id], { from: quick, pickup: ahead(3) });
+    const p = await planOf(dispatcher, trip.id);
+    const service = p.events.find((e) => e.type === "service");
+    expect(Date.parse(service?.to as string) - Date.parse(service?.from as string)).toBe(HOUR / 2);
   });
 
   it("warns at dispatch when the hours can't make it, and dispatches all the same", async () => {

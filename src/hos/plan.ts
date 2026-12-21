@@ -71,6 +71,8 @@ export type PlanResult = {
   stops: StopResult[];
   // Each crew member's hours at the end.
   left: HoursLeft[];
+  // And their clocks, to plan what they do next.
+  crew: Clocks[];
   driving: number;
 };
 
@@ -202,6 +204,7 @@ function run(input: PlanInput, mode: Mode, horizon: number): PlanResult {
     events,
     stops: results,
     left: crew.map((c) => hoursLeft(c, t)),
+    crew,
     driving,
   };
 }
@@ -235,8 +238,10 @@ const COARSE = HOUR;
 const FINE = 15 * MINUTE;
 const LOOK_AHEAD = 14 * 24 * HOUR;
 
-// The latest start, to a quarter of an hour, that still makes every
-// appointment, the crew resting until then. Null when leaving at startAt is
+// A late start, to a quarter of an hour, that still makes every appointment,
+// the crew resting until then. Looked for an hour at a time from the latest
+// down, so a window shorter than that can be missed: it may be early, never
+// too late. Null when leaving at startAt is
 // late already, or nothing is due.
 export function leaveBy(input: PlanInput, horizon: number): PlanResult | null {
   const startingAt = (at: number) => {

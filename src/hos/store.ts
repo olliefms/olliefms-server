@@ -17,6 +17,7 @@ import {
   isResting,
   MINUTE,
   midnights,
+  ON_DUTY_USABLE,
   type Projection,
   project,
   type Statement,
@@ -29,6 +30,7 @@ import {
 export const HOURS_KIND = "driver_hours" as const;
 const FUTURE_SLACK_MS = 15 * MINUTE;
 const OLDEST_MS = 30 * 24 * HOUR;
+const LONGEST_REST_MS = 60 * 24 * HOUR;
 
 export type HoursRow = typeof driverHours.$inferSelect;
 
@@ -57,6 +59,14 @@ export function checkHours(input: HoursInput, cycleLimit: number, now: Date) {
   if (input.restingSince) {
     if (!isResting(input.status)) throw badInput("restingSince: only with status off_duty or sleeper");
     if (input.restingSince > asOf) throw badInput("restingSince: must not be after asOf");
+    if (input.restingSince.getTime() < asOf.getTime() - LONGEST_REST_MS) {
+      throw badInput("restingSince: at most 60 days before asOf");
+    }
+  }
+  // Hours come back only from those used: more would plan past the limit.
+  const back = (input.recapMinutes ?? []).reduce((sum, m) => sum + m, 0);
+  if (back * MINUTE > cycleLimit - input.cycleMinutes * MINUTE) {
+    throw badInput("recapMinutes: more comes back than the cycle hours used");
   }
   return asOf;
 }
@@ -178,23 +188,35 @@ async function latestHours(db: Pick<Tx, "select">, driverIds: string[]): Promise
   return out;
 }
 
-// The first stop time recorded on each driver's trips after a moment of theirs.
+// The first arrival (past the slack) and departure recorded on each driver's
+// trips after they said they were at rest. On a team's trip a stop says
+// nothing about a driver at rest while the other one is on duty.
 async function activityAfter(
   db: Pick<Tx, "execute">,
-  asked: Array<{ driverId: string; after: Date }>,
+  asked: Array<{ driverId: string; since: Date }>,
+  now: number,
 ): Promise<Map<string, Activity>> {
   const out = new Map<string, Activity>();
   if (!asked.length) return out;
   const since = sql.join(
-    asked.map((a) => sql`(${a.driverId}::uuid, ${a.after.toISOString()}::timestamptz)`),
+    asked.map((a) => sql`(${a.driverId}::uuid, ${a.since.toISOString()}::timestamptz)`),
     sql`, `,
   );
+  const slack = sql.raw(`interval '${ACTIVITY_SLACK / MINUTE} minutes'`);
+  const working = new Date(now - ON_DUTY_USABLE).toISOString();
   const result = await db.execute(sql`
-    select d.id, min(s.actual_arrival) filter (where s.actual_arrival > d.since) as arrived,
+    select d.id, min(s.actual_arrival) filter (where s.actual_arrival > d.since + ${slack}) as arrived,
            min(s.actual_departure) filter (where s.actual_departure > d.since) as departed
     from (values ${since}) as d(id, since)
     join trip t on (t.driver_id = d.id or t.co_driver_id = d.id)
-    join trip_stop s on s.trip_id = t.id and (s.actual_arrival > d.since or s.actual_departure > d.since)
+    join trip_stop s on s.trip_id = t.id
+      and (s.actual_arrival > d.since + ${slack} or s.actual_departure > d.since)
+    left join lateral (
+      select h.status, h.as_of from driver_hours h
+      where h.driver_id = case when t.driver_id = d.id then t.co_driver_id else t.driver_id end
+      order by h.as_of desc, h.id desc limit 1
+    ) other on true
+    where other.status is null or other.status in ('off_duty', 'sleeper') or other.as_of < ${working}
     group by d.id`);
   for (const r of result.rows as Array<{ id: string; arrived: Date | null; departed: Date | null }>) {
     const arrived = r.arrived ? new Date(r.arrived).getTime() : Number.POSITIVE_INFINITY;
@@ -243,7 +265,8 @@ export async function hoursNow(
     db,
     [...latest.values()]
       .filter((r) => isResting(r.status))
-      .map((r) => ({ driverId: r.driverId, after: new Date(r.asOf.getTime() + ACTIVITY_SLACK) })),
+      .map((r) => ({ driverId: r.driverId, since: r.asOf })),
+    now,
   );
   const fallback = await fleetZone(db);
   const daysOf = new Map<string, number[]>();

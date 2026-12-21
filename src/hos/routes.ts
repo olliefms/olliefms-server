@@ -1,5 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
+import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { HOS_DUTY_STATUSES, HOS_SOURCES } from "../db/schema/index.js";
@@ -10,7 +10,15 @@ import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
 import { driverUnavailable, insufficientScope, notFound, Problem } from "../http/problems.js";
 import { formatInZone } from "../loads/time.js";
 import { classifyRoute } from "../policy/credentials.js";
-import { canPlanTrip, mayEnterHours, mayReadHours, presentHours, readsAllHours } from "../policy/hos.js";
+import {
+  canPlanTrip,
+  mayEnterHours,
+  mayReadHours,
+  presentEarlierTrip,
+  presentHours,
+  presentWarning,
+  readsAllHours,
+} from "../policy/hos.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { findTrip } from "../trips/store.js";
 import { PLAN_EVENTS } from "./plan.js";
@@ -62,7 +70,8 @@ const hoursFields = {
     .optional()
     .openapi({
       description:
-        "On-duty minutes that come back at each coming midnight (home terminal time), the next one first. " +
+        "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together " +
+        "at most the cycle minutes used so far. " +
         "Left out, a plan counts on none coming back",
     }),
 };
@@ -158,7 +167,7 @@ const PlanEventView = z
       description: "Who drives or works, by place in `drivers`; null when all are off duty",
     }),
     stop: z.number().int().nullable().openapi({
-      description: "The stop driven toward or worked at, by place in `stops`; null on an earlier trip",
+      description: "The stop driven toward or worked at, by place in `stops`; null when none",
     }),
     miles: z.number(),
     milesToStop: z.number().openapi({ description: "Left to drive to that stop when it ends" }),
@@ -186,8 +195,13 @@ const Plan = z
       }),
     ),
     after: z
-      .array(z.object({ tripId: z.string(), tripNumber: z.string(), finishAt: z.string() }))
-      .openapi({ description: "Trips the driver finishes first; this plan starts when they end" }),
+      .array(
+        z.object({ tripId: z.string().nullable(), tripNumber: z.string().nullable(), finishAt: z.string() }),
+      )
+      .openapi({
+        description:
+          "Trips finished first, each with its own drivers; this plan starts when they end. Id and number are null for a trip the caller can't read",
+      }),
     startAt: z.string(),
     finishAt: z.string(),
     miles: z.number(),
@@ -201,8 +215,9 @@ const Plan = z
       .nullable()
       .openapi({
         description:
-          "The latest start, to a quarter of an hour, that still makes every appointment, resting until then. " +
-          "Null when late, under way, after another trip, or with nothing due",
+          "A late start, to a quarter of an hour, that still makes every appointment, resting until then; a later " +
+          "one may exist, but this one works. Null when late, under way, after another trip, with nothing due, or " +
+          "with the miles to the first stop unknown",
       }),
     stops: z.array(PlanStopResult),
     events: z.array(PlanEventView),
@@ -391,12 +406,9 @@ type StopLabel = {
   end: Date | null;
 };
 
-function planView(p: Planned, labels: StopLabel[]): z.infer<typeof Plan> {
+function planView(caller: SignedIn, p: Planned, labels: StopLabel[]): z.infer<typeof Plan> {
   const at = (ms: number, zone = p.zone) => formatInZone(new Date(ms), zone);
-  // This trip's part of the run; earlier trips only as `after`.
-  const events = p.result.events.filter((e) => e.stop >= p.offset);
-  const own = p.result.stops.slice(p.offset);
-  const before = p.offset > 0 ? p.result.stops[p.offset - 1] : undefined;
+  const { events, stops } = p.result;
   return {
     verdict: p.verdict,
     notice: PLAN_NOTICE,
@@ -410,8 +422,8 @@ function planView(p: Planned, labels: StopLabel[]): z.infer<typeof Plan> {
       hoursAsOf: m.assumed ? null : (m.hours?.statement?.asOf.toISOString() ?? null),
       hoursAtEnd: leftView(p.result.left[i] as HoursLeft),
     })),
-    after: p.after.map((a) => ({ tripId: a.id, tripNumber: a.tripNumber, finishAt: at(a.finishAt) })),
-    startAt: at(before?.depart ?? p.result.startAt),
+    after: p.after.map((a) => ({ ...presentEarlierTrip(caller, a.trip), finishAt: at(a.finishAt) })),
+    startAt: at(p.result.startAt),
     finishAt: at(p.result.finishAt),
     miles: tenth(events.reduce((sum, e) => sum + e.miles, 0)),
     drivingMinutes: Math.round(
@@ -419,7 +431,7 @@ function planView(p: Planned, labels: StopLabel[]): z.infer<typeof Plan> {
     ),
     cycleStrategy: p.result.cycle,
     leaveBy: p.leave ? at(p.leave.startAt) : null,
-    stops: own.map((s, i) => {
+    stops: stops.map((s, i) => {
       const label = labels[i] as StopLabel;
       return {
         tripStopId: label.id,
@@ -429,7 +441,7 @@ function planView(p: Planned, labels: StopLabel[]): z.infer<typeof Plan> {
         appointmentStart: label.start ? at(label.start.getTime(), label.zone) : null,
         appointmentEnd: label.end ? at(label.end.getTime(), label.zone) : null,
         lateMinutes: Math.ceil(s.lateBy / MINUTE),
-        miles: tenth(events.filter((e) => e.stop === i + p.offset).reduce((sum, e) => sum + e.miles, 0)),
+        miles: tenth(events.filter((e) => e.stop === i).reduce((sum, e) => sum + e.miles, 0)),
         hoursOnArrival: s.left.map(leftView),
       };
     }),
@@ -438,11 +450,11 @@ function planView(p: Planned, labels: StopLabel[]): z.infer<typeof Plan> {
       from: at(e.from),
       to: at(e.to),
       driver: e.driver,
-      stop: e.stop - p.offset,
+      stop: e.stop,
       miles: tenth(e.miles),
       milesToStop: tenth(e.milesToStop),
     })),
-    warnings: p.warnings,
+    warnings: p.warnings.map((w) => presentWarning(caller, w)),
   };
 }
 
@@ -575,7 +587,7 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       start: when(s.appointmentStart),
       end: when(s.appointmentEnd),
     }));
-    return c.json(planView(planned, labels), 200);
+    return c.json(planView(p, planned, labels), 200);
   });
 
   app.openapi(tripPlanRoute, async (c) => {
@@ -605,6 +617,6 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       start: s.plannedStart,
       end: s.plannedEnd,
     }));
-    return c.json(planView(planned, labels), 200);
+    return c.json(planView(p, planned, labels), 200);
   });
 }

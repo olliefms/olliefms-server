@@ -51,7 +51,8 @@ same or a later `asOf`: the latest `asOf` counts.
 - entered on duty, the time since counts as driving, the worst case, for up
   to 14 hours;
 - entered at rest, the driver counts as resting ever since, for up to 7 days,
-  or until a trip stop time shows otherwise.
+  or until a trip stop time shows otherwise. A sleeper on a team keeps their
+  rest through the stops while the other driver is on duty.
 
 After that `now` is empty and `unusable` says why; ask for the hours again.
 
@@ -64,7 +65,11 @@ booked yet. Where a plan's figures come from:
   shared over the legs by distance. Miles not entered are estimated as the
   straight line between facilities plus a fifth (`miles_estimated`).
 - **Progress:** under way, from the truck's position of the last two hours,
-  else by the time since the last stop was left (`progress_estimated`).
+  else by the time since the last stop was left, less any rest entered
+  (`progress_estimated`; the verdict is then `unknown` at best).
+- **Trips before it:** the trips it follows and the one its driver is on are
+  planned first, each with its own drivers. When a co-driver or the truck is on
+  some other trip, the plan says so (`busy_elsewhere`) and is `unknown`.
 - **Time at a stop:** the middle of the facility's stops in the last year once
   it has three, else `HOS_SERVICE_MINUTES`. It counts as on duty.
 - **Days:** midnight in the driver's home terminal's time zone, else the
@@ -72,9 +77,13 @@ booked yet. Where a plan's figures come from:
 - **The cycle:** when the 60 or 70 hours run out, hours back at midnight or a
   34-hour restart, whichever is less late.
 
-`verdict` is `on_time` only with usable hours for every driver and known
-miles; `unknown` is not a yes. `leaveBy` is the latest start that still makes
-every appointment.
+`verdict` is `on_time` only with usable hours for every driver, known miles
+and nothing guessed; `unknown` is not a yes. `leaveBy` is a late start, to a
+quarter of an hour, that still makes every appointment. Now and then a later
+one exists, but the one given works.
+
+A driver on a team sees both drivers' hours in the plan of their trip. A trip
+finished first that the caller can't read shows only when it ends.
 
 Not worked out: split sleeper berth, adverse driving conditions, the 16-hour
 and short-haul exceptions, personal conveyance, and the rules of Canada,
@@ -87,6 +96,8 @@ never refuses a trip for hours.
 
 - `GET /v1/hos/hours?driverId=` lists what was entered, by whom (`source`,
   `createdBy`) and when. Rows in `driver_hours` are never changed or deleted.
+- A plan warning `truck_moved`: the truck went more than 5 miles since its
+  driver was entered as at rest. Enter the hours again.
 - A driver shown `moved_since` arrived at a stop after the rest they entered:
   enter their hours again.
 - An entry with a wrong, too late `asOf` counts until a later one is entered.

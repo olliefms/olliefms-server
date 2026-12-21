@@ -197,12 +197,12 @@ export function checkWeights(w: Weights): WeightVerdict {
 // the weights: forward moves weight from the drives to the trailer's axles and
 // shortens the distance between them, back does the opposite.
 function adviceFor(w: Weights, checks: WeightCheck[], unsure: boolean): WeightAdvice | null {
-  if (w.grossLbs > GROSS_LIMIT) return { action: "remove_weight", minLbs: w.grossLbs - GROSS_LIMIT };
-  if (unsure) return null;
-  const gross = checks.find((c) => c.scope === "gross");
-  const otherwise: WeightAdvice = gross?.overLbs
-    ? { action: "remove_weight", minLbs: gross.overLbs }
+  const grossOver = checks.find((c) => c.scope === "gross")?.overLbs ?? 0;
+  const otherwise: WeightAdvice = grossOver
+    ? { action: "remove_weight", minLbs: grossOver }
     : { action: "reload" };
+  if (w.grossLbs > GROSS_LIMIT) return otherwise;
+  if (unsure) return null;
   const groups = w.axleGroups;
   const drives = groups.findIndex((g) => g.kind === "drive");
   const trailer = groups.findIndex((g) => g.kind === "trailer");
@@ -249,7 +249,7 @@ function adviceFor(w: Weights, checks: WeightCheck[], unsure: boolean): WeightAd
     [minLbs, maxLbs] = [clean[0] as number, clean.at(-1) as number];
   }
   const holesOf = (hole: { lbs: number; feet: number }) => {
-    for (let n = Math.ceil(minLbs / hole.lbs); n * hole.lbs <= maxLbs; n++) {
+    for (let n = 1; n * hole.lbs <= most; n++) {
       if (cleanAfter(n * hole.lbs, n * hole.feet)) return n;
     }
     return null;

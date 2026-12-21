@@ -242,7 +242,13 @@ const RANK: Record<AxleGroupKind, number> = { steer: 0, drive: 1, trailer: 2 };
 // The axle groups in full: axles left out are one steer axle, the truck's
 // other axles (two when its record doesn't say) and two trailer axles. With
 // two trailer groups or more (doubles) each says how many it has.
-async function axleGroupsOf(tx: Pick<Tx, "select">, truckId: string, input: AxleGroupInput[]) {
+async function axleGroupsOf(
+  tx: Pick<Tx, "select">,
+  truckId: string,
+  input: AxleGroupInput[],
+  // The groups are another truck's: a spread does not outlive a count of one.
+  moved = false,
+) {
   const [u] = await tx.select({ axles: truck.axles }).from(truck).where(eq(truck.id, truckId));
   const known = u?.axles && u.axles > 1 ? Math.min(u.axles - 1, 6) : null;
   const usual: Record<AxleGroupKind, number> = { steer: 1, drive: known ?? 2, trailer: 2 };
@@ -255,6 +261,7 @@ async function axleGroupsOf(tx: Pick<Tx, "select">, truckId: string, input: Axle
     spreadFeet: g.spreadFeet ?? null,
     gapFeet: g.gapFeet ?? null,
   }));
+  if (moved) for (const g of groups) if (g.axles === 1) g.spreadFeet = null;
   groups.forEach((g, i) => {
     const before = groups[i - 1];
     if (doubles && g.kind === "trailer" && g.axlesFrom !== "given") {
@@ -599,16 +606,25 @@ export async function updateScaleTicket(
       const theirs = was.driverId === null || was.onBehalfOf.includes(was.driverId);
       const driverId = (seated.length === 1 && seated[0]) || null;
       set.onBehalfOf = seated;
-      if (patch.driverId === undefined && theirs && driverId !== was.driverId) set.driverId = driverId;
+      if (
+        patch.driverId === undefined &&
+        theirs &&
+        !seated.includes(was.driverId ?? "") &&
+        driverId !== was.driverId
+      )
+        set.driverId = driverId;
     }
   }
   const next = { ...was, ...set } as ScaleTicketRecord;
   const trailerIds = patch.trailerIds ?? was.trailerIds;
   await checkSubject(tx, w.own, { ...next, trailerIds }, next.weighedAt, {
-    truck: "truckId" in set,
+    // Another time is checked against where a :self caller was then.
+    truck: "truckId" in set || (w.own !== null && "weighedAt" in set),
     driver: patch.driverId !== undefined && "driverId" in set,
     trip: "tripId" in set,
-    trailers: patch.trailerIds !== undefined && !same(patch.trailerIds, was.trailerIds),
+    trailers:
+      (patch.trailerIds !== undefined && !same(patch.trailerIds, was.trailerIds)) ||
+      (w.own !== null && "weighedAt" in set),
   });
   // Axle counts not given on the ticket follow the truck.
   const input =
@@ -616,7 +632,7 @@ export async function updateScaleTicket(
     (set.truckId
       ? was.axleGroups.map((g) => ({ ...g, axles: g.axlesFrom === "given" ? g.axles : undefined }))
       : undefined);
-  const groups = input && (await axleGroupsOf(tx, next.truckId, input));
+  const groups = input && (await axleGroupsOf(tx, next.truckId, input, patch.axleGroups === undefined));
   // A gross that was the axle groups' sum stays so.
   if (patch.axleGroups?.length && patch.grossLbs === undefined && groups) {
     const sum = sumOf(groups);

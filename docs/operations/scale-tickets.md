@@ -111,7 +111,8 @@ trip can be dispatched and driven whatever a ticket says.
 `PATCH /v1/scale-tickets/{id}` changes the fields named. A gross that was
 the sum of the axle groups follows them when they are corrected. Moving a
 ticket to another truck needs its trip (`tripId`, or null) too; check its
-driver and trailers, which stay as they were. A driver or device
+driver and trailers, which stay as they were (on a truck device's entry the
+driver follows who was seated). A driver or device
 does so for tickets it entered, for 24 hours after; the office any time.
 `POST /v1/scale-tickets/{id}/void` with a `reason` takes one out of use: it
 leaves the lists (`voided=true` shows it) and counts for nothing, but is never

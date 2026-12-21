@@ -73,7 +73,13 @@ export async function canReadDocument(
 }
 
 // Every link reaches a trip of the caller's own, and there is at least one.
-async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]): Promise<boolean> {
+// before: the links the document has already.
+async function linksAreOwn(
+  db: Pick<Tx, "select">,
+  p: SignedIn,
+  links: LinkRef[],
+  before: LinkRef[] = [],
+): Promise<boolean> {
   if (links.length === 0) return false;
   const reach = documentWriteReach(p);
   for (const link of links) {
@@ -95,7 +101,7 @@ async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]
       if (!row || row.reportedBy !== p.principalId) return false;
       continue;
     }
-    // The photo of a scale ticket the caller entered, while it may correct it (SC13).
+    // The photo of a scale ticket the caller entered (SC13), added while it may correct it.
     if (link.kind === "scaleTicket") {
       const [row] = await db
         .select({
@@ -105,8 +111,9 @@ async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]
         })
         .from(scaleTicket)
         .where(eq(scaleTicket.id, link.id));
-      if (!row || row.createdBy !== p.principalId || row.voidedAt) return false;
-      if (Date.now() - row.createdAt.getTime() > OWN_TICKET_WINDOW_MS) return false;
+      if (!row || row.createdBy !== p.principalId) return false;
+      if (before.some((l) => l.kind === link.kind && l.id === link.id)) continue;
+      if (row.voidedAt || Date.now() - row.createdAt.getTime() > OWN_TICKET_WINDOW_MS) return false;
       continue;
     }
     if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;
@@ -152,7 +159,7 @@ export async function mayUpdateDocument(
   if (reach.kind === "all") return !hiddenTypesFor(p).includes(type);
   if (reach.kind === "none" || audienceChanged || !ownRecent(p, before, now)) return false;
   if (!DRIVER_UPLOAD_TYPES.includes(type)) return false;
-  return linksAreOwn(db, p, links);
+  return linksAreOwn(db, p, links, before.links);
 }
 
 // Whether the caller may archive the document; false is answered as 404 when

@@ -190,6 +190,24 @@ describe("checkWeights", () => {
     expect(after.verdict).toBe("within");
   });
 
+  it("takes off enough for the axle distances when over both limits", () => {
+    const v = check([
+      group("steer", 1, 12_000),
+      group("drive", 2, 34_000, 4, 10),
+      group("trailer", 2, 34_500, 4, 27),
+    ]);
+    expect(v.advice).toEqual({ action: "remove_weight", minLbs: 4500 });
+  });
+
+  it("finds the holes that clear a slide back", () => {
+    const v = check([
+      group("steer", 1, 11_026),
+      group("drive", 2, 33_294, 8, 22),
+      group("trailer", 2, 31_443, 4, 22),
+    ]);
+    expect(v.advice).toMatchObject({ action: "slide_tandems_back", holes: { sixInch: 1 } });
+  });
+
   it("slides back to lengthen a truck too short for its gross", () => {
     const v = check([
       group("steer", 1, 12_000),

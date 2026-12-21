@@ -461,6 +461,8 @@ describe("fees and photos", () => {
     expect(await papers()).toContain(photo.id);
     await ok(send(danUser, "POST", `/v1/scale-tickets/${mine.id}/void`, { reason: "Misread" }));
     expect(await papers()).not.toContain(photo.id);
+    // The photo stays the driver's to correct.
+    await ok(send(danUser, "PATCH", `/v1/documents/${photo.id}`, { title: "Scale ticket" }));
     const late = await upload(danUser, {
       type: "scale_ticket",
       links: [{ kind: "scaleTicket", id: mine.id }],
@@ -507,6 +509,11 @@ describe("correcting and voiding", () => {
       enter(dispatcher, { truckId: tandem.id, trailerIds: [], axleGroups: axles(12_000, 30_000, 34_000) }),
       201,
     );
+    const spread = axles(12_000, 30_000, 34_000).map((g) =>
+      g.kind === "drive" ? { ...g, spreadFeet: 4 } : g,
+    );
+    const wide = await ok(enter(dispatcher, { truckId: tandem.id, trailerIds: [], axleGroups: spread }), 201);
+    await ok(patch(dispatcher, wide.id, { truckId: single.id }));
     expect(ticket.weights.verdict).toBe("within");
     const heavier = await ok<Ticket>(
       patch(dispatcher, ticket.id, { axleGroups: axles(12_500, 34_000, 34_000) }),
@@ -543,6 +550,9 @@ describe("correcting and voiding", () => {
       onBehalfOf: [],
     });
     await refused(read(danUser, ticket.id), 404, "not-found");
+    // Nor does a driver move a ticket to a time they were not in the truck.
+    const own = await ok(enter(danUser, { truckId: truck.id, trailerIds: [], grossLbs: 70_000 }), 201);
+    await refused(patch(danUser, own.id, { weighedAt: ago(24 * 200) }), 422, "link-unavailable");
     await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [] }));
   });
 

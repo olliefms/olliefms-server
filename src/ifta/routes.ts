@@ -1,9 +1,12 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import type { Tx } from "../db/client.js";
+import type { Db, Tx } from "../db/client.js";
+import { truck } from "../db/schema/index.js";
+import { contentDisposition } from "../documents/routes.js";
 import {
   authorityFor,
   caller,
@@ -16,9 +19,10 @@ import {
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { iftaState, notFound } from "../http/problems.js";
+import { iftaState, insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
+  outputAccess,
   presentCarrierCheck,
   presentDistance,
   presentFigures,
@@ -28,6 +32,7 @@ import {
   presentTruckDays,
 } from "../policy/ifta.js";
 import { MAX_QUEUED_RECOMPUTES, MAX_RECOMPUTE_DAYS, queuedRecomputes, queueIftaDistance } from "./job.js";
+import { auditPackage, positionsCsv, returnCsv, returnPdf } from "./output.js";
 import { listRates } from "./rates.js";
 import {
   carrierCheck,
@@ -49,6 +54,7 @@ import {
   parseQuarter,
   putProfile,
   type Quarter,
+  quarterDays,
   type SheetLine,
   truckDays,
   updateSheet,
@@ -626,6 +632,75 @@ const carrierGet = route(
 
 const REPEATABLE = { isolationLevel: "repeatable read" } as const;
 
+const VersionQuery = z.object({
+  version: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .openapi({ description: "A filed version; left out, the live draft" }),
+});
+const fileResponse = (what: string) => ({
+  200: { description: what },
+  400: quarterProblem,
+  404: problemResponse("No such filed version (not-found)"),
+});
+const csvGet = route(
+  {
+    method: "get",
+    path: "/v1/ifta/returns/{quarter}/csv",
+    operationId: "ifta.returns.csv",
+    summary: "The return as CSV, laid out like the IFTA return",
+    request: { params: QuarterParam, query: VersionQuery },
+    responses: fileResponse("text/csv"),
+  },
+  R,
+);
+const pdfGet = route(
+  {
+    method: "get",
+    path: "/v1/ifta/returns/{quarter}/pdf",
+    operationId: "ifta.returns.pdf",
+    summary: "The return as a PDF summary",
+    request: { params: QuarterParam, query: VersionQuery },
+    responses: fileResponse("application/pdf"),
+  },
+  R,
+);
+const auditGet = route(
+  {
+    method: "get",
+    path: "/v1/ifta/returns/{quarter}/audit",
+    operationId: "ifta.returns.audit",
+    summary:
+      "The audit package: a ZIP of the return, GPS days, crossings, trip sheets and fuel purchases as CSV",
+    description:
+      "Fuel purchases need expenses:read; crossing times and places need positions:read. Raw GPS readings are " +
+      "per truck at /v1/ifta/trucks/{id}/positions.csv.",
+    request: { params: QuarterParam, query: VersionQuery },
+    responses: fileResponse("application/zip"),
+  },
+  R,
+);
+const positionsCsvGet = route(
+  {
+    method: "get",
+    path: "/v1/ifta/trucks/{id}/positions.csv",
+    operationId: "ifta.truckPositionsCsv",
+    summary:
+      "A truck's raw GPS readings in a quarter as CSV (UTC time, latitude and longitude to 4 places, odometer)",
+    description: "Needs positions:read as well as ifta:read.",
+    request: { params: Id, query: z.object({ quarter: z.string().openapi({ example: "2026-Q4" }) }) },
+    responses: {
+      200: { description: "text/csv" },
+      400: quarterProblem,
+      403: problemResponse("No positions:read (insufficient_scope)"),
+      404: problemResponse("not-found"),
+    },
+  },
+  R,
+);
+
 function quarterParam(s: string): Quarter {
   const q = parseQuarter(s.toUpperCase());
   if (!q) throw badInput("quarter", "must be YYYY-Qn from 2000, for example 2026-Q4");
@@ -867,6 +942,92 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     return c.json(
       { items: presentCarrierCheck(caller(c), rows) } as { items: z.infer<typeof CarrierCheck_>[] },
       200,
+    );
+  });
+
+  // The figures an export prints: a filed version as filed, else the draft.
+  const figuresFor = async (q: Quarter, version: number | undefined) =>
+    deps.db.transaction(async (tx) => {
+      if (version === undefined) return { figures: await draftReturn(tx, q), filing: null };
+      const row = (await filings(tx, `${q.year}-Q${q.quarter}`)).find((f) => f.version === version);
+      if (!row) throw notFound("No such filing");
+      return { figures: row.figures as ReturnFigures, filing: row };
+    }, REPEATABLE);
+  const download = (c: Context<PrincipalEnv>, bytes: Uint8Array, type: string, name: string) =>
+    c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
+      "content-type": type,
+      "content-length": String(bytes.byteLength),
+      "content-disposition": contentDisposition(name),
+      "cache-control": "private, no-cache",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+    });
+  const nameOf = (quarter: string, version: number | undefined, ext: string) =>
+    `IFTA-${quarter}${version === undefined ? "-draft" : `-v${version}`}.${ext}`;
+
+  app.openapi(csvGet, async (c) => {
+    const q = quarterParam(c.req.valid("param").quarter);
+    const { version } = c.req.valid("query");
+    const { figures } = await figuresFor(q, version);
+    const text = returnCsv(presentFigures(caller(c), figures), version ?? null);
+    return download(
+      c,
+      new TextEncoder().encode(text),
+      "text/csv; charset=utf-8",
+      nameOf(figures.quarter, version, "csv"),
+    );
+  });
+
+  app.openapi(pdfGet, async (c) => {
+    const q = quarterParam(c.req.valid("param").quarter);
+    const { version } = c.req.valid("query");
+    const { figures, filing } = await figuresFor(q, version);
+    const pdf = await returnPdf(
+      deps.db,
+      presentFigures(caller(c), figures),
+      filing ? { version: filing.version, filedOn: filing.filedOn, confirmation: filing.confirmation } : null,
+      filing?.createdAt ?? new Date(),
+    );
+    return download(c, pdf, "application/pdf", nameOf(figures.quarter, version, "pdf"));
+  });
+
+  app.openapi(auditGet, async (c) => {
+    const q = quarterParam(c.req.valid("param").quarter);
+    const { version } = c.req.valid("query");
+    const p = caller(c);
+    const bytes = await deps.db.transaction(async (tx) => {
+      let figures: ReturnFigures;
+      let at = new Date();
+      if (version === undefined) figures = await draftReturn(tx, q);
+      else {
+        const row = (await filings(tx, `${q.year}-Q${q.quarter}`)).find((f) => f.version === version);
+        if (!row) throw notFound("No such filing");
+        figures = row.figures as ReturnFigures;
+        at = row.createdAt;
+      }
+      return auditPackage(tx, presentFigures(p, figures), version ?? null, outputAccess(p), at);
+    }, REPEATABLE);
+    return download(c, bytes, "application/zip", nameOf(`${q.year}-Q${q.quarter}`, version, "audit.zip"));
+  });
+
+  app.openapi(positionsCsvGet, async (c) => {
+    const p = caller(c);
+    if (!outputAccess(p).positions) throw insufficientScope(SCOPE.positionsRead, c.get("scopePrefix"));
+    const q = quarterParam(c.req.valid("query").quarter);
+    const id = idOf(c.req.valid("param").id);
+    if (id === null) throw notFound("Truck not found");
+    const { from, to } = quarterDays(q);
+    const parts: string[] = [];
+    await deps.db.transaction(async (tx) => {
+      const [t] = await tx.select({ id: truck.id }).from(truck).where(eq(truck.id, id));
+      if (!t) throw notFound("Truck not found");
+      for await (const part of positionsCsv(tx as unknown as Db, id, from, to)) parts.push(part);
+    }, REPEATABLE);
+    return download(
+      c,
+      new TextEncoder().encode(parts.join("")),
+      "text/csv; charset=utf-8",
+      `IFTA-${q.year}-Q${q.quarter}-truck-${id}-gps.csv`,
     );
   });
 }

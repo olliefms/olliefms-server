@@ -1,9 +1,12 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { iftaReturn, position, principal } from "../../src/db/schema/index.js";
+import { iftaReturn, notification, position, principal } from "../../src/db/schema/index.js";
 import { haversineMiles } from "../../src/ifta/distance.js";
+import { scanIftaDue } from "../../src/ifta/due.js";
 import { runDistance } from "../../src/ifta/job.js";
 import { importRates } from "../../src/ifta/rates.js";
+import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
+import { fanoutHandler } from "../../src/notifications/fanout.js";
 import { iftaKeepFromFilings } from "../../src/positions/store.js";
 import { asSystem } from "../../src/tenancy/context.js";
 import { type TestApp, testApp } from "../helpers/app.js";
@@ -26,6 +29,7 @@ let dispatcher: H;
 let safety: H;
 let ownerPrincipal: string;
 let n = 0;
+let runner: JobRunner;
 
 function send(h: H, method: string, path: string, body?: unknown) {
   return t.app.request(path, {
@@ -97,6 +101,17 @@ let carrierTruck: string;
 
 beforeAll(async () => {
   t = await testApp();
+  const builtin = t.builtin;
+  runner = createJobRunner({
+    db: t.db,
+    log: { log() {}, warn() {}, error() {} },
+    handlers: [
+      fanoutHandler(t.db, {
+        config: t.config.notifications,
+        ...(builtin ? { entitlement: (tx, id) => builtin.entitlement(tx, id) } : {}),
+      }),
+    ],
+  });
   await createUser(t, { username: "ir-owner", password: PASSWORD, roles: ["owner"] });
   await createUser(t, { username: "ir-dispatcher", password: PASSWORD, roles: ["dispatcher"] });
   await createUser(t, { username: "ir-safety", password: PASSWORD, roles: ["safety"] });
@@ -299,5 +314,94 @@ describe("carrier check (IF13)", () => {
     // Safety reads IFTA but not expenses: the total, not the charges.
     const s = await ok(send(safety, "GET", "/v1/ifta/carrier-check/2026-Q3"));
     expect((s.items as Rec[])[0]).toMatchObject({ charged: 40, charges: [] });
+  });
+});
+
+describe("outputs (IF15)", () => {
+  const get = (h: H, path: string) => t.app.request(path, { headers: h });
+
+  it("prints the return as CSV and PDF, draft or a filed version", async () => {
+    const r = await get(owner, "/v1/ifta/returns/2026-Q3/csv?version=1");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/csv");
+    expect(r.headers.get("content-disposition")).toContain("IFTA-2026-Q3-v1.csv");
+    const text = await r.text();
+    expect(text).toContain("status,filed version 1");
+    expect(text).toMatch(/\r\nTN,diesel,yes,/);
+    const draft = await (await get(owner, "/v1/ifta/returns/2026-Q3/csv")).text();
+    expect(draft).toContain("status,draft");
+    const pdf = await get(safety, "/v1/ifta/returns/2026-Q3/pdf?version=2");
+    expect(pdf.status).toBe(200);
+    expect(new TextDecoder().decode((await pdf.arrayBuffer()).slice(0, 5))).toBe("%PDF-");
+    await refused(get(owner, "/v1/ifta/returns/2026-Q3/pdf?version=9"), 404, "not-found");
+    await refused(get(dispatcher, "/v1/ifta/returns/2026-Q3/csv"), 403, "insufficient_scope");
+  });
+
+  it("packs the audit records, each to who may see them", async () => {
+    const files = async (h: H) => {
+      const r = await get(h, "/v1/ifta/returns/2026-Q3/audit?version=1");
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toBe("application/zip");
+      const buf = Buffer.from(await r.arrayBuffer());
+      expect(buf.readUInt32LE(0)).toBe(0x04034b50);
+      // The names, from the central directory.
+      const names: string[] = [];
+      let at = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      const count = buf.readUInt16LE(at + 10);
+      at = buf.readUInt32LE(at + 16);
+      for (let i = 0; i < count; i++) {
+        const len = buf.readUInt16LE(at + 28);
+        names.push(buf.subarray(at + 46, at + 46 + len).toString());
+        at += 46 + len + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
+      }
+      return names;
+    };
+    expect(await files(owner)).toEqual([
+      "return.csv",
+      "gps-days.csv",
+      "crossings.csv",
+      "trip-sheets.csv",
+      "fuel.csv",
+      "README.txt",
+    ]);
+    // Safety: no expenses:read, so no fuel purchases.
+    expect(await files(safety)).not.toContain("fuel.csv");
+  });
+
+  it("gives a truck's raw GPS readings to positions:read only", async () => {
+    const r = await get(owner, `/v1/ifta/trucks/${own}/positions.csv?quarter=2026-Q3`);
+    expect(r.status).toBe(200);
+    const lines = (await r.text()).trim().split("\r\n");
+    expect(lines[0]).toBe("truck_id,recorded_at_utc,latitude,longitude,odometer_miles,speed_mph,source");
+    expect(lines.length).toBeGreaterThan(100);
+    expect(lines[1]).toMatch(/^[0-9a-f-]+,2026-08-05T14:00:00.000Z,35.1495,-90.0490,/);
+    await refused(
+      get(safety, `/v1/ifta/trucks/${own}/positions.csv?quarter=2026-Q3`),
+      403,
+      "insufficient_scope",
+    );
+  });
+});
+
+describe("due notice (IF15)", () => {
+  it("reminds ifta:read holders of an unfiled return before and after it is due", async () => {
+    await ok(send(owner, "GET", "/v1/notifications"));
+    await ok(send(dispatcher, "GET", "/v1/notifications"));
+    // Q2 2026 is due 2026-07-31 and was never filed.
+    expect(await scanIftaDue(t.db, new Date("2026-07-20T18:00:00Z"), 6)).toBe(1);
+    expect(await scanIftaDue(t.db, new Date("2026-07-20T19:00:00Z"), 6)).toBe(0);
+    expect(await scanIftaDue(t.db, new Date("2026-07-10T18:00:00Z"), 6)).toBe(0);
+    expect(await scanIftaDue(t.db, new Date("2026-08-02T18:00:00Z"), 6)).toBe(1);
+    // Q3 is filed: nothing about it.
+    expect(await scanIftaDue(t.db, new Date("2026-10-25T18:00:00Z"), 6)).toBe(0);
+    while (await runner.runOnce()) {}
+    const rows = await t.db.select().from(notification).where(eq(notification.type, "ifta.due"));
+    expect(new Set(rows.map((r) => (r.payload as Rec).stage))).toEqual(new Set(["soon", "overdue"]));
+    const [d] = await t.db
+      .select({ id: principal.id })
+      .from(principal)
+      .where(eq(principal.username, "ir-dispatcher"));
+    expect(rows.some((r) => r.recipientPrincipalId === d?.id)).toBe(false);
+    expect(rows.some((r) => r.recipientPrincipalId === ownerPrincipal)).toBe(true);
   });
 });

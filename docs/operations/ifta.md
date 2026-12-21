@@ -4,8 +4,7 @@ The admin and deployer guide to IFTA: miles per state and province, worked
 out from positions, the trip sheets that correct them, tax rates, the
 quarterly return, its filings, and the check of a carrier's fuel-tax
 charges. The decisions are IF1 to IF16 in the IFTA decisions record
-(2026-12-21). CSV and PDF exports, the audit package and the due-date
-reminder come in a later release.
+(2026-12-21).
 
 Upgrading runs migration 0064 (`0064_ifta_distance`), which adds
 `ifta_profile`, `ifta_gps_day`, `ifta_gps_miles`, `ifta_crossing`,
@@ -162,6 +161,32 @@ a filing never freezes half a recompute.
 A filing also sets how long its records are kept: until 4 years after the
 later of the due date and the filing date (`keepUntil`). A return filed late
 keeps its quarter's positions past the usual 52 months.
+
+## Exports and the audit package
+
+- `GET /v1/ifta/returns/{quarter}/csv` and `/pdf`: the return laid out like
+  the IFTA return, to type into the base state's portal or keep. Add
+  `?version=N` for a filed version as filed; without it, the live draft
+  (the PDF is marked as a draft).
+- `GET /v1/ifta/returns/{quarter}/audit`: a ZIP of CSV files, the records an
+  auditor asks for: `return.csv`, `gps-days.csv` (miles per truck, day and
+  jurisdiction, with odometer readings, gaps and jumps), `crossings.csv`,
+  `trip-sheets.csv` and `fuel.csv` (date, seller, state, fuel type,
+  quantity, unit price, amount; receipts are the documents linked to each
+  expense). `fuel.csv` needs `expenses:read`; crossing times and places need
+  `positions:read`.
+- `GET /v1/ifta/trucks/{id}/positions.csv?quarter=`: a truck's raw GPS
+  readings for the quarter in the fields the record rules name (UTC date and
+  time, latitude and longitude to 4 places, odometer). Needs
+  `positions:read`. Built in memory: a quarter of one-a-minute readings is
+  some 10 MB.
+
+## The due-date notice
+
+While a tenant has a profile, the hourly compliance scan raises `ifta.due`
+to every `ifta:read` holder once a day from 06:00 fleet time, while the last
+quarter's return has no filing recorded: once from 15 days before its due
+date, and once after the date passes. Recording the filing stops it.
 
 ## Leased owner-operators: checking the carrier's charges
 

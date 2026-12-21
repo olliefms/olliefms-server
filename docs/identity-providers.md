@@ -107,12 +107,12 @@ Loads read, invoicing, revenue lines and customers, with trips and stops read to
 olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:events:read olliefms:webhooks:read olliefms:webhooks:write olliefms:loads:read olliefms:loads:invoice olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:revenue-settlements:read olliefms:revenue-settlements:write olliefms:driver-settlements:read olliefms:driver-settlements:write olliefms:trips:read olliefms:stops:read olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:expenses:read olliefms:ifta:read olliefms:ifta:write
 ```
 
-#### safety (24 scopes)
+#### safety (26 scopes)
 
 Drivers, trucks and trailers (read and write), compliance and maintenance; no load, rate, pay, settlement, user or `system:admin` scope.
 
 ```text
-olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:events:read olliefms:webhooks:read olliefms:webhooks:write olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:maintenance:read olliefms:maintenance:write olliefms:compliance:read olliefms:compliance:write olliefms:ifta:read olliefms:ifta:write olliefms:hos:read olliefms:hos:write
+olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:events:read olliefms:webhooks:read olliefms:webhooks:write olliefms:drivers:read olliefms:drivers:write olliefms:assets:read olliefms:assets:write olliefms:facilities:read olliefms:terminals:read olliefms:blobs:read olliefms:blobs:write olliefms:maintenance:read olliefms:maintenance:write olliefms:compliance:read olliefms:compliance:write olliefms:ifta:read olliefms:ifta:write olliefms:hos:read olliefms:hos:write olliefms:scale-tickets:read olliefms:scale-tickets:write
 ```
 
 #### driver (25 scopes)

@@ -22,7 +22,7 @@ describe("publishedScopes", () => {
     expect(entry(SCOPE.maintenanceRead)?.status).toBe("active");
     expect(entry(SCOPE.revenueSettlementsRead)?.status).toBe("active");
     expect(entry(SCOPE.complianceWrite)?.status).toBe("active");
-    expect(entry(SCOPE.scaleTicketsRead)?.status).toBe("reserved");
+    expect(entry(SCOPE.scaleTicketsRead)?.status).toBe("active");
     expect(entry(SCOPE.hosRead)?.status).toBe("active");
     for (const item of list) expect(Object.keys(item)).toEqual(["name", "description", "status"]);
   });

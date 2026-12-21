@@ -202,6 +202,8 @@ describe("enrolling a device", () => {
       SCOPE.maintenanceWrite,
       SCOPE.hosRead,
       SCOPE.hosWrite,
+      SCOPE.scaleTicketsRead,
+      SCOPE.scaleTicketsWrite,
     ];
     const caller = await person([], plain);
     const res = await enrolRequest(t, caller.headers);

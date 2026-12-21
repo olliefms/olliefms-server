@@ -73,6 +73,7 @@ import {
 import { mountPositionRoutes } from "./positions/routes.js";
 import { mountPushRoutes } from "./push/routes.js";
 import { mountReceivablesRoutes } from "./receivables/routes.js";
+import { mountScaleTicketRoutes } from "./scaleTickets/routes.js";
 import { mountSettlementRoutes } from "./settlements/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
 import { currentTenantId } from "./tenancy/context.js";
@@ -422,6 +423,7 @@ export function buildApp(given: AppDeps) {
   mountComplianceRoutes(app, bound);
   mountIftaRoutes(app, bound);
   mountHosRoutes(app, bound);
+  mountScaleTicketRoutes(app, bound);
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

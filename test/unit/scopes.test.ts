@@ -89,7 +89,7 @@ describe("scope catalog", () => {
       [/^compliance:/, undefined],
       [/^ifta:/, undefined],
       [/^hos:/, undefined],
-      [/^scale-tickets:/, "BACKFILL #402"],
+      [/^scale-tickets:/, undefined],
     ];
     for (const scope of ALL_SCOPES) {
       const matches = expected.filter(([pattern]) => pattern.test(scope));

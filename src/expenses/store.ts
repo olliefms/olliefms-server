@@ -179,7 +179,7 @@ async function tripAt(tx: Pick<Tx, "select">, driverId: string, at: Date): Promi
 }
 
 // The truck a driver was seated in at a moment.
-async function truckAt(tx: Pick<Tx, "select">, driverId: string, at: Date): Promise<string | null> {
+export async function truckAt(tx: Pick<Tx, "select">, driverId: string, at: Date): Promise<string | null> {
   const moment = at.toISOString();
   const [row] = await tx
     .select({ id: truckSeat.truckId })
@@ -206,7 +206,7 @@ const windowOf = (day: string) => {
   };
 };
 
-async function seatedNear(tx: Pick<Tx, "select">, driverId: string, truckId: string, day: string) {
+export async function seatedNear(tx: Pick<Tx, "select">, driverId: string, truckId: string, day: string) {
   const { start, end } = windowOf(day);
   const rows = await tx
     .select({ one: sql`1` })

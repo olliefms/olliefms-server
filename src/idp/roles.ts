@@ -207,6 +207,9 @@ const SAFETY_SCOPES: readonly Scope[] = [
   // Hours available are safety's concern as much as dispatch's.
   SCOPE.hosRead,
   SCOPE.hosWrite,
+  // So are axle weights and overweight fines.
+  SCOPE.scaleTicketsRead,
+  SCOPE.scaleTicketsWrite,
 ];
 
 const DRIVER_SCOPES: readonly Scope[] = [

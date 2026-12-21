@@ -13458,6 +13458,709 @@
         "additionalProperties": false,
         "description": "Hours to plan with, not kept. With neither this nor driverId: a rested driver"
       },
+      "ScaleTicketDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "truckId": {
+            "type": "string"
+          },
+          "trailerIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Front to back"
+          },
+          "driverId": {
+            "type": ["string", "null"]
+          },
+          "tripId": {
+            "type": ["string", "null"]
+          },
+          "weighedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "loaded": {
+            "type": "boolean"
+          },
+          "scaleKind": {
+            "type": "string",
+            "enum": ["public", "shipper", "enforcement", "onboard", "other"]
+          },
+          "scaleCompany": {
+            "type": ["string", "null"]
+          },
+          "scaleNumber": {
+            "type": ["string", "null"]
+          },
+          "ticketNumber": {
+            "type": ["string", "null"]
+          },
+          "city": {
+            "type": ["string", "null"]
+          },
+          "state": {
+            "type": ["string", "null"]
+          },
+          "grossLbs": {
+            "type": "integer"
+          },
+          "axleGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScaleTicketAxleGroup"
+            },
+            "description": "Front to back; empty when only the gross is known"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/ScaleTicketWeights"
+          },
+          "reweighOfId": {
+            "type": ["string", "null"],
+            "description": "The ticket this one weighed again"
+          },
+          "reweighedById": {
+            "type": ["string", "null"],
+            "description": "The later ticket that replaces this one"
+          },
+          "expenseId": {
+            "type": ["string", "null"],
+            "description": "The scale fee on the expense ledger"
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "voided": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string"
+              }
+            },
+            "required": ["reason", "at", "by"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "onBehalfOf": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string"
+            },
+            "description": "A truck device's entry: the drivers seated when it was weighed"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cargo": {
+            "type": ["object", "null"],
+            "properties": {
+              "weightLbs": {
+                "type": "integer"
+              },
+              "emptyTicketId": {
+                "type": ["string", "null"],
+                "description": "Null unless the caller may read it"
+              },
+              "emptyWeighedAt": {
+                "type": ["string", "null"],
+                "format": "date-time"
+              }
+            },
+            "required": ["weightLbs", "emptyTicketId", "emptyWeighedAt"],
+            "description": "The gross less the latest empty weighing of the same truck and trailers in the year before. Fuel burned or bought since moves it by some hundred pounds"
+          },
+          "declaredLbs": {
+            "type": ["integer", "null"],
+            "description": "The weight on the loads aboard when weighed; null when it can't be told. With loads:read"
+          },
+          "overweightPermitIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Over: oversize/overweight permits in force that day for the truck, trailers or trip; read them for the weights they allow. With compliance:read"
+          }
+        },
+        "required": [
+          "id",
+          "truckId",
+          "trailerIds",
+          "driverId",
+          "tripId",
+          "weighedAt",
+          "loaded",
+          "scaleKind",
+          "scaleCompany",
+          "scaleNumber",
+          "ticketNumber",
+          "city",
+          "state",
+          "grossLbs",
+          "axleGroups",
+          "weights",
+          "reweighOfId",
+          "reweighedById",
+          "expenseId",
+          "notes",
+          "documentIds",
+          "voided",
+          "createdBy",
+          "onBehalfOf",
+          "createdAt",
+          "updatedAt",
+          "cargo"
+        ]
+      },
+      "ScaleTicketAxleGroup": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["steer", "drive", "trailer"]
+          },
+          "axles": {
+            "type": "integer"
+          },
+          "axlesFrom": {
+            "type": "string",
+            "enum": ["given", "truck", "assumed"],
+            "description": "given on the ticket, from the truck's record, or assumed: the usual number for its kind"
+          },
+          "weightLbs": {
+            "type": "integer"
+          },
+          "spreadFeet": {
+            "type": ["number", "null"],
+            "description": "First axle to last axle of the group"
+          },
+          "gapFeet": {
+            "type": ["number", "null"],
+            "description": "Last axle of the group before to this group's first"
+          }
+        },
+        "required": ["kind", "axles", "axlesFrom", "weightLbs", "spreadFeet", "gapFeet"]
+      },
+      "ScaleTicketWeights": {
+        "type": "object",
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": ["over", "within", "incomplete"],
+            "description": "over: a weight is over a federal limit. within: every weight is within the limits checked (see notChecked). incomplete: nothing is over, but axle weights or a group's spread are missing"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "type": "string",
+                  "enum": ["group", "bridge", "gross"],
+                  "description": "One axle group, consecutive groups together (the bridge formula), or the whole truck"
+                },
+                "from": {
+                  "type": ["integer", "null"],
+                  "description": "Index of the first group in axleGroups"
+                },
+                "to": {
+                  "type": ["integer", "null"]
+                },
+                "weightLbs": {
+                  "type": "integer"
+                },
+                "limitLbs": {
+                  "type": "integer"
+                },
+                "overLbs": {
+                  "type": "integer",
+                  "description": "0 when within"
+                }
+              },
+              "required": ["scope", "from", "to", "weightLbs", "limitLbs", "overLbs"]
+            }
+          },
+          "notChecked": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["axle_weights", "axle_count", "group_spread", "bridge"]
+            },
+            "description": "What could not be checked: axle weights not given; a group over 20,000 lb whose number of axles is only assumed (send axles); the limit of three or more axles without spreadFeet; the bridge formula, wholly or partly, without spreadFeet and gapFeet"
+          },
+          "advice": {
+            "type": ["object", "null"],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": ["slide_tandems_forward", "slide_tandems_back", "remove_weight", "reload"],
+                "description": "slide_tandems_forward moves weight from the drives to the trailer's tandems, _back the other way. remove_weight: the gross is over, or more than its axle distances allow. reload: sliding the tandems does not put it right"
+              },
+              "minLbs": {
+                "type": "integer"
+              },
+              "maxLbs": {
+                "type": "integer",
+                "description": "More than this puts the other end over"
+              },
+              "holes": {
+                "type": "object",
+                "properties": {
+                  "fourInch": {
+                    "type": ["integer", "null"]
+                  },
+                  "sixInch": {
+                    "type": ["integer", "null"]
+                  }
+                },
+                "required": ["fourInch", "sixInch"],
+                "description": "About how many holes, by hole spacing: a rule of thumb (250 lb a 4-inch hole, 400 lb a 6-inch); weigh again. Null when no whole number fits"
+              }
+            },
+            "required": ["action"]
+          },
+          "checkSteerRating": {
+            "type": "boolean",
+            "description": "The steer axle is over 12,000 lb: check the tire and axle ratings, often under the limit"
+          },
+          "notice": {
+            "type": "string",
+            "description": "What this check leaves out"
+          }
+        },
+        "required": ["verdict", "checks", "notChecked", "advice", "checkSteerRating", "notice"]
+      },
+      "ScaleTicketCreate": {
+        "type": "object",
+        "properties": {
+          "truckId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "scale-tickets:write only"
+          },
+          "tripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "trailerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 3,
+            "description": "Front to back; empty for a bobtail"
+          },
+          "weighedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "loaded": {
+            "type": "boolean",
+            "description": "false: weighed empty, which gives later tickets their cargo weight"
+          },
+          "scaleKind": {
+            "type": "string",
+            "enum": ["public", "shipper", "enforcement", "onboard", "other"],
+            "description": "public (a certified scale open to anyone), shipper, enforcement (a weigh station), onboard, other"
+          },
+          "scaleCompany": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "Such as CAT Scale"
+          },
+          "scaleNumber": {
+            "type": ["string", "null"],
+            "maxLength": 50
+          },
+          "ticketNumber": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "city": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "state": {
+            "type": ["string", "null"],
+            "pattern": "^[A-Za-z]{2,3}$",
+            "description": "A state or province code, such as TN; stored uppercase",
+            "example": "TN"
+          },
+          "grossLbs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 400000
+          },
+          "axleGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScaleTicketAxleGroupInput"
+            },
+            "maxItems": 8,
+            "description": "Every group, front to back; they must add up to the gross within 2%"
+          },
+          "reweighOfId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "The earlier ticket of this truck, once put right"
+          },
+          "expenseId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "A scale expense already recorded"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 2000
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 20,
+            "description": "The ticket's photo (R24 documents the caller can read); replaces the list"
+          },
+          "fee": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 10000
+              },
+              "paidBy": {
+                "type": "string",
+                "enum": ["company", "driver"]
+              }
+            },
+            "required": ["amount", "paidBy"],
+            "additionalProperties": false,
+            "description": "Also records what the weighing cost as a scale expense, with the same documents. Needs expenses:write or expenses:write:self; a truck device holds neither"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScaleTicketAxleGroupInput": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["steer", "drive", "trailer"]
+          },
+          "axles": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6,
+            "description": "Left out: 1 for steer, the truck record's other axles (else 2) for drive, 2 for trailer. A single drive axle or a tridem must be given, and each of several trailer groups"
+          },
+          "weightLbs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200000
+          },
+          "spreadFeet": {
+            "type": ["number", "null"],
+            "exclusiveMinimum": 0,
+            "maximum": 60,
+            "description": "First axle to last of the group. Give it for a spread axle (over 8 feet) or a tridem"
+          },
+          "gapFeet": {
+            "type": ["number", "null"],
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "description": "Last axle of the group before to this one's first; with spreads, the bridge formula is checked"
+          }
+        },
+        "required": ["kind", "weightLbs"],
+        "additionalProperties": false
+      },
+      "ScaleTicket": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "truckId": {
+            "type": "string"
+          },
+          "trailerIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Front to back"
+          },
+          "driverId": {
+            "type": ["string", "null"]
+          },
+          "tripId": {
+            "type": ["string", "null"]
+          },
+          "weighedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "loaded": {
+            "type": "boolean"
+          },
+          "scaleKind": {
+            "type": "string",
+            "enum": ["public", "shipper", "enforcement", "onboard", "other"]
+          },
+          "scaleCompany": {
+            "type": ["string", "null"]
+          },
+          "scaleNumber": {
+            "type": ["string", "null"]
+          },
+          "ticketNumber": {
+            "type": ["string", "null"]
+          },
+          "city": {
+            "type": ["string", "null"]
+          },
+          "state": {
+            "type": ["string", "null"]
+          },
+          "grossLbs": {
+            "type": "integer"
+          },
+          "axleGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScaleTicketAxleGroup"
+            },
+            "description": "Front to back; empty when only the gross is known"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/ScaleTicketWeights"
+          },
+          "reweighOfId": {
+            "type": ["string", "null"],
+            "description": "The ticket this one weighed again"
+          },
+          "reweighedById": {
+            "type": ["string", "null"],
+            "description": "The later ticket that replaces this one"
+          },
+          "expenseId": {
+            "type": ["string", "null"],
+            "description": "The scale fee on the expense ledger"
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "voided": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string"
+              }
+            },
+            "required": ["reason", "at", "by"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "onBehalfOf": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "string"
+            },
+            "description": "A truck device's entry: the drivers seated when it was weighed"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "truckId",
+          "trailerIds",
+          "driverId",
+          "tripId",
+          "weighedAt",
+          "loaded",
+          "scaleKind",
+          "scaleCompany",
+          "scaleNumber",
+          "ticketNumber",
+          "city",
+          "state",
+          "grossLbs",
+          "axleGroups",
+          "weights",
+          "reweighOfId",
+          "reweighedById",
+          "expenseId",
+          "notes",
+          "documentIds",
+          "voided",
+          "createdBy",
+          "onBehalfOf",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ScaleTicketPatch": {
+        "type": "object",
+        "properties": {
+          "truckId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "driverId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "scale-tickets:write only"
+          },
+          "tripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "trailerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 3,
+            "description": "Front to back; empty for a bobtail"
+          },
+          "weighedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "loaded": {
+            "type": "boolean",
+            "description": "false: weighed empty, which gives later tickets their cargo weight"
+          },
+          "scaleKind": {
+            "type": "string",
+            "enum": ["public", "shipper", "enforcement", "onboard", "other"],
+            "description": "public (a certified scale open to anyone), shipper, enforcement (a weigh station), onboard, other"
+          },
+          "scaleCompany": {
+            "type": ["string", "null"],
+            "maxLength": 200,
+            "description": "Such as CAT Scale"
+          },
+          "scaleNumber": {
+            "type": ["string", "null"],
+            "maxLength": 50
+          },
+          "ticketNumber": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "city": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "state": {
+            "type": ["string", "null"],
+            "pattern": "^[A-Za-z]{2,3}$",
+            "description": "A state or province code, such as TN; stored uppercase",
+            "example": "TN"
+          },
+          "grossLbs": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 400000
+          },
+          "axleGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScaleTicketAxleGroupInput"
+            },
+            "maxItems": 8,
+            "description": "Every group, front to back; they must add up to the gross within 2%"
+          },
+          "reweighOfId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "The earlier ticket of this truck, once put right"
+          },
+          "expenseId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "A scale expense already recorded"
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 2000
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 20,
+            "description": "The ticket's photo (R24 documents the caller can read); replaces the list"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScaleTicketVoid": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": ["reason"],
+        "additionalProperties": false
+      },
       "Trip": {
         "type": "object",
         "properties": {
@@ -15098,7 +15801,8 @@
               "expense",
               "maintenance",
               "defect",
-              "complianceRecord"
+              "complianceRecord",
+              "scaleTicket"
             ]
           },
           "id": {
@@ -70051,6 +70755,1072 @@
           }
         ],
         "x-required-scopes": ["olliefms:hos:read", "olliefms:hos:read:self"]
+      }
+    },
+    "/v1/scale-tickets": {
+      "post": {
+        "tags": ["scale tickets"],
+        "operationId": "scaleTickets.create",
+        "summary": "Enter a scale ticket and check its weights",
+        "description": "Answers at once whether the truck is within federal limits and, if not, what to move. The trip, truck, driver and trailers fill in from the moment it was weighed (now when weighedAt is left out). scale-tickets:write:self enters the caller's own: a driver's trips and trucks, or a truck device's truck. A truck weighed over in the last day notifies the office (scale_ticket.overweight). Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScaleTicketCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScaleTicketDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, weights that don't add up, or no truck to be found (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "driverId without scale-tickets:write, or a fee without expenses:write (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This ticket number is already entered (scale-ticket-exists), the ticket weighed again is voided or was weighed again already (scale-ticket-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A truck, trailer, trip, driver, expense, document or ticket that does not exist or is not the caller's (link-unavailable), or the Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:write"]
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:scale-tickets:write", "olliefms:scale-tickets:write:self"]
+      },
+      "get": {
+        "tags": ["scale tickets"],
+        "operationId": "scaleTickets.list",
+        "summary": "List scale tickets, oldest entered first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "trailerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "driverId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "tripId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+              "description": "Tickets of the trips carrying this load"
+            },
+            "required": false,
+            "description": "Tickets of the trips carrying this load",
+            "name": "loadId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "required": false,
+            "name": "loaded",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: only voided tickets, which are left out otherwise"
+            },
+            "required": false,
+            "description": "true: only voided tickets, which are left out otherwise",
+            "name": "voided",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Weighed at or after"
+            },
+            "required": false,
+            "description": "Weighed at or after",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Weighed at or before"
+            },
+            "required": false,
+            "description": "Weighed at or before",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tickets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ScaleTicket"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:read"]
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:scale-tickets:read", "olliefms:scale-tickets:read:self"]
+      }
+    },
+    "/v1/scale-tickets/{id}": {
+      "get": {
+        "tags": ["scale tickets"],
+        "operationId": "scaleTickets.get",
+        "summary": "Read a scale ticket",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ticket",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScaleTicketDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such ticket, or not one of the caller's (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:read"]
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:scale-tickets:read", "olliefms:scale-tickets:read:self"]
+      },
+      "patch": {
+        "tags": ["scale tickets"],
+        "operationId": "scaleTickets.update",
+        "summary": "Correct a scale ticket",
+        "description": "Changes the fields named and no others; lists are replaced whole. scale-tickets:write:self corrects a ticket the caller entered, for 24 hours after. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScaleTicketPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ticket as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScaleTicketDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, or weights that don't add up (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the caller's to change, or no longer (forbidden), or driverId (insufficient_scope)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such ticket, or not one of the caller's (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Voided (scale-ticket-state), scale-ticket-exists, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A truck, trailer, trip, driver, expense, document or ticket that does not exist or is not the caller's (link-unavailable), or the Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:write"]
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:scale-tickets:write", "olliefms:scale-tickets:write:self"]
+      }
+    },
+    "/v1/scale-tickets/{id}/void": {
+      "post": {
+        "tags": ["scale tickets"],
+        "operationId": "scaleTickets.void",
+        "summary": "Void a scale ticket",
+        "description": "It stays, voided, and counts for nothing. Its fee stays on the expense ledger. A voided ticket is left as it is; one that was weighed again is refused until that one is voided. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScaleTicketVoid"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ticket as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScaleTicketDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No reason (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the caller's to void, or no longer (forbidden)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such ticket, or not one of the caller's (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A later ticket weighed it again (scale-ticket-state), or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:write"]
+          },
+          {
+            "oidc": ["olliefms:scale-tickets:write:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:scale-tickets:write", "olliefms:scale-tickets:write:self"]
       }
     },
     "/v1/trips": {

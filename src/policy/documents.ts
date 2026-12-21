@@ -9,6 +9,7 @@ import {
   expense,
   MONEY_DOCUMENT_TYPES,
   maintenanceDefect,
+  scaleTicket,
 } from "../db/schema/index.js";
 import {
   type AudienceRef,
@@ -20,6 +21,7 @@ import {
   tripsOfLinks,
 } from "../documents/store.js";
 import { registerEventVisibility } from "../events/policy.js";
+import { OWN_TICKET_WINDOW_MS } from "../scaleTickets/reach.js";
 import { fields, internal, present } from "./present.js";
 
 // Who may see and change documents.
@@ -30,7 +32,7 @@ import { fields, internal, present } from "./present.js";
 //   rates:read as well, whatever the reach: without it they are not there.
 // - blobs:write uploads and changes any document; blobs:write:self uploads a
 //   driver's paper types to its own trips and expenses (and photos to defects it
-//   reported), and changes its own upload for a
+//   reported or scale tickets it entered), and changes its own upload for a
 //   day after.
 // - blobs:delete archives any document; an uploader archives its own for a
 //   day after (src/documents/store.ts refuses one that backs a live invoice).
@@ -71,7 +73,13 @@ export async function canReadDocument(
 }
 
 // Every link reaches a trip of the caller's own, and there is at least one.
-async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]): Promise<boolean> {
+// before: the links the document has already.
+async function linksAreOwn(
+  db: Pick<Tx, "select">,
+  p: SignedIn,
+  links: LinkRef[],
+  before: LinkRef[] = [],
+): Promise<boolean> {
   if (links.length === 0) return false;
   const reach = documentWriteReach(p);
   for (const link of links) {
@@ -91,6 +99,21 @@ async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]
         .from(maintenanceDefect)
         .where(eq(maintenanceDefect.id, link.id));
       if (!row || row.reportedBy !== p.principalId) return false;
+      continue;
+    }
+    // The photo of a scale ticket the caller entered (SC13), added while it may correct it.
+    if (link.kind === "scaleTicket") {
+      const [row] = await db
+        .select({
+          createdBy: scaleTicket.createdBy,
+          createdAt: scaleTicket.createdAt,
+          voidedAt: scaleTicket.voidedAt,
+        })
+        .from(scaleTicket)
+        .where(eq(scaleTicket.id, link.id));
+      if (!row || row.createdBy !== p.principalId) return false;
+      if (before.some((l) => l.kind === link.kind && l.id === link.id)) continue;
+      if (row.voidedAt || Date.now() - row.createdAt.getTime() > OWN_TICKET_WINDOW_MS) return false;
       continue;
     }
     if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;
@@ -136,7 +159,7 @@ export async function mayUpdateDocument(
   if (reach.kind === "all") return !hiddenTypesFor(p).includes(type);
   if (reach.kind === "none" || audienceChanged || !ownRecent(p, before, now)) return false;
   if (!DRIVER_UPLOAD_TYPES.includes(type)) return false;
-  return linksAreOwn(db, p, links);
+  return linksAreOwn(db, p, links, before.links);
 }
 
 // Whether the caller may archive the document; false is answered as 404 when

@@ -1086,6 +1086,31 @@ enrolled again to enter hours, and an external identity provider needs the
 `hos:*` scopes added. The admin guide:
 [docs/operations/hours-of-service.md](docs/operations/hours-of-service.md).
 
+## Scale tickets
+
+A driver, a truck device or the office enters the weights off a scale ticket
+(`POST /v1/scale-tickets`): the gross, or each axle group. The answer says at
+once whether the truck is within the federal limits and, if not, what to do:
+which way to slide the tandems and by how many pounds and about how many
+holes, how much to take off, or that it must be reloaded. The trip, truck,
+driver and trailers fill in by themselves, a reweigh names the ticket it
+replaces, the fee can go on the expense ledger and the photo with the trip's
+papers in the same step, and an empty weighing gives later tickets the cargo's
+weight. The office is told of a truck weighed over.
+
+Only federal Interstate limits are checked: **not state limits, kingpin
+distances or a permit's own weights**.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read tickets (`scale-tickets:read`, `scale-tickets:read:self`) | yes | yes | yes | no | yes | own |
+| Enter, correct, void (`scale-tickets:write`, `scale-tickets:write:self`) | yes | yes | yes | no | yes | own, changed within a day |
+
+Migration 0067 adds three tables; there are no settings. Truck devices enrolled
+before this version must be enrolled again to enter tickets, and an external
+identity provider needs the `scale-tickets:*` scopes added. The admin guide:
+[docs/operations/scale-tickets.md](docs/operations/scale-tickets.md).
+
 ## Modules
 
 A module is an npm package the server loads at boot to add work behind the

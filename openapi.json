@@ -13581,22 +13581,20 @@
                 "type": "integer"
               },
               "emptyTicketId": {
-                "type": "string"
-              },
-              "emptyGrossLbs": {
-                "type": "integer"
+                "type": ["string", "null"],
+                "description": "Null unless the caller may read it"
               },
               "emptyWeighedAt": {
-                "type": "string",
+                "type": ["string", "null"],
                 "format": "date-time"
               }
             },
-            "required": ["weightLbs", "emptyTicketId", "emptyGrossLbs", "emptyWeighedAt"],
+            "required": ["weightLbs", "emptyTicketId", "emptyWeighedAt"],
             "description": "The gross less the latest empty weighing of the same truck and trailers in the year before. Fuel burned or bought since moves it by some hundred pounds"
           },
           "declaredLbs": {
             "type": ["integer", "null"],
-            "description": "The weight on the loads aboard when weighed; null when it can't be told. Shown to whoever may read the loads"
+            "description": "The weight on the loads aboard when weighed; null when it can't be told. With loads:read"
           },
           "overweightPermitIds": {
             "type": "array",
@@ -13646,6 +13644,11 @@
           "axles": {
             "type": "integer"
           },
+          "axlesFrom": {
+            "type": "string",
+            "enum": ["given", "truck", "assumed"],
+            "description": "given on the ticket, from the truck's record, or assumed: the usual number for its kind"
+          },
           "weightLbs": {
             "type": "integer"
           },
@@ -13658,7 +13661,7 @@
             "description": "Last axle of the group before to this group's first"
           }
         },
-        "required": ["kind", "axles", "weightLbs", "spreadFeet", "gapFeet"]
+        "required": ["kind", "axles", "axlesFrom", "weightLbs", "spreadFeet", "gapFeet"]
       },
       "ScaleTicketWeights": {
         "type": "object",
@@ -13703,9 +13706,9 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": ["axle_weights", "group_spread", "bridge"]
+              "enum": ["axle_weights", "axle_count", "group_spread", "bridge"]
             },
-            "description": "What could not be checked: axle weights not given; the limit of three or more axles without spreadFeet; the bridge formula, wholly or partly, without spreadFeet and gapFeet"
+            "description": "What could not be checked: axle weights not given; a group over 20,000 lb whose number of axles is only assumed (send axles); the limit of three or more axles without spreadFeet; the bridge formula, wholly or partly, without spreadFeet and gapFeet"
           },
           "advice": {
             "type": ["object", "null"],
@@ -13713,7 +13716,7 @@
               "action": {
                 "type": "string",
                 "enum": ["slide_tandems_forward", "slide_tandems_back", "remove_weight", "reload"],
-                "description": "slide_tandems_forward moves weight from the drives to the trailer's tandems, _back the other way. remove_weight: the gross is over. reload: sliding the tandems does not put it right"
+                "description": "slide_tandems_forward moves weight from the drives to the trailer's tandems, _back the other way. remove_weight: the gross is over, or more than its axle distances allow. reload: sliding the tandems does not put it right"
               },
               "minLbs": {
                 "type": "integer"
@@ -13877,7 +13880,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 6,
-            "description": "Left out: 1 for steer, the truck record's other axles (else 2) for drive, 2 for trailer. A single drive axle or a tridem must be given"
+            "description": "Left out: 1 for steer, the truck record's other axles (else 2) for drive, 2 for trailer. A single drive axle or a tridem must be given, and each of several trailer groups"
           },
           "weightLbs": {
             "type": "integer",

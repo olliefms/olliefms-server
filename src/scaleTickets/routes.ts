@@ -5,7 +5,7 @@ import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/pri
 import { covers, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { AXLE_GROUP_KINDS, EXPENSE_PAYERS, SCALE_KINDS } from "../db/schema/index.js";
+import { AXLE_COUNT_SOURCES, AXLE_GROUP_KINDS, EXPENSE_PAYERS, SCALE_KINDS } from "../db/schema/index.js";
 import { findDocument } from "../documents/store.js";
 import { caller, IDEMPOTENT, idField, idOf, keyResponses, optionalLine, regionCode } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
@@ -38,7 +38,10 @@ import {
 // and void. Each answer says whether the weights are within federal limits and
 // what to move when they are not.
 
-const instant = z.string().datetime({ offset: true });
+const instant = z
+  .string()
+  .datetime({ offset: true })
+  .refine((v) => new Date(v).getUTCFullYear() >= 2000, "must be 2000 or later");
 const twoPlaces = (n: number) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
 const pounds = (max: number) => z.number().int().min(1).max(max);
 const feet = (max: number) => z.number().positive().max(max);
@@ -47,6 +50,9 @@ const AxleGroup = z
   .object({
     kind: z.enum(AXLE_GROUP_KINDS),
     axles: z.number().int(),
+    axlesFrom: z.enum(AXLE_COUNT_SOURCES).openapi({
+      description: "given on the ticket, from the truck's record, or assumed: the usual number for its kind",
+    }),
     weightLbs: z.number().int(),
     spreadFeet: z.number().nullable().openapi({ description: "First axle to last axle of the group" }),
     gapFeet: z
@@ -75,9 +81,10 @@ const Weights = z
         overLbs: z.number().int().openapi({ description: "0 when within" }),
       }),
     ),
-    notChecked: z.array(z.enum(["axle_weights", "group_spread", "bridge"])).openapi({
+    notChecked: z.array(z.enum(["axle_weights", "axle_count", "group_spread", "bridge"])).openapi({
       description:
-        "What could not be checked: axle weights not given; the limit of three or more axles without " +
+        "What could not be checked: axle weights not given; a group over 20,000 lb whose number of axles is only " +
+        "assumed (send axles); the limit of three or more axles without " +
         "spreadFeet; the bridge formula, wholly or partly, without spreadFeet and gapFeet",
     }),
     advice: z
@@ -85,7 +92,7 @@ const Weights = z
         action: z.enum(["slide_tandems_forward", "slide_tandems_back", "remove_weight", "reload"]).openapi({
           description:
             "slide_tandems_forward moves weight from the drives to the trailer's tandems, _back the other way. " +
-            "remove_weight: the gross is over. reload: sliding the tandems does not put it right",
+            "remove_weight: the gross is over, or more than its axle distances allow. reload: sliding the tandems does not put it right",
         }),
         minLbs: z.number().int().optional(),
         maxLbs: z
@@ -150,9 +157,8 @@ const ScaleTicketDetail = z
     cargo: z
       .object({
         weightLbs: z.number().int(),
-        emptyTicketId: z.string(),
-        emptyGrossLbs: z.number().int(),
-        emptyWeighedAt: z.string().datetime(),
+        emptyTicketId: z.string().nullable().openapi({ description: "Null unless the caller may read it" }),
+        emptyWeighedAt: z.string().datetime().nullable(),
       })
       .nullable()
       .openapi({
@@ -161,8 +167,7 @@ const ScaleTicketDetail = z
           "burned or bought since moves it by some hundred pounds",
       }),
     declaredLbs: z.number().int().nullable().optional().openapi({
-      description:
-        "The weight on the loads aboard when weighed; null when it can't be told. Shown to whoever may read the loads",
+      description: "The weight on the loads aboard when weighed; null when it can't be told. With loads:read",
     }),
     overweightPermitIds: z
       .array(z.string())
@@ -187,7 +192,7 @@ const AxleGroupInput = z
       .openapi({
         description:
           "Left out: 1 for steer, the truck record's other axles (else 2) for drive, 2 for trailer. A single " +
-          "drive axle or a tridem must be given",
+          "drive axle or a tridem must be given, and each of several trailer groups",
       }),
     weightLbs: pounds(200_000),
     spreadFeet: feet(60).nullable().optional().openapi({

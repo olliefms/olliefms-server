@@ -36,12 +36,14 @@ CREATE TABLE "scale_ticket_axle_group" (
 	"position" integer NOT NULL,
 	"kind" text NOT NULL,
 	"axles" integer NOT NULL,
+	"axles_from" text NOT NULL,
 	"weight_lbs" integer NOT NULL,
 	"spread_feet" double precision,
 	"gap_feet" double precision,
 	CONSTRAINT "scale_ticket_axle_group_scale_ticket_id_position_pk" PRIMARY KEY("scale_ticket_id","position"),
 	CONSTRAINT "scale_ticket_axle_group_position" CHECK ("scale_ticket_axle_group"."position" between 0 and 7),
 	CONSTRAINT "scale_ticket_axle_group_kind_known" CHECK ("scale_ticket_axle_group"."kind" in ('steer', 'drive', 'trailer')),
+	CONSTRAINT "scale_ticket_axle_group_axles_from" CHECK ("scale_ticket_axle_group"."axles_from" in ('given', 'truck', 'assumed')),
 	CONSTRAINT "scale_ticket_axle_group_axles" CHECK ("scale_ticket_axle_group"."axles" between 1 and 6),
 	CONSTRAINT "scale_ticket_axle_group_weight" CHECK ("scale_ticket_axle_group"."weight_lbs" between 1 and 200000),
 	CONSTRAINT "scale_ticket_axle_group_spread" CHECK ("scale_ticket_axle_group"."spread_feet" is null or ("scale_ticket_axle_group"."axles" > 1 and "scale_ticket_axle_group"."spread_feet" > 0 and "scale_ticket_axle_group"."spread_feet" <= 60)),
@@ -72,11 +74,12 @@ ALTER TABLE "scale_ticket_axle_group" ADD CONSTRAINT "scale_ticket_axle_group_sc
 ALTER TABLE "scale_ticket_trailer" ADD CONSTRAINT "scale_ticket_trailer_tenant_id_tenant_id_fk" FOREIGN KEY ("tenant_id") REFERENCES "public"."tenant"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "scale_ticket_trailer" ADD CONSTRAINT "scale_ticket_trailer_scale_ticket_id_scale_ticket_id_fk" FOREIGN KEY ("scale_ticket_id") REFERENCES "public"."scale_ticket"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "scale_ticket_trailer" ADD CONSTRAINT "scale_ticket_trailer_trailer_id_trailer_id_fk" FOREIGN KEY ("trailer_id") REFERENCES "public"."trailer"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "scale_ticket_number_live" ON "scale_ticket" USING btree (tenant_id,lower("ticket_number"),lower(coalesce("scale_company", '')),lower(coalesce("scale_number", ''))) WHERE "scale_ticket"."ticket_number" is not null and "scale_ticket"."voided_at" is null;--> statement-breakpoint
+CREATE UNIQUE INDEX "scale_ticket_number_live" ON "scale_ticket" USING btree (tenant_id,lower("ticket_number"),lower(coalesce("scale_company", '')),lower(coalesce("scale_number", ''))) WHERE "scale_ticket"."ticket_number" is not null and coalesce("scale_ticket"."scale_company", "scale_ticket"."scale_number") is not null and "scale_ticket"."voided_at" is null;--> statement-breakpoint
 CREATE UNIQUE INDEX "scale_ticket_reweigh_once" ON "scale_ticket" USING btree (tenant_id,"reweigh_of_id") WHERE "scale_ticket"."reweigh_of_id" is not null and "scale_ticket"."voided_at" is null;--> statement-breakpoint
 CREATE INDEX "scale_ticket_truck_idx" ON "scale_ticket" USING btree ("truck_id","weighed_at");--> statement-breakpoint
 CREATE INDEX "scale_ticket_trip_idx" ON "scale_ticket" USING btree ("trip_id") WHERE "scale_ticket"."trip_id" is not null;--> statement-breakpoint
 CREATE INDEX "scale_ticket_driver_idx" ON "scale_ticket" USING btree ("driver_id") WHERE "scale_ticket"."driver_id" is not null;--> statement-breakpoint
+CREATE INDEX "scale_ticket_on_behalf_idx" ON "scale_ticket" USING gin ("on_behalf_of");--> statement-breakpoint
 CREATE INDEX "scale_ticket_expense_idx" ON "scale_ticket" USING btree ("expense_id") WHERE "scale_ticket"."expense_id" is not null;--> statement-breakpoint
 CREATE UNIQUE INDEX "scale_ticket_trailer_once" ON "scale_ticket_trailer" USING btree ("scale_ticket_id","trailer_id");--> statement-breakpoint
 CREATE INDEX "scale_ticket_trailer_trailer_idx" ON "scale_ticket_trailer" USING btree ("trailer_id");--> statement-breakpoint

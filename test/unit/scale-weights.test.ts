@@ -12,7 +12,7 @@ const group = (
   weightLbs: number,
   spreadFeet: number | null = null,
   gapFeet: number | null = null,
-): AxleGroup => ({ kind, axles, weightLbs, spreadFeet, gapFeet });
+): AxleGroup => ({ kind, axles, axlesFrom: "given", weightLbs, spreadFeet, gapFeet });
 const check = (axleGroups: AxleGroup[], grossLbs = axleGroups.reduce((n, g) => n + g.weightLbs, 0)) =>
   checkWeights({ grossLbs, axleGroups });
 const five = (steer: number, drive: number, trailer: number) =>
@@ -22,6 +22,7 @@ const over = (v: WeightVerdict) => v.checks.filter((c) => c.overLbs > 0);
 describe("the bridge formula", () => {
   // Values of FHWA's table (Bridge Formula Weights, FHWA-HOP-19-028).
   it.each([
+    [2, 3.3, 20_000],
     [2, 4, 34_000],
     [2, 8, 34_000],
     [2, 9, 39_000],
@@ -135,6 +136,68 @@ describe("checkWeights", () => {
       expect.objectContaining({ scope: "bridge", from: 1, to: 2, limitLbs: 68_000 }),
     );
     expect(long.verdict).toBe("within");
+  });
+
+  it("counts the heavier of the gross and the axle groups' sum", () => {
+    const v = check(
+      [group("steer", 1, 12_400), group("drive", 2, 34_000), group("trailer", 2, 34_000)],
+      79_900,
+    );
+    expect(v).toMatchObject({ verdict: "over", advice: { action: "remove_weight", minLbs: 400 } });
+  });
+
+  it("says when a heavy group's axles are only assumed", () => {
+    const assumed = (weightLbs: number) =>
+      check([
+        group("steer", 1, 11_000),
+        group("drive", 2, 30_000),
+        { ...group("trailer", 2, weightLbs), axlesFrom: "assumed" },
+      ]).notChecked;
+    expect(assumed(23_000)).toEqual(["axle_count", "bridge"]);
+    expect(assumed(20_000)).toEqual(["bridge"]);
+  });
+
+  it("does not slide the tandems into a bridge the shorter truck breaks", () => {
+    // Drive and trailer tandems exactly 36 feet apart overall: any slide forward loses the 68,000 lb exception.
+    const v = check([
+      group("steer", 1, 11_000),
+      group("drive", 2, 35_000, 4, 16),
+      group("trailer", 2, 33_000, 4, 28),
+    ]);
+    expect(v.advice).toEqual({ action: "reload" });
+    const roomy = check([
+      group("steer", 1, 11_000),
+      group("drive", 2, 35_000, 4, 16),
+      group("trailer", 2, 33_000, 4, 34),
+    ]);
+    expect(roomy.advice).toMatchObject({ action: "slide_tandems_forward", minLbs: 1000, maxLbs: 1000 });
+  });
+
+  it("slides forward when the steer and drive axles together are over too", () => {
+    const v = check([
+      group("steer", 1, 12_000),
+      group("drive", 2, 35_000, 4, 10),
+      group("trailer", 2, 31_000, 4, 34),
+    ]);
+    expect(over(v).map((c) => c.scope)).toEqual(["group", "bridge"]);
+    expect(v.advice).toMatchObject({ action: "slide_tandems_forward", minLbs: expect.any(Number) });
+    const lbs = (v.advice as { minLbs: number }).minLbs;
+    const after = check([
+      group("steer", 1, 12_000),
+      group("drive", 2, 35_000 - lbs, 4, 10),
+      group("trailer", 2, 31_000 + lbs, 4, 34 - lbs / 750),
+    ]);
+    expect(after.verdict).toBe("within");
+  });
+
+  it("slides back to lengthen a truck too short for its gross", () => {
+    const v = check([
+      group("steer", 1, 12_000),
+      group("drive", 2, 32_000, 4, 14),
+      group("trailer", 2, 33_800, 4, 27.4),
+    ]);
+    expect(over(v).length).toBeGreaterThan(0);
+    expect(v.advice).toMatchObject({ action: "slide_tandems_back" });
   });
 
   it("flags a steer axle over 12,000 lb without calling it illegal", () => {

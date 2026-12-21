@@ -905,15 +905,15 @@ Dispatch `warnings` say when the hours entered would miss an appointment. Event 
 Scale tickets (decisions SC1-SC14; federal Interstate limits only, `weights.notice` says what is left out). POST
 /v1/scale-tickets (`scale-tickets:write`, or `:self` for a driver's own trips and trucks or a device's truck;
 Idempotency-Key) `{grossLbs? | axleGroups? [{kind steer|drive|trailer, axles? (1, the truck's others or 2, 2), weightLbs,
-spreadFeet?, gapFeet?}] (every group, front to back, within 2% of the gross), weighedAt? (now), truckId?, tripId?,
+spreadFeet?, gapFeet?}] (every group, steer and drive included, front to back, within 2% of the gross), weighedAt? (now), truckId?, tripId?,
 trailerIds? ([] bobtail), driverId? (office only), loaded? (true), scaleKind? public|shipper|enforcement|onboard|other,
 scaleCompany?, scaleNumber?, ticketNumber?, city?, state?, reweighOfId?, documentIds?, notes?, fee? {amount, paidBy
 company|driver} (also a `scale` expense; needs expenses write) | expenseId?}`; what is left out fills in from the trip or
 seat at that time. Answers `{..., weights: {verdict over|within|incomplete, checks: [{scope group|bridge|gross, from?,
-to?, weightLbs, limitLbs, overLbs}], notChecked: [axle_weights|group_spread|bridge], advice?: {action
+to?, weightLbs, limitLbs, overLbs}], notChecked: [axle_weights|axle_count|group_spread|bridge], advice?: {action
 slide_tandems_forward|slide_tandems_back|remove_weight|reload, minLbs?, maxLbs?, holes? {fourInch?, sixInch?}},
 checkSteerRating, notice}, cargo? {weightLbs, emptyTicketId, ...} (gross less the latest `loaded: false` ticket of the
-same truck and trailers within a year), declaredLbs? (with loads read), overweightPermitIds (with compliance:read;
+same truck and trailers within a year; its id only to who may read it), declaredLbs? (with loads:read), overweightPermitIds (with compliance:read;
 only when over), reweighedById?}`. 409 `scale-ticket-exists` (same number, company and scale), `scale-ticket-state`
 (voided, or weighed again already). GET /v1/scale-tickets?truckId=&trailerId=&driverId=&tripId=&loadId=&loaded=&voided=
 &from=&to= and /v1/scale-tickets/{id} (`scale-tickets:read` or `:self`; the list leaves out cargo, declaredLbs and

@@ -5,7 +5,7 @@ import { hasScope, SCOPE } from "../core/auth/scopes.js";
 import type { Tx } from "../db/client.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
-import { ownTickets } from "../scaleTickets/reach.js";
+import { OWN_TICKET_WINDOW_MS, ownTickets } from "../scaleTickets/reach.js";
 import {
   type Own,
   SCALE_TICKET_KIND,
@@ -22,10 +22,10 @@ import type { FieldSet } from "./types.js";
 //   trip of theirs), and a truck device's truck's.
 // - scale-tickets:write enters, corrects and voids any; its :self form enters
 //   the caller's own, and corrects or voids what it entered for a day after.
-// - The weight declared on the loads needs the loads (loads:read, or :self on
-//   the caller's own trip), and the permit ids compliance:read.
-
-export const OWN_TICKET_WINDOW_MS = 24 * 60 * 60 * 1000;
+// - The weight declared on the loads needs loads:read: a driver or device is
+//   not shown a load's weight (src/policy/loads.ts). The permit ids need
+//   compliance:read, and the empty ticket behind a cargo's weight is named only
+//   to who may read that ticket.
 
 const readReach = (p: SignedIn) => reachOf(p, SCOPE.scaleTicketsRead);
 const writeReach = (p: SignedIn) => reachOf(p, SCOPE.scaleTicketsWrite);
@@ -91,7 +91,7 @@ export type ScaleTicketView = {
   updatedAt: string;
 };
 export type ScaleTicketDetailView = ScaleTicketView & {
-  cargo: { weightLbs: number; emptyTicketId: string; emptyGrossLbs: number; emptyWeighedAt: string } | null;
+  cargo: { weightLbs: number; emptyTicketId: string | null; emptyWeighedAt: string | null } | null;
   declaredLbs: number | null;
   overweightPermitIds: string[];
 };
@@ -164,29 +164,26 @@ function viewOf(row: ScaleTicketRecord): ScaleTicketView {
 export const presentTicket = (_p: SignedIn, row: ScaleTicketRecord) => present(internal(viewOf(row)), SHOWN);
 
 export function presentTicketDetail(p: SignedIn, row: ScaleTicketDetail) {
+  const seesEmpty = row.cargo !== null && canReadTicket(p, row.cargo.empty);
   const mask: FieldSet<ScaleTicketDetailView> = fields<ScaleTicketDetailView>()(
     ...NAMES,
     "cargo",
-    ...(seesDeclared(p, row) ? (["declaredLbs"] as const) : []),
+    ...(hasScope(p.scopes, SCOPE.loadsRead) ? (["declaredLbs"] as const) : []),
     ...(hasScope(p.scopes, SCOPE.complianceRead) ? (["overweightPermitIds"] as const) : []),
   );
   return present(
     internal<ScaleTicketDetailView>({
       ...viewOf(row),
-      cargo: row.cargo && { ...row.cargo, emptyWeighedAt: row.cargo.emptyWeighedAt.toISOString() },
+      cargo: row.cargo && {
+        weightLbs: row.cargo.weightLbs,
+        emptyTicketId: seesEmpty ? row.cargo.empty.id : null,
+        emptyWeighedAt: seesEmpty ? row.cargo.empty.weighedAt.toISOString() : null,
+      },
       declaredLbs: row.declaredLbs,
       overweightPermitIds: row.permitIds,
     }),
     mask,
   );
-}
-
-// A load's weight shows to whoever reads the load: for a :self caller, one
-// carried by a live trip of theirs.
-function seesDeclared(p: SignedIn, row: ScaleTicketDetail) {
-  const reach = reachOf(p, SCOPE.loadsRead);
-  if (reach.kind !== "own") return reach.kind === "all";
-  return !row.tripCancelled && inReach(reach, { driverProfileIds: row.crew, truckId: row.tripTruckId });
 }
 
 registerEventVisibility(

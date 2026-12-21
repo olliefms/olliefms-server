@@ -31,6 +31,11 @@ export type ScaleKind = (typeof SCALE_KINDS)[number];
 export const AXLE_GROUP_KINDS = ["steer", "drive", "trailer"] as const;
 export type AxleGroupKind = (typeof AXLE_GROUP_KINDS)[number];
 
+// Where a group's number of axles comes from: the ticket, the truck's record,
+// or the usual number for its kind.
+export const AXLE_COUNT_SOURCES = ["given", "truck", "assumed"] as const;
+export type AxleCountSource = (typeof AXLE_COUNT_SOURCES)[number];
+
 // What a truck weighed on a scale, as printed on the ticket. Whether it is
 // legal is worked out when read (src/scaleTickets/weights.ts), never stored.
 // A ticket is corrected or voided, never deleted. src/scaleTickets/store.ts is
@@ -80,7 +85,7 @@ export const scaleTicket = pgTable(
   },
   (t) => [
     foreignKey({ columns: [t.reweighOfId], foreignColumns: [t.id] }),
-    // The same paper once (SC10).
+    // The same paper once (SC10): known only by a number and whose scale it is.
     uniqueIndex("scale_ticket_number_live")
       .on(
         TENANT_COLUMN,
@@ -88,7 +93,9 @@ export const scaleTicket = pgTable(
         sql`lower(coalesce(${t.scaleCompany}, ''))`,
         sql`lower(coalesce(${t.scaleNumber}, ''))`,
       )
-      .where(sql`${t.ticketNumber} is not null and ${t.voidedAt} is null`),
+      .where(
+        sql`${t.ticketNumber} is not null and coalesce(${t.scaleCompany}, ${t.scaleNumber}) is not null and ${t.voidedAt} is null`,
+      ),
     // One live reweigh per ticket: a third weighing names the second.
     uniqueIndex("scale_ticket_reweigh_once")
       .on(TENANT_COLUMN, t.reweighOfId)
@@ -96,6 +103,7 @@ export const scaleTicket = pgTable(
     index("scale_ticket_truck_idx").on(t.truckId, t.weighedAt),
     index("scale_ticket_trip_idx").on(t.tripId).where(sql`${t.tripId} is not null`),
     index("scale_ticket_driver_idx").on(t.driverId).where(sql`${t.driverId} is not null`),
+    index("scale_ticket_on_behalf_idx").using("gin", t.onBehalfOf),
     index("scale_ticket_expense_idx").on(t.expenseId).where(sql`${t.expenseId} is not null`),
     check("scale_ticket_kind_known", sql`${t.scaleKind} in (${listOf(SCALE_KINDS)})`),
     check("scale_ticket_gross_range", sql`${t.grossLbs} between 1 and 400000`),
@@ -118,6 +126,7 @@ export const scaleTicketAxleGroup = pgTable(
     position: integer("position").notNull(),
     kind: text("kind", { enum: AXLE_GROUP_KINDS }).notNull(),
     axles: integer("axles").notNull(),
+    axlesFrom: text("axles_from", { enum: AXLE_COUNT_SOURCES }).notNull(),
     weightLbs: integer("weight_lbs").notNull(),
     // First axle to last of the group; last axle of the group before to its first.
     spreadFeet: doublePrecision("spread_feet"),
@@ -127,6 +136,7 @@ export const scaleTicketAxleGroup = pgTable(
     primaryKey({ columns: [t.scaleTicketId, t.position] }),
     check("scale_ticket_axle_group_position", sql`${t.position} between 0 and 7`),
     check("scale_ticket_axle_group_kind_known", sql`${t.kind} in (${listOf(AXLE_GROUP_KINDS)})`),
+    check("scale_ticket_axle_group_axles_from", sql`${t.axlesFrom} in (${listOf(AXLE_COUNT_SOURCES)})`),
     check("scale_ticket_axle_group_axles", sql`${t.axles} between 1 and 6`),
     check("scale_ticket_axle_group_weight", sql`${t.weightLbs} between 1 and 200000`),
     check(

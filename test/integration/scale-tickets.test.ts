@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { events, principal, scaleTicket } from "../../src/db/schema/index.js";
+import { documentsOfLoad } from "../../src/documents/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -176,22 +177,25 @@ describe("entering a scale ticket", () => {
       scaleKind: "public",
       grossLbs: 78_800,
       cargo: null,
-      declaredLbs: 42_000,
       onBehalfOf: null,
       weights: {
         verdict: "over",
-        notChecked: ["bridge"],
+        notChecked: ["axle_count", "bridge"],
         advice: { action: "slide_tandems_forward", minLbs: 1000, maxLbs: 2000 },
       },
     });
     expect(ticket.axleGroups).toEqual([
-      { kind: "steer", axles: 1, weightLbs: 11_800, spreadFeet: null, gapFeet: null },
-      { kind: "drive", axles: 2, weightLbs: 35_000, spreadFeet: null, gapFeet: null },
-      { kind: "trailer", axles: 2, weightLbs: 32_000, spreadFeet: null, gapFeet: null },
+      { kind: "steer", axles: 1, axlesFrom: "assumed", weightLbs: 11_800, spreadFeet: null, gapFeet: null },
+      { kind: "drive", axles: 2, axlesFrom: "truck", weightLbs: 35_000, spreadFeet: null, gapFeet: null },
+      { kind: "trailer", axles: 2, axlesFrom: "assumed", weightLbs: 32_000, spreadFeet: null, gapFeet: null },
     ]);
-    // The driver holds no compliance:read, so no permit ids.
+    // The driver is shown no permits, nor a load's weight.
     expect(ticket).not.toHaveProperty("overweightPermitIds");
-    expect(await ok(read(dispatcher, ticket.id))).toMatchObject({ overweightPermitIds: [] });
+    expect(ticket).not.toHaveProperty("declaredLbs");
+    expect(await ok(read(dispatcher, ticket.id))).toMatchObject({
+      overweightPermitIds: [],
+      declaredLbs: 42_000,
+    });
     // Safety reads tickets, not loads.
     expect(await ok(read(safety, ticket.id))).not.toHaveProperty("declaredLbs");
     expect((await list(dispatcher, `&loadId=${load.id}`)).map((i) => i.id)).toEqual([ticket.id]);
@@ -233,7 +237,11 @@ describe("entering a scale ticket", () => {
     await refused(patch(eveUser, ticket.id, { grossLbs: 1 }), 404, "not-found");
     expect((await list(eveUser)).some((i) => i.id === ticket.id)).toBe(false);
     await refused(patch(danUser, ticket.id, { tripId: theirs.trip.id }), 422, "link-unavailable");
-    await refused(patch(danUser, ticket.id, { truckId: theirs.truck.id }), 422, "link-unavailable");
+    await refused(
+      patch(danUser, ticket.id, { truckId: theirs.truck.id, tripId: null }),
+      422,
+      "link-unavailable",
+    );
     const other = await ok<Ticket>(enter(eveUser, gross), 201);
     await refused(enter(danUser, { ...gross, reweighOfId: other.id }), 422, "link-unavailable");
     await finish(mine.trip);
@@ -257,6 +265,29 @@ describe("entering a scale ticket", () => {
     await refused(enter(dispatcher, { grossLbs: 70_000 }), 400, "validation");
   });
 
+  it("wants every axle group, so that none is left out of the check", async () => {
+    const truck = await newTruck();
+    const trailer = await newTrailer();
+    const [steer, drive, rear] = axles(12_500, 34_000, 34_000);
+    const post = (axleGroups: unknown[], trailerIds: string[] = []) =>
+      enter(dispatcher, { truckId: truck.id, trailerIds, axleGroups });
+    await refused(post([drive, rear]), 400, "validation");
+    await refused(post([steer, rear]), 400, "validation");
+    await refused(post([steer, drive], [trailer.id]), 400, "validation");
+    const bobtail = await ok(post([steer, drive]), 201);
+    await refused(patch(dispatcher, bobtail.id, { trailerIds: [trailer.id] }), 400, "validation");
+    // Doubles say how many axles each trailer group has.
+    await refused(post([steer, drive, rear, rear]), 400, "validation");
+    // More than any truck weighs.
+    const huge = [steer, drive, rear].map((g) => ({ ...g, weightLbs: 150_000 }));
+    await refused(post(huge), 400, "validation");
+    await refused(
+      enter(dispatcher, { truckId: truck.id, grossLbs: 70_000, weighedAt: "0000-01-01T00:00:00Z" }),
+      400,
+      "validation",
+    );
+  });
+
   it("refuses the same paper twice until the first is voided", async () => {
     const truck = await newTruck();
     const paper = { truckId: truck.id, grossLbs: 70_000, scaleCompany: "CAT Scale", ticketNumber: "dup-1" };
@@ -267,6 +298,10 @@ describe("entering a scale ticket", () => {
       "scale-ticket-exists",
     );
     await ok(enter(dispatcher, { ...paper, scaleCompany: "Love's" }), 201);
+    // A number alone doesn't say whose scale it was.
+    for (let i = 0; i < 2; i++) {
+      await ok(enter(dispatcher, { truckId: truck.id, grossLbs: 70_000, ticketNumber: "55" }), 201);
+    }
     await ok(send(dispatcher, "POST", `/v1/scale-tickets/${first.id}/void`, { reason: "Wrong truck" }));
     await ok(enter(dispatcher, paper), 201);
   });
@@ -317,11 +352,23 @@ describe("cargo weight and permits", () => {
     await weigh({ grossLbs: 20_000, loaded: false, trailerIds: [b.id], weighedAt: ago(50) });
     await weigh({ grossLbs: 35_000, loaded: false, trailerIds: [a.id], weighedAt: ago(1) });
     const loaded = await weigh({ grossLbs: 76_000, trailerIds: [a.id], weighedAt: ago(10) });
-    expect(loaded.cargo).toMatchObject({ weightLbs: 42_000, emptyTicketId: empty.id, emptyGrossLbs: 34_000 });
+    expect(loaded.cargo).toMatchObject({ weightLbs: 42_000, emptyTicketId: empty.id });
     expect((await weigh({ grossLbs: 76_000, trailerIds: [], weighedAt: ago(10) })).cargo).toBeNull();
     expect((await weigh({ grossLbs: 34_100, loaded: false, trailerIds: [a.id] })).cargo).toBeNull();
     await ok(send(dispatcher, "POST", `/v1/scale-tickets/${empty.id}/void`, { reason: "Misread" }));
     expect(await ok(read(dispatcher, loaded.id))).toMatchObject({ cargo: { weightLbs: 43_000 } });
+  });
+
+  it("names the empty ticket only to who may read it", async () => {
+    const truck = await newTruck();
+    const seat = (id: string) => ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [id] }));
+    await seat(eve.id);
+    const empty = await ok(enter(eveUser, { truckId: truck.id, grossLbs: 34_000, loaded: false }), 201);
+    await seat(dan.id);
+    const loaded = await ok(enter(danUser, { truckId: truck.id, grossLbs: 76_000 }), 201);
+    expect(loaded.cargo).toEqual({ weightLbs: 42_000, emptyTicketId: null, emptyWeighedAt: null });
+    expect(await ok(read(safety, loaded.id))).toMatchObject({ cargo: { emptyTicketId: empty.id } });
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [] }));
   });
 
   it("names the overweight permits in force when over", async () => {
@@ -390,7 +437,7 @@ describe("fees and photos", () => {
   });
 
   it("lets a driver attach a photo to a ticket they entered, and read the papers of their own", async () => {
-    const { trip } = await rig(dan.id);
+    const { trip, load } = await rig(dan.id);
     const mine = await ok(enter(danUser, { grossLbs: 70_000 }), 201);
     const photo = await ok(
       upload(danUser, { type: "scale_ticket", links: [{ kind: "scaleTicket", id: mine.id }] }),
@@ -409,6 +456,16 @@ describe("fees and photos", () => {
       links: [{ kind: "scaleTicket", id: byOffice.id }],
     });
     expect([403, 422]).toContain(res.status);
+    // The paper counts as the trip's, so as the load's, until the ticket is voided.
+    const papers = async () => (await documentsOfLoad(t.db, load.id)).map((d) => d.id);
+    expect(await papers()).toContain(photo.id);
+    await ok(send(danUser, "POST", `/v1/scale-tickets/${mine.id}/void`, { reason: "Misread" }));
+    expect(await papers()).not.toContain(photo.id);
+    const late = await upload(danUser, {
+      type: "scale_ticket",
+      links: [{ kind: "scaleTicket", id: mine.id }],
+    });
+    expect([403, 422]).toContain(late.status);
     await finish(trip);
   });
 });
@@ -441,6 +498,63 @@ describe("correcting and voiding", () => {
     await refused(patch(dispatcher, ticket.id, { city: "Tulsa" }), 409, "scale-ticket-state");
     expect(await list(dispatcher, `&truckId=${truck.id}`)).toEqual([]);
     expect(await list(dispatcher, `&truckId=${truck.id}&voided=true`)).toHaveLength(1);
+  });
+
+  it("follows corrected axle weights and a corrected truck", async () => {
+    const tandem = await newTruck({ axles: 3 });
+    const single = await newTruck({ axles: 2 });
+    const ticket = await ok<Ticket>(
+      enter(dispatcher, { truckId: tandem.id, trailerIds: [], axleGroups: axles(12_000, 30_000, 34_000) }),
+      201,
+    );
+    expect(ticket.weights.verdict).toBe("within");
+    const heavier = await ok<Ticket>(
+      patch(dispatcher, ticket.id, { axleGroups: axles(12_500, 34_000, 34_000) }),
+    );
+    expect(heavier).toMatchObject({ grossLbs: 80_500, weights: { verdict: "over" } });
+    await ok(patch(dispatcher, ticket.id, { axleGroups: axles(12_000, 30_000, 34_000) }));
+    const moved = await ok<Ticket>(patch(dispatcher, ticket.id, { truckId: single.id }));
+    expect(moved.weights.verdict).toBe("over");
+    expect((moved.axleGroups as Array<{ axles: number }>).map((g) => g.axles)).toEqual([1, 1, 2]);
+  });
+
+  it("wants the trip named when the truck is not the trip's", async () => {
+    const { trip } = await rig(dan.id);
+    const ticket = await ok(enter(dispatcher, { tripId: trip.id, grossLbs: 70_000 }), 201);
+    const other = await newTruck();
+    await refused(patch(dispatcher, ticket.id, { truckId: other.id }), 400, "validation");
+    expect(
+      await ok(
+        patch(dispatcher, ticket.id, { truckId: other.id, tripId: null, trailerIds: [], driverId: null }),
+      ),
+    ).toMatchObject({ truckId: other.id, tripId: null });
+    await finish(trip);
+  });
+
+  it("puts a device's corrected entry down to whoever was seated then", async () => {
+    const truck = await newTruck();
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [dan.id] }));
+    const device = await enrol(t, owner, { truckId: truck.id, name: "Cab" });
+    const { headers } = await unlock(t.app, device.device.id, device.secret);
+    const ticket = await ok(enter(headers, { grossLbs: 70_000 }), 201);
+    expect(ticket).toMatchObject({ driverId: dan.id, onBehalfOf: [dan.id] });
+    expect(await ok(patch(headers, ticket.id, { weighedAt: ago(5) }))).toMatchObject({
+      driverId: null,
+      onBehalfOf: [],
+    });
+    await refused(read(danUser, ticket.id), 404, "not-found");
+    await ok(send(owner, "PUT", `/v1/trucks/${truck.id}/roster`, { driverIds: [] }));
+  });
+
+  it("lets one of two reweighs of a ticket at once in", async () => {
+    const truck = await newTruck();
+    const first = await ok(
+      enter(dispatcher, { truckId: truck.id, grossLbs: 81_000, weighedAt: ago(2) }),
+      201,
+    );
+    const again = () => enter(dispatcher, { truckId: truck.id, grossLbs: 79_000, reweighOfId: first.id });
+    const statuses = (await Promise.all([again(), again()])).map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 409]);
   });
 
   it("keeps a reweigh after, and of the same truck as, what it weighed again", async () => {

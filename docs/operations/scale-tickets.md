@@ -35,7 +35,11 @@ The four `scale-tickets:*` scopes were reserved before and are now in use.
 
 `POST /v1/scale-tickets` with the gross weight (`grossLbs`), or every axle
 group's weight (`axleGroups`, front to back: steer, drive, trailer), or both.
-The groups must add up to the gross within 2%.
+The groups are the whole truck: steer and drive always, the trailer unless
+`trailerIds` is empty, adding up to the gross within 2%. The number of axles in
+a group (`axles`) is filled in as one steer axle, the truck record's other axles
+and two trailer axles; set `axles` on the truck records, and send it for a
+tridem or each group of a set of doubles.
 
 The rest fills in from the moment the truck was weighed (`weighedAt`, now when
 left out): the trip the driver or truck was dispatched on, that trip's truck,
@@ -48,10 +52,11 @@ it. Name any of them to say otherwise; `trailerIds: []` is a bobtail.
 - `reweighOfId` names the ticket that this one replaces after the load was put
   right. Both stay; the first shows `reweighedById`.
 - `loaded: false` marks an empty weighing. Later loaded tickets of the same
-  truck and trailers, for a year, then show the cargo's weight (`cargo`).
+  truck and trailers, for a year, then show the cargo's weight (`cargo`), and
+  which empty ticket it came from to whoever may read that one.
   Weigh each truck and trailer pair empty once, with full tanks.
-- The same ticket number from the same scale is refused twice (409
-  `scale-ticket-exists`).
+- The same ticket number from the same scale company or scale number is refused
+  twice (409 `scale-ticket-exists`). Without either, a number is not checked.
 - `fee` (`amount`, `paidBy`) also records the cost as a `scale` expense, which
   is reviewed like any other ([expenses](expenses.md)). It needs an expenses
   write scope, which a truck device does not hold. `expenseId` links one
@@ -66,7 +71,9 @@ it. Name any of them to say otherwise; `trailerIds: []` is a bobtail.
 `weights.verdict` is `over`, `within` or `incomplete` (nothing is over, but the
 axle weights, or the spread of three or more axles together, are missing).
 `weights.checks` lists each limit, and `weights.notChecked` what could not be
-checked. The bridge formula needs the axle distances (`spreadFeet`,
+checked: `axle_count` means a group over 20,000 lb whose number of axles was only
+assumed. When the axle groups come to more than the gross, the sum counts as
+the gross. The bridge formula needs the axle distances (`spreadFeet`,
 `gapFeet`); a usual five-axle tractor and 53-foot trailer can leave them out.
 A spread-axle trailer needs `spreadFeet`, or it is held to a tandem's limit.
 
@@ -75,14 +82,19 @@ A spread-axle trailer needs `spreadFeet`, or it is held to a tandem's limit.
 - `slide_tandems_forward` or `slide_tandems_back`: move at least `minLbs` and
   at most `maxLbs`. `holes` turns that into pin holes by a rule of thumb (about
   250 lb a hole 4 inches apart, 400 lb a hole 6 inches apart). Weigh again.
-- `remove_weight`: the gross is over by `minLbs`.
+- `remove_weight`: the gross is over, or more than its axle distances allow, by
+  `minLbs`.
 - `reload`: sliding the tandems can't put it right.
+
+With the axle distances given, a slide is also checked against the bridge
+formula at the distance it leaves.
 
 `checkSteerRating` marks a steer axle over 12,000 lb: within the law, but often
 over the tires' or axle's rating.
 
 One ticket read by itself also shows `declaredLbs`, the weight on the loads
-aboard, to whoever may read the loads, and, when over, `overweightPermitIds`:
+aboard, to holders of `loads:read` (drivers and devices are not shown a load's
+weight), and, when over, `overweightPermitIds`:
 the oversize/overweight permits in force that day, for holders of
 `compliance:read`. Read the permit for the weights it allows; the verdict stays
 `over`.
@@ -96,7 +108,10 @@ trip can be dispatched and driven whatever a ticket says.
 
 ## Correcting
 
-`PATCH /v1/scale-tickets/{id}` changes the fields named. A driver or device
+`PATCH /v1/scale-tickets/{id}` changes the fields named. A gross that was
+the sum of the axle groups follows them when they are corrected. Moving a
+ticket to another truck needs its trip (`tripId`, or null) too; check its
+driver and trailers, which stay as they were. A driver or device
 does so for tickets it entered, for 24 hours after; the office any time.
 `POST /v1/scale-tickets/{id}/void` with a `reason` takes one out of use: it
 leaves the lists (`voided=true` shows it) and counts for nothing, but is never

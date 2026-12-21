@@ -50,6 +50,7 @@ const NEAR_MS = DAY;
 const EMPTY_GOOD_FOR_MS = 365 * DAY;
 // Only a fresh weighing is worth a notice.
 const NOTIFY_WITHIN_MS = DAY;
+const MOST_GROSS_LBS = 400_000;
 // How far the axle groups' sum may be from the gross.
 const SUM_TOLERANCE = 0.02;
 
@@ -63,8 +64,6 @@ export type ScaleTicketRecord = TicketRow & {
   // The trip's own drivers and truck, for reach.
   crew: Array<string | null>;
   tripTruckId: string | null;
-  // Whether the trip was cancelled: its loads are then no longer its crew's.
-  tripCancelled: boolean;
   weights: WeightVerdict;
 };
 
@@ -241,20 +240,26 @@ async function checkSubject(
 const RANK: Record<AxleGroupKind, number> = { steer: 0, drive: 1, trailer: 2 };
 
 // The axle groups in full: axles left out are one steer axle, the truck's
-// other axles (two when its record doesn't say) and two trailer axles.
+// other axles (two when its record doesn't say) and two trailer axles. With
+// two trailer groups or more (doubles) each says how many it has.
 async function axleGroupsOf(tx: Pick<Tx, "select">, truckId: string, input: AxleGroupInput[]) {
   const [u] = await tx.select({ axles: truck.axles }).from(truck).where(eq(truck.id, truckId));
-  const driveAxles = u?.axles && u.axles > 1 ? Math.min(u.axles - 1, 6) : 2;
-  const usual: Record<AxleGroupKind, number> = { steer: 1, drive: driveAxles, trailer: 2 };
+  const known = u?.axles && u.axles > 1 ? Math.min(u.axles - 1, 6) : null;
+  const usual: Record<AxleGroupKind, number> = { steer: 1, drive: known ?? 2, trailer: 2 };
+  const doubles = input.filter((g) => g.kind === "trailer").length > 1;
   const groups: AxleGroup[] = input.map((g) => ({
     kind: g.kind,
     axles: g.axles ?? usual[g.kind],
+    axlesFrom: g.axles ? "given" : g.kind === "drive" && known ? "truck" : "assumed",
     weightLbs: g.weightLbs,
     spreadFeet: g.spreadFeet ?? null,
     gapFeet: g.gapFeet ?? null,
   }));
   groups.forEach((g, i) => {
     const before = groups[i - 1];
+    if (doubles && g.kind === "trailer" && g.axlesFrom !== "given") {
+      throw badInput(`axleGroups.${i}.axles`, "with several trailer groups, say how many axles each has");
+    }
     if (before && RANK[g.kind] < RANK[before.kind]) {
       throw badInput(`axleGroups.${i}.kind`, "groups go front to back: steer, drive, trailer");
     }
@@ -269,10 +274,20 @@ async function axleGroupsOf(tx: Pick<Tx, "select">, truckId: string, input: Axle
   return groups;
 }
 
+const sumOf = (groups: AxleGroup[]) => groups.reduce((n, g) => n + g.weightLbs, 0);
+
 // The groups cover the whole truck, so they add up to the gross (SC3).
-function checkSum(grossLbs: number, groups: AxleGroup[]) {
+function checkWhole(grossLbs: number, groups: AxleGroup[], trailerIds: string[]) {
+  if (grossLbs > MOST_GROSS_LBS) throw badInput("axleGroups", `add up to more than ${MOST_GROSS_LBS} lb`);
   if (!groups.length) return;
-  const sum = groups.reduce((n, g) => n + g.weightLbs, 0);
+  const has = (kind: AxleGroupKind) => groups.some((g) => g.kind === kind);
+  if (!has("steer") || !has("drive")) {
+    throw badInput("axleGroups", "give every axle group, steer and drive included, or only the gross");
+  }
+  if (trailerIds.length && !has("trailer")) {
+    throw badInput("axleGroups", "the trailer's axles are missing; send trailerIds [] for a bobtail");
+  }
+  const sum = sumOf(groups);
   if (Math.abs(sum - grossLbs) > grossLbs * SUM_TOLERANCE) {
     throw badInput(
       "axleGroups",
@@ -469,9 +484,9 @@ export async function createScaleTicket(
     trailers: input.trailerIds !== undefined,
   });
   const groups = await axleGroupsOf(tx, truckId, input.axleGroups ?? []);
-  const grossLbs = input.grossLbs ?? groups.reduce((n, g) => n + g.weightLbs, 0);
+  const grossLbs = input.grossLbs ?? sumOf(groups);
   if (!grossLbs) throw badInput("grossLbs", "give the gross weight, or every axle group's");
-  checkSum(grossLbs, groups);
+  checkWhole(grossLbs, groups, trailerIds);
   if (input.reweighOfId) await checkReweigh(tx, w, input.reweighOfId, { truckId, weighedAt });
   if (input.fee && input.expenseId) throw badInput("fee", "give a fee or an expenseId, not both");
   if (input.expenseId) await checkExpense(tx, w, input.expenseId);
@@ -571,8 +586,45 @@ export async function updateScaleTicket(
   for (const key of COLUMNS) {
     if (patch[key] !== undefined && !same(patch[key], was[key])) set[key] = patch[key];
   }
+  if (set.weighedAt) checkTime(patch.weighedAt as Date, now);
+  // Another truck than the trip's is on another trip, or none.
+  if (set.truckId && was.tripId && patch.tripId === undefined && set.truckId !== was.tripTruckId) {
+    throw badInput("tripId", "the ticket's trip has another truck: name the trip too, or null for none");
+  }
+  // A device's entry is for whoever was seated in its truck then.
+  if (was.onBehalfOf && (set.weighedAt || set.truckId)) {
+    const at = patch.weighedAt ?? was.weighedAt;
+    const seated = await rosterAt(tx, patch.truckId ?? was.truckId, at);
+    if (!same(seated, was.onBehalfOf)) {
+      const theirs = was.driverId === null || was.onBehalfOf.includes(was.driverId);
+      const driverId = (seated.length === 1 && seated[0]) || null;
+      set.onBehalfOf = seated;
+      if (patch.driverId === undefined && theirs && driverId !== was.driverId) set.driverId = driverId;
+    }
+  }
   const next = { ...was, ...set } as ScaleTicketRecord;
-  const groups = patch.axleGroups ? await axleGroupsOf(tx, next.truckId, patch.axleGroups) : undefined;
+  const trailerIds = patch.trailerIds ?? was.trailerIds;
+  await checkSubject(tx, w.own, { ...next, trailerIds }, next.weighedAt, {
+    truck: "truckId" in set,
+    driver: patch.driverId !== undefined && "driverId" in set,
+    trip: "tripId" in set,
+    trailers: patch.trailerIds !== undefined && !same(patch.trailerIds, was.trailerIds),
+  });
+  // Axle counts not given on the ticket follow the truck.
+  const input =
+    patch.axleGroups ??
+    (set.truckId
+      ? was.axleGroups.map((g) => ({ ...g, axles: g.axlesFrom === "given" ? g.axles : undefined }))
+      : undefined);
+  const groups = input && (await axleGroupsOf(tx, next.truckId, input));
+  // A gross that was the axle groups' sum stays so.
+  if (patch.axleGroups?.length && patch.grossLbs === undefined && groups) {
+    const sum = sumOf(groups);
+    if (was.grossLbs === sumOf(was.axleGroups) && sum !== was.grossLbs) {
+      set.grossLbs = sum;
+      next.grossLbs = sum;
+    }
+  }
   const groupsChanged = groups !== undefined && !same(groups, was.axleGroups);
   const trailersChanged = patch.trailerIds !== undefined && !same(patch.trailerIds, was.trailerIds);
   const docsChanged =
@@ -585,14 +637,9 @@ export async function updateScaleTicket(
     ...(docsChanged ? ["documentIds"] : []),
   ];
   if (!changed.length) return was;
-  if (set.weighedAt) checkTime(next.weighedAt, now);
-  if (set.grossLbs || groupsChanged) checkSum(next.grossLbs, groups ?? was.axleGroups);
-  await checkSubject(tx, w.own, { ...next, trailerIds: patch.trailerIds ?? was.trailerIds }, next.weighedAt, {
-    truck: "truckId" in set,
-    driver: "driverId" in set,
-    trip: "tripId" in set,
-    trailers: trailersChanged,
-  });
+  if (set.grossLbs || groupsChanged || trailersChanged) {
+    checkWhole(next.grossLbs, groups ?? was.axleGroups, trailerIds);
+  }
   if (next.reweighOfId && ["reweighOfId", "truckId", "weighedAt"].some((k) => k in set)) {
     if (next.reweighOfId === id) throw unavailable("reweighOfId", "A ticket is not its own reweigh");
     await checkReweigh(tx, w, next.reweighOfId, next);
@@ -625,7 +672,7 @@ export async function updateScaleTicket(
     actor: w.actor,
     payload: changePayload(SCALE_TICKET_KIND, was, record, changed),
   });
-  if (!overOf(was)) await notifyOver(tx, record, now);
+  if (!overOf(was) || set.weighedAt) await notifyOver(tx, record, now);
   return record;
 }
 
@@ -692,7 +739,6 @@ async function decorate(db: Pick<Tx, "select">, rows: TicketRow[]): Promise<Scal
           driverId: trip.driverId,
           coDriverId: trip.coDriverId,
           truckId: trip.truckId,
-          cancelledAt: trip.cancelledAt,
         })
         .from(trip)
         .where(inArray(trip.id, tripIds))
@@ -703,6 +749,7 @@ async function decorate(db: Pick<Tx, "select">, rows: TicketRow[]): Promise<Scal
       .map((g) => ({
         kind: g.kind,
         axles: g.axles,
+        axlesFrom: g.axlesFrom,
         weightLbs: g.weightLbs,
         spreadFeet: g.spreadFeet,
         gapFeet: g.gapFeet,
@@ -716,7 +763,6 @@ async function decorate(db: Pick<Tx, "select">, rows: TicketRow[]): Promise<Scal
       reweighedById: again.find((a) => a.of === r.id)?.id ?? null,
       crew: t ? [t.driverId, t.coDriverId] : [],
       tripTruckId: t?.truckId ?? null,
-      tripCancelled: Boolean(t?.cancelledAt),
       weights: weightsOf(r, axleGroups),
     };
   });
@@ -791,12 +837,8 @@ export async function listScaleTickets(
   return decorate(db, rows);
 }
 
-export type Cargo = {
-  weightLbs: number;
-  emptyTicketId: string;
-  emptyGrossLbs: number;
-  emptyWeighedAt: Date;
-};
+// The empty ticket is there for whoever may read it.
+export type Cargo = { weightLbs: number; empty: ScaleTicketRecord };
 export type ScaleTicketDetail = ScaleTicketRecord & {
   cargo: Cargo | null;
   declaredLbs: number | null;
@@ -821,7 +863,7 @@ async function cargoOf(db: Pick<Tx, "select">, row: ScaleTicketRecord): Promise<
   const ofTicket = sql`(select coalesce(json_agg(x.trailer_id::text order by x.trailer_id::text), '[]'::json)::jsonb
     from scale_ticket_trailer x where x.scale_ticket_id = ${scaleTicket}.id)`;
   const [empty] = await db
-    .select({ id: scaleTicket.id, grossLbs: scaleTicket.grossLbs, weighedAt: scaleTicket.weighedAt })
+    .select()
     .from(scaleTicket)
     .where(
       and(
@@ -836,12 +878,8 @@ async function cargoOf(db: Pick<Tx, "select">, row: ScaleTicketRecord): Promise<
     .orderBy(desc(scaleTicket.weighedAt), desc(scaleTicket.id))
     .limit(1);
   if (!empty || empty.grossLbs >= row.grossLbs) return null;
-  return {
-    weightLbs: row.grossLbs - empty.grossLbs,
-    emptyTicketId: empty.id,
-    emptyGrossLbs: empty.grossLbs,
-    emptyWeighedAt: empty.weighedAt,
-  };
+  const [record] = await decorate(db, [empty]);
+  return record ? { weightLbs: row.grossLbs - empty.grossLbs, empty: record } : null;
 }
 
 // The declared weight of the loads aboard at a moment: picked up by then (or

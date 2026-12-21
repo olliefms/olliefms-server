@@ -1,4 +1,4 @@
-import type { AxleGroupKind } from "../db/schema/index.js";
+import type { AxleCountSource, AxleGroupKind } from "../db/schema/index.js";
 
 // Whether weights read off a scale are within the federal Interstate limits
 // (23 CFR 658.17), and what to move when they are not (decisions SC3 to SC5).
@@ -15,13 +15,23 @@ const AXLE_LIMIT = 20_000;
 const TANDEM_LIMIT = 34_000;
 // Axles spread at most this far count as one tandem.
 const TANDEM_SPREAD = 8;
+// Axles 40 inches apart or less count as one (23 CFR 658.5).
+const SINGLE_SPREAD = 40 / 12;
 const STEER_RATING = 12_000;
 // Rules of thumb for sliding tandems, by the distance between holes.
-const POUNDS_PER_HOLE = { fourInch: 250, sixInch: 400 } as const;
+const HOLES = {
+  fourInch: { lbs: 250, feet: 4 / 12 },
+  sixInch: { lbs: 400, feet: 6 / 12 },
+} as const;
+// How finely, and how far, a slide is tried when the axle distances are known.
+const TRY_LBS = 50;
+const MOST_TRIES = 200;
 
 export type AxleGroup = {
   kind: AxleGroupKind;
   axles: number;
+  // Where the count comes from: the ticket, the truck's record, or a guess.
+  axlesFrom: AxleCountSource;
   weightLbs: number;
   // First axle to last axle of the group, in feet.
   spreadFeet: number | null;
@@ -53,7 +63,7 @@ export type WeightAdvice =
   | { action: "remove_weight"; minLbs: number }
   | { action: "reload" };
 
-export type NotChecked = "axle_weights" | "group_spread" | "bridge";
+export type NotChecked = "axle_weights" | "axle_count" | "group_spread" | "bridge";
 
 export type WeightVerdict = {
   verdict: "over" | "within" | "incomplete";
@@ -69,7 +79,7 @@ export type WeightVerdict = {
 // outer two are `feet` apart, to the nearest foot. Axles 8 feet apart or less
 // have the tandem limit instead.
 export function bridgeLimit(axles: number, feet: number): number {
-  if (axles < 2) return AXLE_LIMIT;
+  if (axles < 2 || feet <= SINGLE_SPREAD) return AXLE_LIMIT;
   if (feet <= TANDEM_SPREAD) return TANDEM_LIMIT;
   const length = Math.round(feet);
   const formula = 500 * Math.ceil((length * axles) / (axles - 1) + 12 * axles + 36 - 0.5);
@@ -99,7 +109,8 @@ function lengthOf(groups: AxleGroup[], i: number, j: number): number | null {
   return feet;
 }
 
-const isTandem = (g: AxleGroup) => g.axles === 2 && (g.spreadFeet === null || g.spreadFeet <= TANDEM_SPREAD);
+const isTandem = (g: AxleGroup) =>
+  g.axles === 2 && (g.spreadFeet === null || (g.spreadFeet > SINGLE_SPREAD && g.spreadFeet <= TANDEM_SPREAD));
 
 const checkOf = (
   scope: WeightCheck["scope"],
@@ -116,13 +127,15 @@ const checkOf = (
   overLbs: Math.max(0, weightLbs - limitLbs),
 });
 
-const holesFor = (min: number, max: number, perHole: number) => {
-  const n = Math.ceil(min / perHole);
-  return n * perHole <= max ? n : null;
-};
-
-export function checkWeights(w: Weights): WeightVerdict {
-  const groups = w.axleGroups;
+// Each limit and what is over it, and what could not be checked.
+function checksOf(given: Weights) {
+  const groups = given.axleGroups;
+  // The groups are the whole truck: when they come to more than the gross
+  // entered, the heavier figure counts.
+  const grossLbs = Math.max(
+    given.grossLbs,
+    groups.reduce((n, g) => n + g.weightLbs, 0),
+  );
   const checks: WeightCheck[] = [];
   const notChecked = new Set<NotChecked>();
   if (!groups.length) notChecked.add("axle_weights").add("bridge");
@@ -131,6 +144,9 @@ export function checkWeights(w: Weights): WeightVerdict {
     if (limit === null) notChecked.add("group_spread");
     else checks.push(checkOf("group", i, i, g.weightLbs, limit));
   });
+  if (groups.some((g) => g.axlesFrom === "assumed" && g.axles > 1 && g.weightLbs > AXLE_LIMIT)) {
+    notChecked.add("axle_count");
+  }
   const last = groups.length - 1;
   let grossLimit = GROSS_LIMIT;
   for (let i = 0; i <= last; i++) {
@@ -157,58 +173,91 @@ export function checkWeights(w: Weights): WeightVerdict {
         );
     }
   }
-  checks.push(checkOf("gross", null, null, w.grossLbs, grossLimit));
+  checks.push(checkOf("gross", null, null, grossLbs, grossLimit));
+  return { grossLbs, checks, notChecked };
+}
+
+export function checkWeights(w: Weights): WeightVerdict {
+  const { grossLbs, checks, notChecked } = checksOf(w);
+  const groups = w.axleGroups;
   const over = checks.some((c) => c.overLbs > 0);
   const unsure = notChecked.has("axle_weights") || notChecked.has("group_spread");
   return {
     verdict: over ? "over" : unsure ? "incomplete" : "within",
     checks,
     notChecked: [...notChecked],
-    advice: over ? adviceFor(groups, checks, unsure) : null,
+    advice: over ? adviceFor({ grossLbs, axleGroups: groups }, checks, unsure) : null,
     checkSteerRating: groups.some((g) => g.kind === "steer" && g.axles === 1 && g.weightLbs > STEER_RATING),
   };
 }
 
-// What puts it right: take weight off when the gross is over; else slide the
-// trailer's tandems when that alone does it; else load it again.
-function adviceFor(groups: AxleGroup[], checks: WeightCheck[], unsure: boolean): WeightAdvice | null {
-  const gross = checks.find((c) => c.scope === "gross");
-  if (gross?.overLbs) return { action: "remove_weight", minLbs: gross.overLbs };
+// What puts it right: take weight off when it is over 80,000 lb; else slide the
+// trailer's tandems when that alone does it; else take weight off when the
+// axle distances allow less, or load it again. A slide is tried on a copy of
+// the weights: forward moves weight from the drives to the trailer's axles and
+// shortens the distance between them, back does the opposite.
+function adviceFor(w: Weights, checks: WeightCheck[], unsure: boolean): WeightAdvice | null {
+  if (w.grossLbs > GROSS_LIMIT) return { action: "remove_weight", minLbs: w.grossLbs - GROSS_LIMIT };
   if (unsure) return null;
-  const reload = { action: "reload" } as const;
+  const gross = checks.find((c) => c.scope === "gross");
+  const otherwise: WeightAdvice = gross?.overLbs
+    ? { action: "remove_weight", minLbs: gross.overLbs }
+    : { action: "reload" };
+  const groups = w.axleGroups;
   const drives = groups.findIndex((g) => g.kind === "drive");
   const trailer = groups.findIndex((g) => g.kind === "trailer");
   const only = (kind: AxleGroupKind) => groups.filter((g) => g.kind === kind).length === 1;
-  const slides = only("drive") && only("trailer") && isTandem(groups[trailer] as AxleGroup);
-  // Sliding moves nothing off the steer axle or a run of groups that is over.
-  const fixable = checks.every(
-    (c) => !c.overLbs || (c.scope === "group" && (c.from === drives || c.from === trailer)),
+  if (!only("drive") || !only("trailer") || !isTandem(groups[trailer] as AxleGroup)) return otherwise;
+  const covers = (c: WeightCheck, i: number) =>
+    c.scope === "gross" || ((c.from as number) <= i && i <= (c.to as number));
+  const over = checks.filter((c) => c.overLbs);
+  const forward = over.some((c) => covers(c, drives) && !covers(c, trailer));
+  const [from, to] = forward ? [drives, trailer] : [trailer, drives];
+  const gap = groups[trailer]?.gapFeet ?? null;
+  // Weight can leave what holds only the unloaded end. What holds both ends
+  // is helped only by the longer distance of a slide back.
+  const fixable = over.every(
+    (c) => covers(c, from) && (!covers(c, to) || (!forward && gap !== null && c.scope !== "group")),
   );
-  if (!slides || !fixable) return reload;
-  const room = (i: number) => {
-    const c = checks.find((x) => x.scope === "group" && x.from === i) as WeightCheck;
-    return c.limitLbs - c.weightLbs;
+  if (!fixable) return otherwise;
+  const need = Math.max(1, ...over.filter((c) => !covers(c, to)).map((c) => c.overLbs));
+  const most = Math.min(
+    ...checks.filter((c) => covers(c, to) && !covers(c, from)).map((c) => c.limitLbs - c.weightLbs),
+  );
+  const cleanAfter = (lbs: number, feet: number) => {
+    if (gap === null) return lbs >= need && lbs <= most;
+    const moved = groups.map((g, i) => ({
+      ...g,
+      weightLbs: g.weightLbs + (i === to ? lbs : i === from ? -lbs : 0),
+      gapFeet: i === trailer ? gap + (forward ? -feet : feet) : g.gapFeet,
+    }));
+    if (moved.some((g) => g.weightLbs <= 0 || (g.gapFeet !== null && g.gapFeet <= 0))) return false;
+    return checksOf({ grossLbs: w.grossLbs, axleGroups: moved }).checks.every((c) => !c.overLbs);
   };
-  const forward = room(drives) < 0;
-  const need = -room(forward ? drives : trailer);
-  let most = room(forward ? trailer : drives);
-  // Weight moved onto the drives also counts in every run of groups that
-  // takes them in without the trailer; the other way, in none that lacks them.
-  for (const c of checks) {
-    if (c.scope !== "bridge") continue;
-    const has = (i: number) => (c.from as number) <= i && i <= (c.to as number);
-    if (has(forward ? trailer : drives) && !has(forward ? drives : trailer)) {
-      most = Math.min(most, c.limitLbs - c.weightLbs);
-    }
+  if (most < need) return otherwise;
+  let [minLbs, maxLbs] = [need, most];
+  if (gap !== null) {
+    // The hole spacing that is worst for the distance.
+    const feetPerLb = forward
+      ? HOLES.fourInch.feet / HOLES.fourInch.lbs
+      : HOLES.sixInch.feet / HOLES.sixInch.lbs;
+    const tries: number[] = [];
+    for (let lbs = need; lbs < most && tries.length < MOST_TRIES; lbs += TRY_LBS) tries.push(lbs);
+    if (tries.length < MOST_TRIES) tries.push(most);
+    const clean = tries.filter((lbs) => cleanAfter(lbs, lbs * feetPerLb));
+    if (!clean.length) return otherwise;
+    [minLbs, maxLbs] = [clean[0] as number, clean.at(-1) as number];
   }
-  if (most < need) return reload;
+  const holesOf = (hole: { lbs: number; feet: number }) => {
+    for (let n = Math.ceil(minLbs / hole.lbs); n * hole.lbs <= maxLbs; n++) {
+      if (cleanAfter(n * hole.lbs, n * hole.feet)) return n;
+    }
+    return null;
+  };
   return {
     action: forward ? "slide_tandems_forward" : "slide_tandems_back",
-    minLbs: need,
-    maxLbs: most,
-    holes: {
-      fourInch: holesFor(need, most, POUNDS_PER_HOLE.fourInch),
-      sixInch: holesFor(need, most, POUNDS_PER_HOLE.sixInch),
-    },
+    minLbs,
+    maxLbs,
+    holes: { fourInch: holesOf(HOLES.fourInch), sixInch: holesOf(HOLES.sixInch) },
   };
 }

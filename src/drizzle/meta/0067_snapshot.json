@@ -1,5 +1,5 @@
 {
-  "id": "068f3a92-5b9a-47cd-9a02-623e3500069d",
+  "id": "a7687093-ef16-4605-90a2-13ec61a7d125",
   "prevId": "6c73bb32-1594-4df3-8495-2d3dae6ac05f",
   "version": "7",
   "dialect": "postgresql",
@@ -16504,7 +16504,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"scale_ticket\".\"ticket_number\" is not null and \"scale_ticket\".\"voided_at\" is null",
+          "where": "\"scale_ticket\".\"ticket_number\" is not null and coalesce(\"scale_ticket\".\"scale_company\", \"scale_ticket\".\"scale_number\") is not null and \"scale_ticket\".\"voided_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -16582,6 +16582,21 @@
           "where": "\"scale_ticket\".\"driver_id\" is not null",
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "scale_ticket_on_behalf_idx": {
+          "name": "scale_ticket_on_behalf_idx",
+          "columns": [
+            {
+              "expression": "on_behalf_of",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         },
         "scale_ticket_expense_idx": {
@@ -16752,6 +16767,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "axles_from": {
+          "name": "axles_from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "weight_lbs": {
           "name": "weight_lbs",
           "type": "integer",
@@ -16819,6 +16840,10 @@
         "scale_ticket_axle_group_kind_known": {
           "name": "scale_ticket_axle_group_kind_known",
           "value": "\"scale_ticket_axle_group\".\"kind\" in ('steer', 'drive', 'trailer')"
+        },
+        "scale_ticket_axle_group_axles_from": {
+          "name": "scale_ticket_axle_group_axles_from",
+          "value": "\"scale_ticket_axle_group\".\"axles_from\" in ('given', 'truck', 'assumed')"
         },
         "scale_ticket_axle_group_axles": {
           "name": "scale_ticket_axle_group_axles",

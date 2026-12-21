@@ -21,6 +21,7 @@ import {
   tripsOfLinks,
 } from "../documents/store.js";
 import { registerEventVisibility } from "../events/policy.js";
+import { OWN_TICKET_WINDOW_MS } from "../scaleTickets/reach.js";
 import { fields, internal, present } from "./present.js";
 
 // Who may see and change documents.
@@ -94,13 +95,18 @@ async function linksAreOwn(db: Pick<Tx, "select">, p: SignedIn, links: LinkRef[]
       if (!row || row.reportedBy !== p.principalId) return false;
       continue;
     }
-    // The photo of a scale ticket the caller entered (SC13).
+    // The photo of a scale ticket the caller entered, while it may correct it (SC13).
     if (link.kind === "scaleTicket") {
       const [row] = await db
-        .select({ createdBy: scaleTicket.createdBy })
+        .select({
+          createdBy: scaleTicket.createdBy,
+          createdAt: scaleTicket.createdAt,
+          voidedAt: scaleTicket.voidedAt,
+        })
         .from(scaleTicket)
         .where(eq(scaleTicket.id, link.id));
-      if (!row || row.createdBy !== p.principalId) return false;
+      if (!row || row.createdBy !== p.principalId || row.voidedAt) return false;
+      if (Date.now() - row.createdAt.getTime() > OWN_TICKET_WINDOW_MS) return false;
       continue;
     }
     if (!["trip", "tripStop", "load", "loadStop"].includes(link.kind)) return false;

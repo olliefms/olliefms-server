@@ -1805,9 +1805,9 @@ Since migration 0067 (decisions SC1 to SC14; operations: docs/operations/scale-t
 Invariants:
 
 - **SCT1.** The verdict, checks and advice are derived when read (`checkWeights`, src/scaleTickets/weights.ts) and never stored; so are the cargo's weight, the declared weight and the permits in force. `within` with something in `notChecked` means only that what was checked is within.
-- **SCT2.** The axle groups, when given, are all of the truck's, in order steer, drive, trailer with at most one steer, and add up to `gross_lbs` within 2%.
+- **SCT2.** The axle groups, when given, are all of the truck's, in order steer, drive, trailer: one steer, a drive, and a trailer when the ticket names trailers. They add up to `gross_lbs` within 2%, and the heavier of the two is checked. `axles_from` says whether a count was given, comes from the truck or is assumed; counts not given follow a corrected truck.
 - **SCT3.** A live ticket is weighed again by at most one live ticket (`scale_ticket_reweigh_once`), of the same truck and later, kept so by changes to either.
-- **SCT4.** A live ticket's number is unique for its scale company and scale number, whatever the letter case (`scale_ticket_number_live`).
-- **SCT5.** A driver's own tickets are those naming them as driver or in `on_behalf_of`, and those of trips they drive or co-drive; a truck device's are its truck's (`ownTickets`, and the same rule in `canReadTicket`). A `:self` caller enters tickets only for its own trips and trucks and changes only those it entered, for 24 hours.
+- **SCT4.** A live ticket's number is unique for its scale company and scale number, whatever the letter case, when it has either (`scale_ticket_number_live`).
+- **SCT5.** A driver's own tickets are those naming them as driver or in `on_behalf_of`, and those of trips they drive or co-drive; a truck device's are its truck's (`ownTickets`, and the same rule in `canReadTicket`). A `:self` caller enters tickets only for its own trips and trucks and changes, or adds papers to, only those it entered, for 24 hours. When a device's entry changes truck or time, `on_behalf_of` and the driver taken from it follow.
 - **SCT6.** A fee is recorded as a `scale` expense in the ticket's transaction, by the expense ledger's own rules (section 33). Voiding a ticket leaves its expense.
 - **SCT7.** Nothing here refuses or holds a trip.

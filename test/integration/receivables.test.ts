@@ -196,9 +196,8 @@ describe("payments", () => {
     );
     expect(partial.unapplied).toBe(700);
     expect(await getInvoice(a.id)).toMatchObject({ status: "partial", balance: 500 });
-    expect(((partial.applications as Rec[])[0] as { appliedOn: string }).appliedOn >= "2026-11-10").toBe(
-      true,
-    );
+    const firstApplied = (partial.applications as Array<{ appliedOn: string }>)[0];
+    expect((firstApplied?.appliedOn ?? "") >= "2026-11-10").toBe(true);
     await refused(
       send("POST", `/v1/payments/${pay.id}/applications`, {
         applications: [{ invoiceId: a.id, amount: 1, appliedOn: "2026-11-09" }],

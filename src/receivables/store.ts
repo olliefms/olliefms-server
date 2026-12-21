@@ -15,6 +15,7 @@ import {
   paymentRefund,
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
+import { fleetToday } from "../fleet/common.js";
 import { invoicePaid, invoiceVoid, notFound, Problem } from "../http/problems.js";
 import {
   eachLoadUpdated,
@@ -151,13 +152,21 @@ async function lockPaymentWithInvoices(
   id: string,
   more: string[] = [],
 ): Promise<{ pay: PaymentRow; invoices: Locked } | undefined> {
+  // On a changed set, roll back to the savepoint (which lets go of the
+  // locks taken since) and start again, so no invoice is ever locked while
+  // the payment is held.
   for (;;) {
+    await tx.execute(sql`savepoint receivables_lock`);
     const touched = await invoicesOfPayment(tx, id);
     const invoices = await lockInvoices(tx, [...touched, ...more]);
     const pay = await lockPayment(tx, id);
     if (!pay) return undefined;
     const now = await invoicesOfPayment(tx, id);
-    if (now.every((i) => touched.includes(i))) return { pay, invoices };
+    if (now.every((i) => touched.includes(i))) {
+      await tx.execute(sql`release savepoint receivables_lock`);
+      return { pay, invoices };
+    }
+    await tx.execute(sql`rollback to savepoint receivables_lock`);
   }
 }
 
@@ -250,7 +259,10 @@ async function refreshBalances(tx: Tx, actor: SignedIn, locked: Locked, now = ne
     ];
     const after = await invoiceUpdated(tx, actor, was, changed);
     if (statusChanged && row.kind !== "supplemental") await eachLoadUpdated(tx, actor, loadsWas, ["invoice"]);
-    entry.row = { ...row, balance: asMoney(balance) };
+    // Read back, so a second refresh in the same write compares with what
+    // is stored now (status and paid day included).
+    const [fresh] = await tx.select().from(invoice).where(eq(invoice.id, id));
+    if (fresh) entry.row = fresh;
     entry.was = after;
   }
 }
@@ -303,23 +315,49 @@ function refuseNonPositive(amounts: number[]) {
 
 // ---- writes ----
 
+const later = (a: string, b: string) => (a > b ? a : b);
+
+// The day money counts from (for aging, statements, the paid day) may not
+// be before the invoice's date, nor (for an application) before the payment
+// was received: else a report as of an earlier day would lose credit the
+// customer had then. Left out, it is the later of those and the default.
+function moneyDay(
+  given: string | undefined,
+  fallback: string,
+  invoicedOn: string,
+  receivedOn: string | null,
+  what: string,
+): string {
+  if (given === undefined) return later(later(fallback, invoicedOn), receivedOn ?? fallback);
+  if (given < invoicedOn) throw badInput(`${what} is before the invoice's date (${invoicedOn})`);
+  if (receivedOn && given < receivedOn)
+    throw badInput(`${what} is before the payment was received (${receivedOn})`);
+  return given;
+}
+
 async function insertRows(
   tx: Tx,
   actor: SignedIn,
   pay: PaymentRow,
   apps: ApplicationInput[],
   adjs: AdjustmentInput[],
+  locked: Locked,
+  fallback: string = pay.receivedOn,
 ) {
+  const dateOf = (id: string) => locked.get(id)?.row.invoicedOn ?? fallback;
   for (const a of apps) {
     await tx.insert(paymentApplication).values({
       paymentId: pay.id,
       invoiceId: a.invoiceId,
       amount: asMoney(cents(a.amount)),
-      appliedOn: a.appliedOn ?? pay.receivedOn,
+      appliedOn: moneyDay(a.appliedOn, fallback, dateOf(a.invoiceId), pay.receivedOn, "appliedOn"),
       createdBy: actor.principalId,
     });
   }
-  for (const a of adjs) await insertAdjustment(tx, actor, a, pay.id, pay.receivedOn);
+  for (const a of adjs) {
+    const on = moneyDay(a.adjustedOn, fallback, dateOf(a.invoiceId), null, "adjustedOn");
+    await insertAdjustment(tx, actor, { ...a, adjustedOn: on }, pay.id, on);
+  }
 }
 
 async function insertAdjustment(
@@ -416,7 +454,7 @@ export async function createPayment(
     .returning();
   if (!pay) throw new Error("payment insert returned nothing");
   refuseOverapply(pay, cents(pay.amount), apps);
-  await insertRows(tx, actor, pay, apps, adjs);
+  await insertRows(tx, actor, pay, apps, adjs, locked);
   await refreshBalances(tx, actor, locked);
   const record = await mustFind(tx, pay.id);
   paymentEvent(tx, actor, "created", record, { invoiceIds: [...locked.keys()] });
@@ -444,7 +482,8 @@ export async function applyPayment(
   if (pay.voidedAt !== null) throw conflict("payment-void", "The payment is void");
   refuseOverpay(invoices, apps, adjs, pay.customerId);
   refuseOverapply(pay, await unappliedOf(tx, pay.id, pay.amount), apps);
-  await insertRows(tx, actor, pay, apps, adjs);
+  // Credit applied later counts from the day it is applied.
+  await insertRows(tx, actor, pay, apps, adjs, invoices, await fleetToday(tx, new Date()));
   await refreshBalances(tx, actor, invoices);
   const record = await mustFind(tx, pay.id);
   paymentEvent(tx, actor, "applied", record, {
@@ -539,6 +578,9 @@ export async function refundPayment(
   const pay = await lockPayment(tx, id);
   if (!pay) return undefined;
   if (pay.voidedAt !== null) throw conflict("payment-void", "The payment is void");
+  if (input.refundedOn < pay.receivedOn) {
+    throw badInput(`refundedOn is before the payment was received (${pay.receivedOn})`);
+  }
   const left = await unappliedOf(tx, id, pay.amount);
   if (cents(input.amount) > left) {
     throw conflict(
@@ -597,14 +639,19 @@ export async function addAdjustment(
   const locked = await lockInvoices(tx, [input.invoiceId]);
   if (!locked.size) return undefined;
   if (input.paymentId) {
-    const [p] = await tx.select().from(payment).where(eq(payment.id, input.paymentId));
+    // Locked after the invoice, so a void of the payment can't miss it.
+    const p = await lockPayment(tx, input.paymentId);
     if (!p) throw badInput("paymentId: no such payment");
     if (p.voidedAt !== null) throw conflict("payment-void", "The payment is void");
+    if (p.shortcut)
+      throw badInput("paymentId: a payment made by the paid-in-full shortcut carries no adjustments");
     refuseOverpay(locked, [], [input], p.customerId);
   } else {
     refuseOverpay(locked, [], [input], null);
   }
-  const row = await insertAdjustment(tx, actor, input, input.paymentId ?? null, today);
+  const entry = locked.get(input.invoiceId);
+  const on = moneyDay(input.adjustedOn, today, entry?.row.invoicedOn ?? today, null, "adjustedOn");
+  const row = await insertAdjustment(tx, actor, { ...input, adjustedOn: on }, input.paymentId ?? null, on);
   await refreshBalances(tx, actor, locked);
   const inv = await findInvoice(tx, input.invoiceId);
   if (!inv) throw new Error("adjustment: the invoice is gone");
@@ -653,7 +700,10 @@ export async function payInFull(
   const entry = locked.get(invoiceId);
   if (!entry) return undefined;
   live(entry.row);
-  if (entry.row.balance === "0.00" || cents(entry.row.balance) === 0) {
+  if (paidOn < entry.row.invoicedOn) {
+    throw badInput(`paidOn is before the invoice's date (${entry.row.invoicedOn})`);
+  }
+  if (cents(entry.row.balance) === 0) {
     if (entry.row.paidOn === paidOn) return findInvoice(tx, invoiceId);
     const shortcutOnly = await onlyShortcuts(tx, invoiceId);
     if (!shortcutOnly) {
@@ -676,15 +726,16 @@ export async function payInFull(
     })
     .returning();
   if (!pay) throw new Error("payment insert returned nothing");
-  await insertRows(tx, actor, pay, [{ invoiceId, amount: owed / 100 }], []);
+  await insertRows(tx, actor, pay, [{ invoiceId, amount: owed / 100, appliedOn: paidOn }], [], locked);
   await refreshBalances(tx, actor, locked, now);
   paymentEvent(tx, actor, "created", await mustFind(tx, pay.id), { invoiceIds: [invoiceId] });
   return findInvoice(tx, invoiceId);
 }
 
-// Every payment taken off the invoice: applications reversed (their money
-// goes back on account), and a shortcut payment left applying nothing is
-// voided. Adjustments stay.
+// The shortcut's payments taken off the invoice: their applications are
+// reversed and, applying nothing now, they are voided. Adjustments stay. An
+// invoice a recorded payment pays is refused: that is receivables work
+// (revenue-settlements:write), not the shortcut's (loads:invoice).
 export async function clearPayments(
   tx: Tx,
   actor: SignedIn,
@@ -693,6 +744,23 @@ export async function clearPayments(
 ): Promise<InvoiceRecord | undefined> {
   const locked = await lockInvoices(tx, [invoiceId]);
   if (!locked.size) return undefined;
+  const [recorded] = await tx
+    .select({ id: paymentApplication.id })
+    .from(paymentApplication)
+    .innerJoin(payment, eq(payment.id, paymentApplication.paymentId))
+    .where(
+      and(
+        eq(paymentApplication.invoiceId, invoiceId),
+        isNull(paymentApplication.reversedAt),
+        eq(payment.shortcut, false),
+      ),
+    )
+    .limit(1);
+  if (recorded) {
+    throw invoicePaid(
+      "A recorded payment is applied to the invoice; reverse its application in receivables instead",
+    );
+  }
   await takeOffApplications(tx, actor, invoiceId, "payment taken off the invoice", now);
   await refreshBalances(tx, actor, locked, now);
   return findInvoice(tx, invoiceId);

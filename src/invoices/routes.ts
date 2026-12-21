@@ -408,7 +408,8 @@ const payRoute = classifyRoute(
       "A shortcut for one invoice paid in full: records a payment (method other) for what it still owes, " +
       "received on the date given, and applies it. An invoice paid by such a shortcut on another date has " +
       "it taken off first, so the date can be corrected; one paid by recorded payments (POST /v1/payments) " +
-      `is refused (409 invoice-paid). A void invoice is refused (409 invoice-void). ${IDEMPOTENT}`,
+      "is refused (409 invoice-paid). A date before the invoice's is 400. A void invoice is refused (409 " +
+      `invoice-void). ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: InvoiceId, body: { content: json(PaymentBody), required: true } },
     responses: {
@@ -430,9 +431,9 @@ const unpayRoute = classifyRoute(
     operationId: "invoices.clearPayment",
     summary: "Take a recorded payment off an invoice",
     description:
-      "Every payment applied to the invoice is taken off (the applications are reversed and kept): a " +
-      "shortcut payment left applying nothing is voided, any other payment's amount goes back on account " +
-      `as the customer's credit. Adjustments stay. An invoice with nothing applied is left as it is. ${IDEMPOTENT}`,
+      "Takes off what the shortcut (PUT) recorded: its payments' applications are reversed and the payments " +
+      "voided. An invoice a recorded payment (POST /v1/payments) pays is refused (409 invoice-paid): reverse " +
+      `that application in receivables. Adjustments stay. An invoice with nothing applied is left as it is. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: InvoiceId },
     responses: {

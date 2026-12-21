@@ -613,7 +613,7 @@ application reversed, and the record stays. A remittance (pasted as CSV or
 sent as lines) is matched to invoices still owed by invoice number, load
 number, the customer's reference or a pickup or delivery number, ignoring
 case and punctuation, with a suggestion for each line. Aging is worked out as
-of any day, and a past day's answer never changes. Each customer has an
+of any day from the dated records (money is never dated before its invoice). Each customer has an
 account (owed, credit, aging, how fast it pays, its short pays) and statements
 that are kept as sent. Collection notes record each call, with a promised day
 and a follow-up day; `receivables.follow_up` reminds billing once a day when
@@ -625,7 +625,9 @@ either comes due.
 | Record, apply, void and refund payments; adjust invoices; collection notes; statements (`revenue-settlements:write`) | yes | yes | no | yes | no | no |
 
 The one-invoice shortcut (`PUT /v1/invoices/{id}/payment`) stays with
-`loads:invoice` and records a payment for the invoice's balance. Migration
+`loads:invoice` and records a payment for the invoice's balance; it never
+takes a recorded payment off. `revenue-settlements:read` shows invoice
+amounts in receivables reports even without `rates:read`. Migration
 0059 turns every invoice recorded as paid into such a payment and adds no
 setting; statements are emailed through the email sender (see
 [Email and branding](#email-and-branding)). The admin guide:

@@ -168,7 +168,7 @@ const Load = z
         invoiceNumber: z.string(),
         invoicedOn: z.string().openapi({ description: "The invoice date, YYYY-MM-DD" }),
         dueOn: z.string().openapi({ description: "YYYY-MM-DD" }),
-        status: z.enum(["issued", "paid"]),
+        status: z.enum(["issued", "partial", "paid"]),
       })
       .nullable(),
     createdBy: z.string().openapi({ description: "The principal that created it" }),

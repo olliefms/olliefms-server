@@ -626,8 +626,8 @@ invoice adds to (409 `invoice-has-supplementals`). Voiding a supplemental invoic
 live payments applied and adjustments; `balance`, `amountPaid`, `amountAdjusted` need `rates:read`); an invoice with
 any money on it can't be voided (409 `invoice-paid`). PUT /v1/invoices/{id}/payment `{paidOn}` is a shortcut: a
 payment (method other) for what it still owes, applied; on an invoice paid only by such shortcuts it corrects the
-date, else 409 `invoice-paid`. DELETE takes every payment off it (shortcut payments left paying nothing are voided;
-others keep the money as credit). `overdue` is true for an issued or partial invoice whose `dueOn` is before today
+date, else 409 `invoice-paid`; a date before the invoice's is 400. DELETE takes the shortcut's payments off (reversed
+and voided); an invoice a recorded payment pays is 409 `invoice-paid`. `overdue` is true for an issued or partial invoice whose `dueOn` is before today
 where the fleet is.
 
 Invoice PDF and delivery: an invoice is rendered as a PDF at issue and again when a PATCH changes what it prints; the
@@ -650,7 +650,9 @@ check|ach|wire|card|cash|other, reference?, receivedOn, amount, notes?, document
 amount, appliedOn?}], adjustments?: [{invoiceId, kind short_pay|discount|write_off|bad_debt, reason
 rate_dispute|accessorial_denied|detention_denied|lumper_not_reimbursed|late_delivery|damage_claim|quick_pay_discount|missing_documents|other,
 note? (needed for other), amount, adjustedOn?}]}` records one payment and what it pays; the rest stays on account
-(`unapplied`, the customer's credit). 409 `invoice-overpaid` (more than an invoice owes), `payment-overapplied` (more
+(`unapplied`, the customer's credit). `appliedOn` and `adjustedOn` default to the later of the payment's date (today
+when applying credit later) and the invoice's date, and may not be before either (400); `refundedOn` not before
+the payment's date. 409 `invoice-overpaid` (more than an invoice owes), `payment-overapplied` (more
 than the payment has), `payment-customer-mismatch`, `invoice-void`. GET /v1/payments (`customerId`, `receivedFrom`,
 `receivedTo`, `unapplied=true`, `includeVoid=true`, `q` in reference or notes), GET /v1/payments/{id}. POST
 /v1/payments/{id}/applications `{applications?, adjustments?}` applies credit; POST
@@ -664,8 +666,9 @@ suggests `pay`, `short_pay` (`shortBy`), `overpay` (`overBy`), `ambiguous` or `n
 `{kind, reason, note?, amount, adjustedOn?, paymentId?}` (201) and POST …/adjustments/{adjustmentId}/reverse
 `{reason}`. GET|POST /v1/invoices/{id}/collection-notes `{note, contact?, promisedOn?, followUpOn?}` (never changed).
 GET /v1/receivables/aging (`asOf` default today, `basis` due|invoice, `customerId`, `detail=true`): per customer
-buckets current, days1to30, days31to60, days61to90, over90, total and credit as of the end of that day (later money
-does not change a past day). GET /v1/receivables/short-pays (`from`, `to`, `customerId`) by reason and customer. GET
+buckets current, days1to30, days31to60, days61to90, over90, total and credit as of the end of that day (from the
+dated records: money entered later with an earlier date changes that day's answer). These receivables reads show
+invoice amounts and balances to `revenue-settlements:read` without `rates:read`. GET /v1/receivables/short-pays (`from`, `to`, `customerId`) by reason and customer. GET
 /v1/customers/{id}/account: open balance, overdue, credit, buckets, exposure, pay history over 90 days (average days
 to pay and late, short pays) and the open invoices. POST /v1/customers/{id}/statements `{asOf?, send?, to?}` (201)
 makes a statement PDF, kept, and emails it when `send` (409 `email-unavailable`, `no-recipients`); GET

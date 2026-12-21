@@ -196,6 +196,16 @@ describe("payments", () => {
     );
     expect(partial.unapplied).toBe(700);
     expect(await getInvoice(a.id)).toMatchObject({ status: "partial", balance: 500 });
+    expect(((partial.applications as Rec[])[0] as { appliedOn: string }).appliedOn >= "2026-11-10").toBe(
+      true,
+    );
+    await refused(
+      send("POST", `/v1/payments/${pay.id}/applications`, {
+        applications: [{ invoiceId: a.id, amount: 1, appliedOn: "2026-11-09" }],
+      }),
+      400,
+      "validation",
+    );
     // A partial invoice can't be voided while money is on it.
     await refused(send("POST", `/v1/invoices/${a.id}/void`, { reason: "x" }), 409, "invoice-paid");
 
@@ -257,6 +267,11 @@ describe("payments", () => {
       201,
     );
     await refused(send("PUT", `/v1/invoices/${a.id}/payment`, { paidOn: "2026-11-26" }), 409, "invoice-paid");
+    // The shortcut can't take a recorded payment off either: that needs receivables.
+    await refused(send("DELETE", `/v1/invoices/${a.id}/payment`), 409, "invoice-paid");
+    // Nor date a payment before the invoice.
+    const b = (await invoiceFor(c.id, 10)).invoice;
+    await refused(send("PUT", `/v1/invoices/${b.id}/payment`, { paidOn: "2026-09-30" }), 400, "validation");
   });
 
   it("is read with revenue-settlements:read and written with :write only", async () => {

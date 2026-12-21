@@ -25,8 +25,12 @@ setting `receivables_scan` (written by the server; do not edit it).
 | Mark one invoice paid in full, or take its payments off (`loads:invoice`) | yes | yes | yes | yes |
 
 An invoice's `balance`, `amountPaid` and `amountAdjusted` are shown with
-`rates:read`, like its total. A dispatcher who uses the one-invoice shortcut
-sees the invoice paid, not the payments behind it.
+`rates:read`, like its total. The receivables reads (aging, matching,
+statements, an invoice's payments) show invoice amounts to anyone with
+`revenue-settlements:read`, so give that scope only to people who may see
+what customers owe. A dispatcher who uses the one-invoice shortcut sees the
+invoice paid, not the payments behind it, and the shortcut can't take off a
+payment billing recorded.
 
 ## Recording money
 
@@ -63,7 +67,7 @@ Nothing is edited or deleted, so the history always adds up.
 | Wrong adjustment | reverse it (`POST /v1/invoices/{id}/adjustments/{adjustmentId}/reverse`) |
 | Refund entered by mistake | reverse the refund; a payment with a live refund can't be voided until then |
 | Wrong date on a shortcut payment | `PUT /v1/invoices/{id}/payment` again with the right date |
-| Need to void an invoice with money on it | reverse its applications and adjustments first (or `DELETE /v1/invoices/{id}/payment`); the money goes back on account |
+| Need to void an invoice with money on it | reverse its applications and adjustments first (`DELETE /v1/invoices/{id}/payment` for a shortcut payment); the money goes back on account |
 
 ## Aging, accounts and statements
 
@@ -71,8 +75,11 @@ Nothing is edited or deleted, so the history always adds up.
 buckets (current, 1 to 30, 31 to 60, 61 to 90, over 90 days past due, or
 since the invoice date with `basis=invoice`) and their credit, as of the end
 of that day in the fleet's time zone. It is worked out from the dated
-records, so a month-end aging run later gives the same numbers, even after
-payments that arrived since. Use it to reconcile with your books at month
+records, so a month-end aging run later gives the same numbers after
+payments that arrived since. Money is never dated before its invoice, and
+credit applied later is dated the day it is applied; only money entered
+later with an earlier date (or an invoice date corrected) changes a past
+day. Use it to reconcile with your books at month
 end.
 
 `GET /v1/customers/{id}/account` shows what a customer owes now, its credit,

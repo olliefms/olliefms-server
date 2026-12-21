@@ -5370,6 +5370,7 @@
               "parts",
               "supplies",
               "permit",
+              "insurance",
               "wash",
               "other"
             ]
@@ -8461,6 +8462,7 @@
               "parts",
               "supplies",
               "permit",
+              "insurance",
               "wash",
               "other"
             ]
@@ -8735,6 +8737,7 @@
               "parts",
               "supplies",
               "permit",
+              "insurance",
               "wash",
               "other"
             ]
@@ -8903,6 +8906,7 @@
               "parts",
               "supplies",
               "permit",
+              "insurance",
               "wash",
               "other"
             ]
@@ -11060,6 +11064,682 @@
         "required": ["category", "description"],
         "additionalProperties": false
       },
+      "ComplianceType": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["permit", "filing", "insurance"]
+          },
+          "type": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "holders": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["company", "truck", "trailer", "driver"]
+            }
+          },
+          "carryInCab": {
+            "type": "boolean"
+          },
+          "enforcement": {
+            "type": "string",
+            "enum": ["block", "warn"]
+          },
+          "forTrip": {
+            "type": "boolean",
+            "description": "May name the trip it is for"
+          },
+          "requiredIn": {
+            "type": ["string", "null"],
+            "description": "A trip stopping in this state without one is warned about at dispatch"
+          }
+        },
+        "required": ["kind", "type", "label", "holders", "carryInCab", "enforcement", "forTrip", "requiredIn"]
+      },
+      "ComplianceRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["permit", "filing", "insurance"]
+          },
+          "type": {
+            "type": "string",
+            "description": "From GET /v1/compliance/types for its kind"
+          },
+          "name": {
+            "type": ["string", "null"],
+            "description": "The fleet's own name; required for type other"
+          },
+          "label": {
+            "type": "string",
+            "description": "name, else the type's label"
+          },
+          "number": {
+            "type": ["string", "null"]
+          },
+          "issuer": {
+            "type": ["string", "null"]
+          },
+          "jurisdictions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "State or province codes, or US (federal)"
+          },
+          "holder": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["company", "truck", "trailer", "driver"]
+              },
+              "id": {
+                "type": ["string", "null"]
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id", "label"]
+          },
+          "tripId": {
+            "type": ["string", "null"],
+            "description": "A permit for this one move"
+          },
+          "validFrom": {
+            "type": ["string", "null"]
+          },
+          "expiresOn": {
+            "type": ["string", "null"],
+            "description": "Null: does not run out"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "active", "expiring", "expired", "renewed", "archived"],
+            "description": "Derived where the fleet is today: pending (starts later), active, expiring (within the longest COMPLIANCE_NOTICE_DAYS and nothing replaces it yet), expired, renewed (expired, and a later record of the same paper for the same holder replaces it), archived"
+          },
+          "carryInCab": {
+            "type": "boolean",
+            "description": "Belongs in the driver's permit book"
+          },
+          "enforcement": {
+            "type": "string",
+            "enum": ["block", "warn"],
+            "description": "block: run out with nothing replacing it, it refuses dispatch (409 compliance-expired); warn: dispatch warns"
+          },
+          "renewedFromId": {
+            "type": ["string", "null"]
+          },
+          "renewedById": {
+            "type": ["string", "null"]
+          },
+          "insurance": {
+            "type": ["object", "null"],
+            "properties": {
+              "namedInsured": {
+                "type": ["string", "null"]
+              },
+              "agentName": {
+                "type": ["string", "null"]
+              },
+              "agentEmail": {
+                "type": ["string", "null"]
+              },
+              "agentPhone": {
+                "type": ["string", "null"]
+              },
+              "premium": {
+                "type": ["number", "null"],
+                "description": "US dollars a term"
+              },
+              "fmcsaFiling": {
+                "type": ["boolean", "null"],
+                "description": "The insurer's BMC-91X filing is on file"
+              },
+              "coverages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "auto_liability",
+                        "motor_truck_cargo",
+                        "physical_damage",
+                        "general_liability",
+                        "workers_comp",
+                        "occupational_accident",
+                        "non_trucking_liability",
+                        "bobtail",
+                        "trailer_interchange",
+                        "reefer_breakdown",
+                        "umbrella",
+                        "other"
+                      ]
+                    },
+                    "limit": {
+                      "type": ["number", "null"],
+                      "description": "US dollars per occurrence"
+                    },
+                    "aggregate": {
+                      "type": ["number", "null"],
+                      "description": "US dollars a policy term"
+                    },
+                    "deductible": {
+                      "type": ["number", "null"],
+                      "description": "US dollars"
+                    }
+                  },
+                  "required": ["type", "limit", "aggregate", "deductible"]
+                }
+              }
+            },
+            "required": [
+              "namedInsured",
+              "agentName",
+              "agentEmail",
+              "agentPhone",
+              "premium",
+              "fmcsaFiling",
+              "coverages"
+            ]
+          },
+          "notes": {
+            "type": ["string", "null"]
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "type",
+          "name",
+          "label",
+          "number",
+          "issuer",
+          "jurisdictions",
+          "holder",
+          "tripId",
+          "validFrom",
+          "expiresOn",
+          "status",
+          "carryInCab",
+          "enforcement",
+          "renewedFromId",
+          "renewedById",
+          "insurance",
+          "notes",
+          "documentIds",
+          "archived",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ComplianceRecordCreate": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["permit", "filing", "insurance"]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "oversize_overweight",
+              "trip_permit",
+              "fuel_permit",
+              "ny_hut",
+              "kyu",
+              "nm_wdt",
+              "or_weight_mile",
+              "ct_huf",
+              "carb_clean_truck_check",
+              "intrastate_authority",
+              "port_access",
+              "twic",
+              "other",
+              "ucr",
+              "ifta_license",
+              "irp_cab_card",
+              "hvut_2290",
+              "hazmat_registration",
+              "scac",
+              "auto_liability",
+              "motor_truck_cargo",
+              "physical_damage",
+              "general_liability",
+              "workers_comp",
+              "occupational_accident",
+              "non_trucking_liability",
+              "bobtail",
+              "trailer_interchange",
+              "reefer_breakdown",
+              "umbrella"
+            ]
+          },
+          "truckId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "trailerId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "driverId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "name": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "number": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "issuer": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "jurisdictions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z]{2,3}$"
+            },
+            "maxItems": 70,
+            "description": "Replaces the list"
+          },
+          "tripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "Oversize, trip and fuel permits: the move it is for"
+          },
+          "validFrom": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The first day it is good, YYYY-MM-DD"
+          },
+          "expiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day it is good; null: does not run out, YYYY-MM-DD"
+          },
+          "carryInCab": {
+            "type": "boolean"
+          },
+          "enforcement": {
+            "type": "string",
+            "enum": ["block", "warn"]
+          },
+          "namedInsured": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "agentName": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "agentEmail": {
+            "type": ["string", "null"],
+            "maxLength": 254,
+            "format": "email"
+          },
+          "agentPhone": {
+            "type": ["string", "null"],
+            "maxLength": 40
+          },
+          "premium": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "fmcsaFiling": {
+            "type": ["boolean", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "coverages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "auto_liability",
+                    "motor_truck_cargo",
+                    "physical_damage",
+                    "general_liability",
+                    "workers_comp",
+                    "occupational_accident",
+                    "non_trucking_liability",
+                    "bobtail",
+                    "trailer_interchange",
+                    "reefer_breakdown",
+                    "umbrella",
+                    "other"
+                  ]
+                },
+                "limit": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "aggregate": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "deductible": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                }
+              },
+              "required": ["type"],
+              "additionalProperties": false
+            },
+            "maxItems": 12,
+            "description": "Insurance: each coverage type once; replaces the list"
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 20,
+            "description": "Documents the caller can read (the scan, the certificate); replaces the list"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "required": ["kind", "type"],
+        "additionalProperties": false
+      },
+      "ComplianceRecordPatch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "number": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "issuer": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "jurisdictions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z]{2,3}$"
+            },
+            "maxItems": 70,
+            "description": "Replaces the list"
+          },
+          "tripId": {
+            "type": ["string", "null"],
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i",
+            "description": "Oversize, trip and fuel permits: the move it is for"
+          },
+          "validFrom": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The first day it is good, YYYY-MM-DD"
+          },
+          "expiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day it is good; null: does not run out, YYYY-MM-DD"
+          },
+          "carryInCab": {
+            "type": "boolean"
+          },
+          "enforcement": {
+            "type": "string",
+            "enum": ["block", "warn"]
+          },
+          "namedInsured": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "agentName": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "agentEmail": {
+            "type": ["string", "null"],
+            "maxLength": 254,
+            "format": "email"
+          },
+          "agentPhone": {
+            "type": ["string", "null"],
+            "maxLength": 40
+          },
+          "premium": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "fmcsaFiling": {
+            "type": ["boolean", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "coverages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "auto_liability",
+                    "motor_truck_cargo",
+                    "physical_damage",
+                    "general_liability",
+                    "workers_comp",
+                    "occupational_accident",
+                    "non_trucking_liability",
+                    "bobtail",
+                    "trailer_interchange",
+                    "reefer_breakdown",
+                    "umbrella",
+                    "other"
+                  ]
+                },
+                "limit": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "aggregate": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "deductible": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                }
+              },
+              "required": ["type"],
+              "additionalProperties": false
+            },
+            "maxItems": 12,
+            "description": "Insurance: each coverage type once; replaces the list"
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 20,
+            "description": "Documents the caller can read (the scan, the certificate); replaces the list"
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ComplianceRecordRenew": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "number": {
+            "type": ["string", "null"],
+            "maxLength": 100
+          },
+          "issuer": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "validFrom": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The first day it is good, YYYY-MM-DD"
+          },
+          "expiresOn": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "The last day it is good; null: does not run out, YYYY-MM-DD"
+          },
+          "carryInCab": {
+            "type": "boolean"
+          },
+          "namedInsured": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "agentName": {
+            "type": ["string", "null"],
+            "maxLength": 200
+          },
+          "agentEmail": {
+            "type": ["string", "null"],
+            "maxLength": 254,
+            "format": "email"
+          },
+          "agentPhone": {
+            "type": ["string", "null"],
+            "maxLength": 40
+          },
+          "premium": {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "fmcsaFiling": {
+            "type": ["boolean", "null"]
+          },
+          "notes": {
+            "type": ["string", "null"],
+            "maxLength": 10000
+          },
+          "coverages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "auto_liability",
+                    "motor_truck_cargo",
+                    "physical_damage",
+                    "general_liability",
+                    "workers_comp",
+                    "occupational_accident",
+                    "non_trucking_liability",
+                    "bobtail",
+                    "trailer_interchange",
+                    "reefer_breakdown",
+                    "umbrella",
+                    "other"
+                  ]
+                },
+                "limit": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "aggregate": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                },
+                "deductible": {
+                  "type": ["number", "null"],
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                }
+              },
+              "required": ["type"],
+              "additionalProperties": false
+            },
+            "maxItems": 12,
+            "description": "Insurance: each coverage type once; replaces the list"
+          },
+          "documentIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "maxItems": 20,
+            "description": "Documents the caller can read (the scan, the certificate); replaces the list"
+          }
+        },
+        "additionalProperties": false
+      },
       "Trip": {
         "type": "object",
         "properties": {
@@ -12694,7 +13374,8 @@
               "customer",
               "expense",
               "maintenance",
-              "defect"
+              "defect",
+              "complianceRecord"
             ]
           },
           "id": {
@@ -48647,6 +49328,7 @@
                 "parts",
                 "supplies",
                 "permit",
+                "insurance",
                 "wash",
                 "other"
               ]
@@ -60054,6 +60736,1257 @@
           }
         ],
         "x-required-scopes": ["olliefms:maintenance:write"]
+      }
+    },
+    "/v1/compliance/types": {
+      "get": {
+        "tags": ["compliance"],
+        "operationId": "compliance.types",
+        "summary": "The kinds of permit, filing and insurance a record can be",
+        "responses": {
+          "200": {
+            "description": "Types",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ComplianceType"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:read"]
+      }
+    },
+    "/v1/compliance/records": {
+      "get": {
+        "tags": ["compliance"],
+        "operationId": "compliance.records.list",
+        "summary": "List permits, filings and insurance policies, oldest first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["permit", "filing", "insurance"]
+            },
+            "required": false,
+            "name": "kind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "oversize_overweight",
+                "trip_permit",
+                "fuel_permit",
+                "ny_hut",
+                "kyu",
+                "nm_wdt",
+                "or_weight_mile",
+                "ct_huf",
+                "carb_clean_truck_check",
+                "intrastate_authority",
+                "port_access",
+                "twic",
+                "other",
+                "ucr",
+                "ifta_license",
+                "irp_cab_card",
+                "hvut_2290",
+                "hazmat_registration",
+                "scac",
+                "auto_liability",
+                "motor_truck_cargo",
+                "physical_damage",
+                "general_liability",
+                "workers_comp",
+                "occupational_accident",
+                "non_trucking_liability",
+                "bobtail",
+                "trailer_interchange",
+                "reefer_breakdown",
+                "umbrella"
+              ]
+            },
+            "required": false,
+            "name": "type",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["pending", "active", "expiring", "expired", "renewed", "archived"]
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: the company's own (no truck, trailer or driver)"
+            },
+            "required": false,
+            "description": "true: the company's own (no truck, trailer or driver)",
+            "name": "company",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "truckId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "trailerId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "driverId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "tripId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Runs out on or before, YYYY-MM-DD"
+            },
+            "required": false,
+            "description": "Runs out on or before, YYYY-MM-DD",
+            "name": "expiresBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["false", "true", "any"],
+              "default": "false"
+            },
+            "required": false,
+            "name": "archived",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ComplianceRecord"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad filter (validation) or cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:read"]
+      },
+      "post": {
+        "tags": ["compliance"],
+        "operationId": "compliance.records.create",
+        "summary": "Record a permit, filing or insurance policy",
+        "description": "Held by the company (name no holder), or by one truckId, trailerId or driverId, as the type allows (GET /v1/compliance/types); the holder never changes. carryInCab and enforcement default from the type. Insurance fields and coverages are for kind insurance only. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceRecordCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field, a type not of that kind, or a holder it does not allow (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A truck, trailer, driver, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:write"]
+      }
+    },
+    "/v1/compliance/records/{id}": {
+      "get": {
+        "tags": ["compliance"],
+        "operationId": "compliance.records.get",
+        "summary": "Read one compliance record",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:read"]
+      },
+      "patch": {
+        "tags": ["compliance"],
+        "operationId": "compliance.records.update",
+        "summary": "Change a compliance record",
+        "description": "Only the fields given change; kind, type and holder never do. archived true takes it out of lists, scans and dispatch checks; nothing is deleted. To record the next term, renew it instead. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceRecordPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The record as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "compliance-state, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A truck, trailer, driver, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:write"]
+      }
+    },
+    "/v1/compliance/records/{id}/renew": {
+      "post": {
+        "tags": ["compliance"],
+        "operationId": "compliance.records.renew",
+        "summary": "Record the next term of a permit, filing or policy",
+        "description": "A new record with the same kind, type, holder, trip, jurisdictions, enforcement and (unless given) coverages and details, naming this one in renewedFromId. validFrom defaults to the day after this one runs out. This one stays, as renewed history. An archived record, or one already renewed, is refused (409 compliance-state). Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceRecordRenew"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid field (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "compliance-state, or idempotency-in-progress",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A truck, trailer, driver, trip or document that does not exist, is archived or is not the caller's (link-unavailable), or idempotency-mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:compliance:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:compliance:write"]
       }
     },
     "/v1/trips": {

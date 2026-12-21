@@ -14,6 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { crewOf, rosterAt } from "../assets/store.js";
+import { lapsedRecords, complianceWarnings as recordWarnings } from "../compliance/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
@@ -704,9 +705,17 @@ async function assertDispatchable(tx: Tx, row: TripRow) {
   await activeTrailers(tx, trailerIds, true);
   await assertFree(tx, row, trailerIds);
   const today = await fleetToday(tx, new Date());
-  const expired = (await complianceDates(tx, ownersOf(row).driverIds, row.truckId, trailerIds)).filter(
-    (c) => c.expiresOn < today,
-  );
+  const expired = [
+    ...(await complianceDates(tx, ownersOf(row).driverIds, row.truckId, trailerIds)).filter(
+      (c) => c.expiresOn < today,
+    ),
+    // Permits, filings and policies that block (PI8).
+    ...(await lapsedRecords(
+      tx,
+      { tripId: row.id, truckId: row.truckId, trailerIds, driverIds: ownersOf(row).driverIds },
+      today,
+    )),
+  ];
   if (expired.length) {
     throw complianceExpired(
       expired.map((c) => `${c.subject}: ${c.item} ran out on ${c.expiresOn}`).join("; "),
@@ -790,6 +799,20 @@ async function complianceDates(
   return out;
 }
 
+// Each state the stops are in, with the local day of the last stop there.
+function stopStates(stops: TripStopRecord[]) {
+  const out = new Map<string, string | null>();
+  for (const s of stops) {
+    const state = s.place.state.toUpperCase();
+    const at = s.plannedEnd ?? s.plannedStart;
+    out.set(
+      state,
+      at ? new Intl.DateTimeFormat("en-CA", { timeZone: s.zone }).format(at) : (out.get(state) ?? null),
+    );
+  }
+  return [...out].map(([state, day]) => ({ state, day }));
+}
+
 // What runs out before the trip's last appointment, for dispatch to warn of.
 async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
   const last = [...row.stops].reverse().find((s) => s.skippedAt === null && (s.plannedEnd ?? s.plannedStart));
@@ -811,7 +834,28 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
     row.truckId,
     row.trailers.map((t) => t.id),
   );
-  return [...expiring, ...overdue];
+  // Permits, filings and policies (PI9).
+  const live = row.stops.filter((s) => s.skippedAt === null);
+  const first = live.find((s) => s.plannedStart ?? s.plannedEnd);
+  const firstAt = first ? ((first.plannedStart ?? first.plannedEnd) as Date) : null;
+  const records = await recordWarnings(
+    tx,
+    {
+      tripId: row.id,
+      truckId: row.truckId,
+      trailerIds: row.trailers.map((t) => t.id),
+      driverIds: ownersOf(row).driverIds,
+    },
+    {
+      firstDay:
+        first && firstAt ? new Intl.DateTimeFormat("en-CA", { timeZone: first.zone }).format(firstAt) : null,
+      lastDay,
+      states: stopStates(live),
+      truckLabel: row.truck ? `Truck ${row.truck.unitNumber}` : null,
+    },
+    await fleetToday(tx, new Date()),
+  );
+  return [...expiring, ...overdue, ...records];
 }
 
 // Refuses a previous trip that is this trip, a cancelled one, or one whose

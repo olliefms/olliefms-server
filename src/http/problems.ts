@@ -261,6 +261,8 @@ export const maintenanceInUse = (detail: string) =>
 export const maintenanceUnit = (detail: string) => new Problem(409, "maintenance-unit", "Conflict", detail);
 // A defect a maintenance record repairs is not closed by hand (MA6).
 export const defectState = (detail: string) => new Problem(409, "defect-state", "Conflict", detail);
+// A compliance record that is archived, or already renewed, takes no renewal (PI5).
+export const complianceState = (detail: string) => new Problem(409, "compliance-state", "Conflict", detail);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

@@ -1683,3 +1683,35 @@ Invariants:
 - **F7.** A factor's `module` names a loaded module with a factoring backend (module interface 0.3.0; 409 `module-unavailable`). Its calls run only in the `factoring.submit` and `factoring.report` jobs (delivery lane), outside any transaction; the submit result is written only while the schedule is still submitting, and a reported entry is recorded once per factor and reference (`external_ref`, unique), with no `created_by`; a factor's report is asked from 30 days before its last whole pull (tenant setting `factoring_report:<factorId>`). A reported chargeback or repurchase ends the assignment only of an invoice that factor bought. A reported entry is one of the manual kinds; funding is never reported. A submission carries a `submissionId`, the same on every try, on which the module's submit must be idempotent.
 - **F8.** Reads need `revenue-settlements:read`; writes `revenue-settlements:write`. Events `factor.created`, `factor.updated`, `customer_factoring.updated`, `factoring_schedule.created`, `factoring_schedule.updated` and `factor_entry.created` are shown to `revenue-settlements:read`; an assignment change writes `invoice.updated` (`factorId`).
 
+## 44. Compliance record (permit, filing, insurance policy)
+
+Since migration 0061 (decisions PI1 to PI15; operations: docs/operations/compliance.md). One `compliance_record` per paper a carrier holds: `kind` permit, filing or insurance and a `type` from the catalog in `src/compliance/catalog.ts` (`other` needs a `name`). It is held by the company (no holder) or by exactly one truck, trailer or driver (CHECK `compliance_record_one_holder`), and a single-move permit may name a trip. Kind, type and holder never change. An insurance policy has `compliance_coverage` rows (one per coverage type: limit, aggregate, deductible); the insurance-only columns are empty on other kinds (CHECK). Every write goes through `src/compliance/store.ts`, which locks the record for update and writes one event. Nothing is deleted: a record is archived.
+
+Status is derived when read (`statusSql`), never stored, on the fleet's today (`fleetToday`) and the longest of the tenant's `COMPLIANCE_NOTICE_DAYS`:
+
+| Status | When |
+| --- | --- |
+| Archived | `archived_at` set |
+| Pending | `valid_from` after today |
+| Expired | `expires_on` before today, and nothing replaces it |
+| Renewed | `expires_on` before today, and a live record of the same paper runs out later or never (C1) |
+| Expiring | `expires_on` within the notice window, and nothing replaces it yet |
+| Active | otherwise |
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/compliance/records` (`compliance:write`) | by its dates |
+| any but Archived | `POST …/{id}/renew` | a new record with `renewed_from_id` = this one (the old one Renewed once it runs out) |
+| Archived, or already renewed by a live record | `POST …/{id}/renew` | refused, 409 `compliance-state` |
+| any | `PATCH` `archived: true` | Archived |
+| Archived | `PATCH` `archived: false` | by its dates (refused, 409 `compliance-state`, when the record it renews has another live renewal since) |
+
+Invariants:
+
+- **C1.** Another live record is the same paper as a record when it renews it (`renewed_from_id`), or when it has the same kind and type (and name for `other`), or, for insurance, carries a coverage line of the record's type; and it is held by the same holder or by the company, for no trip or the same trip (`samePaper`). At most one live record renews a given record (unique index `compliance_record_renewed_once`). A renewal copies kind, type, holder, trip, jurisdictions, enforcement and, unless given, coverages and details; `valid_from` defaults to the day after the old one's `expires_on`; a record that runs out needs the renewal's `expiresOn` (400), and `other` keeps its name. Renewing writes `compliance_record.updated` (`renewedById`) on the old record.
+- **C2.** A holder that does not exist or is archived takes no new record (422 `link-unavailable`); the type says which holders it allows (400 otherwise), and only `forTrip` types name a trip (a truck's permit only that truck's trip, 422).
+- **C3.** Dispatch (section 27) refuses with 409 `compliance-expired` while a record with `enforcement` `block` that bears on the trip (the company's own, the trip's truck's, trailers' or drivers', or one naming this trip) ran out before today and no other live record of the same paper (C1) is in force today (`lapsedRecords`). The `expired` list names it like a driver's licence.
+- **C4.** Dispatch warns (`complianceWarnings`): a `warn` record that ran out with nothing in force today; any bearing record whose last good day is before the last appointment's day, with nothing in force on that day; a permit for this trip that starts after the first stop; and, when the tenant keeps any compliance record, a stop in a state whose catalog type has `requiredIn` (KY, NY, NM, OR, CT, CA) with no record of that type held by the company or the trip's truck in force on the day of the last stop in that state.
+- **C5.** The `compliance.scan` job (section 17) raises `compliance.expiring` for each live record with `expires_on` that nothing replaces, `COMPLIANCE_NOTICE_DAYS` before it, in its holder's terminal's time zone (else the default terminal's), entity `compliance_record`, to `compliance:read` holders only. Records of an archived truck, trailer or driver, a terminated driver, or a completed or cancelled trip are not scanned.
+- **C6.** Documents link to a record through `document_link.compliance_record_id` (link kind `complianceRecord`), set by the record's `documentIds` (documents the caller can read) or the documents API.
+- **C7.** Reads need `compliance:read`, writes `compliance:write`. Events `compliance_record.created` (with `renewedFromId` for a renewal) and `compliance_record.updated` (old and new values) are shown to `compliance:read`.

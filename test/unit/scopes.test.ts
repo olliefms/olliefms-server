@@ -86,8 +86,7 @@ describe("scope catalog", () => {
       [/^blobs:/, undefined],
       [/^expenses:/, undefined],
       [/^maintenance:/, undefined],
-      [/^compliance:read$/, undefined],
-      [/^compliance:write$/, "BACKFILL #399"],
+      [/^compliance:/, undefined],
       [/^hos:/, undefined],
       [/^scale-tickets:/, "BACKFILL #402"],
     ];

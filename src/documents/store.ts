@@ -21,6 +21,7 @@ import {
   AUDIENCE_KINDS,
   type AudienceKind,
   blob,
+  complianceRecord,
   customer,
   type DocumentMediaType,
   type DocumentType,
@@ -157,6 +158,7 @@ const COLUMN: Record<LinkKind, keyof typeof documentLink.$inferInsert> = {
   expense: "expenseId",
   maintenance: "maintenanceId",
   defect: "defectId",
+  complianceRecord: "complianceRecordId",
 };
 
 const badLink = (detail: string) =>
@@ -197,6 +199,7 @@ async function checkLinks(tx: Tx, links: LinkRef[]) {
     expense: [expense, expense.id],
     maintenance: [maintenanceRecord, maintenanceRecord.id],
     defect: [maintenanceDefect, maintenanceDefect.id],
+    complianceRecord: [complianceRecord, complianceRecord.id],
   } as const;
   for (const kind of LINK_KINDS) {
     const ids = links.filter((l) => l.kind === kind).map((l) => l.id);

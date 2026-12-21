@@ -776,7 +776,8 @@ Truck devices get no notifications; the driver seated in the truck does.
 
 Push needs `VAPID_SUBJECT` set; webhooks are on unless `WEBHOOKS=off`, and
 never reach private addresses. Dispatch now refuses a trip whose driver,
-truck or trailer has an expired compliance date (409 `compliance-expired`).
+truck or trailer has an expired compliance date, or while a blocking permit,
+filing or policy has run out (409 `compliance-expired`).
 Settings, egress, upgrade notes and how to look into a notification or a
 webhook that did not arrive, with the `olliefms webhook` and
 `olliefms push rotate-key` commands:
@@ -975,6 +976,31 @@ Settings: `MAINTENANCE_DUE_SOON_DAYS` (14), `MAINTENANCE_DUE_SOON_MILES`
 is due soon; a tenant may set its own. Migration 0052 adds the maintenance
 tables and an expense and document link to records. The admin guide:
 [docs/operations/maintenance.md](docs/operations/maintenance.md).
+
+## Permits, filings and insurance
+
+Compliance records (`/v1/compliance/records`) keep every paper a carrier
+holds and renews: permits (oversize and overweight, trip and fuel permits,
+the Kentucky, New York, New Mexico, Oregon and Connecticut weight-distance
+and highway-use permits, CARB Clean Truck Check, TWIC), filings (UCR, the
+IFTA licence, IRP cab cards, the 2290 Schedule 1, hazmat registration, SCAC)
+and insurance policies with their coverage lines and limits. Each is held by
+the company, a truck, a trailer or a driver, carries its scans as documents,
+and has a status worked out from its dates. Renewing one records the next
+term as a new record and keeps the old one as history. The compliance scan
+says when one is about to run out, dispatch refuses a trip while a blocking
+paper (UCR, IFTA licence, 2290, auto liability) has run out, and warns of the
+rest, including a stop in a weight-distance state with no permit on file.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read records (`compliance:read`) | yes | yes | yes | no | yes | no |
+| Create, change, renew, archive (`compliance:write`) | yes | yes | no | no | yes | no |
+
+No settings of its own (`COMPLIANCE_NOTICE_DAYS` sets the reminders).
+Migration 0061 adds the tables, a document link kind and an `insurance`
+expense category. The admin guide:
+[docs/operations/compliance.md](docs/operations/compliance.md).
 
 ## Modules
 

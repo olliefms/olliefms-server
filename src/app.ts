@@ -26,6 +26,7 @@ import "./core/http/builtinRoutes.js";
 import { mountAssetRoutes } from "./assets/routes.js";
 import { rosterAt } from "./assets/store.js";
 import { mountCheckCallRoutes } from "./checkCalls/routes.js";
+import { mountComplianceRoutes } from "./compliance/routes.js";
 import type { BuiltinAccounts, LimitedRoute } from "./core/auth/builtin.js";
 import { requestClientNetwork, trustedProxySet } from "./core/http/clientAddress.js";
 import type { AppDeps } from "./core/http/deps.js";
@@ -415,6 +416,7 @@ export function buildApp(given: AppDeps) {
   mountExpenseRoutes(app, bound);
   mountSettlementRoutes(app, bound);
   mountMaintenanceRoutes(app, bound);
+  mountComplianceRoutes(app, bound);
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

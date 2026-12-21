@@ -1719,3 +1719,34 @@ Invariants:
 - **C9.** (PI17, PI18.) Dispatch warns (`insuranceWarnings`, src/compliance/insurance.ts), with cover required from the first stop's day (or today) through the last appointment's day: a truck, fleet-owned trailer or driver missing from a scheduling company policy; an owner-operator or lease-purchase driver without occupational accident or workers' comp, an owner-operator truck without non-trucking liability or bobtail; a load's `cargo_value` (or the loads' sum) over the best motor truck cargo limit, no cargo cover, or no limit recorded; a hazmat load whose driver lacks H or X, or no company hazmat registration; a customer's `customer_insurance_requirement` no policy in force meets (reefer breakdown only for reefer loads). The missing-cover warnings need a live insurance record in the tenant (the hazmat registration one any live record). A policy counts for a coverage when its type is that coverage or it has that coverage line; its limit is that line's. Warnings never show a limit or premium.
 - **C10.** (PI19.) A certificate is sent only for a live insurance policy in force today, from a `certificate_of_insurance` or `insurance` document linked to it that the caller can read; its pages are pinned on the email (attachment kind `document`) and merged by the `email.send` job (a lone PDF goes unchanged). A request goes to the policy's `agent_email` (409 `no-recipients` without one). Both need email (409 `email-unavailable`).
 - **C11.** (Migration 0063, PI13.) The permit book (`GET /v1/me/permit-book`, `/pdf`, `me:read`) is only a driver's or a truck device's (anyone else gets an empty book). It is worked out when read from the roster now (`ownEquipment`): a seated driver's truck, its trailers and the driver, or a device's truck and crew, plus the company and permits naming the truck's open trips. It lists live `carry_in_cab` records not run out (one per paper and number, the one in force today that runs out last, else the one starting soonest), their documents (permit and filing scans; for insurance only `certificate_of_insurance`; a device never prints a driver's licence or medical card), and `missing` (IRP cab card for the truck, IFTA licence and auto liability for the company, once the tenant keeps any record). No premium or limit is shown. The PDF prints up to 20 MB of PDF, PNG and JPEG pages and names on the cover any it could not print; each page printed writes `document_access` with `via` `permit_book`.
+
+## 45. IFTA: profile, GPS days and trip sheets
+
+Since migration 0064 (decisions IF1 to IF7 and IF14; operations: docs/operations/ifta.md). A tenant reports IFTA while it has its one `ifta_profile` row (base jurisdiction, a US state in IFTA; optionally the `ifta_license` compliance record). Every write goes through `src/ifta/store.ts`.
+
+GPS days are derived, not edited. The `ifta.distance` job (queued hourly for each tenant with a profile by the compliance scan, section 17, and by `POST /v1/ifta/distance/recompute` for a range) rewrites whole truck days:
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | positions arrive for a truck (`received_at` past the job's cursor, less 15 minutes) | the days they were taken on (no earlier than 400 days ago), through the day of the truck's next fix after them, rewritten |
+| any | recompute of a range (at most 400 days; at most 10 waiting per tenant) | every truck with positions or GPS days in the range rewritten for every day of it |
+
+The hourly run plans: it saves the cursor and queues the planned work in one transaction. Work runs in slices (at most 6 transactions of 31 truck-days) and queues what is left.
+
+A trip sheet:
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/ifta/trip-sheets` (`ifta:write`) | Live (or Archived with `archived: true`) |
+| Live | `PATCH` | Live, its days and lines changed |
+| Live | `PATCH` `archived: true` | Archived |
+| Archived | `PATCH` `archived: false` | Live, unless another live sheet of the truck shares a day (409 `ifta-state`) |
+
+Invariants:
+
+- **IF-1.** Which jurisdiction a point is in comes from `jurisdictionAt` (bundled Natural Earth boundaries, US, Canada and Mexico); a point in none takes the jurisdiction before it.
+- **IF-2.** A GPS day is the local date (the fleet's time zone, `fleetZone`) of the later fix of each stretch. Fixes less than 0.1 mile from the last counted one are ignored. A fix implying more than 90 mph from the fix before it (gap or not) is held: dropped if the next fix disagrees with it, otherwise the track restarts there and the day's `jumps` counts it, with no miles for the jump. A stretch is the odometer difference when both fixes carry a plausible one (`odometer_miles`), else the great-circle distance; a stretch more than 10 minutes long that moved at least 0.5 mile is a gap, counted and marked `estimated` (its split between jurisdictions is a guess even when the odometer gave the total). A stretch is split between jurisdictions by points every quarter mile, and each change is an `ifta_crossing`.
+- **IF-3.** `rewriteDays` deletes and rewrites a truck's `ifta_gps_day`, `ifta_gps_miles` and `ifta_crossing` rows for whole days, under the tenant's `IFTA_DISTANCE_LOCK`; it is repeatable and nothing else writes them. It never replaces a stored day with one worked out from fewer fixes (its positions were pruned; the stored day is the record).
+- **IF-4.** A live trip sheet lies in one quarter, names each jurisdiction once (a known code), has exempt miles no more than a line's miles and a reason for any, and shares no day with another live sheet of its truck (checked under the truck's row lock). Miles from..to (`distanceFor`) are the GPS days a live sheet does not cover plus the live sheets whose `end_on` is in the range; taxable miles are miles less exempt miles. Only IFTA members (48 states and 10 provinces) are `member`.
+- **IF-5.** `positions.prune` (section 30) keeps the positions of a truck with `ifta_coverage` `own` in a tenant with a profile for 52 months (`IFTA_KEEP_MONTHS`) whatever `POSITION_RETENTION_DAYS` says.
+- **IF-6.** Reads need `ifta:read`, writes `ifta:write`; crossing times and coordinates, and a day's first and last fix times, need `positions:read` too. Events `ifta_profile.created|updated` and `ifta_trip_sheet.created|updated` (old and new values) are shown to `ifta:read`.

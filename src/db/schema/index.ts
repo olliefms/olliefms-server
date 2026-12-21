@@ -14,6 +14,7 @@ export * from "./facility.js";
 export * from "./factoring.js";
 export * from "./idempotency.js";
 export * from "./idp.js";
+export * from "./ifta.js";
 export * from "./invoiceDelivery.js";
 export * from "./job.js";
 export * from "./load.js";

@@ -339,8 +339,10 @@ GET /v1/trucks and GET /v1/trailers (cursor pages, oldest first; `q` finds text 
 before it; `archived`; trucks also `ownership`; trailers also `type` and `droppedFacilityId`) and GET /v1/trucks/{id},
 /v1/trailers/{id} need `assets:read`. POST and PATCH need `assets:write` (owner, fleet manager, dispatcher, safety):
 a truck is `{unitNumber, terminalId?, year?, make?, model?, ownership?, ownerName?, vin?, plate?, plateState?,
-inspectionDueOn?, registrationExpiresOn?, notes?, outOfService?, outOfServiceReason?}`, `ownership` being `fleet`
-(default), `leased` or `owner_operator`; a trailer has the same compliance dates and `type` (dry_van, reefer, flatbed, step_deck, double_drop, conestoga,
+inspectionDueOn?, registrationExpiresOn?, notes?, outOfService?, outOfServiceReason?, iftaCoverage?, axles?,
+registeredWeightLbs?}`, `ownership` being `fleet` (default), `leased` or `owner_operator`, and `iftaCoverage` who
+reports its fuel tax: `own` (default; this fleet's IFTA return), `carrier` (leased onto a carrier that files) or
+`none` (not a qualified vehicle); a trailer has the same compliance dates and `type` (dry_van, reefer, flatbed, step_deck, double_drop, conestoga,
 tanker, hopper, dump, container_chassis, car_hauler, other), `lengthFeet?`, `ownership?` (fleet by default,
 carrier, customer or other) and `ownerName?` instead of `model` and the truck's ownership. A unit number is unique among active trucks (and
 among active trailers) ignoring case: 409 `name-taken`. `outOfService: true` marks it out of service from now,
@@ -845,6 +847,22 @@ Dispatch `warnings` add: a unit or driver off a scheduling policy, owner-operato
 cargo cover, hazmat without registration or an H/X endorsement, a customer requirement not met. Events
 `compliance_record.scheduled|unscheduled|certificate_sent|certificate_requested`,
 `customer.insurance_requirements_changed`.
+
+IFTA (decisions IF1-IF16). GET|PUT /v1/ifta/profile (`ifta:read|write`; 404 until set) `{baseJurisdiction (a US state
+in IFTA), licenseRecordId? (an ifta_license compliance record), notes?}`, answered with `licenseNumber?` and
+`licenseExpiresOn?`; with a profile the hourly `ifta.distance` job turns truck positions into GPS days (miles per day
+per jurisdiction in the fleet's time zone, gaps over 10 minutes counted in a straight line or by odometer and marked
+estimated, border crossings) and own trucks' positions are kept 52 months whatever POSITION_RETENTION_DAYS says. GET
+/v1/ifta/distance?from=&to=&truckId= (at most 400 days) `{items: [{truckId, jurisdiction, member, miles, exemptMiles,
+taxableMiles, estimatedMiles, gpsMiles, tripSheetMiles}]}`; GET /v1/ifta/trucks/{id}/days?from=&to= `{items: [{day,
+source gps|trip_sheet, tripSheetId?, fixes, gaps, miles, estimatedMiles, odometerMiles, odometerStart?, odometerEnd?,
+firstFixAt?, lastFixAt?, jurisdictions: [{jurisdiction, miles, estimatedMiles}], crossings: [{at, from, to, odometer?,
+estimated, lat?, lng?}]}]}` (lat and lng need `positions:read` too); POST /v1/ifta/distance/recompute `{from, to,
+truckId?}` (202). Trip sheets GET|POST /v1/ifta/trip-sheets, GET|PATCH /v1/ifta/trip-sheets/{id} `{truckId, driverId?,
+startOn, endOn (same quarter), origin?, destination?, route?, odometerStart?, odometerEnd?, notes?, lines:
+[{jurisdiction, miles, exemptMiles, exemptReason? (needed with exempt miles)}], archived?}`: a live sheet replaces the
+truck's GPS days it covers and counts in the range holding its endOn; two live sheets of a truck never share a day
+(409 `ifta-state`). Events `ifta_profile.created|updated`, `ifta_trip_sheet.created|updated`, shown to `ifta:read`.
 
 Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:

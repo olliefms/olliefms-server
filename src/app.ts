@@ -55,6 +55,7 @@ import {
   unauthenticated,
   validation,
 } from "./http/problems.js";
+import { mountIftaRoutes } from "./ifta/routes.js";
 import { mountInvoiceRoutes } from "./invoices/routes.js";
 import { mountLoadRoutes } from "./loads/routes.js";
 import { mountMaintenanceRoutes } from "./maintenance/routes.js";
@@ -418,6 +419,7 @@ export function buildApp(given: AppDeps) {
   mountSettlementRoutes(app, bound);
   mountMaintenanceRoutes(app, bound);
   mountComplianceRoutes(app, bound);
+  mountIftaRoutes(app, bound);
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

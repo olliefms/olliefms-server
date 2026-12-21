@@ -3,7 +3,7 @@ import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/pri
 import { SCOPE } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
-import { TRAILER_OWNERSHIPS, TRAILER_TYPES, TRUCK_OWNERSHIPS } from "../db/schema/index.js";
+import { IFTA_COVERAGES, TRAILER_OWNERSHIPS, TRAILER_TYPES, TRUCK_OWNERSHIPS } from "../db/schema/index.js";
 import {
   authorityFor,
   caller,
@@ -75,6 +75,10 @@ const TRUCK_OWNERSHIP =
   "fleet: the fleet's own. leased: leased from a leasing company. owner_operator: the driver's own, driven " +
   "under the fleet's authority.";
 
+const IFTA_COVERAGE =
+  "Who reports its fuel tax: own, in this fleet's IFTA return; carrier, a carrier it is leased onto files; " +
+  "none, not a qualified motor vehicle (2 axles and 26,000 lb or less).";
+
 const Truck = z
   .object({
     ...assetOut,
@@ -84,6 +88,13 @@ const Truck = z
       .string()
       .nullable()
       .openapi({ description: "Whose it is (the lessor or the owner-operator), when it is not the fleet's" }),
+    iftaCoverage: z.enum(IFTA_COVERAGES).openapi({ description: IFTA_COVERAGE }),
+    axles: z.number().int().nullable().openapi({ description: "The power unit's axles" }),
+    registeredWeightLbs: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: "Registered gross (combined) weight in pounds" }),
     driverIds: z.array(z.string()).openapi({
       description: `The drivers seated in it now, none, one, or a team of ${MAX_SEATED}: in the order they were seated, and drivers seated together in id order`,
     }),
@@ -159,6 +170,12 @@ const TruckCreate = z
       .optional()
       .openapi({ description: `${TRUCK_OWNERSHIP} fleet when left out.` }),
     ownerName: optionalLine(200).optional(),
+    iftaCoverage: z
+      .enum(IFTA_COVERAGES)
+      .optional()
+      .openapi({ description: `${IFTA_COVERAGE} own when left out.` }),
+    axles: z.number().int().min(1).max(20).nullable().optional(),
+    registeredWeightLbs: z.number().int().min(1).max(200_000).nullable().optional(),
     terminalId: assetIn.terminalId.optional(),
     year: assetIn.year.optional(),
     make: assetIn.make.optional(),

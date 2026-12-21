@@ -16,6 +16,7 @@ import { facilityGeocodeHandler } from "./facilities/geocode.js";
 import { factoringHandlers } from "./factoring/backend.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
 import { uuidv7 } from "./ids.js";
+import { iftaDistanceHandler } from "./ifta/job.js";
 import { createJobRunner, type JobHandler } from "./jobs/runner.js";
 import { createModuleHost, type ModuleHost } from "./modules/host.js";
 import { loadModules } from "./modules/load.js";
@@ -61,6 +62,7 @@ export function jobHandlers(
       ...(opts.wake ? { wake: opts.wake } : {}),
     }),
     complianceScanHandler(db, n, opts.wake),
+    iftaDistanceHandler(db),
     notificationsPruneHandler(db, n),
     pushHandler(db, n),
     webhookHandler(db, { config: n }),

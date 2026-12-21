@@ -733,7 +733,7 @@ only. Settings, with their defaults:
 | `GEOFENCE` | `on` | `on` records arrivals and departures, `arrival` arrivals only, `off` neither |
 | `GEOFENCE_RADIUS_METERS` | `400` | For a facility that sets no `geofenceRadiusMeters` (50 to 5000) |
 | `GEOFENCE_DWELL_SECONDS` | `120` | How long inside (or outside) before it counts |
-| `POSITION_RETENTION_DAYS` | `180` | Older positions are deleted daily; `0` keeps them |
+| `POSITION_RETENTION_DAYS` | `180` | Older positions are deleted daily; `0` keeps them. A fleet with an IFTA profile keeps its own trucks' positions 52 months |
 
 The three geofence settings are the instance's values; a tenant may set its own
 (`olliefms tenant settings set`, docs/operations/tenancy.md).
@@ -1012,6 +1012,30 @@ kind and an `insurance` expense category; 0062 adds schedules, customer
 requirements, the load's cargo value and hazmat flag, the
 `certificate_of_insurance` document type and the `certificate` email purpose. The admin guide:
 [docs/operations/compliance.md](docs/operations/compliance.md).
+
+## IFTA fuel tax
+
+Once a fleet sets up IFTA (`PUT /v1/ifta/profile`: the base state and the
+IFTA licence record), the server works out every truck's miles in each state
+and province, every hour, from its positions: a truck device, the driver app
+or a telematics integration. State and province boundaries ship with the
+server (Natural Earth, public domain), so nothing is looked up outside.
+Odometer readings, when the positions carry them, give the totals; GPS gives
+the split. Gaps in the positions are counted and marked, border crossings are
+logged, and a trip sheet entered by hand replaces the GPS days it covers, with
+exempt miles and the reason. Each truck says who reports its fuel tax: this
+fleet (`own`), the carrier it is leased onto (`carrier`), or nobody (`none`).
+The quarterly return comes next.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read profile, miles, days, trip sheets (`ifta:read`) | yes | yes | no | yes | yes | no |
+| Set the profile, keep trip sheets, recompute (`ifta:write`) | yes | yes | no | yes | yes | no |
+
+No settings. With a profile, positions of trucks reported in the fleet's own
+return are kept 52 months (the IFTA record period) whatever
+`POSITION_RETENTION_DAYS` says. Migration 0064 adds the tables and three
+truck columns. The admin guide: [docs/operations/ifta.md](docs/operations/ifta.md).
 
 ## Modules
 

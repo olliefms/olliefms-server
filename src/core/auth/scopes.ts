@@ -76,6 +76,8 @@ export const SCOPE = {
   maintenanceWriteSelf: "maintenance:write:self",
   complianceRead: "compliance:read",
   complianceWrite: "compliance:write",
+  iftaRead: "ifta:read",
+  iftaWrite: "ifta:write",
   hosRead: "hos:read",
   hosWrite: "hos:write",
   hosReadSelf: "hos:read:self",
@@ -378,6 +380,14 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   },
   [SCOPE.complianceWrite]: {
     description: "Create, update, renew and archive permits, filings and insurance records",
+    reach: "all",
+  },
+  [SCOPE.iftaRead]: {
+    description: "Read the IFTA profile, miles per state and province, crossings and trip sheets",
+    reach: "all",
+  },
+  [SCOPE.iftaWrite]: {
+    description: "Set the IFTA profile, keep trip sheets and recompute miles from positions",
     reach: "all",
   },
 

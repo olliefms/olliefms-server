@@ -1,4 +1,4 @@
-import { and, asc, between, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, asc, between, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import {
   expense,
@@ -12,6 +12,7 @@ import {
 } from "../db/schema/index.js";
 import { getBrand, logoBytes } from "../email/brand.js";
 import { money, PdfWriter } from "../pdf/document.js";
+import { localDay } from "./distance.js";
 import type { ReturnFigures } from "./returns.js";
 import { findProfile } from "./store.js";
 import { type ZipEntry, zip } from "./zip.js";
@@ -29,7 +30,7 @@ export type OutputAccess = { positions: boolean; expenses: boolean };
 function cell(v: unknown): string {
   if (v === null || v === undefined) return "";
   let s = String(v);
-  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d/.test(s)) s = `'${s}`;
+  if (typeof v !== "number" && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -254,15 +255,18 @@ export async function auditPackage(
     ],
   ];
   for (const d of days) {
-    for (const m of (byDay.get(`${d.truckId}:${d.day}`) ?? []).sort((a, b) =>
+    const lines = (byDay.get(`${d.truckId}:${d.day}`) ?? []).sort((a, b) =>
       a.jurisdiction < b.jurisdiction ? -1 : 1,
-    )) {
+    );
+    // A day with readings but no miles in any jurisdiction still gets a
+    // line: those gap and jump days are what an auditor looks at first.
+    for (const m of lines.length ? lines : [null]) {
       dayRows.push([
         unit(d.truckId),
         d.day,
-        m.jurisdiction,
-        m.miles,
-        m.estimatedMiles,
+        m?.jurisdiction ?? "",
+        m?.miles ?? "",
+        m?.estimatedMiles ?? "",
         d.miles,
         d.odometerMiles,
         d.odometerStart,
@@ -366,33 +370,43 @@ export async function auditPackage(
   });
 
   if (may.expenses) {
-    const fuel = trucks.length
-      ? await tx
-          .select({
-            id: expense.id,
-            truckId: expense.truckId,
-            incurredOn: expense.incurredOn,
-            vendor: expense.vendor,
-            jurisdiction: expense.jurisdiction,
-            fuelType: expense.fuelType,
-            quantity: expense.quantity,
-            unit: expense.unit,
-            unitPrice: expense.unitPrice,
-            amount: expense.amount,
-            paymentRef: expense.paymentRef,
-            status: expense.status,
-          })
-          .from(expense)
-          .where(
-            and(
-              eq(expense.category, "fuel"),
-              inArray(expense.truckId, trucks),
-              inArray(expense.status, ["submitted", "approved"]),
-              between(expense.incurredOn, from, to),
-            ),
-          )
-          .orderBy(asc(expense.incurredOn), asc(expense.id))
-      : [];
+    // Which purchases the return counted, from its own warnings, so the file
+    // adds up to the return's gallons.
+    const warned = new Map<string, string[]>();
+    for (const w of f.warnings)
+      if (w.expenseId) warned.set(w.expenseId, [...(warned.get(w.expenseId) ?? []), w.code]);
+    const LEFT_OUT = ["fuel_without_truck", "mixed_fuel", "fuel_without_quantity"];
+    const counted = (e: { id: string; truckId: string | null; fuelType: string | null }) =>
+      e.truckId !== null &&
+      (e.fuelType === null || e.fuelType === "diesel" || e.fuelType === "gasoline") &&
+      !(warned.get(e.id) ?? []).some((c) => LEFT_OUT.includes(c));
+    const fuel = await tx
+      .select({
+        id: expense.id,
+        truckId: expense.truckId,
+        incurredOn: expense.incurredOn,
+        vendor: expense.vendor,
+        jurisdiction: expense.jurisdiction,
+        fuelType: expense.fuelType,
+        quantity: expense.quantity,
+        unit: expense.unit,
+        unitPrice: expense.unitPrice,
+        amount: expense.amount,
+        paymentRef: expense.paymentRef,
+        status: expense.status,
+      })
+      .from(expense)
+      .where(
+        and(
+          eq(expense.category, "fuel"),
+          trucks.length
+            ? or(inArray(expense.truckId, trucks), isNull(expense.truckId))
+            : isNull(expense.truckId),
+          inArray(expense.status, ["submitted", "approved"]),
+          between(expense.incurredOn, from, to),
+        ),
+      )
+      .orderBy(asc(expense.incurredOn), asc(expense.id));
     entries.push({
       name: "fuel.csv",
       data: csv([
@@ -409,6 +423,8 @@ export async function auditPackage(
           "amount",
           "payment_ref",
           "status",
+          "in_return",
+          "warnings",
         ],
         ...fuel.map((e) => [
           e.id,
@@ -423,6 +439,8 @@ export async function auditPackage(
           e.amount,
           e.paymentRef,
           e.status,
+          counted(e) ? "yes" : "no",
+          (warned.get(e.id) ?? []).join(" "),
         ]),
       ]),
     });
@@ -431,10 +449,18 @@ export async function auditPackage(
     name: "README.txt",
     data: [
       `IFTA audit package for ${f.quarter}${version === null ? " (draft)" : `, filed version ${version}`}.`,
-      "return.csv: the return. gps-days.csv: miles per truck, day and jurisdiction from GPS.",
+      ...(version === null
+        ? []
+        : [
+            `return.csv is the return as filed. The other files are the records as of ${new Date().toISOString().slice(0, 10)}:`,
+            "a record changed after filing shows its current value (compare with the return's changed-since-filed view).",
+          ]),
+      "return.csv: the return. gps-days.csv: miles per truck, day and jurisdiction from GPS",
+      "(a day with readings but no miles has a line with no jurisdiction).",
+      "fuel.csv: in_return says whether the return counted the purchase; warnings names why not.",
       "crossings.csv: border crossings. trip-sheets.csv: distance records kept by hand.",
       may.expenses
-        ? "fuel.csv: fuel purchases (receipts are documents linked to each expense)."
+        ? "fuel.csv: fuel purchases, DEF and other fuel included (receipts are documents linked to each expense)."
         : "fuel.csv: left out (needs expenses:read).",
       may.positions
         ? "Raw GPS readings per truck: GET /v1/ifta/trucks/{id}/positions.csv?quarter=."
@@ -447,14 +473,15 @@ export async function auditPackage(
 
 // A truck's raw GPS readings in a quarter, in the fields IFTA's record
 // rules name: date and time (UTC), latitude and longitude to 4 places,
-// odometer. Read in pages so a quarter of minute fixes never sits in memory
-// as rows twice.
-export async function* positionsCsv(db: Db, truckId: string, from: string, to: string) {
+// odometer. The quarter is the fleet's local days, as in gps-days.csv. Read
+// in pages and yielded page by page, so the caller can stream it.
+export async function* positionsCsv(db: Db, truckId: string, from: string, to: string, zone: string) {
   yield csv([
     ["truck_id", "recorded_at_utc", "latitude", "longitude", "odometer_miles", "speed_mph", "source"],
   ]);
-  const start = new Date(`${from}T00:00:00Z`);
-  const end = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000);
+  // A day either side in UTC covers every zone; localDay picks the quarter.
+  const start = new Date(Date.parse(`${from}T00:00:00Z`) - 86_400_000);
+  const end = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 86_400_000);
   type Cursor = { at: Date; id: number };
   let cursor = null as Cursor | null;
   for (;;) {
@@ -481,17 +508,22 @@ export async function* positionsCsv(db: Db, truckId: string, from: string, to: s
       .orderBy(asc(position.recordedAt), asc(position.id))
       .limit(5000);
     if (!rows.length) return;
-    yield csv(
-      rows.map((r) => [
-        truckId,
-        r.at.toISOString(),
-        r.lat.toFixed(4),
-        r.lng.toFixed(4),
-        r.odometer,
-        r.speed,
-        r.source,
-      ]),
-    );
+    const inQuarter = rows.filter((r) => {
+      const d = localDay(r.at, zone);
+      return d >= from && d <= to;
+    });
+    if (inQuarter.length)
+      yield csv(
+        inQuarter.map((r) => [
+          truckId,
+          r.at.toISOString(),
+          r.lat.toFixed(4),
+          r.lng.toFixed(4),
+          r.odometer,
+          r.speed,
+          r.source,
+        ]),
+      );
     const last = rows.at(-1) as (typeof rows)[number];
     cursor = { at: last.at, id: Number(last.id) };
     if (rows.length < 5000) return;

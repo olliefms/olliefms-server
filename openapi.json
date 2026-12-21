@@ -67934,7 +67934,15 @@
         ],
         "responses": {
           "200": {
-            "description": "text/csv"
+            "description": "The return as CSV",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "400": {
             "description": "A quarter that is not YYYY-Qn (validation)",
@@ -68102,7 +68110,15 @@
         ],
         "responses": {
           "200": {
-            "description": "application/pdf"
+            "description": "The return as PDF",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "400": {
             "description": "A quarter that is not YYYY-Qn (validation)",
@@ -68271,7 +68287,15 @@
         ],
         "responses": {
           "200": {
-            "description": "application/zip"
+            "description": "The audit package (ZIP of CSV files)",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "400": {
             "description": "A quarter that is not YYYY-Qn (validation)",
@@ -68437,7 +68461,15 @@
         ],
         "responses": {
           "200": {
-            "description": "text/csv"
+            "description": "The readings as CSV, streamed",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "400": {
             "description": "A quarter that is not YYYY-Qn (validation)",

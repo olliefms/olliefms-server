@@ -157,7 +157,7 @@ holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `uns
 holders); `trailer.added_by_driver` (`trailerId`, `unitNumber`, `ownerName`; to `assets:write` holders);
 `trailer.moved_by_driver` (`trailerId`, `truckNumber`, `fromTruckNumber`; to `trips:read` holders);
 `invoice.delivery_failed` (`invoiceNumber`, `loadNumber`, `reason`; to `loads:invoice` holders); `ifta.due` (`quarter`,
-`dueOn`, `daysLeft`, `stage` soon|overdue; to `ifta:read` holders while the quarter has no filing);
+`dueOn`, `daysLeft`, `stage` soon|overdue; to `ifta:read` holders while the tenant has an `own` truck and the quarter has no filing; once per stage);
 `settlement.approved` (`number`, `netPay`, `payDate`; to the statement's driver); `settlement.pay_due` (`number`,
 `dueOn`, `netPay`, `driverName`), `escrow.interest_due` and `escrow.return_due` (`accountName`, `balance`, `dueOn`;
 once a day to `driver-settlements:read` holders); `receivables.follow_up` (`reason` follow_up|promise_broken,
@@ -878,9 +878,10 @@ while a rate is missing or when it repeats the latest version); GET
 expected, charged, difference, charges (need expenses:read), figures}]}` for `carrier` trucks, charged being their
 `fuel_tax` expenses. Events `ifta_profile.created|updated`, `ifta_trip_sheet.created|updated`, `ifta_return.filed`,
 shown to `ifta:read`. Exports: GET /v1/ifta/returns/{quarter}/csv|pdf|audit?version= (a filed version, else the
-draft; audit is a ZIP of return.csv, gps-days.csv, crossings.csv, trip-sheets.csv, fuel.csv (with expenses:read) and
-README.txt); GET /v1/ifta/trucks/{id}/positions.csv?quarter= (needs positions:read too: UTC time, lat/lng to 4
-places, odometer).
+draft; audit is a ZIP of return.csv, gps-days.csv, crossings.csv, trip-sheets.csv, fuel.csv (with expenses:read;
+in_return + warnings columns) and README.txt; a filed version's supporting files are current records); GET
+/v1/ifta/trucks/{id}/positions.csv?quarter= (needs positions:read too; fleet-local days, streamed: UTC time, lat/lng
+to 4 places, odometer).
 
 Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:

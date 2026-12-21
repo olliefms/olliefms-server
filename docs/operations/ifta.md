@@ -170,23 +170,36 @@ keeps its quarter's positions past the usual 52 months.
   (the PDF is marked as a draft).
 - `GET /v1/ifta/returns/{quarter}/audit`: a ZIP of CSV files, the records an
   auditor asks for: `return.csv`, `gps-days.csv` (miles per truck, day and
-  jurisdiction, with odometer readings, gaps and jumps), `crossings.csv`,
+  jurisdiction, with odometer readings, gaps and jumps; a day with readings
+  but no miles has a line with no jurisdiction), `crossings.csv`,
   `trip-sheets.csv` and `fuel.csv` (date, seller, state, fuel type,
-  quantity, unit price, amount; receipts are the documents linked to each
-  expense). `fuel.csv` needs `expenses:read`; crossing times and places need
-  `positions:read`.
+  quantity, unit price, amount, and `in_return` with the warnings that left
+  a purchase out, so the file adds up to the return's gallons; DEF and other
+  fuel are listed but never counted; receipts are the documents linked to
+  each expense). `fuel.csv` needs `expenses:read`; crossing times and places
+  need `positions:read`. For a filed version, `return.csv` is as filed and
+  the other files are the records as they stand now (the README says so);
+  the return's changed-since-filed view shows what moved.
 - `GET /v1/ifta/trucks/{id}/positions.csv?quarter=`: a truck's raw GPS
-  readings for the quarter in the fields the record rules name (UTC date and
-  time, latitude and longitude to 4 places, odometer). Needs
-  `positions:read`. Built in memory: a quarter of one-a-minute readings is
-  some 10 MB.
+  readings for the quarter (the fleet's local days, as in `gps-days.csv`) in
+  the fields the record rules name (UTC date and time, latitude and
+  longitude to 4 places, odometer). Needs `positions:read`. Streamed in
+  pages of 5,000 readings, so a quarter of readings every few seconds
+  (well over 100 MB) never sits in memory; a proxy in front must not buffer
+  or time out a long download.
+
+All exports download as attachments.
 
 ## The due-date notice
 
-While a tenant has a profile, the hourly compliance scan raises `ifta.due`
-to every `ifta:read` holder once a day from 06:00 fleet time, while the last
-quarter's return has no filing recorded: once from 15 days before its due
-date, and once after the date passes. Recording the filing stops it.
+While a tenant has a profile and at least one truck with `iftaCoverage`
+`own` (a fleet whose carrier files for every truck owes no return), the
+hourly compliance scan raises `ifta.due` to every `ifta:read` holder, from
+06:00 fleet time, while the last quarter's return has no filing recorded:
+once from 15 days before its due date, and once after the date passes. A
+due date on a Saturday or Sunday moves to the Monday, as IFTA does;
+jurisdiction holidays are not modelled. Each stage is raised once (tenant
+setting `ifta.due.sent`). Recording the filing stops it.
 
 ## Leased owner-operators: checking the carrier's charges
 

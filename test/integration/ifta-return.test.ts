@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { inflateRawSync } from "node:zlib";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { iftaReturn, notification, position, principal } from "../../src/db/schema/index.js";
+import { iftaReturn, notification, position, principal, truck } from "../../src/db/schema/index.js";
 import { haversineMiles } from "../../src/ifta/distance.js";
 import { scanIftaDue } from "../../src/ifta/due.js";
 import { runDistance } from "../../src/ifta/job.js";
@@ -338,24 +339,41 @@ describe("outputs (IF15)", () => {
   });
 
   it("packs the audit records, each to who may see them", async () => {
-    const files = async (h: H) => {
+    const unzip = async (h: H) => {
       const r = await get(h, "/v1/ifta/returns/2026-Q3/audit?version=1");
       expect(r.status).toBe(200);
       expect(r.headers.get("content-type")).toBe("application/zip");
+      expect(r.headers.get("content-disposition")).toMatch(/^attachment; /);
       const buf = Buffer.from(await r.arrayBuffer());
       expect(buf.readUInt32LE(0)).toBe(0x04034b50);
-      // The names, from the central directory.
-      const names: string[] = [];
+      // The entries, from the central directory.
+      const out = new Map<string, string>();
       let at = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
       const count = buf.readUInt16LE(at + 10);
       at = buf.readUInt32LE(at + 16);
       for (let i = 0; i < count; i++) {
         const len = buf.readUInt16LE(at + 28);
-        names.push(buf.subarray(at + 46, at + 46 + len).toString());
+        const name = buf.subarray(at + 46, at + 46 + len).toString();
+        const size = buf.readUInt32LE(at + 20);
+        const local = buf.readUInt32LE(at + 42);
+        const method = buf.readUInt16LE(local + 8);
+        const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+        const data = buf.subarray(start, start + size);
+        out.set(name, (method === 8 ? inflateRawSync(data) : data).toString());
         at += 46 + len + buf.readUInt16LE(at + 30) + buf.readUInt16LE(at + 32);
       }
-      return names;
+      return out;
     };
+    const files = async (h: H) => [...(await unzip(h)).keys()];
+    const mine = await unzip(owner);
+    expect(mine.get("README.txt")).toContain("return.csv is the return as filed");
+    expect(mine.get("fuel.csv")?.split("\r\n")[0]).toMatch(/,in_return,warnings$/);
+    const crossingOf = (m: Map<string, string>) => (m.get("crossings.csv") ?? "").split("\r\n")[1] ?? "";
+    expect(crossingOf(mine)).toMatch(
+      /^IR-\d+,2026-08-0\d,2026-08-0\dT[\d:.]+Z,TN,AR,3\d\.\d{4},-9\d\.\d{4},/,
+    );
+    // Safety: no positions:read, so no crossing time or place.
+    expect(crossingOf(await unzip(safety))).toMatch(/^IR-\d+,2026-08-0\d,,TN,AR,,,/);
     expect(await files(owner)).toEqual([
       "return.csv",
       "gps-days.csv",
@@ -388,10 +406,19 @@ describe("due notice (IF15)", () => {
     await ok(send(owner, "GET", "/v1/notifications"));
     await ok(send(dispatcher, "GET", "/v1/notifications"));
     // Q2 2026 is due 2026-07-31 and was never filed.
+    // A fleet whose every truck is filed for by its carrier owes no return.
+    const owned = await t.db.select({ id: truck.id }).from(truck).where(eq(truck.iftaCoverage, "own"));
+    const ids = owned.map((x) => x.id);
+    await t.db.update(truck).set({ iftaCoverage: "carrier" }).where(inArray(truck.id, ids));
+    expect(await scanIftaDue(t.db, new Date("2026-07-20T18:00:00Z"), 6)).toBe(0);
+    await t.db.update(truck).set({ iftaCoverage: "own" }).where(inArray(truck.id, ids));
     expect(await scanIftaDue(t.db, new Date("2026-07-20T18:00:00Z"), 6)).toBe(1);
     expect(await scanIftaDue(t.db, new Date("2026-07-20T19:00:00Z"), 6)).toBe(0);
+    // Once per stage, not once a day.
+    expect(await scanIftaDue(t.db, new Date("2026-07-21T18:00:00Z"), 6)).toBe(0);
     expect(await scanIftaDue(t.db, new Date("2026-07-10T18:00:00Z"), 6)).toBe(0);
     expect(await scanIftaDue(t.db, new Date("2026-08-02T18:00:00Z"), 6)).toBe(1);
+    expect(await scanIftaDue(t.db, new Date("2026-08-03T18:00:00Z"), 6)).toBe(0);
     // Q3 is filed: nothing about it.
     expect(await scanIftaDue(t.db, new Date("2026-10-25T18:00:00Z"), 6)).toBe(0);
     while (await runner.runOnce()) {}

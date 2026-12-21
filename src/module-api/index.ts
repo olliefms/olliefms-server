@@ -15,7 +15,7 @@
 // The version of this interface. A module names the versions it supports in
 // `coreApi`; until 1.0.0 a minor version may break modules written for an
 // earlier one.
-export const MODULE_API_VERSION = "0.2.0";
+export const MODULE_API_VERSION = "0.3.0";
 
 // --- Settings -------------------------------------------------------------
 
@@ -321,6 +321,71 @@ export type TenancyProvider = {
   resolve(request: TenantRequest, tenants: TenantDirectory): Promise<TenantResolution>;
 };
 
+// --- Factoring backend -----------------------------------------------------
+
+// A file the core hands a factoring backend: the schedule, an invoice, or a
+// document page that goes with the invoice.
+export type FactoringFile = {
+  readonly filename: string;
+  readonly contentType: string;
+  readonly content: Uint8Array;
+};
+
+// A schedule of accounts, submitted through a module (since 0.3.0). The
+// invoices' files are the ones the fleet's customer requires (its packaging:
+// one combined PDF, or each file apart).
+export type FactoringSubmission = {
+  readonly factor: { readonly id: string; readonly name: string };
+  readonly schedule: {
+    readonly id: string;
+    readonly number: number;
+    readonly total: number;
+    readonly pdf: FactoringFile;
+  };
+  readonly invoices: ReadonlyArray<{
+    readonly id: string;
+    readonly invoiceNumber: string;
+    readonly invoicedOn: string;
+    readonly dueOn: string;
+    readonly amount: number;
+    readonly debtor: { readonly name: string; readonly mcNumber: string | null };
+    readonly loadNumbers: readonly string[];
+    readonly files: readonly FactoringFile[];
+  }>;
+};
+
+// One movement a factor reported. `reference` is the factor's own id for it:
+// the core records each reference once per factor, however often it is
+// reported. Funding is not reported here: the fleet records a purchase against
+// its deposit (POST /v1/factoring/schedules/{id}/fund).
+export type FactorReportEntry = {
+  readonly reference: string;
+  readonly kind: "reserve_release" | "chargeback" | "chargeback_fee" | "repurchase" | "other_fee";
+  // Positive, in dollars, to the cent.
+  readonly amount: number;
+  // YYYY-MM-DD.
+  readonly on: string;
+  // The invoice it is about, by the fleet's invoice number, if any.
+  readonly invoiceNumber?: string;
+  readonly note?: string;
+};
+
+// Connects a factoring company's own system (since 0.3.0). A factor names the
+// module that serves it (its `module`); the core calls these from its own jobs,
+// outside any transaction, as the factor's tenant. Throw RetryLater (an error
+// with retryable: true) when the factor's system is down or busy.
+export type FactoringBackend = {
+  // Hands the schedule to the factor. The reference (the factor's batch or
+  // schedule id) is recorded with the submission.
+  submit(submission: FactoringSubmission, ctx: ModuleContext): Promise<{ reference: string | null }>;
+  // The movements the factor reported on or after `since` (YYYY-MM-DD; null:
+  // all it has). Called once a day for each factor the module serves.
+  report?(
+    query: { readonly factor: { readonly id: string; readonly name: string }; readonly since: string | null },
+    ctx: ModuleContext,
+  ): Promise<readonly FactorReportEntry[]>;
+};
+
 export type ModuleDefinition = {
   // Lowercase letters, digits and underscores, starting with a letter, at most
   // 32 characters. Also the schema name (mod_<name>) and the job kind prefix.
@@ -349,6 +414,9 @@ export type ModuleDefinition = {
   jobs?: readonly ModuleJob[];
   commands?: readonly ModuleCommand[];
   tenancy?: TenancyProvider;
+  // Since 0.3.0: submits schedules to, and reads reports from, the factoring
+  // companies whose factor record names this module.
+  factoring?: FactoringBackend;
 };
 
 export type OllieModule = ModuleDefinition & { readonly moduleApi: typeof MODULE_API_VERSION };

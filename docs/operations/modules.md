@@ -155,6 +155,10 @@ back a module only to a version whose migrations match the database: a module's
 schema newer than the module makes `olliefms` commands stop with exit 5, as the
 core's does.
 
+Module interface 0.3.0 (migration 0060, factoring) adds the factoring backend
+and changes nothing else; a module whose `coreApi` is `^0.2.0` must accept
+0.3.0 (for example `^0.3.0`, after checking it) to load.
+
 ## Tenancy
 
 The server keeps every company in one database, separated by a `tenant_id` on
@@ -187,11 +191,25 @@ The column fills itself, so a module's inserts don't name it.
 system's account per tenant, say). `examples/modules/hello/migrations/0001_tenancy.sql`
 converts a module written for interface 0.1.0; its old rows go to the default
 tenant. A module built for 0.1.0 does not load on this server (its `coreApi`
-range must accept 0.2.0).
+range must accept the server's interface version).
 
 One module may also supply the tenancy provider (`tenancy` in its definition):
 it maps each request to a tenant and lists tenants. At most one module may;
 with none, the server serves only the default tenant.
+
+## Factoring backends
+
+A module may connect factoring companies' own systems (interface 0.3.0):
+`factoring: { submit, report? }` in its definition. A factor record that names
+the module (`module` on `/v1/factors`) can then have schedules submitted with
+method `module`. The server calls `submit` from its `factoring.submit` job
+with the schedule PDF and each invoice's files (the invoice and the documents
+its customer requires) and records the reference it returns; `report` is
+called once a day from `factoring.report` and returns the movements the factor
+reported, each recorded once by its reference. Both run as the factor's
+tenant, outside any transaction, and wait while the module is disabled; throw
+`RetryLater` when the factor's system is down. The module never writes the
+core's tables. Details: [factoring](factoring.md).
 
 ## Scopes, events and notifications
 

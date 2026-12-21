@@ -200,6 +200,8 @@ const Definition = z
       )
       .max(100)
       .optional(),
+    // Module interface 0.3.0: a factoring backend (src/factoring/backend.ts).
+    factoring: z.object({ submit: fn, report: fn.optional() }).strict().optional(),
   })
   .strict();
 

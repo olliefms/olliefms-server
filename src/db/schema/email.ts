@@ -33,6 +33,7 @@ export const EMAIL_PURPOSES = [
   "tracking.confirm",
   "invoice",
   "statement",
+  "factoring",
 ] as const;
 export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
 
@@ -44,7 +45,9 @@ export type EmailAttachment =
   | { kind: "invoice-delivery"; deliveryId: string }
   // A customer statement's PDF, kept in customer_statement
   // (src/receivables/statement.ts).
-  | { kind: "customer-statement"; statementId: string };
+  | { kind: "customer-statement"; statementId: string }
+  // A factoring schedule's PDF, kept on the schedule (src/factoring).
+  | { kind: "factoring-schedule"; scheduleId: string };
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 

@@ -12,6 +12,7 @@ import {
   documentPage,
   emailMessage,
   facility,
+  factor,
   type InvoiceDeliveryMethod,
   invoiceDelivery,
   invoiceRendition,
@@ -120,7 +121,25 @@ export async function renderInvoicePdf(db: Pick<Tx, "select">, inv: InvoiceRecor
     inv.billToCountry && inv.billToCountry !== "US" ? inv.billToCountry : null,
     inv.billToMcNumber ? `MC ${inv.billToMcNumber}` : null,
   ].filter((v): v is string => !!v);
-  w.blocks(["Bill to", billTo], ["Remit to", [brand.name]]);
+  // A factored invoice is paid to the factor (FC3).
+  const [assignee] = inv.factorId ? await db.select().from(factor).where(eq(factor.id, inv.factorId)) : [];
+  const remitTo = assignee
+    ? [
+        assignee.remitName ?? assignee.name,
+        assignee.remitLine1,
+        assignee.remitLine2,
+        [assignee.remitCity, [assignee.remitState, assignee.remitPostalCode].filter(Boolean).join(" ")].join(
+          ", ",
+        ),
+        assignee.remitCountry !== "US" ? assignee.remitCountry : null,
+      ].filter((v): v is string => !!v)
+    : [brand.name];
+  w.blocks(["Bill to", billTo], ["Remit to", remitTo]);
+  if (assignee) {
+    w.paragraph(
+      `NOTICE OF ASSIGNMENT: This account has been assigned to ${assignee.name}. Pay only to ${assignee.remitName ?? assignee.name} at the remit-to address above. Payment to anyone else does not discharge this debt.`,
+    );
+  }
   const stopRow = (s: (typeof stops)[number]) => [
     s.type === "pickup" ? "Pickup" : s.type === "delivery" ? "Delivery" : s.type,
     s.name,
@@ -332,6 +351,11 @@ export type SendInput = {
   reference?: string | null | undefined;
   sentOn?: string | undefined;
   note?: string | null | undefined;
+  // Only from a factoring schedule's submission (src/factoring): recorded as
+  // method factoring, carried by email (to the factor) or a portal upload.
+  // module: handed to the factor's module by the factoring.submit job, which
+  // builds the files from the pinned pages as an email would.
+  factoringVia?: "email" | "portal" | "module" | undefined;
 };
 
 export type SendContext = { emailOn: boolean; messageIdDomain: string; today: string };
@@ -350,14 +374,25 @@ export async function sendInvoice(
   if (inv.voidedAt !== null) throw conflict("invoice-void", "The invoice is void");
   const [c] = await tx.select().from(customer).where(eq(customer.id, inv.customerId));
   if (!c) throw new Error("sendInvoice: the invoice's customer is missing");
-  const method: InvoiceDeliveryMethod = input.method ?? deliveryMethodOf(c);
+  // A factored invoice goes to its factor on a schedule (FC4) unless a
+  // method is named to send it anyway.
+  if (input.factoringVia === undefined && input.method === undefined && inv.factorId !== null) {
+    throw conflict(
+      "delivery-by-schedule",
+      "The invoice is assigned to a factor and goes to it on a schedule (POST /v1/factoring/schedules); name a method to send it to the customer anyway",
+    );
+  }
+  const method: InvoiceDeliveryMethod = input.factoringVia
+    ? "factoring"
+    : (input.method ?? deliveryMethodOf(c));
+  const transport = input.factoringVia ?? method;
   if (method === "none") {
     throw conflict(
       "delivery-none",
       "This customer's invoices are a record only and are never sent; send with a method to send this one anyway",
     );
   }
-  if (RESERVED_DELIVERY_METHODS.includes(method)) {
+  if (!input.factoringVia && RESERVED_DELIVERY_METHODS.includes(method)) {
     throw conflict(
       "delivery-unavailable",
       `Sending by ${method} is not available yet; send by email, portal or mail`,
@@ -400,15 +435,20 @@ export async function sendInvoice(
   const base = { invoiceId: inv.id, renditionId: rendition.id, method, createdBy: actor.principalId };
   let row: DeliveryRow;
   let failedNow = false;
-  if (method === "email") {
-    const to = [...new Set((input.to ?? inv.billToEmails).map((a) => a.trim().toLowerCase()))];
-    if (!to.length) {
+  if (transport === "email" || transport === "module") {
+    const to =
+      transport === "module"
+        ? []
+        : [...new Set((input.to ?? inv.billToEmails).map((a) => a.trim().toLowerCase()))];
+    if (transport === "email" && !to.length) {
       throw conflict(
         "no-recipients",
         "The invoice has no email addresses: give `to`, or add the customer's invoice addresses",
       );
     }
-    if (!ctx.emailOn) throw conflict("email-off", "This tenant cannot send email: no SMTP server is set");
+    if (transport === "email" && !ctx.emailOn) {
+      throw conflict("email-off", "This tenant cannot send email: no SMTP server is set");
+    }
     const toSend = await documentsToSend(tx, inv, c);
     const docs = await pagesOf(
       tx,
@@ -443,6 +483,22 @@ export async function sendInvoice(
         note: input.note ?? null,
       })
       .returning()) as [DeliveryRow];
+  } else {
+    [row] = (await tx
+      .insert(invoiceDelivery)
+      .values({
+        ...base,
+        packaging: c.invoiceAttachments,
+        files: fileNames(inv, [], c.invoiceAttachments, new Map()),
+        status: "recorded",
+        reference: input.reference ?? null,
+        sentOn: input.sentOn ?? ctx.today,
+        note: input.note ?? null,
+      })
+      .returning()) as [DeliveryRow];
+  }
+  if (transport === "email") {
+    const to = row.recipients;
     const brand = await getBrand(tx);
     const r = renderEmail(brand, {
       preheader: `Invoice ${inv.invoiceNumber}, ${money(Number(inv.total))}, due ${usDate(inv.dueOn)}`,
@@ -487,19 +543,6 @@ export async function sendInvoice(
         .returning()) as [DeliveryRow];
       failedNow = true;
     }
-  } else {
-    [row] = (await tx
-      .insert(invoiceDelivery)
-      .values({
-        ...base,
-        packaging: c.invoiceAttachments,
-        files: fileNames(inv, [], c.invoiceAttachments, new Map()),
-        status: "recorded",
-        reference: input.reference ?? null,
-        sentOn: input.sentOn ?? ctx.today,
-        note: input.note ?? null,
-      })
-      .returning()) as [DeliveryRow];
   }
   writeEvent(tx, {
     type: `${INVOICE_KIND}.updated`,

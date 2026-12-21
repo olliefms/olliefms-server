@@ -29,6 +29,8 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | `escrow.interest_due` | `driver-settlements:read` holders | an escrow account held money through the last quarter with no interest posted |
   | `escrow.return_due` | `driver-settlements:read` holders | a terminated driver's escrow account still holds money; due back 45 days after termination |
   | `receivables.follow_up` | `revenue-settlements:read` holders (owner, fleet manager, billing) | once a day from 06:00 fleet time, an invoice still owed whose latest collection note's follow-up day has come, or whose promised day has passed; once per note and reason ([receivables](receivables.md)) |
+  | `factoring.recourse_due` | `revenue-settlements:read` holders | once a day from 06:00 fleet time, a funded invoice of a recourse factor still owed and assigned: 15 days before the factor may charge it back (`stage` soon) and from that day (`past`); once per invoice, day and stage ([factoring](factoring.md)) |
+  | `factoring.submit_failed` | `revenue-settlements:read` holders, high urgency | the factor's module gave up submitting a schedule; it is a draft again ([factoring](factoring.md)) |
   | `webhook.disabled` | the webhook's owner (in-app and push only) | one of their webhooks was turned off for failing |
 
   A person reads theirs at `/v1/notifications` and its stream, and chooses

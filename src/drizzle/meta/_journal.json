@@ -421,6 +421,13 @@
       "when": 1797867816923,
       "tag": "0059_receivables",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797870618218,
+      "tag": "0060_factoring",
+      "breakpoints": true
     }
   ]
 }

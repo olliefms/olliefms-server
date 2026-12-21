@@ -19,6 +19,7 @@ import {
 import { missingDocuments } from "../documents/store.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import { factorForCustomer } from "../factoring/assign.js";
 import { fleetToday } from "../fleet/common.js";
 import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
 import {
@@ -102,7 +103,7 @@ const badInput = (detail: string) => new Problem(400, "validation", "Bad Request
 
 const invoiceEvent = (
   tx: Tx,
-  actor: SignedIn,
+  actor: SignedIn | { kind: "system" },
   type: "created" | "updated",
   id: string,
   payload: Record<string, unknown>,
@@ -346,12 +347,14 @@ export async function issueInvoice(
   const invoiceNumber =
     input.invoiceNumber ??
     (original ? await nextSupplementNumber(tx, original) : await nextInvoiceNumber(tx, today));
+  const factorId = await factorForCustomer(tx, billTo.id);
   const [created] = await guardNumber(
     tx
       .insert(invoice)
       .values({
         invoiceNumber,
         kind,
+        factorId,
         supplementsId: original?.id ?? null,
         customerId: billTo.id,
         invoicedOn,
@@ -398,6 +401,7 @@ export async function issueInvoice(
     loadId: loadIds[0],
     loadIds,
     ...(original ? { supplementsId: original.id } : {}),
+    ...(factorId ? { factorId } : {}),
     ...(waived ? { documentsWaived: { reason: waived, missing } } : {}),
   });
   for (const row of rows) {
@@ -445,7 +449,12 @@ export const eachLoadUpdated = async (tx: Tx, actor: SignedIn, loadsWas: LoadRec
 };
 
 // The invoice's update event, with old and new values (src/events/changes.ts).
-export async function invoiceUpdated(tx: Tx, actor: SignedIn, was: InvoiceRecord, changed: string[]) {
+export async function invoiceUpdated(
+  tx: Tx,
+  actor: SignedIn | { kind: "system" },
+  was: InvoiceRecord,
+  changed: string[],
+) {
   const now = await findInvoice(tx, was.id);
   if (!now) throw new Error("invoice update: the invoice is gone");
   invoiceEvent(tx, actor, "updated", was.id, changePayload(INVOICE_KIND, was, now, changed));

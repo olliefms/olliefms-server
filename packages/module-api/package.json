@@ -1,6 +1,6 @@
 {
   "name": "@olliefms/module-api",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The interface an OllieFMS server module is written against: defineModule, settings, jobs, events, connect flows.",
   "license": "Apache-2.0",
   "private": true,

@@ -55,6 +55,10 @@ payment billing recorded.
 - **One invoice paid in full, nothing else to say.** `PUT
   /v1/invoices/{id}/payment {paidOn}` still works, and records a payment
   (method `other`) for the balance.
+- **A factored invoice the customer paid to the factor.** A payment with
+  method `paid_to_factor` for what the factor reports, so the invoice's
+  balance and aging are right; the factor's own movements go in its ledger
+  ([factoring](factoring.md)).
 
 ## Correcting mistakes
 

@@ -10,6 +10,7 @@ import {
   trailer,
   truck,
 } from "../db/schema/index.js";
+import { scanFactoring } from "../factoring/scan.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
@@ -201,6 +202,8 @@ export function complianceScanHandler(db: Db, config: NotificationsConfig, wake?
         raised += await scanSettlements(db, now, SCAN_HOUR);
         // Collections follow-ups (RC11) too.
         raised += await scanReceivables(db, now, SCAN_HOUR);
+        // Factoring recourse notices (FC6) too.
+        raised += await scanFactoring(db, now, SCAN_HOUR);
       });
       if (raised) wake?.();
       await queueComplianceScan(db, nextHour(now));

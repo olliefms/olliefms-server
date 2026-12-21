@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { customerStatement, emailMessage } from "../db/schema/index.js";
+import { customerStatement, emailMessage, factoringSchedule } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
 import { AttachmentsUnbuildable, deliveryAttachments, noteEmailOutcome } from "../invoices/delivery.js";
 import { enqueue } from "../jobs/queue.js";
@@ -144,6 +144,19 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
         filename: `Statement-${st.asOf}.pdf`,
         contentType: "application/pdf",
         content: Buffer.from(st.pdf),
+      });
+      continue;
+    }
+    if (a.kind === "factoring-schedule") {
+      const [sch] = await db
+        .select({ pdf: factoringSchedule.pdf, number: factoringSchedule.scheduleNumber })
+        .from(factoringSchedule)
+        .where(eq(factoringSchedule.id, a.scheduleId));
+      if (!sch?.pdf) return fail("the schedule to attach is gone");
+      attachments.push({
+        filename: `Schedule-${sch.number}.pdf`,
+        contentType: "application/pdf",
+        content: Buffer.from(sch.pdf),
       });
       continue;
     }

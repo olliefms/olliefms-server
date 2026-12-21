@@ -28,7 +28,9 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () =>
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 const money = (name: string) => numeric(name, { precision: 12, scale: 2 });
 
-export const PAYMENT_METHODS = ["check", "ach", "wire", "card", "cash", "other"] as const;
+// paid_to_factor: a factored invoice's debtor paid the factor, as the
+// factor reported (FC6).
+export const PAYMENT_METHODS = ["check", "ach", "wire", "card", "cash", "other", "paid_to_factor"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 // A payment received: one check, ACH or wire, which may pay many invoices.

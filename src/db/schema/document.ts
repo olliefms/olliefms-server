@@ -54,6 +54,10 @@ export const DOCUMENT_TYPES = [
   "medical_card",
   "manual",
   "policy",
+  // Factoring (FC2): a debtor's notice of assignment to a factor, and the
+  // factor's letter releasing it.
+  "notice_of_assignment",
+  "letter_of_release",
   // A picture: a defect, damage, a seal, a load as loaded.
   "photo",
   "other",
@@ -61,10 +65,9 @@ export const DOCUMENT_TYPES = [
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
 // What a customer may require before invoicing: every type but other.
-export const REQUIRABLE_TYPES = DOCUMENT_TYPES.filter((t) => t !== "other" && t !== "photo") as [
-  DocumentType,
-  ...DocumentType[],
-];
+export const REQUIRABLE_TYPES = DOCUMENT_TYPES.filter(
+  (t) => t !== "other" && t !== "photo" && t !== "notice_of_assignment" && t !== "letter_of_release",
+) as [DocumentType, ...DocumentType[]];
 
 // Documents that show money: read only with rates:read as well.
 export const MONEY_DOCUMENT_TYPES: readonly DocumentType[] = [

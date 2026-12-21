@@ -224,6 +224,33 @@ export const NOTIFICATION_TYPES = {
         : `${dollars(d.balance)} owed, due ${str(d.dueOn)}. Last note: ${str(d.note, "none")}`.slice(0, 200),
     path: (_e, d) => `/invoices/${str(d.invoiceId)}`,
   },
+  "factoring.recourse_due": {
+    scopes: [SCOPE.revenueSettlementsRead],
+    webhook: true,
+    urgency: "normal",
+    title: (d) =>
+      d.stage === "past"
+        ? `${str(d.factorName, "The factor")} may now charge back ${str(d.invoiceNumber, "an invoice")}`
+        : `${str(d.invoiceNumber, "An invoice")} reaches recourse with ${str(d.factorName, "the factor")} on ${str(d.recourseOn)}`,
+    body: (d) =>
+      `${str(d.customerName, "The customer")} still owes ${dollars(d.balance)}. Collect it or plan for the chargeback.`.slice(
+        0,
+        200,
+      ),
+    path: (_e, d) => `/invoices/${str(d.invoiceId)}`,
+  },
+  "factoring.submit_failed": {
+    scopes: [SCOPE.revenueSettlementsRead],
+    webhook: true,
+    urgency: "high",
+    title: (d) => `Schedule ${str(d.number)} did not reach ${str(d.factorName, "the factor")}`,
+    body: (d) =>
+      `${str(d.reason, "The factor's system refused it")}. It is a draft again: submit it again.`.slice(
+        0,
+        200,
+      ),
+    path: (e) => `/factoring/schedules/${e.id}`,
+  },
   "webhook.disabled": {
     scopes: [SCOPE.notificationsRead],
     webhook: false,

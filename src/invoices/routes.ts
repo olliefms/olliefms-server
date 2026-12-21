@@ -79,6 +79,10 @@ const Invoice = z
       .nullable()
       .openapi({ description: "The invoice a supplemental one adds to; null for any other kind" }),
     customerId: z.string(),
+    factorId: z.string().nullable().openapi({
+      description:
+        "The factor it is assigned to, whose remit-to it prints (GET /v1/invoices/{id}/factoring); null: paid to the fleet",
+    }),
     invoicedOn: z.string().openapi({ description: "The invoice date, YYYY-MM-DD" }),
     dueOn: z.string().openapi({ description: "YYYY-MM-DD" }),
     paymentTermsDays: z
@@ -609,7 +613,8 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
         }
         if (send === true) {
           await sendInvoice(tx, current, row.id, { method: "email" }, await sendContext(tx));
-        } else if (send === undefined && c?.invoiceAutoSend && method === "email") {
+        } else if (send === undefined && c?.invoiceAutoSend && method === "email" && !row.factorId) {
+          // A factored invoice goes to the factor on a schedule instead.
           // An automatic send that can't go stays a failed sending: the
           // invoice is issued all the same. sendInvoice refuses before it
           // writes anything.

@@ -15,3 +15,8 @@ server repository. A working example: `examples/modules/hello/`.
 Version 0.2.0 adds tenancy: `ctx.tenant()`, the optional `tenancy` provider,
 and the rule that a module's tables carry `tenant_id` with row-level security
 (`docs/operations/modules.md`, "Tenancy").
+
+Version 0.3.0 adds the factoring backend: `factoring` in a definition, with
+`submit` (a schedule of accounts and its files, handed to the factor's system)
+and an optional `report` (the movements the factor reported), and the types
+`FactoringSubmission`, `FactoringFile` and `FactorReportEntry`.

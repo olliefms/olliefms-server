@@ -111,14 +111,14 @@ const paymentEvent = (
 
 // ---- locking ----
 
-type Locked = Map<
+export type Locked = Map<
   string,
   { row: InvoiceRow; was: InvoiceRecord; loadsWas: Awaited<ReturnType<typeof lockedPair>>["loadsWas"] }
 >;
 
 // Lock the invoices (and their loads first), in the order every invoice write
 // uses. Unknown ids are left out of the map.
-async function lockInvoices(tx: Tx, ids: string[]): Promise<Locked> {
+export async function lockInvoices(tx: Tx, ids: string[]): Promise<Locked> {
   const unique = [...new Set(ids)].sort();
   const loadIds = new Set<string>();
   for (const id of unique) for (const l of await loadIdsOf(tx, id)) loadIds.add(l);

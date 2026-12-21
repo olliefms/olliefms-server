@@ -32,6 +32,7 @@ export type InvoiceView = {
   loads: Array<{ id: string; loadNumber: string }>;
   supplements: { id: string; invoiceNumber: string } | null;
   customerId: string;
+  factorId: string | null;
   invoicedOn: string;
   dueOn: string;
   paymentTermsDays: number | null;
@@ -67,6 +68,7 @@ const BASE = fields<InvoiceView>()(
   "loads",
   "supplements",
   "customerId",
+  "factorId",
   "invoicedOn",
   "dueOn",
   "paymentTermsDays",
@@ -107,6 +109,7 @@ function viewOf(row: InvoiceRecord, today: string): InvoiceView {
     loads: row.loads.map((l) => ({ id: l.id, loadNumber: l.loadNumber })),
     supplements: row.supplements,
     customerId: row.customerId,
+    factorId: row.factorId,
     invoicedOn: row.invoicedOn,
     dueOn: row.dueOn,
     paymentTermsDays: row.paymentTermsDays,

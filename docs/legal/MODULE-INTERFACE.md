@@ -8,9 +8,10 @@ released after it.
 
 ## Current designation
 
-Module interface version 0.2.0 (`MODULE_API_VERSION`), from the first release
-of the Program that contains the tenant-aware core (0.1.0 before it, from the
-first release that contains the module host). The Module Interface is:
+Module interface version 0.3.0 (`MODULE_API_VERSION`), from the first release
+of the Program that contains factoring (0.2.0 before it, from the first release
+that contains the tenant-aware core; 0.1.0 before that, from the first release
+that contains the module host). The Module Interface is:
 
 1. **The module API**: the source directory `src/module-api/` of the Program,
    and the `@olliefms/module-api` package built from it (`packages/module-api/`).
@@ -35,15 +36,22 @@ first release that contains the module host). The Module Interface is:
    the SQL functions `public.ollie_current_tenant()` and
    `public.ollie_tenant_visible(uuid)` and the table `public.tenant`, which a
    module's tables reference for their tenant column and row-level security
-   policy (`docs/operations/modules.md`, "Tenancy").
+   policy (`docs/operations/modules.md`, "Tenancy"). Since 0.3.0 also: the
+   factoring backend a module may supply (`ModuleDefinition.factoring`, the
+   `FactoringBackend`, `FactoringSubmission`, `FactoringFile` and
+   `FactorReportEntry` types), what the Program hands it (a schedule of
+   accounts with its invoices' files, and the factor whose reports it reads)
+   and what it hands back (the factor's reference for a submission, and the
+   movements the factor reported), as `docs/operations/factoring.md`
+   documents.
 4. **The generic module routes** `/v1/modules`, which administrators and
    clients use to list, enable, configure and connect modules.
 
 Reading or writing the Program's database outside the module's own schema
 other than as item 3 describes, or loading a module by any means other than
 item 2, is not use of the Module Interface. Backend contracts, which let a
-module replace what a core feature does behind its routes, will be added to
-this designation as each is built.
+module replace what a core feature does behind its routes, are added to this
+designation as each is built: the factoring backend is the first (0.3.0).
 
 Anything not listed here, including every other file under `src/`, is part
 of the Program and not of the Module Interface.

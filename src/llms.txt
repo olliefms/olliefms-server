@@ -646,7 +646,7 @@ emails in one call (409 `delivery-not-email` for other methods); a customer with
 
 Money in (`revenue-settlements:read` to read, `revenue-settlements:write` to write; owner, fleet manager, billing).
 Nothing is deleted: a mistake is reversed or voided and stays. POST /v1/payments `{customerId, method
-check|ach|wire|card|cash|other, reference?, receivedOn, amount, notes?, documentId?, applications?: [{invoiceId,
+check|ach|wire|card|cash|other|paid_to_factor, reference?, receivedOn, amount, notes?, documentId?, applications?: [{invoiceId,
 amount, appliedOn?}], adjustments?: [{invoiceId, kind short_pay|discount|write_off|bad_debt, reason
 rate_dispute|accessorial_denied|detention_denied|lumper_not_reimbursed|late_delivery|damage_claim|quick_pay_discount|missing_documents|other,
 note? (needed for other), amount, adjustedOn?}]}` records one payment and what it pays; the rest stays on account
@@ -676,6 +676,33 @@ makes a statement PDF, kept, and emails it when `send` (409 `email-unavailable`,
 `payment.applied`, `payment.unapplied`, `payment.refunded`, `payment.voided`, `invoice_collection_note.created`,
 `customer_statement.created` go to `revenue-settlements:read`; an invoice whose balance changes writes
 `invoice.updated` (`balance`, and `status` and `payment` when they change).
+
+## Factoring
+
+Factors and schedules (`revenue-settlements:read` / `:write`). GET|POST /v1/factors `{name, remitTo: {name?, line1, line2?,
+city, state, postalCode?, country?}, email?, phone?, portalUrl?, module?, sends? factor_sends|carrier_sends, advanceRate,
+feePercent, reservePercent, recourseDays? (null: non-recourse), isDefault?, notes?}` (409 `name-taken`,
+`module-unavailable`), GET|PATCH /v1/factors/{id}, POST /v1/factors/{id}/archive (409 `factor-in-use` while a schedule is
+not funded). GET|PUT /v1/customers/{id}/factoring `{mode factored|no_buy|direct, factorId?}` (factored without a factor:
+the default one); PUT /v1/customers/{id}/factoring/notices/{factorId} `{sentOn?, acknowledgedOn?, documentId?
+(notice_of_assignment), releasedOn?, releaseDocumentId? (letter_of_release)}` changes only what it names. An invoice
+issued for a factored customer has `factorId`; its PDF prints the factor's remit-to and a notice of assignment; POST
+/v1/invoices/{id}/send without a method is 409 `delivery-by-schedule`. GET|PUT /v1/invoices/{id}/factoring `{factorId|null}`
+(factor, notice, `noticeAcknowledged`, schedule, `fundedOn`, `recourseOn`; 409 `invoice-on-schedule`). GET|POST
+/v1/factoring/schedules `{factorId, invoiceIds?, notes?}` (status draft|submitting|submitted|funded; each invoice
+assigned to that factor, owing, on no other live schedule: 409 `invoice-not-factored`, `invoice-paid`,
+`invoice-on-schedule`), GET /v1/factoring/schedules/{id}, POST …/invoices `{invoiceIds}`, DELETE …/invoices/{invoiceId}
+(draft only, 409 `schedule-state`), POST …/submit `{method email|portal|module, to?, reference?, note?}` (each invoice
+gets a sending with method factoring; module: submitting until the factor's module accepts, `submitError` when it gave
+up), POST …/invoices/{invoiceId}/reject `{reason}` (the invoice is unassigned), POST …/fund `{fundedOn, deposit, lines?:
+[{invoiceId, advance?, fee?, reserve?}], otherFees?, note?}` (advances less fees less other fees must equal the deposit,
+409 `funding-mismatch` with `expected` and `lines`), GET …/pdf. GET /v1/factors/{id}/ledger (`invoiceId`), POST
+/v1/factors/{id}/entries `{kind reserve_release|chargeback|chargeback_fee|repurchase|other_fee, amount, entryOn,
+invoiceId?, note?}` (a chargeback or repurchase unassigns the invoice), POST …/entries/{entryId}/reverse `{entryOn, note?}`
+(once; 409 `entry-reversal`), GET /v1/factors/{id}/summary (`from`, `to`: factored, advanced, fees, chargebacks,
+reserveHeld, costPercent, chargebackPercent, per customer). A debtor's payment to the factor is a payment with method
+`paid_to_factor`. Notifications `factoring.recourse_due` (`stage` soon|past, `recourseOn`) and
+`factoring.submit_failed`. Events `factor.*`, `customer_factoring.updated`, `factoring_schedule.*`, `factor_entry.created`.
 
 ## Expenses
 

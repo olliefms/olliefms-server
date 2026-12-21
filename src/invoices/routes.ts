@@ -79,6 +79,10 @@ const Invoice = z
       .nullable()
       .openapi({ description: "The invoice a supplemental one adds to; null for any other kind" }),
     customerId: z.string(),
+    factorId: z.string().nullable().openapi({
+      description:
+        "The factor it is assigned to, whose remit-to it prints (GET /v1/invoices/{id}/factoring); null: paid to the fleet",
+    }),
     invoicedOn: z.string().openapi({ description: "The invoice date, YYYY-MM-DD" }),
     dueOn: z.string().openapi({ description: "YYYY-MM-DD" }),
     paymentTermsDays: z
@@ -383,14 +387,16 @@ const voidRoute = classifyRoute(
     description:
       "The invoice stays, void, under its number, which is never given out again. Its load is open again, or " +
       "cancelled again if it was a TONU, and can be corrected and invoiced anew. A void invoice is left as it " +
-      `is; a paid one is refused (409 invoice-paid), and so is one a live supplemental invoice adds to (409 invoice-has-supplementals). A void supplemental invoice leaves its lines unbilled, for another. ${IDEMPOTENT}`,
+      `is; a paid one is refused (409 invoice-paid), and so is one a live supplemental invoice adds to (409 invoice-has-supplementals), and so is one offered or sold to a factor (409 invoice-on-schedule). A void supplemental invoice leaves its lines unbilled, for another. ${IDEMPOTENT}`,
     middleware: [requireScope(SCOPE.loadsInvoice)],
     request: { params: InvoiceId, body: { content: json(VoidBody), required: true } },
     responses: {
       200: answer("The invoice as it is now"),
       400: problemResponse("No reason (validation)"),
       404: missing,
-      409: problemResponse("invoice-paid, invoice-has-supplementals, or idempotency-in-progress"),
+      409: problemResponse(
+        "invoice-paid, invoice-has-supplementals, invoice-on-schedule, or idempotency-in-progress",
+      ),
       ...keyResponses,
     },
   }),
@@ -609,7 +615,8 @@ export function mountInvoiceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
         }
         if (send === true) {
           await sendInvoice(tx, current, row.id, { method: "email" }, await sendContext(tx));
-        } else if (send === undefined && c?.invoiceAutoSend && method === "email") {
+        } else if (send === undefined && c?.invoiceAutoSend && method === "email" && !row.factorId) {
+          // A factored invoice goes to the factor on a schedule instead.
           // An automatic send that can't go stays a failed sending: the
           // invoice is issued all the same. sendInvoice refuses before it
           // writes anything.

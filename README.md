@@ -632,6 +632,34 @@ amounts in receivables reports even without `rates:read`. Migration
 setting; statements are emailed through the email sender (see
 [Email and branding](#email-and-branding)). The admin guide:
 [docs/operations/receivables.md](docs/operations/receivables.md).
+
+## Factoring
+
+Factoring companies are records (`/v1/factors`) with their remit-to and the
+terms you expect (advance, fee, reserve, recourse days). A customer is
+factored, no-buy or direct; a factored customer's invoices are assigned to
+the factor when issued, print the factor's remit-to with a notice of
+assignment, and go to the factor on schedules of accounts instead of to the
+customer. A schedule is submitted by email (the schedule PDF and each invoice
+with its required documents), recorded as uploaded to the factor's portal, or
+handed to a module that connects the factor's own system. Funding is recorded
+against the deposit, which must balance to the cent, and writes advance, fee
+and reserve entries to the factor's ledger; reserve releases, chargebacks and
+fees follow, and a chargeback hands the invoice back for direct collection.
+`factoring.recourse_due` warns 15 days before a recourse factor may charge an
+unpaid invoice back. Notices of assignment are tracked per customer and
+factor, and each factor has a cost summary (what factoring really costs, per
+customer).
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read factors, schedules, the ledger (`revenue-settlements:read`) | yes | yes | no | yes | no | no |
+| Set up factoring, build, submit and fund schedules, ledger entries (`revenue-settlements:write`) | yes | yes | no | yes | no | no |
+
+No environment variable. Migration 0060 adds the tables; nothing existing
+changes. A factor's own system is connected through a module with a
+factoring backend (module interface 0.3.0, see [Modules](docs/operations/modules.md)).
+The admin guide: [docs/operations/factoring.md](docs/operations/factoring.md).
 ## Trips
 
 A trip is one run of a truck and its driver (or team) through a list of stops

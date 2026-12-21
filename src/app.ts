@@ -41,6 +41,7 @@ import { mountBrandAssets, mountEmailRoutes } from "./email/routes.js";
 import { mountEventRoutes } from "./events/stream.js";
 import { mountExpenseRoutes } from "./expenses/routes.js";
 import { mountFacilityRoutes } from "./facilities/routes.js";
+import { mountFactoringRoutes } from "./factoring/routes.js";
 import { CORS_PATHS, corsFor, foreignOrigin } from "./http/cors.js";
 import { annotateScopes } from "./http/openapiScopes.js";
 import {
@@ -410,6 +411,7 @@ export function buildApp(given: AppDeps) {
   mountLoadRoutes(app, bound);
   mountInvoiceRoutes(app, bound);
   mountReceivablesRoutes(app, bound);
+  mountFactoringRoutes(app, bound);
   mountExpenseRoutes(app, bound);
   mountSettlementRoutes(app, bound);
   mountMaintenanceRoutes(app, bound);

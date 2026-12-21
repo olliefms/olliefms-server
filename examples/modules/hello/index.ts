@@ -18,7 +18,7 @@ export default defineModule({
   publisher: "OG Holdings US, Inc.",
   version: "0.1.0",
   license: "Apache-2.0",
-  coreApi: "^0.2.0",
+  coreApi: "^0.3.0",
   migrations: fileURLToPath(new URL("./migrations", import.meta.url)),
   settings: {
     greeting: setting.string({ description: "What the greet job writes", default: "Hello", maxLength: 100 }),

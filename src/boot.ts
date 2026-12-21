@@ -13,6 +13,7 @@ import { driverProfileIdFor } from "./drivers/store.js";
 import { emailHandler, emailPruneHandler, queueEmailPrune } from "./email/send.js";
 import { createEventBus } from "./events/bus.js";
 import { facilityGeocodeHandler } from "./facilities/geocode.js";
+import { factoringHandlers } from "./factoring/backend.js";
 import { defaultGeocoder } from "./geocoding/geocoder.js";
 import { uuidv7 } from "./ids.js";
 import { createJobRunner, type JobHandler } from "./jobs/runner.js";
@@ -68,6 +69,7 @@ export function jobHandlers(
     trackingTickHandler(db, { config, ...(opts.wake ? { wake: opts.wake } : {}) }),
     trackingWebhookHandler(db, { config }),
     trackingVerifyHandler(db, { config }),
+    ...factoringHandlers(db, { modules: opts.modules, blobs: blobStoreFor(config.documents) }),
   );
   // The modules' own jobs and their event delivery, after the core's. A kind
   // claimed twice fails boot rather than leaving one handler unreachable.

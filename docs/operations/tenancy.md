@@ -217,7 +217,7 @@ default tenant keeps the keys it always used.
 
 ## Several tenants
 
-A tenancy module (`tenancy` in its definition, module interface 0.2.0) maps a
+A tenancy module (`tenancy` in its definition, module interface 0.2.0 or later) maps a
 request to a tenant. Load at most one: two fail boot. A module's own tables
 must carry `tenant_id` and row-level security (`docs/operations/modules.md`,
 "Tenancy"); boot refuses a module whose tables don't.

@@ -991,15 +991,24 @@ term as a new record and keeps the old one as history. The compliance scan
 says when one is about to run out, dispatch refuses a trip while a blocking
 paper (UCR, IFTA licence, 2290, auto liability) has run out, and warns of the
 rest, including a stop in a weight-distance state with no permit on file.
+A company policy can list the units and drivers it covers, loads carry a
+cargo value and a hazmat flag, and customers their insurance requirements;
+dispatch warns of a unit off the schedule, an owner-operator without their
+own cover, freight worth more than the cargo cover, hazmat without a
+registration or an endorsed driver, and a customer requirement not met. A
+policy's certificate of insurance can be emailed to a customer, or asked of
+the agent, from the policy.
 
 | | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
 |---|---|---|---|---|---|---|
 | Read records (`compliance:read`) | yes | yes | yes | no | yes | no |
-| Create, change, renew, archive (`compliance:write`) | yes | yes | no | no | yes | no |
+| Create, change, renew, archive, schedules, certificates (`compliance:write`) | yes | yes | no | no | yes | no |
 
-No settings of its own (`COMPLIANCE_NOTICE_DAYS` sets the reminders).
-Migration 0061 adds the tables, a document link kind and an `insurance`
-expense category. The admin guide:
+No settings of its own (`COMPLIANCE_NOTICE_DAYS` sets the reminders; sending
+certificates needs email). Migration 0061 adds the tables, a document link
+kind and an `insurance` expense category; 0062 adds schedules, customer
+requirements, the load's cargo value and hazmat flag, the
+`certificate_of_insurance` document type and the `certificate` email purpose. The admin guide:
 [docs/operations/compliance.md](docs/operations/compliance.md).
 
 ## Modules

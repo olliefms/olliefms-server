@@ -435,6 +435,13 @@
       "when": 1797873759416,
       "tag": "0061_compliance_records",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797875608867,
+      "tag": "0062_insurance_depth",
+      "breakpoints": true
     }
   ]
 }

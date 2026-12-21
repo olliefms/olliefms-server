@@ -180,7 +180,12 @@ describe("trips", () => {
       name: "Google Fort Worth",
       timezone: "America/Chicago",
       appointmentStart: "2026-12-04T15:00:00-06:00",
-      load: { id: l.id, loadNumber: l.loadNumber, specialInstructions: "Call 30 minutes out." },
+      load: {
+        id: l.id,
+        loadNumber: l.loadNumber,
+        hazmat: false,
+        specialInstructions: "Call 30 minutes out.",
+      },
       loadStop: { reference: "PU-1" },
     });
     // The load stop's label stands in for the facility's name.
@@ -204,7 +209,12 @@ describe("trips", () => {
     expect((list.items as Rec[]).map((r) => r.id)).toContain(trip.id);
     // The load itself: its number and instructions only.
     const seen = await ok(send(driverUser, "GET", `/v1/loads/${l.id}`));
-    expect(seen).toEqual({ id: l.id, loadNumber: l.loadNumber, specialInstructions: "Call 30 minutes out." });
+    expect(seen).toEqual({
+      id: l.id,
+      loadNumber: l.loadNumber,
+      hazmat: false,
+      specialInstructions: "Call 30 minutes out.",
+    });
     // Someone else's trip and load are not found.
     await refused(send(otherDriverUser, "GET", `/v1/trips/${trip.id}`), 404, "not-found");
     await refused(send(otherDriverUser, "GET", `/v1/loads/${l.id}`), 404, "not-found");
@@ -627,6 +637,7 @@ describe("trips", () => {
     expect(await ok(send(headers, "GET", `/v1/loads/${l.id}`))).toEqual({
       id: l.id,
       loadNumber: l.loadNumber,
+      hazmat: false,
       specialInstructions: "Call 30 minutes out.",
     });
     const shown = await ok(send(headers, "GET", `/v1/trips/${trip.id}/stops`));

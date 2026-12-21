@@ -39,7 +39,7 @@ export type TripStopView = {
   appointmentStart: string | null;
   appointmentEnd: string | null;
   unscheduled: boolean;
-  load: { id: string; loadNumber: string; specialInstructions: string | null } | null;
+  load: { id: string; loadNumber: string; specialInstructions: string | null; hazmat: boolean } | null;
   loadStop: { id: string; reference: string | null; label: string | null; notes: string | null } | null;
   notes: string | null;
   eta: string | null;
@@ -433,6 +433,7 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
           id: s.loadStop.loadId,
           loadNumber: s.loadStop.loadNumber,
           specialInstructions: s.loadStop.specialInstructions,
+          hazmat: s.loadStop.hazmat,
         }
       : null,
     loadStop:

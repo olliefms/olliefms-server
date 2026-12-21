@@ -13,6 +13,8 @@ import {
   type CoverageType,
 } from "../db/schema/index.js";
 import { findDocument } from "../documents/store.js";
+import { emailAvailable, emailDomain } from "../email/send.js";
+import { writeEvent } from "../events/journal.js";
 import { fleetToday } from "../fleet/common.js";
 import {
   authorityFor,
@@ -26,12 +28,15 @@ import {
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { notFound, Problem } from "../http/problems.js";
 import { presentCompliance } from "../policy/compliance.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadDocument } from "../policy/documents.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { catalog, HOLDER_KINDS } from "./catalog.js";
+import { requestCertificate, sendCertificate } from "./certificates.js";
+import { checkRequirements, customerExists, requirementsOf, setRequirements } from "./insurance.js";
+import { addToSchedule, listSchedule, removeFromSchedule, type ScheduleEntry } from "./schedule.js";
 import {
   type Clock,
   type ComplianceFields,
@@ -53,7 +58,7 @@ const day = (description: string) =>
     .string()
     .date()
     .openapi({ description: `${description}, YYYY-MM-DD` });
-const amount = z.number().min(0).max(1_000_000_000_000).multipleOf(0.01).nullable();
+const amount = z.number().min(0).max(999_999_999_999.99).multipleOf(0.01).nullable();
 
 // ---- schemas ----
 
@@ -106,6 +111,13 @@ const Record_ = z
           .boolean()
           .nullable()
           .openapi({ description: "The insurer's BMC-91X filing is on file" }),
+        schedulesUnits: z.boolean().openapi({
+          description:
+            "The policy lists the units it covers (/schedule); dispatch warns of a unit not listed",
+        }),
+        schedulesDrivers: z.boolean().openapi({
+          description: "The policy lists the drivers it covers (/schedule); dispatch warns of one not listed",
+        }),
         coverages: z.array(Coverage),
       })
       .nullable(),
@@ -146,8 +158,10 @@ const fieldShapes = {
   agentName: optionalLine(200),
   agentEmail: z.string().trim().max(254).email().nullable(),
   agentPhone: optionalLine(40),
-  premium: amount,
+  premium: z.number().min(0).max(9_999_999_999.99).multipleOf(0.01).nullable(),
   fmcsaFiling: z.boolean().nullable(),
+  schedulesUnits: z.boolean(),
+  schedulesDrivers: z.boolean(),
   notes: multiLine(10_000).nullable(),
   coverages: z
     .array(CoverageBody)
@@ -342,6 +356,268 @@ const renewRoute = route(
   W,
 );
 
+// ---- schedules, certificates and customer requirements (PI16-PI19) ----
+
+const ScheduleEntry_ = z
+  .object({
+    id: z.string(),
+    recordId: z.string(),
+    holder: z.object({ kind: z.enum(HOLDER_KINDS), id: z.string().nullable(), label: z.string() }),
+    statedValue: z.number().nullable().openapi({ description: "US dollars a unit is insured for" }),
+    addedOn: z.string(),
+    removedOn: z.string().nullable().openapi({ description: "Off the schedule from this day" }),
+    createdBy: z.string(),
+    createdAt: z.string().datetime(),
+  })
+  .openapi("ComplianceScheduleEntry");
+const ScheduleBody = z
+  .object({
+    truckId: idField.optional(),
+    trailerId: idField.optional(),
+    driverId: idField.optional(),
+    statedValue: z.number().min(0).max(9_999_999_999.99).multipleOf(0.01).nullable().optional(),
+    addedOn: day("On the schedule from; default today").optional(),
+  })
+  .strict()
+  .openapi("ComplianceScheduleAdd");
+const RemoveBody = z
+  .object({ removedOn: day("Off the schedule from; default today; on addedOn, the entry goes").optional() })
+  .strict();
+const EntryParams = z.object({ id: z.string(), entryId: z.string() });
+
+const email = z.string().trim().max(254).email();
+const SendBody = z
+  .object({
+    to: z.array(email).min(1).max(10),
+    documentId: idField.optional().openapi({
+      description:
+        "A certificate_of_insurance or insurance document linked to the policy; default the newest certificate",
+    }),
+    customerId: idField
+      .optional()
+      .openapi({ description: "Who it is for: the certificate is linked to them too" }),
+    message: multiLine(2_000).optional(),
+  })
+  .strict()
+  .openapi("CertificateSend");
+const RequestBody = z
+  .object({
+    customerId: idField.optional().openapi({
+      description: "The certificate holder: its billing name and address, and its insurance requirements",
+    }),
+    holderName: optionalLine(200).unwrap().optional(),
+    holderAddress: optionalLine(300).unwrap().optional(),
+    additionalInsured: z.boolean().optional().openapi({
+      description:
+        "Ask that the holder be named additional insured; default what the customer's requirements say",
+    }),
+    message: multiLine(2_000).optional(),
+  })
+  .strict()
+  .openapi("CertificateRequest");
+
+const Requirement_ = z
+  .object({
+    type: z.enum(COVERAGE_TYPES),
+    minLimit: amount.openapi({ description: "US dollars per occurrence; null: any limit" }),
+    additionalInsured: z.boolean(),
+  })
+  .openapi("CustomerInsuranceRequirement");
+const RequirementsBody = z
+  .object({ items: z.array(Requirement_.strict()).max(COVERAGE_TYPES.length) })
+  .strict();
+const CheckQuery = z.object({
+  on: day("The day to check; default today").optional(),
+  truckId: idField.optional(),
+  trailerId: idField.optional(),
+  driverId: idField.optional(),
+});
+const Check_ = z
+  .object({
+    customerId: z.string(),
+    on: z.string(),
+    met: z.boolean(),
+    items: z.array(
+      z.object({
+        type: z.enum(COVERAGE_TYPES),
+        minLimit: z.number().nullable(),
+        additionalInsured: z.boolean(),
+        reeferOnly: z.boolean().openapi({ description: "Asked of reefer loads only" }),
+        met: z.boolean(),
+        cover: z
+          .object({
+            recordId: z.string(),
+            label: z.string(),
+            number: z.string().nullable(),
+            limit: z.number().nullable(),
+          })
+          .nullable()
+          .openapi({ description: "The policy that meets it, else the best in force" }),
+      }),
+    ),
+  })
+  .openapi("CustomerInsuranceCheck");
+
+const scheduleRoute = route(
+  {
+    method: "get",
+    path: "/v1/compliance/records/{id}/schedule",
+    operationId: "compliance.schedule.list",
+    summary: "The units and drivers an insurance policy lists",
+    request: { params: Id, query: z.object({ on: day("Only those listed on this day").optional() }) },
+    responses: {
+      200: {
+        description: "Entries, oldest first",
+        content: json(z.object({ items: z.array(ScheduleEntry_) })),
+      },
+      404: missing,
+    },
+  },
+  R,
+);
+const scheduleAddRoute = route(
+  {
+    method: "post",
+    path: "/v1/compliance/records/{id}/schedule",
+    operationId: "compliance.schedule.add",
+    summary: "List a truck, trailer or driver on a policy's schedule",
+    description:
+      "The policy keeps that schedule (schedulesUnits or schedulesDrivers), is live, and does not list it already " +
+      `(409 compliance-state). Dispatch warns of a unit or driver missing from it. ${IDEMPOTENT}`,
+    request: { params: Id, body: { content: json(ScheduleBody), required: true } },
+    responses: {
+      201: { description: "The entry", content: json(ScheduleEntry_) },
+      400: problemResponse("validation"),
+      404: missing,
+      409: problemResponse("compliance-state, or idempotency-in-progress"),
+      ...keyResponses,
+      422: linkProblem,
+    },
+  },
+  W,
+);
+const scheduleRemoveRoute = route(
+  {
+    method: "post",
+    path: "/v1/compliance/records/{id}/schedule/{entryId}/remove",
+    operationId: "compliance.schedule.remove",
+    summary: "Take an entry off a policy's schedule",
+    description: `The entry stays as history, with removedOn. ${IDEMPOTENT}`,
+    request: { params: EntryParams, body: { content: json(RemoveBody), required: true } },
+    responses: {
+      200: { description: "The entry", content: json(ScheduleEntry_) },
+      400: problemResponse("validation"),
+      404: problemResponse("No such policy or entry (not-found)"),
+      409: problemResponse("compliance-state, or idempotency-in-progress"),
+      ...keyResponses,
+    },
+  },
+  W,
+);
+const sendRoute = route(
+  {
+    method: "post",
+    path: "/v1/compliance/records/{id}/certificates/send",
+    operationId: "compliance.certificates.send",
+    summary: "Email a policy's certificate of insurance",
+    description:
+      "Queues one message to each address with the certificate's pages as one PDF. Naming customerId links the " +
+      `certificate to that customer. ${IDEMPOTENT}`,
+    request: { params: Id, body: { content: json(SendBody), required: true } },
+    responses: {
+      202: {
+        description: "Queued",
+        content: json(
+          z.object({ documentId: z.string(), to: z.array(z.string()), customerId: z.string().nullable() }),
+        ),
+      },
+      400: problemResponse("validation"),
+      404: missing,
+      409: problemResponse("compliance-state, email-unavailable, or idempotency-in-progress"),
+      ...keyResponses,
+      422: problemResponse("No certificate linked to the policy, or no such customer (link-unavailable)"),
+    },
+  },
+  W,
+);
+const requestRoute = route(
+  {
+    method: "post",
+    path: "/v1/compliance/records/{id}/certificates/request",
+    operationId: "compliance.certificates.request",
+    summary: "Ask the policy's agent for a certificate of insurance",
+    description:
+      "Emails agentEmail asking for a certificate naming the customer (billing name and address, and what its " +
+      `insurance requirements ask) or the holder given. The reply comes to the fleet's reply-to address. ${IDEMPOTENT}`,
+    request: { params: Id, body: { content: json(RequestBody), required: true } },
+    responses: {
+      202: {
+        description: "Queued",
+        content: json(z.object({ to: z.string(), holderName: z.string(), additionalInsured: z.boolean() })),
+      },
+      400: problemResponse("validation"),
+      404: missing,
+      409: problemResponse("compliance-state, email-unavailable, no-recipients, or idempotency-in-progress"),
+      ...keyResponses,
+      422: problemResponse("No such customer, or no holder named (link-unavailable)"),
+    },
+  },
+  W,
+);
+const customerRoute = <T extends Parameters<typeof createRoute>[0]>(r: T, scope: Scope) =>
+  classifyRoute(createRoute({ tags: ["customers"], ...r, middleware: [requireScope(scope)] }), scoped(scope));
+const requirementsRoute = customerRoute(
+  {
+    method: "get",
+    path: "/v1/customers/{id}/insurance-requirements",
+    operationId: "customers.insuranceRequirements.get",
+    summary: "The insurance a customer asks its carriers for",
+    request: { params: Id },
+    responses: {
+      200: { description: "Requirements", content: json(z.object({ items: z.array(Requirement_) })) },
+      404: problemResponse("No such customer (not-found)"),
+    },
+  },
+  SCOPE.customersRead,
+);
+const requirementsPutRoute = customerRoute(
+  {
+    method: "put",
+    path: "/v1/customers/{id}/insurance-requirements",
+    operationId: "customers.insuranceRequirements.put",
+    summary: "Replace the insurance a customer asks for",
+    description: `Each coverage type once. Dispatch warns when a trip carries this customer's load without it. ${IDEMPOTENT}`,
+    request: { params: Id, body: { content: json(RequirementsBody), required: true } },
+    responses: {
+      200: { description: "Requirements", content: json(z.object({ items: z.array(Requirement_) })) },
+      400: problemResponse("validation"),
+      404: problemResponse("No such customer (not-found)"),
+      409: problemResponse("idempotency-in-progress"),
+      ...keyResponses,
+    },
+  },
+  SCOPE.customersWrite,
+);
+const checkRoute = customerRoute(
+  {
+    method: "get",
+    path: "/v1/customers/{id}/insurance-check",
+    operationId: "customers.insuranceCheck",
+    summary: "Whether the fleet's policies meet a customer's insurance requirements",
+    description:
+      "On a day (default today), counting the company's policies and those of the truck, trailer or driver given.",
+    request: { params: Id, query: CheckQuery },
+    responses: {
+      200: { description: "The check", content: json(Check_) },
+      400: problemResponse("validation"),
+      404: problemResponse("No such customer (not-found)"),
+    },
+  },
+  SCOPE.complianceRead,
+);
+
+const entryBody = (e: ScheduleEntry) => ({ ...e, createdAt: e.createdAt.toISOString() });
+
 type Body = z.infer<typeof Record_>;
 const noSuchRecord = () => notFound("Compliance record not found");
 
@@ -477,5 +753,177 @@ export function mountComplianceRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
       id === null ? undefined : renewComplianceRecord(tx, writerOf(current), id, toFields(input), clock),
     );
     return c.json(body, 201);
+  });
+
+  const runWith = async <T>(
+    c: Context<PrincipalEnv>,
+    method: string,
+    scope: Scope,
+    status: 200 | 201 | 202,
+    work: (tx: Tx, current: SignedIn) => Promise<T | undefined>,
+    gone: () => Error = noSuchRecord,
+  ): Promise<T> => {
+    const p = caller(c);
+    const authority = authorityFor(deps, c, p, scope);
+    const { body } = await replayOrRun(
+      deps.db,
+      c.req.header("idempotency-key"),
+      p,
+      method,
+      c.req.path,
+      async (tx, current) => {
+        const out = await work(tx, current);
+        if (out === undefined) throw gone();
+        return { status, body: out };
+      },
+      authority.config,
+      authority.current,
+    );
+    return body as T;
+  };
+  const emailCtx = async (tx: Tx) => ({
+    emailOn: await emailAvailable(tx, deps.config),
+    messageIdDomain: emailDomain(deps.config),
+  });
+  const noSuchCustomer = () => notFound("Customer not found");
+
+  app.openapi(scheduleRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const { on } = c.req.valid("query");
+    const items = id
+      ? await deps.db.transaction(async (tx) =>
+          (await findComplianceRecord(tx, id, await complianceClock(tx)))
+            ? listSchedule(tx, id, on)
+            : undefined,
+        )
+      : undefined;
+    if (!items) throw noSuchRecord();
+    return c.json({ items: items.map(entryBody) }, 200);
+  });
+
+  app.openapi(scheduleAddRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const input = c.req.valid("json");
+    const body = await runWith(c, "POST", W, 201, async (tx, current) =>
+      id === null
+        ? undefined
+        : addToSchedule(tx, current, id, input, (await complianceClock(tx)).today).then((e) =>
+            e ? entryBody(e) : undefined,
+          ),
+    );
+    return c.json(body, 201);
+  });
+
+  app.openapi(scheduleRemoveRoute, async (c) => {
+    const params = c.req.valid("param");
+    const id = idOf(params.id);
+    const entryId = idOf(params.entryId);
+    const { removedOn } = c.req.valid("json");
+    const body = await runWith(
+      c,
+      "POST",
+      W,
+      200,
+      async (tx, current) =>
+        id === null || entryId === null
+          ? undefined
+          : removeFromSchedule(tx, current, id, entryId, removedOn ?? (await complianceClock(tx)).today).then(
+              (e) => (e ? entryBody(e) : undefined),
+            ),
+      () => notFound("No such policy or schedule entry"),
+    );
+    return c.json(body, 200);
+  });
+
+  app.openapi(sendRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const input = c.req.valid("json");
+    const body = await runWith(c, "POST", W, 202, async (tx, current) =>
+      id === null
+        ? undefined
+        : sendCertificate(tx, current, id, input, {
+            ...(await emailCtx(tx)),
+            today: (await complianceClock(tx)).today,
+            mayRead: writerOf(current).mayAttach,
+          }),
+    );
+    deps.jobs?.wake();
+    return c.json(body, 202);
+  });
+
+  app.openapi(requestRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const input = c.req.valid("json");
+    const body = await runWith(c, "POST", W, 202, async (tx, current) =>
+      id === null ? undefined : requestCertificate(tx, current, id, input, await emailCtx(tx)),
+    );
+    deps.jobs?.wake();
+    return c.json(body, 202);
+  });
+
+  app.openapi(requirementsRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const items = id
+      ? await deps.db.transaction(async (tx) =>
+          (await customerExists(tx, id)) ? requirementsOf(tx, id) : undefined,
+        )
+      : undefined;
+    if (!items) throw noSuchCustomer();
+    return c.json({ items }, 200);
+  });
+
+  app.openapi(requirementsPutRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const { items } = c.req.valid("json");
+    const types = items.map((i) => i.type);
+    if (new Set(types).size !== types.length) {
+      throw new Problem(400, "validation", "Validation Failed", "One or more fields are invalid", {
+        errors: [{ path: "items", message: "each coverage type once" }],
+      });
+    }
+    const body = await runWith(
+      c,
+      "PUT",
+      SCOPE.customersWrite,
+      200,
+      async (tx, current) => {
+        // Locked, so two replacements one after the other never collide.
+        if (id === null || !(await customerExists(tx, id, true))) return undefined;
+        const before = await requirementsOf(tx, id);
+        await setRequirements(tx, id, items);
+        const after = await requirementsOf(tx, id);
+        if (JSON.stringify(before) !== JSON.stringify(after)) {
+          writeEvent(tx, {
+            type: "customer.insurance_requirements_changed",
+            entityKind: "customer",
+            entityId: id,
+            actor: current,
+            payload: { before, after },
+          });
+        }
+        return { items: after };
+      },
+      noSuchCustomer,
+    );
+    return c.json(body, 200);
+  });
+
+  app.openapi(checkRoute, async (c) => {
+    const id = idOf(c.req.valid("param").id);
+    const q = c.req.valid("query");
+    const result = id
+      ? await deps.db.transaction(async (tx) => {
+          if (!(await customerExists(tx, id))) return undefined;
+          const on = q.on ?? (await complianceClock(tx)).today;
+          const items = await checkRequirements(tx, id, on, {
+            truckId: q.truckId ?? null,
+            trailerIds: q.trailerId ? [q.trailerId] : [],
+            driverIds: q.driverId ? [q.driverId] : [],
+          });
+          return { customerId: id, on, met: items.every((i) => i.met), items };
+        })
+      : undefined;
+    if (!result) throw noSuchCustomer();
+    return c.json(result, 200);
   });
 }

@@ -125,6 +125,8 @@ export type LoadInput = {
   pieceCount?: number | null | undefined;
   equipmentType?: string | null | undefined;
   miles?: number | null | undefined;
+  cargoValue?: number | null | undefined;
+  hazmat?: boolean | undefined;
   specialInstructions?: string | null | undefined;
   notes?: string | null | undefined;
   tags?: string[] | undefined;
@@ -142,6 +144,8 @@ export type LoadPatch = {
   pieceCount?: number | null | undefined;
   equipmentType?: string | null | undefined;
   miles?: number | null | undefined;
+  cargoValue?: number | null | undefined;
+  hazmat?: boolean | undefined;
   specialInstructions?: string | null | undefined;
   notes?: string | null | undefined;
   tags?: string[] | undefined;
@@ -159,6 +163,7 @@ const PLAIN = [
   "weightLbs",
   "pieceCount",
   "equipmentType",
+  "hazmat",
   "specialInstructions",
   "notes",
 ] as const;
@@ -237,6 +242,7 @@ export const cents = (amount: number | string) => Math.round(Number(amount) * 10
 const amountColumn = (amount: number) => (cents(amount) / 100).toFixed(2);
 
 const milesColumn = (miles: number | null) => (miles === null ? null : miles.toFixed(1));
+const moneyColumn = (amount: number | null) => (amount === null ? null : amount.toFixed(2));
 const sameMiles = (a: string | null, b: string | null) =>
   (a === null ? null : Number(a)) === (b === null ? null : Number(b));
 
@@ -666,6 +672,8 @@ export async function createLoad(
         pieceCount: input.pieceCount ?? null,
         equipmentType: input.equipmentType ?? null,
         miles: milesColumn(input.miles ?? null),
+        cargoValue: moneyColumn(input.cargoValue ?? null),
+        hazmat: input.hazmat ?? false,
         specialInstructions: input.specialInstructions ?? null,
         notes: input.notes ?? null,
         tags: input.tags ?? [],
@@ -717,6 +725,10 @@ export async function updateLoad(
   if (patch.miles !== undefined && !sameMiles(milesColumn(patch.miles), before.miles)) {
     next.miles = milesColumn(patch.miles);
     changed.push("miles");
+  }
+  if (patch.cargoValue !== undefined && !sameMiles(moneyColumn(patch.cargoValue), before.cargoValue)) {
+    next.cargoValue = moneyColumn(patch.cargoValue);
+    changed.push("cargoValue");
   }
   if (patch.tags !== undefined && patch.tags.join("\u0000") !== before.tags.join("\u0000")) {
     next.tags = patch.tags;

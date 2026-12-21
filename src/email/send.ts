@@ -8,6 +8,7 @@ import { enqueue } from "../jobs/queue.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { asSystem } from "../tenancy/context.js";
 import { getBrand, logoBytes } from "./brand.js";
+import { documentAttachments } from "./documentPdf.js";
 import { getTenantSmtp, openTenantPassword } from "./settings.js";
 import { addSuppression, EMAIL_JOB, EMAIL_MAX_ATTEMPTS, findMessage, pruneMessages } from "./store.js";
 import {
@@ -128,6 +129,19 @@ export async function sendQueuedEmail(db: Db, deps: EmailDeps, id: string, attem
         if (err instanceof AttachmentsUnbuildable)
           return fail(`the attachments could not be built: ${err.message}`);
         // The blob store not answering: try again later.
+        const why = `the attachments could not be read: ${(err as Error).message}`;
+        await finish(db, m.id, { attempts: sql`${emailMessage.attempts} + 1`, lastError: why });
+        throw new RetryableJobError(why, RETRY_SCHEDULE_MS[Math.min(attempt, RETRY_SCHEDULE_MS.length) - 1]);
+      }
+      continue;
+    }
+    if (a.kind === "document") {
+      if (!deps.blobs) return fail("this server cannot read documents to attach");
+      try {
+        attachments.push(...(await documentAttachments(deps.blobs, a.filename, a.pages)));
+      } catch (err) {
+        if (err instanceof AttachmentsUnbuildable)
+          return fail(`the attachments could not be built: ${err.message}`);
         const why = `the attachments could not be read: ${(err as Error).message}`;
         await finish(db, m.id, { attempts: sql`${emailMessage.attempts} + 1`, lastError: why });
         throw new RetryableJobError(why, RETRY_SCHEDULE_MS[Math.min(attempt, RETRY_SCHEDULE_MS.length) - 1]);

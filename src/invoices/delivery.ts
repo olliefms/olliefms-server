@@ -724,7 +724,7 @@ export async function deliveryAttachments(
 // An image on a letter page inside a half-inch margin, turned upright by
 // its EXIF orientation (3: upside down, 6: turned right, 8: turned left;
 // mirrored forms are turned the same way).
-function placeImage(page: PDFPage, img: PDFImage, orientation: number) {
+export function placeImage(page: PDFPage, img: PDFImage, orientation: number) {
   const turn =
     orientation === 3 || orientation === 4
       ? 180

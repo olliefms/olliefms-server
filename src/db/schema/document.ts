@@ -49,6 +49,8 @@ export const DOCUMENT_TYPES = [
   "permit",
   "registration",
   "insurance",
+  // A certificate of insurance (an ACORD 25), for a customer or a broker (PI19).
+  "certificate_of_insurance",
   "inspection",
   "ifta",
   "license",

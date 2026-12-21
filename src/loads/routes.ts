@@ -137,6 +137,13 @@ const Load = z
       .nullable()
       .openapi({ description: "The trailer type the load needs" }),
     miles: z.number().nullable().openapi({ description: "As entered; nothing recomputes it" }),
+    cargoValue: z.number().nullable().openapi({
+      description: "What the freight is worth; dispatch warns when it is more than the cargo cover",
+    }),
+    hazmat: z.boolean().openapi({
+      description:
+        "Placarded hazardous materials; dispatch warns without a hazmat registration or a driver with the H or X endorsement",
+    }),
     specialInstructions: z.string().nullable().openapi({ description: "For the driver" }),
     notes: z.string().nullable().openapi({ description: "For the office only" }),
     tags: z.array(z.string()),
@@ -315,6 +322,13 @@ const loadFields = {
     .max(9_999_999)
     .refine((n) => Math.abs(Math.round(n * 10) - n * 10) < 1e-6, "at most one decimal place")
     .nullable(),
+  cargoValue: z
+    .number()
+    .min(0)
+    .max(9_999_999_999.99)
+    .refine((n) => Math.abs(Math.round(n * 100) - n * 100) < 1e-6, "at most two decimal places")
+    .nullable(),
+  hazmat: z.boolean(),
   specialInstructions: multiLine(10_000).nullable(),
   notes: multiLine(10_000).nullable(),
   tags,
@@ -336,6 +350,8 @@ const CreateBody = z
     pieceCount: loadFields.pieceCount.optional(),
     equipmentType: loadFields.equipmentType.optional(),
     miles: loadFields.miles.optional(),
+    cargoValue: loadFields.cargoValue.optional(),
+    hazmat: loadFields.hazmat.optional(),
     specialInstructions: loadFields.specialInstructions.optional(),
     notes: loadFields.notes.optional(),
     tags: loadFields.tags.optional(),
@@ -362,6 +378,8 @@ const PatchBody = z
     pieceCount: loadFields.pieceCount.optional(),
     equipmentType: loadFields.equipmentType.optional(),
     miles: loadFields.miles.optional(),
+    cargoValue: loadFields.cargoValue.optional(),
+    hazmat: loadFields.hazmat.optional(),
     specialInstructions: loadFields.specialInstructions.optional(),
     notes: loadFields.notes.optional(),
     tags: loadFields.tags.optional(),

@@ -34,6 +34,7 @@ export const EMAIL_PURPOSES = [
   "invoice",
   "statement",
   "factoring",
+  "certificate",
 ] as const;
 export type EmailPurpose = (typeof EMAIL_PURPOSES)[number];
 
@@ -47,7 +48,14 @@ export type EmailAttachment =
   // (src/receivables/statement.ts).
   | { kind: "customer-statement"; statementId: string }
   // A factoring schedule's PDF, kept on the schedule (src/factoring).
-  | { kind: "factoring-schedule"; scheduleId: string };
+  | { kind: "factoring-schedule"; scheduleId: string }
+  // A document's pages as they were when the message was queued, merged into
+  // one PDF (src/email/documentPdf.ts).
+  | {
+      kind: "document";
+      filename: string;
+      pages: Array<{ sha256: string; mediaType: string }>;
+    };
 
 const listOf = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(", "));
 

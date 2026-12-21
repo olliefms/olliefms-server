@@ -14,6 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { crewOf, rosterAt } from "../assets/store.js";
+import { insuranceWarnings } from "../compliance/insurance.js";
 import { lapsedRecords, complianceWarnings as recordWarnings } from "../compliance/store.js";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
@@ -106,6 +107,7 @@ export type TripStopRecord = TripStopRow & {
     loadNumber: string;
     loadStatus: string;
     specialInstructions: string | null;
+    hazmat: boolean;
     reference: string | null;
     label: string | null;
     notes: string | null;
@@ -303,6 +305,7 @@ const stopColumns = {
   loadNumber: load.loadNumber,
   loadStatus: load.status,
   specialInstructions: load.specialInstructions,
+  hazmat: load.hazmat,
   facilityId: facility.id,
   facilityName: facility.name,
   facilityCity: facility.city,
@@ -334,6 +337,7 @@ async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripS
             loadNumber: r.loadNumber,
             loadStatus: r.loadStatus,
             specialInstructions: r.specialInstructions,
+            hazmat: r.hazmat ?? false,
             reference: r.loadStopReference,
             label: r.loadStopLabel,
             notes: r.loadStopNotes,
@@ -838,24 +842,30 @@ async function complianceWarnings(tx: Tx, row: TripRecord): Promise<string[]> {
   const live = row.stops.filter((s) => s.skippedAt === null);
   const first = live.find((s) => s.plannedStart ?? s.plannedEnd);
   const firstAt = first ? ((first.plannedStart ?? first.plannedEnd) as Date) : null;
+  const on = {
+    tripId: row.id,
+    truckId: row.truckId,
+    trailerIds: row.trailers.map((t) => t.id),
+    driverIds: ownersOf(row).driverIds,
+  };
+  const firstDay =
+    first && firstAt ? new Intl.DateTimeFormat("en-CA", { timeZone: first.zone }).format(firstAt) : null;
+  const today = await fleetToday(tx, new Date());
   const records = await recordWarnings(
     tx,
+    on,
     {
-      tripId: row.id,
-      truckId: row.truckId,
-      trailerIds: row.trailers.map((t) => t.id),
-      driverIds: ownersOf(row).driverIds,
-    },
-    {
-      firstDay:
-        first && firstAt ? new Intl.DateTimeFormat("en-CA", { timeZone: first.zone }).format(firstAt) : null,
+      firstDay,
       lastDay,
       states: stopStates(live),
       truckLabel: row.truck ? `Truck ${row.truck.unitNumber}` : null,
     },
-    await fleetToday(tx, new Date()),
+    today,
   );
-  return [...expiring, ...overdue, ...records];
+  // Insurance: schedules, owner-operators, cargo value, hazmat, customers (PI16-PI18).
+  const from = firstDay && firstDay > today ? firstDay : today;
+  const insurance = await insuranceWarnings(tx, on, from, lastDay > from ? lastDay : from);
+  return [...expiring, ...overdue, ...records, ...insurance];
 }
 
 // Refuses a previous trip that is this trip, a cancelled one, or one whose

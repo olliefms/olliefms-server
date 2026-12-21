@@ -17,7 +17,7 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   | `check_call.delayed`, `check_call.issue` | the office | a check call says delayed or issue |
   | `trip.dispatched` | the trip's drivers (never a truck device) | the trip is dispatched |
   | `trip.changed` | those who had the trip | a held trip is undispatched, cancelled, TONU'd, or its stops change |
-  | `compliance.expiring` | `compliance:read` holders, and the driver for their own licence and medical card | a licence, medical card, truck or trailer inspection or registration is `COMPLIANCE_NOTICE_DAYS` from running out |
+  | `compliance.expiring` | `compliance:read` holders, and the driver for their own licence, medical card and papers | a licence, medical card, truck or trailer inspection or registration, or a permit, filing or insurance policy (docs/operations/compliance.md), is `COMPLIANCE_NOTICE_DAYS` from running out |
   | `maintenance.due` | `maintenance:read` holders (owner, fleet manager, dispatcher, safety) | once a day from 06:00 fleet time, a program service on a truck or trailer is due soon or overdue; once per state until a record completes it ([maintenance](maintenance.md)) |
   | `maintenance.defect_reported` | `maintenance:read` holders | a driver or truck device reported a defect; high urgency, "Unsafe" in the title when it is ([maintenance](maintenance.md#defects-from-the-road)) |
   | `trailer.added_by_driver` | `assets:write` holders | a driver added a trailer the fleet had not recorded while hooking it; check it and clear `needsReview` ([drivers and assets](drivers-and-assets.md#drivers-hooking-trailers)) |

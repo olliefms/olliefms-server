@@ -37,6 +37,8 @@ export const EXPENSE_CATEGORIES = [
   "parts",
   "supplies",
   "permit",
+  // A premium paid (PI3): the policy itself is a compliance record.
+  "insurance",
   "wash",
   "other",
 ] as const;

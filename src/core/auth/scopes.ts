@@ -104,7 +104,6 @@ export type ReservedRef =
   | "R25"
   | "post-parity"
   | "BACKFILL #396"
-  | "BACKFILL #399"
   | "BACKFILL #402";
 
 export type ScopeDef = {
@@ -373,13 +372,13 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
     reach: "own",
   },
   [SCOPE.complianceRead]: {
-    description: "Unmask a driver's date of birth and licence number; read permits and insurance records",
+    description:
+      "Unmask a driver's date of birth and licence number; read permits, filings and insurance records",
     reach: "all",
   },
   [SCOPE.complianceWrite]: {
-    description: "Create and update permits and insurance records",
+    description: "Create, update, renew and archive permits, filings and insurance records",
     reach: "all",
-    reserved: "BACKFILL #399",
   },
 
   // Backfill domains

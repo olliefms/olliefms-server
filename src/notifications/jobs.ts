@@ -1,4 +1,5 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { COMPLIANCE_KIND, recordsToScan } from "../compliance/store.js";
 import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
 import {
@@ -66,7 +67,7 @@ const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 
 type Item = {
-  kind: typeof DRIVER_KIND | "truck" | "trailer";
+  kind: typeof DRIVER_KIND | "truck" | "trailer" | typeof COMPLIANCE_KIND;
   id: string;
   subject: string;
   field: string;
@@ -144,8 +145,27 @@ async function items(db: Db): Promise<Item[]> {
       });
     }
   }
+  // Permits, filings and policies nothing replaces yet (PI12).
+  const zones = new Map(
+    (await db.select({ id: terminal.id, tz: terminal.timezone }).from(terminal)).map((r) => [r.id, r.tz]),
+  );
+  for (const r of await recordsToScan(db)) {
+    out.push({
+      kind: COMPLIANCE_KIND,
+      id: r.id,
+      subject: r.subject,
+      field: "expiresOn",
+      itemLabel: r.itemLabel,
+      expiresOn: r.expiresOn,
+      zone: (r.terminalId && zones.get(r.terminalId)) || fallback,
+      driverId: r.driverId,
+    });
+  }
   return out;
 }
+
+const pathOf = (i: Item) =>
+  i.kind === COMPLIANCE_KIND ? `/compliance/records/${i.id}` : `/${i.kind}s/${i.id}`;
 
 // Raises compliance.expiring for each date that is exactly one of the notice
 // days away, once a local day per time zone, from SCAN_HOUR local time on.
@@ -171,7 +191,7 @@ export async function scanCompliance(db: Db, config: NotificationsConfig, now = 
           itemLabel: i.itemLabel,
           expiresOn: i.expiresOn,
           daysLeft,
-          path: `/${i.kind}s/${i.id}`,
+          path: pathOf(i),
         },
         // Licence and medical card go to the driver too.
         target: { kind: "compliance", driverId: i.driverId },

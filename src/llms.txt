@@ -150,7 +150,7 @@ a service, never a truck device. The server raises these types, each naming the 
 `stop.running_late` (a stop's ETA past its appointment by RUNNING_LATE_NOTIFY_MINUTES), `check_call.delayed` and
 `check_call.issue` (to whoever reads every trip); `trip.dispatched` and `trip.changed` (`change`: undispatched,
 cancelled, tonu or stops; to the trip's drivers); `compliance.expiring` (`daysLeft`; to
-`compliance:read` holders and the driver for their own licence and medical card); `expense.reviewed`
+`compliance:read` holders and the driver for their own licence, medical card and compliance records); `expense.reviewed`
 (`disposition`, `approvedAmount`, `note`; to whoever submitted it, when someone else reviewed); `maintenance.due`
 (`unitId`, `serviceName`, `state` due_soon|overdue, `dueOn`, `dueAtMiles`; once a day to `maintenance:read`
 holders); `maintenance.defect_reported` (`defectId`, `subject`, `category`, `unsafe`; to `maintenance:read`
@@ -497,8 +497,9 @@ to be scheduled. A trip answers `unscheduledStops`; dispatch is refused while it
 `status` is generated: `assigned` with a truck and a driver; PUT /v1/trips/{id}/dispatch (409 `trip-state` without
 stops or assignment; 409 `on-another-trip` when its truck, drivers or trailers are on another dispatched or in-transit
 trip; asset-unavailable, driver-unavailable, load-cancelled; 409 `compliance-expired`, with `expired`, when a
-driver's licence or medical card or the truck's or a trailer's inspection or registration ran out before today; a
-date that runs out before the last stop dispatches with a `warnings` list); DELETE /v1/trips/{id}/dispatch undoes it until a stop
+driver's licence or medical card or the truck's or a trailer's inspection or registration ran out before today, or a
+compliance record with enforcement block that bears on the trip ran out with nothing in force today; a
+date that runs out before the last stop, a warn record run out, or a stop in a weight-distance state with no permit dispatches with a `warnings` list); DELETE /v1/trips/{id}/dispatch undoes it until a stop
 is reached. Departing the first pickup makes it `in_transit` (`startedAt`); departing or skipping every stop, the
 last not a waypoint, makes it `delivered` (`deliveredAt`), and then the one assigned trip naming it as
 `previousTripId` with the same truck or driver is dispatched if it can be. PUT /v1/trips/{id}/completion closes a
@@ -808,6 +809,25 @@ lists each unit's services with `lastDone`, `dueOn`, `dueAtMiles`, `dueAtEngineH
 naming records, with a truck's `miles` over the period and `costPerMile`. Dispatch warns of overdue services. Events
 `maintenance.created|updated|completed|cancelled|reopened|deleted` and `maintenance_program.created|updated`, shown to
 `maintenance:read`.
+
+## Compliance records
+
+Permits, filings and insurance policies. GET /v1/compliance/types (`compliance:read`) lists the catalog: `{kind
+permit|filing|insurance, type, label, holders, carryInCab, enforcement block|warn, forTrip, requiredIn}`. GET
+/v1/compliance/records (cursor pages, oldest first; filters `kind`, `type`, `status`, `company=true`, `truckId`,
+`trailerId`, `driverId`, `tripId`, `expiresBy`, `archived=false|true|any`) and GET /v1/compliance/records/{id} need
+`compliance:read`. A record: `{id, kind, type, name?, label, number?, issuer?, jurisdictions, holder: {kind
+company|truck|trailer|driver, id?, label}, tripId?, validFrom?, expiresOn?, status
+pending|active|expiring|expired|renewed|archived, carryInCab, enforcement, renewedFromId?, renewedById?, insurance:
+{namedInsured?, agentName?, agentEmail?, agentPhone?, premium?, fmcsaFiling?, coverages: [{type, limit?, aggregate?,
+deductible?}]}? (insurance only), notes?, documentIds, archived}`. POST /v1/compliance/records (`compliance:write`,
+Idempotency-Key) `{kind, type, truckId?|trailerId?|driverId? (at most one, as the type allows, fixed), ...}`; `other`
+needs `name`; 422 `link-unavailable` for a missing or archived holder, trip or document. PATCH changes what it names
+(`archived: true` archives). POST /v1/compliance/records/{id}/renew `{expiresOn?, validFrom? (default the day after the
+old one runs out), number?, ...}` makes a new record naming the old one; 409 `compliance-state` when archived or already
+renewed. Status is derived on the fleet's today: `renewed` once run out with a later live record of the same paper and
+holder; `expiring` within the longest COMPLIANCE_NOTICE_DAYS. Events `compliance_record.created|updated`, shown to
+`compliance:read`; the compliance scan raises `compliance.expiring` for records.
 
 Every create, change and delete of a terminal, facility, driver, truck, trailer, customer, load or invoice writes an event
 (`terminal.created`, `terminal.updated`, `facility.created`, `facility.updated`, `facility.deleted`,

@@ -874,6 +874,7 @@ const BILLED_AS: Record<ExpenseCategory, readonly RateItemType[]> = {
   parts: ["accessorial", "other"],
   supplies: ["accessorial", "other"],
   permit: ["accessorial", "other"],
+  insurance: ["other"],
   wash: ["accessorial", "other"],
   other: ["accessorial", "other"],
 };

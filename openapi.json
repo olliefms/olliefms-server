@@ -13796,8 +13796,8 @@
           },
           "via": {
             "type": "string",
-            "enum": ["bearer", "link"],
-            "description": "link: through a signed link the principal asked for"
+            "enum": ["bearer", "link", "permit_book"],
+            "description": "link: through a signed link the principal asked for; permit_book: printed in their permit book PDF"
           },
           "accessedAt": {
             "type": "string",
@@ -13805,6 +13805,184 @@
           }
         },
         "required": ["page", "principalId", "via", "accessedAt"]
+      },
+      "PermitBook": {
+        "type": "object",
+        "properties": {
+          "truck": {
+            "type": ["object", "null"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "unitNumber": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "unitNumber"]
+          },
+          "trailers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "unitNumber": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "unitNumber"]
+            }
+          },
+          "drivers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "name"]
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["permit", "filing", "insurance"]
+                },
+                "type": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": ["string", "null"]
+                },
+                "issuer": {
+                  "type": ["string", "null"]
+                },
+                "jurisdictions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "holder": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["company", "truck", "trailer", "driver"]
+                    },
+                    "id": {
+                      "type": ["string", "null"]
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "id", "label"]
+                },
+                "tripId": {
+                  "type": ["string", "null"]
+                },
+                "validFrom": {
+                  "type": ["string", "null"]
+                },
+                "expiresOn": {
+                  "type": ["string", "null"]
+                },
+                "status": {
+                  "type": "string"
+                },
+                "documents": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "pages": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": ["id", "type", "pages"]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "type",
+                "label",
+                "number",
+                "issuer",
+                "jurisdictions",
+                "holder",
+                "tripId",
+                "validFrom",
+                "expiresOn",
+                "status",
+                "documents"
+              ]
+            }
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["permit", "filing", "insurance"]
+                },
+                "type": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "holder": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["company", "truck", "trailer", "driver"]
+                    },
+                    "id": {
+                      "type": ["string", "null"]
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "id", "label"]
+                }
+              },
+              "required": ["kind", "type", "label", "holder"]
+            },
+            "description": "Papers an inspection asks for that are not on file: cab card, IFTA licence, auto liability"
+          }
+        },
+        "required": ["truck", "trailers", "drivers", "items", "missing"]
       }
     },
     "parameters": {},
@@ -69608,6 +69786,240 @@
             }
           }
         }
+      }
+    },
+    "/v1/me/permit-book": {
+      "get": {
+        "tags": ["me"],
+        "operationId": "me.permitBook",
+        "summary": "The papers to carry in your cab",
+        "description": "For a driver, the truck they are seated in, its trailers, themselves and the company; for a truck device, its truck and crew. Permits, filings and insurance marked carryInCab that have not run out, the permits for the truck's open trips, and what is missing. Insurance shows no limits or premium.",
+        "responses": {
+          "200": {
+            "description": "Your permit book",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermitBook"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:me:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:me:read"]
+      }
+    },
+    "/v1/me/permit-book/pdf": {
+      "get": {
+        "tags": ["me"],
+        "operationId": "me.permitBookPdf",
+        "summary": "Your permit book as one PDF",
+        "description": "A cover page listing every paper, then the papers' documents, for showing at an inspection or printing. Each page printed is written to the document access log.",
+        "responses": {
+          "200": {
+            "description": "The PDF",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A page could not be read from the document store (store-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:me:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:me:read"]
       }
     }
   },

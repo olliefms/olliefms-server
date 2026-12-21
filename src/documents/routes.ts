@@ -5,7 +5,14 @@ import type { Context } from "hono";
 import { type PrincipalEnv, requireScope } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import { AUDIENCE_KINDS, DOCUMENT_TYPES, documentAccess, LINK_KINDS, principal } from "../db/schema/index.js";
+import {
+  AUDIENCE_KINDS,
+  DOCUMENT_ACCESS_VIA,
+  DOCUMENT_TYPES,
+  documentAccess,
+  LINK_KINDS,
+  principal,
+} from "../db/schema/index.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, optionalLine } from "../fleet/http.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { multiLine, problemResponse, singleLine } from "../http/fields.js";
@@ -362,9 +369,10 @@ const Access = z
   .object({
     page: z.number().int(),
     principalId: z.string(),
-    via: z
-      .enum(["bearer", "link"])
-      .openapi({ description: "link: through a signed link the principal asked for" }),
+    via: z.enum(DOCUMENT_ACCESS_VIA).openapi({
+      description:
+        "link: through a signed link the principal asked for; permit_book: printed in their permit book PDF",
+    }),
     accessedAt: z.string().datetime(),
   })
   .openapi("DocumentAccess");

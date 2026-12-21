@@ -442,6 +442,13 @@
       "when": 1797875608867,
       "tag": "0062_insurance_depth",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797877304742,
+      "tag": "0063_permit_book",
+      "breakpoints": true
     }
   ]
 }

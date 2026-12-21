@@ -178,6 +178,8 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "POST /v1/maintenance/defects/{id}/close": any(SCOPE.maintenanceWrite),
   "PATCH /v1/me": any(SCOPE.meWrite),
   "GET /v1/me/equipment": any(SCOPE.meRead),
+  "GET /v1/me/permit-book": any(SCOPE.meRead),
+  "GET /v1/me/permit-book/pdf": any(SCOPE.meRead),
   "PUT /v1/me/equipment/trailers": any(SCOPE.assetsWriteSelf),
   "GET /v1/me/equipment/trailers/available": any(SCOPE.assetsWriteSelf),
   "POST /v1/me/defects": any(SCOPE.maintenanceWriteSelf),

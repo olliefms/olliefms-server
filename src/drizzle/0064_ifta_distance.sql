@@ -19,6 +19,7 @@ CREATE TABLE "ifta_gps_day" (
 	"day" date NOT NULL,
 	"fixes" integer NOT NULL,
 	"gaps" integer NOT NULL,
+	"jumps" integer NOT NULL,
 	"miles" numeric(9, 1) NOT NULL,
 	"estimated_miles" numeric(9, 1) NOT NULL,
 	"odometer_miles" numeric(9, 1) NOT NULL,
@@ -113,6 +114,8 @@ CREATE UNIQUE INDEX "ifta_gps_miles_once" ON "ifta_gps_miles" USING btree ("tena
 CREATE UNIQUE INDEX "ifta_profile_one" ON "ifta_profile" USING btree ("tenant_id");--> statement-breakpoint
 CREATE INDEX "ifta_trip_sheet_truck_idx" ON "ifta_trip_sheet" USING btree ("tenant_id","truck_id","start_on");--> statement-breakpoint
 CREATE UNIQUE INDEX "ifta_trip_sheet_line_once" ON "ifta_trip_sheet_line" USING btree ("tenant_id","sheet_id","jurisdiction");--> statement-breakpoint
+CREATE INDEX "position_untrucked_idx" ON "position" USING btree ("recorded_at") WHERE "position"."truck_id" is null;--> statement-breakpoint
+CREATE INDEX "position_received_idx" ON "position" USING btree ("received_at");--> statement-breakpoint
 ALTER TABLE "truck" ADD CONSTRAINT "truck_ifta_coverage_known" CHECK ("truck"."ifta_coverage" in ('own', 'carrier', 'none'));--> statement-breakpoint
 ALTER TABLE "truck" ADD CONSTRAINT "truck_axles_range" CHECK ("truck"."axles" between 1 and 20);--> statement-breakpoint
 ALTER TABLE "truck" ADD CONSTRAINT "truck_registered_weight_range" CHECK ("truck"."registered_weight_lbs" between 1 and 200000);--> statement-breakpoint

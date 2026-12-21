@@ -12165,13 +12165,18 @@
           },
           "estimatedMiles": {
             "type": "number",
-            "description": "Of miles, counted in a straight line across a GPS gap"
+            "description": "Of miles, across a GPS gap: the split between jurisdictions (and without odometer readings the total) is a straight-line guess"
           },
           "gpsMiles": {
             "type": "number"
           },
           "tripSheetMiles": {
             "type": "number"
+          },
+          "coverage": {
+            "type": "string",
+            "enum": ["own", "carrier", "none"],
+            "description": "The truck's iftaCoverage now: only own trucks' miles go on the fleet's return"
           }
         },
         "required": [
@@ -12183,7 +12188,8 @@
           "taxableMiles",
           "estimatedMiles",
           "gpsMiles",
-          "tripSheetMiles"
+          "tripSheetMiles",
+          "coverage"
         ]
       },
       "IftaTruckDay": {
@@ -12207,11 +12213,16 @@
             "type": "integer",
             "description": "Stretches of more than 10 minutes with no fix that moved"
           },
+          "jumps": {
+            "type": "integer",
+            "description": "Times the track jumped faster than a truck goes (two fixes agreeing on a far place) and restarted there; the jump counts no miles"
+          },
           "miles": {
             "type": "number"
           },
           "estimatedMiles": {
-            "type": "number"
+            "type": "number",
+            "description": "Of miles, across gaps: the split between jurisdictions, and without odometer readings the total, is a straight-line guess"
           },
           "odometerMiles": {
             "type": "number",
@@ -12225,11 +12236,13 @@
           },
           "firstFixAt": {
             "type": ["string", "null"],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Shown with positions:read"
           },
           "lastFixAt": {
             "type": ["string", "null"],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Shown with positions:read"
           },
           "jurisdictions": {
             "type": "array",
@@ -12255,8 +12268,9 @@
               "type": "object",
               "properties": {
                 "at": {
-                  "type": "string",
-                  "format": "date-time"
+                  "type": ["string", "null"],
+                  "format": "date-time",
+                  "description": "Shown with positions:read"
                 },
                 "from": {
                   "type": "string"
@@ -12289,6 +12303,7 @@
           "tripSheetId",
           "fixes",
           "gaps",
+          "jumps",
           "miles",
           "estimatedMiles",
           "odometerMiles",
@@ -65736,7 +65751,7 @@
             }
           },
           "409": {
-            "description": "idempotency-in-progress",
+            "description": "idempotency-in-progress, or 10 recomputes already waiting (ifta-state)",
             "content": {
               "application/problem+json": {
                 "schema": {

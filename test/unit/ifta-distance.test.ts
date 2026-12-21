@@ -89,7 +89,8 @@ describe("milesByDay", () => {
     ];
     const [day] = milesByDay(road, ZONE, new Set(["2026-10-05"]));
     expect(day?.gaps).toBe(1);
-    expect(day?.estimatedMiles).toBe(0);
+    // The total is the odometer's; the split between states is still a guess.
+    expect(day?.estimatedMiles).toBeCloseTo(day?.miles ?? 0, 5);
     expect(day?.odometerMiles).toBeCloseTo(day?.miles ?? 0, 5);
     expect(day?.miles).toBeCloseTo(haversineMiles(...NASHVILLE, ...JACKSON) * 1.1, 0);
   });
@@ -120,6 +121,52 @@ describe("milesByDay", () => {
     });
     const [day] = milesByDay(glitched, ZONE, new Set(["2026-10-05"]));
     expect(day?.miles).toBeCloseTo(haversineMiles(...NASHVILLE, ...JACKSON), 0);
+  });
+
+  const COLUMBUS: [number, number] = [39.9612, -82.9988];
+  const BATON_ROUGE: [number, number] = [30.4515, -91.1871];
+  const at = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
+  const parkedAt = (p: [number, number], from: number, count: number, every: number): Fix[] =>
+    Array.from({ length: count }, (_, i) => ({
+      at: at(from + i * every),
+      lat: p[0] + (i % 2) * 0.0003,
+      lng: p[1],
+      odometer: null,
+    }));
+
+  it("drops one stale fix far away while parked", () => {
+    // Eight hours in Nashville, a fix every 5 minutes, one fix from Columbus,
+    // then four more hours in Nashville.
+    const fixes = [
+      ...parkedAt(NASHVILLE, 0, 96, 5),
+      { at: at(482), lat: COLUMBUS[0], lng: COLUMBUS[1], odometer: null },
+      ...parkedAt(NASHVILLE, 485, 48, 5),
+    ];
+    const [day] = milesByDay(fixes, "UTC", new Set(["2026-10-05"]));
+    expect(day?.miles).toBe(0);
+    expect(day?.jumps).toBe(0);
+    expect([...(day?.byJurisdiction.keys() ?? [])]).toEqual([]);
+  });
+
+  it("drops a glitch right after a gap", () => {
+    const fixes = drive(NASHVILLE, JACKSON, start, 60);
+    // 15 minutes with no fix, then a fix in Louisiana, then the drive goes on.
+    const holed = [
+      ...fixes.slice(0, 30),
+      { at: (fixes[45] as Fix).at, lat: BATON_ROUGE[0], lng: BATON_ROUGE[1], odometer: null },
+      ...fixes.slice(46),
+    ];
+    const [day] = milesByDay(holed, ZONE, new Set(["2026-10-05"]));
+    expect(day?.miles).toBeCloseTo(haversineMiles(...NASHVILLE, ...JACKSON), 0);
+    expect([...(day?.byJurisdiction.keys() ?? [])]).toEqual(["TN"]);
+    expect(day?.gaps).toBe(1);
+  });
+
+  it("restarts after a jump two fixes agree on, counting nothing for it", () => {
+    const fixes = [...parkedAt(NASHVILLE, 0, 12, 5), ...parkedAt(COLUMBUS, 61, 12, 5)];
+    const [day] = milesByDay(fixes, "UTC", new Set(["2026-10-05"]));
+    expect(day?.miles).toBe(0);
+    expect(day?.jumps).toBe(1);
   });
 
   it("puts a stretch on the local day of its later fix", () => {

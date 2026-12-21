@@ -59,6 +59,10 @@ export const position = pgTable(
     index("position_driver_idx").on(table.driverId, table.recordedAt),
     // For pruning by age.
     index("position_recorded_idx").on(table.recordedAt),
+    // For pruning points with no truck, which IFTA never keeps.
+    index("position_untrucked_idx").on(table.recordedAt).where(sql`${table.truckId} is null`),
+    // For the ifta.distance job's hourly cursor over arrivals.
+    index("position_received_idx").on(table.receivedAt),
     check("position_subject", sql`${table.truckId} is not null or ${table.driverId} is not null`),
     check("position_lat_range", sql`${table.lat} between -90 and 90`),
     check("position_lng_range", sql`${table.lng} between -180 and 180`),

@@ -5,15 +5,20 @@ import { jurisdictionAt } from "./jurisdictions.js";
 //
 // - Jitter is ignored: a fix less than MIN_MOVE_MILES from the last one
 //   counted moves nothing, and the next one is measured from that last one.
-// - A fix that would mean faster than MAX_MPH from the last one, within
-//   GAP_MS, is a glitch and dropped.
+// - A fix that would mean faster than MAX_MPH from the fix before it (counted
+//   or not, gap or not) is held: if the next fix agrees with the old track it
+//   was a glitch and is dropped; if the next fix agrees with it, the track
+//   really moved there, and restarts from it without counting the jump (a
+//   "jump", for review). One bad fix can never add miles.
 // - Between two fixes the distance is the great-circle distance, or the
 //   odometer difference when both fixes carry one that is plausible (at least
 //   the straight line less a little, at most three times it, and no faster
 //   than MAX_MPH): the odometer gives the total and GPS the split.
 // - Fixes more than GAP_MS apart that moved more than MIN_GAP_MILES are a
-//   gap: counted in a straight line (or by odometer), and marked estimated
-//   unless the odometer gave the distance.
+//   gap: counted in a straight line (or by odometer), and marked estimated.
+//   With odometer readings at both ends the total is exact, but the split
+//   between jurisdictions is still a guess along the straight line, so the
+//   per-jurisdiction miles count as estimated either way.
 // - A stretch is split between jurisdictions by classifying points along it
 //   every SAMPLE_MILES; a point in no jurisdiction (a border sliver, a
 //   bridge over a bay) takes the one before it.
@@ -47,6 +52,7 @@ export type DayMiles = {
   day: string;
   fixes: number;
   gaps: number;
+  jumps: number;
   miles: number;
   estimatedMiles: number;
   odometerMiles: number;
@@ -57,6 +63,16 @@ export type DayMiles = {
   // Miles and, of those, estimated miles per jurisdiction.
   byJurisdiction: Map<string, { miles: number; estimatedMiles: number }>;
   crossings: Crossing[];
+};
+
+// Slack for jitter in the speed test: a fix this close to the last one is
+// never held, however little time passed.
+const JUMP_SLACK_MILES = 0.5;
+
+// Whether going from a to b is faster than a truck goes.
+const tooFast = (a: Fix, b: Fix) => {
+  const hours = Math.max(0, b.at.getTime() - a.at.getTime()) / 3600_000;
+  return haversineMiles(a.lat, a.lng, b.lat, b.lng) > MAX_MPH * hours + JUMP_SLACK_MILES;
 };
 
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -76,6 +92,7 @@ function emptyDay(day: string): DayMiles {
     day,
     fixes: 0,
     gaps: 0,
+    jumps: 0,
     miles: 0,
     estimatedMiles: 0,
     odometerMiles: 0,
@@ -156,12 +173,15 @@ export function milesByDay(fixes: Fix[], zone: string, days: ReadonlySet<string>
   };
   let anchor: Fix | undefined = before;
   let last: string | null = before ? jurisdictionAt(before.lat, before.lng) : null;
-  // The time of the fix before this one, counted or not: a gap is time with
-  // no fix at all, not time spent standing still.
-  let previousAt: number | undefined = before?.at.getTime();
-  for (const fix of fixes) {
-    const sincePrevious = previousAt === undefined ? 0 : fix.at.getTime() - previousAt;
-    previousAt = Math.max(previousAt ?? 0, fix.at.getTime());
+  // The fix before this one, counted or not: a gap is time with no fix at
+  // all, not time spent standing still, and the speed test runs against it.
+  let previous: Fix | undefined = before;
+  // A fix too far from `previous` to be true, waiting for the next fix to
+  // say whether it was a glitch or a real jump.
+  let held: Fix | undefined;
+  const take = (fix: Fix) => {
+    const sincePrevious = previous === undefined ? 0 : fix.at.getTime() - previous.at.getTime();
+    previous = fix;
     const day = localDay(fix.at, zone);
     const counted = days.has(day);
     if (counted) {
@@ -177,10 +197,10 @@ export function milesByDay(fixes: Fix[], zone: string, days: ReadonlySet<string>
     if (!anchor) {
       anchor = fix;
       last = jurisdictionAt(fix.lat, fix.lng) ?? last;
-      continue;
+      return;
     }
     const dt = fix.at.getTime() - anchor.at.getTime();
-    if (dt <= 0) continue;
+    if (dt <= 0) return;
     const straight = haversineMiles(anchor.lat, anchor.lng, fix.lat, fix.lng);
     const isGap = sincePrevious > GAP_MS && straight >= MIN_GAP_MILES;
     if (straight < MIN_MOVE_MILES || (sincePrevious > GAP_MS && !isGap)) {
@@ -188,20 +208,26 @@ export function milesByDay(fixes: Fix[], zone: string, days: ReadonlySet<string>
       // from the same place. After a long stop, from the stop's last moment.
       if (sincePrevious > GAP_MS)
         anchor = { ...anchor, at: fix.at, odometer: fix.odometer ?? anchor.odometer };
-      continue;
+      return;
+    }
+    if (tooFast(anchor, fix)) {
+      // Confirmed by a second fix, yet faster than a truck from where the
+      // track was: restart from here and count nothing for the jump.
+      if (counted) dayOf(day).jumps++;
+      anchor = fix;
+      last = jurisdictionAt(fix.lat, fix.lng) ?? last;
+      return;
     }
     const odo = odometerMiles(anchor, fix, straight);
-    if (!isGap && odo === null && straight / (dt / 3600_000) > MAX_MPH) continue; // a glitch
     const miles = odo ?? straight;
-    const estimated = isGap && odo === null;
     const { shares, changes, end } = split(anchor, fix, straight, last);
     if (counted) {
       const d = dayOf(day);
       d.miles += miles;
-      if (estimated) d.estimatedMiles += miles;
+      if (isGap) d.estimatedMiles += miles;
       if (odo !== null) d.odometerMiles += miles;
       if (isGap) d.gaps++;
-      for (const [code, share] of shares) add(d, code, miles * share, estimated);
+      for (const [code, share] of shares) add(d, code, miles * share, isGap);
       for (const c of changes) {
         const odometer =
           anchor.odometer !== null && fix.odometer !== null
@@ -220,7 +246,22 @@ export function milesByDay(fixes: Fix[], zone: string, days: ReadonlySet<string>
     }
     anchor = fix;
     last = end;
+  };
+  for (const fix of fixes) {
+    if (held) {
+      // The next fix agrees with the held one: a real jump. Otherwise the
+      // held fix was a glitch.
+      const h = held;
+      held = undefined;
+      if (!tooFast(h, fix)) take(h);
+    }
+    if (previous !== undefined && tooFast(previous, fix)) {
+      held = fix;
+      continue;
+    }
+    take(fix);
   }
+  // A held fix nothing came after to confirm is left out.
   for (const day of days) dayOf(day);
   return [...out.values()].filter((d) => days.has(d.day)).sort((a, b) => (a.day < b.day ? -1 : 1));
 }

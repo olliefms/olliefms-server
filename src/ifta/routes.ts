@@ -16,10 +16,10 @@ import {
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
 import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
-import { notFound } from "../http/problems.js";
+import { iftaState, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { presentDistance, presentIftaProfile, presentTripSheet, presentTruckDays } from "../policy/ifta.js";
-import { MAX_RECOMPUTE_DAYS, queueIftaDistance } from "./job.js";
+import { MAX_QUEUED_RECOMPUTES, MAX_RECOMPUTE_DAYS, queuedRecomputes, queueIftaDistance } from "./job.js";
 import {
   badInput,
   createSheet,
@@ -165,16 +165,20 @@ const JurisdictionMiles_ = z
     miles: z.number(),
     exemptMiles: z.number(),
     taxableMiles: z.number(),
-    estimatedMiles: z
-      .number()
-      .openapi({ description: "Of miles, counted in a straight line across a GPS gap" }),
+    estimatedMiles: z.number().openapi({
+      description:
+        "Of miles, across a GPS gap: the split between jurisdictions (and without odometer readings the total) is a straight-line guess",
+    }),
     gpsMiles: z.number(),
     tripSheetMiles: z.number(),
+    coverage: z.enum(["own", "carrier", "none"]).openapi({
+      description: "The truck's iftaCoverage now: only own trucks' miles go on the fleet's return",
+    }),
   })
   .openapi("IftaJurisdictionMiles");
 
 const Crossing = z.object({
-  at: z.string().datetime(),
+  at: z.string().datetime().nullable().openapi({ description: "Shown with positions:read" }),
   from: z.string(),
   to: z.string(),
   odometer: z.number().nullable(),
@@ -195,13 +199,20 @@ const TruckDay_ = z
       .number()
       .int()
       .openapi({ description: "Stretches of more than 10 minutes with no fix that moved" }),
+    jumps: z.number().int().openapi({
+      description:
+        "Times the track jumped faster than a truck goes (two fixes agreeing on a far place) and restarted there; the jump counts no miles",
+    }),
     miles: z.number(),
-    estimatedMiles: z.number(),
+    estimatedMiles: z.number().openapi({
+      description:
+        "Of miles, across gaps: the split between jurisdictions, and without odometer readings the total, is a straight-line guess",
+    }),
     odometerMiles: z.number().openapi({ description: "Of miles, taken from odometer readings" }),
     odometerStart: z.number().nullable(),
     odometerEnd: z.number().nullable(),
-    firstFixAt: z.string().datetime().nullable(),
-    lastFixAt: z.string().datetime().nullable(),
+    firstFixAt: z.string().datetime().nullable().openapi({ description: "Shown with positions:read" }),
+    lastFixAt: z.string().datetime().nullable().openapi({ description: "Shown with positions:read" }),
     jurisdictions: z.array(
       z.object({ jurisdiction: z.string(), miles: z.number(), estimatedMiles: z.number() }),
     ),
@@ -299,7 +310,9 @@ const recompute = route(
       202: { description: "Queued", content: json(z.object({ from: z.string(), to: z.string() })) },
       400: rangeProblem,
       404: problemResponse("IFTA is not set up (not-found)"),
-      409: problemResponse("idempotency-in-progress"),
+      409: problemResponse(
+        `idempotency-in-progress, or ${MAX_QUEUED_RECOMPUTES} recomputes already waiting (ifta-state)`,
+      ),
       ...keyResponses,
     },
   },
@@ -472,6 +485,10 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       202,
       async (tx) => {
         if (!(await findProfile(tx))) return undefined;
+        if ((await queuedRecomputes(tx)) >= MAX_QUEUED_RECOMPUTES)
+          throw iftaState(
+            `${MAX_QUEUED_RECOMPUTES} recomputes are already waiting; try again when they finish`,
+          );
         await queueIftaDistance(tx, {
           from: input.from,
           to: input.to,

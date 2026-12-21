@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { events, position, principal } from "../../src/db/schema/index.js";
 import { haversineMiles } from "../../src/ifta/distance.js";
-import { runDistance } from "../../src/ifta/job.js";
+import { MAX_QUEUED_RECOMPUTES, runDistance } from "../../src/ifta/job.js";
 import { prunePositions } from "../../src/positions/store.js";
 import { asSystem } from "../../src/tenancy/context.js";
 import { type TestApp, testApp } from "../helpers/app.js";
@@ -164,7 +164,7 @@ describe("miles from positions", () => {
   beforeAll(async () => {
     truckId = (await newTruck()).id;
     straight = await drive(truckId, MEMPHIS, LITTLE_ROCK, new Date("2026-10-05T14:00:00Z"));
-    await runDistance(t.db, {});
+    await runDistance(t.db, {}, new Date(), true);
   });
 
   it("splits a drive between the states it crossed", async () => {
@@ -203,7 +203,7 @@ describe("miles from positions", () => {
   });
 
   it("is repeatable", async () => {
-    await runDistance(t.db, { from: "2026-10-05", to: "2026-10-05" });
+    await runDistance(t.db, { from: "2026-10-05", to: "2026-10-05" }, new Date(), true);
     const out = await ok(
       send(owner, "GET", `/v1/ifta/distance?from=2026-10-01&to=2026-12-31&truckId=${truckId}`),
     );
@@ -305,6 +305,56 @@ describe("miles from positions", () => {
       400,
       "validation",
     );
+    // At most MAX_QUEUED_RECOMPUTES wait at once.
+    for (let i = 2; i <= MAX_QUEUED_RECOMPUTES; i++) {
+      const day = `2026-09-${String(i).padStart(2, "0")}`;
+      await ok(send(owner, "POST", "/v1/ifta/distance/recompute", { from: day, to: day }), 202);
+    }
+    await refused(
+      send(owner, "POST", "/v1/ifta/distance/recompute", { from: "2026-09-20", to: "2026-09-20" }),
+      409,
+      "ifta-state",
+    );
+  });
+
+  it("never replaces a day with one worked out from fewer fixes", async () => {
+    const before = await ok(
+      send(owner, "GET", `/v1/ifta/trucks/${truckId}/days?from=2026-10-05&to=2026-10-05`),
+    );
+    // The positions are gone (pruned), but the day is the record.
+    await t.db.delete(position).where(eq(position.truckId, truckId));
+    await runDistance(t.db, { from: "2026-10-04", to: "2026-10-06" }, new Date(), true);
+    const after = await ok(
+      send(owner, "GET", `/v1/ifta/trucks/${truckId}/days?from=2026-10-05&to=2026-10-05`),
+    );
+    expect(after.items).toEqual(before.items);
+  });
+
+  it("rewrites the day after a late fix, up to the truck's next fix", async () => {
+    const late = (await newTruck()).id;
+    // Monday's drive, processed long ago.
+    const monday = await drive(late, MEMPHIS, LITTLE_ROCK, new Date("2026-10-12T14:00:00Z"));
+    await t.db
+      .update(position)
+      .set({ receivedAt: new Date("2026-10-12T20:00:00Z") })
+      .where(eq(position.truckId, late));
+    await runDistance(t.db, { from: "2026-10-12", to: "2026-10-12", truckId: late }, new Date(), true);
+    // Friday's fixes, in Nashville, arrive now.
+    await t.db.insert(position).values({
+      truckId: late,
+      recordedAt: new Date("2026-10-09T20:00:00Z"),
+      lat: 36.1627,
+      lng: -86.7816,
+      odometerMiles: null,
+      source: "integration",
+      reportedBy: ownerPrincipal,
+    });
+    await runDistance(t.db, {}, new Date(), true);
+    const out = await ok(send(owner, "GET", `/v1/ifta/trucks/${late}/days?from=2026-10-12&to=2026-10-12`));
+    const [day] = out.items as Array<Record<string, unknown>>;
+    // Nashville to Memphis now counts on Monday, as a gap.
+    expect(day?.gaps).toBe(1);
+    expect(day?.miles as number).toBeGreaterThan(monday + 150);
   });
 });
 

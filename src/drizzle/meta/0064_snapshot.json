@@ -1,5 +1,5 @@
 {
-  "id": "5b26cb7f-19d2-447d-a092-7a2ea5535c3a",
+  "id": "903735bf-4427-4f8b-b501-3c72fdd816da",
   "prevId": "3b857212-c883-4542-8507-46d824fb963b",
   "version": "7",
   "dialect": "postgresql",
@@ -9221,6 +9221,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "jumps": {
+          "name": "jumps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
         "miles": {
           "name": "miles",
           "type": "numeric(9, 1)",
@@ -14525,6 +14531,37 @@
           "columns": [
             {
               "expression": "recorded_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "position_untrucked_idx": {
+          "name": "position_untrucked_idx",
+          "columns": [
+            {
+              "expression": "recorded_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"position\".\"truck_id\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "position_received_idx": {
+          "name": "position_received_idx",
+          "columns": [
+            {
+              "expression": "received_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

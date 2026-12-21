@@ -73,8 +73,12 @@ export const iftaGpsDay = pgTable(
     fixes: integer("fixes").notNull(),
     // Stretches of more than 10 minutes between two fixes that moved.
     gaps: integer("gaps").notNull(),
+    // Times the track jumped faster than a truck goes and restarted there,
+    // counting nothing for the jump (IF5): worth a look before filing.
+    jumps: integer("jumps").notNull(),
     miles: numeric("miles", { precision: 9, scale: 1 }).notNull(),
-    // Of miles: counted in a straight line across a gap (IF5).
+    // Of miles: across a gap (IF5), where the split between jurisdictions
+    // (and, without odometer readings, the total) is a straight-line guess.
     estimatedMiles: numeric("estimated_miles", { precision: 9, scale: 1 }).notNull(),
     // Of miles: taken from odometer readings at both ends (IF4).
     odometerMiles: numeric("odometer_miles", { precision: 9, scale: 1 }).notNull(),

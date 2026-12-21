@@ -1,10 +1,11 @@
-import { and, asc, between, eq, gte, inArray, isNull, lt, lte, ne, type SQL, sql } from "drizzle-orm";
+import { and, asc, between, eq, gt, gte, inArray, isNull, lt, lte, ne, type SQL, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import { lockForTenant } from "../db/locks.js";
 import {
   complianceRecord,
   driver,
+  type IftaCoverage,
   iftaCrossing,
   iftaGpsDay,
   iftaGpsMiles,
@@ -205,7 +206,10 @@ async function fixBefore(tx: Tx, truckId: string, at: Date): Promise<Fix | undef
 }
 
 // Works out and rewrites a truck's GPS days, from..to (local dates in zone).
-// Repeatable: each day is replaced whole.
+// Repeatable: each day is replaced whole. A day is never replaced by one
+// worked out from fewer fixes: its positions were pruned (past the IFTA keep
+// window, or while the truck was not reported), and the stored day is the
+// only record left.
 export async function rewriteDays(tx: Tx, zone: string, truckId: string, from: string, to: string) {
   await lockForTenant(tx, IFTA_DISTANCE_LOCK);
   // Wide enough in UTC to hold every local day asked, whatever the zone.
@@ -213,15 +217,29 @@ export async function rewriteDays(tx: Tx, zone: string, truckId: string, from: s
   const end = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * DAY_MS);
   const before = await fixBefore(tx, truckId, start);
   const fixes = await fixesOf(tx, truckId, start, end);
-  const days = milesByDay(fixes, zone, new Set(daysFrom(from, to)), before);
-  const inRange = and(eq(iftaGpsDay.truckId, truckId), between(iftaGpsDay.day, from, to));
-  await tx.delete(iftaGpsDay).where(inRange);
-  await tx
-    .delete(iftaGpsMiles)
-    .where(and(eq(iftaGpsMiles.truckId, truckId), between(iftaGpsMiles.day, from, to)));
-  await tx
-    .delete(iftaCrossing)
-    .where(and(eq(iftaCrossing.truckId, truckId), between(iftaCrossing.day, from, to)));
+  const stored = new Map(
+    (
+      await tx
+        .select({ day: iftaGpsDay.day, fixes: iftaGpsDay.fixes })
+        .from(iftaGpsDay)
+        .where(and(eq(iftaGpsDay.truckId, truckId), between(iftaGpsDay.day, from, to)))
+    ).map((r) => [r.day, r.fixes]),
+  );
+  const days = milesByDay(fixes, zone, new Set(daysFrom(from, to)), before).filter(
+    (d) => d.fixes >= (stored.get(d.day) ?? 0),
+  );
+  const replaced = days.map((d) => d.day).filter((day) => stored.has(day));
+  if (replaced.length) {
+    await tx
+      .delete(iftaGpsDay)
+      .where(and(eq(iftaGpsDay.truckId, truckId), inArray(iftaGpsDay.day, replaced)));
+    await tx
+      .delete(iftaGpsMiles)
+      .where(and(eq(iftaGpsMiles.truckId, truckId), inArray(iftaGpsMiles.day, replaced)));
+    await tx
+      .delete(iftaCrossing)
+      .where(and(eq(iftaCrossing.truckId, truckId), inArray(iftaCrossing.day, replaced)));
+  }
   const kept = days.filter((d) => d.fixes > 0 || d.miles > 0);
   if (!kept.length) return 0;
   await tx.insert(iftaGpsDay).values(kept.map((d) => dayRow(truckId, d)));
@@ -257,6 +275,7 @@ const dayRow = (truckId: string, d: DayMiles) => ({
   day: d.day,
   fixes: d.fixes,
   gaps: d.gaps,
+  jumps: d.jumps,
   miles: tenth(d.miles),
   estimatedMiles: tenth(d.estimatedMiles),
   odometerMiles: tenth(d.odometerMiles),
@@ -266,9 +285,27 @@ const dayRow = (truckId: string, d: DayMiles) => ({
   odometerEnd: d.odometerEnd === null ? null : tenth(d.odometerEnd),
 });
 
+// The first fix after `at` (within the lookback), if any: a late fix before
+// it changes the stretch that ends on it.
+export async function fixAfter(tx: Pick<Tx, "select">, truckId: string, at: Date): Promise<Date | undefined> {
+  const [r] = await tx
+    .select({ at: position.recordedAt })
+    .from(position)
+    .where(
+      and(
+        eq(position.truckId, truckId),
+        gt(position.recordedAt, at),
+        lt(position.recordedAt, new Date(at.getTime() + LOOKBACK_MS)),
+      ),
+    )
+    .orderBy(asc(position.recordedAt))
+    .limit(1);
+  return r?.at;
+}
+
 // The trucks whose positions arrived since `since`, with the span of times
 // those positions were taken at.
-export async function touchedTrucks(tx: Pick<Tx, "select">, since: Date | null) {
+export async function touchedTrucks(tx: Pick<Tx, "select">, since: Date) {
   return tx
     .select({
       truckId: position.truckId,
@@ -276,7 +313,7 @@ export async function touchedTrucks(tx: Pick<Tx, "select">, since: Date | null) 
       last: sql<Date>`max(${position.recordedAt})`.mapWith((v) => new Date(v)),
     })
     .from(position)
-    .where(and(sql`${position.truckId} is not null`, since ? gte(position.receivedAt, since) : undefined))
+    .where(and(gte(position.receivedAt, since), sql`${position.truckId} is not null`))
     .groupBy(position.truckId);
 }
 
@@ -597,6 +634,9 @@ export type JurisdictionMiles = {
   gpsMiles: number;
   tripSheetMiles: number;
   member: boolean;
+  // The truck's ifta_coverage now: only "own" trucks' miles go on the
+  // fleet's return.
+  coverage: IftaCoverage;
 };
 
 // Miles per truck and jurisdiction from..to. A GPS day counts unless a live
@@ -659,6 +699,7 @@ export async function distanceFor(
         gpsMiles: 0,
         tripSheetMiles: 0,
         member: isIftaMember(jurisdiction),
+        coverage: "own",
       };
       out.set(key, r);
     }
@@ -675,11 +716,23 @@ export async function distanceFor(
     r.exemptMiles += Number(s.exempt);
   }
   const round = (v: number) => Math.round(v * 10) / 10;
+  const ids = [...new Set([...out.values()].map((r) => r.truckId))];
+  const coverage = new Map(
+    ids.length
+      ? (
+          await tx
+            .select({ id: truck.id, coverage: truck.iftaCoverage })
+            .from(truck)
+            .where(inArray(truck.id, ids))
+        ).map((t) => [t.id, t.coverage as IftaCoverage])
+      : [],
+  );
   return [...out.values()]
     .map((r) => {
       const miles = r.gpsMiles + r.tripSheetMiles;
       return {
         ...r,
+        coverage: coverage.get(r.truckId) ?? "own",
         miles: round(miles),
         exemptMiles: round(r.exemptMiles),
         taxableMiles: round(miles - r.exemptMiles),
@@ -699,6 +752,7 @@ export type TruckDay = {
   tripSheetId: string | null;
   fixes: number;
   gaps: number;
+  jumps: number;
   miles: number;
   estimatedMiles: number;
   odometerMiles: number;
@@ -755,6 +809,7 @@ export async function truckDays(tx: Pick<Tx, "select">, truckId: string, from: s
       tripSheetId: sheet,
       fixes: d.fixes,
       gaps: d.gaps,
+      jumps: d.jumps,
       miles: Number(d.miles),
       estimatedMiles: Number(d.estimatedMiles),
       odometerMiles: Number(d.odometerMiles),

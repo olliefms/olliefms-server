@@ -1,41 +1,71 @@
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
-import { getTenantSetting, iftaProfile, setTenantSetting } from "../db/schema/index.js";
+import { getTenantSetting, iftaProfile, job, setTenantSetting } from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
 import { localDay } from "./distance.js";
-import { daysFrom, rewriteDays, touchedTrucks, trucksInRange } from "./store.js";
+import { daysFrom, fixAfter, rewriteDays, touchedTrucks, trucksInRange } from "./store.js";
 
 // The ifta.distance job (decisions IF4, IF5): turns a tenant's truck positions
-// into GPS days. Queued hourly for each tenant with an IFTA profile by the
-// compliance scan, and by POST /v1/ifta/distance/recompute for a range. It
-// runs as its tenant. Repeatable: every day it touches is rewritten whole.
+// into GPS days. It runs as its tenant, and every day it touches is rewritten
+// whole, so it is safe to repeat. One job kind, three payloads:
 //
-// Hourly, it follows a cursor over positions' received_at: the trucks that
-// received positions since the last run (less a margin, for writes that
-// committed late) have the days those positions were taken on rewritten, and
-// the day after each (whose first stretch starts from them).
+// - {} (hourly, queued by the compliance scan for each tenant with an IFTA
+//   profile) plans: it follows a cursor over positions' received_at, and for
+//   each truck that received positions since the last run (less a margin, for
+//   writes that committed late) lists the days those positions were taken on,
+//   through the day of the truck's next fix after them (a stretch belongs to
+//   the day of its later fix). It saves the cursor and queues the work in one
+//   transaction, so a crash loses nothing.
+// - {from, to, truckId?} (POST /v1/ifta/distance/recompute) plans a range.
+// - {work} rewrites a bounded slice of the planned days and queues the rest,
+//   so no run holds the shared default lane, or outlives its lease, for long.
+//
+// Positions taken more than MAX_RECOMPUTE_DAYS ago are left to an explicit
+// recompute: a device whose clock jumped back years must not rewrite a
+// truck's whole history every hour.
 
 export const IFTA_DISTANCE_JOB = "ifta.distance";
 const CURSOR_KEY = "ifta.distance.cursor";
 const MARGIN_MS = 15 * 60_000;
 const DAY_MS = 86_400_000;
-// Days rewritten in one transaction.
+// Days rewritten in one transaction, and transactions in one run.
 const CHUNK = 31;
+const CHUNKS_PER_RUN = 6;
 export const MAX_RECOMPUTE_DAYS = 400;
+// Recomputes a tenant may have waiting or running at once.
+export const MAX_QUEUED_RECOMPUTES = 10;
 
-export type DistancePayload = { from?: string; to?: string; truckId?: string };
+export type Work = { truckId: string; from: string; to: string };
+export type DistancePayload = { from?: string; to?: string; truckId?: string; work?: Work[] };
+
+const addDays = (day: string, n: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
 export const queueIftaDistance = (tx: Tx | Db, payload?: DistancePayload) =>
   enqueue(tx, {
     kind: IFTA_DISTANCE_JOB,
-    // A recompute has its own key so the hourly run never swallows it.
-    dedupeKey: payload
-      ? `${IFTA_DISTANCE_JOB}:${payload.truckId ?? "all"}:${payload.from}:${payload.to}`
-      : IFTA_DISTANCE_JOB,
+    // Only the hourly plan is deduplicated: a recompute or a slice of work is
+    // never swallowed by another.
+    ...(payload ? { payload } : { dedupeKey: IFTA_DISTANCE_JOB }),
     maxAttempts: 5,
-    ...(payload ? { payload } : {}),
   });
+
+// The recomputes this tenant has waiting or running, against MAX_QUEUED_RECOMPUTES.
+export async function queuedRecomputes(tx: Tx | Db): Promise<number> {
+  const [r] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(job)
+    .where(
+      and(
+        eq(job.kind, IFTA_DISTANCE_JOB),
+        inArray(job.status, ["queued", "running"]),
+        sql`(${job.payload} ? 'from' or ${job.payload} ? 'work')`,
+      ),
+    );
+  return r?.n ?? 0;
+}
 
 // The hourly queueing, for the compliance scan: only a tenant that reports IFTA.
 export async function queueIftaDistanceIfOn(db: Db) {
@@ -43,24 +73,9 @@ export async function queueIftaDistanceIfOn(db: Db) {
   if (on) await queueIftaDistance(db);
 }
 
-async function rewrite(db: Db, zone: string, truckId: string, days: string[]) {
-  let n = 0;
-  for (let i = 0; i < days.length; i += CHUNK) {
-    const part = days.slice(i, i + CHUNK);
-    n += await db.transaction((tx) =>
-      rewriteDays(tx, zone, truckId, part[0] as string, part.at(-1) as string),
-    );
-  }
-  return n;
-}
-
-export async function runDistance(db: Db, payload: DistancePayload, now = new Date()): Promise<number> {
-  const zone = await fleetZone(db);
-  let written = 0;
+async function plan(db: Db, payload: DistancePayload, zone: string, now: Date): Promise<Work[]> {
   if (payload.from && payload.to) {
-    const from = payload.from;
-    const to = payload.to;
-    const days = daysFrom(from, to);
+    const { from, to } = payload;
     const trucks = payload.truckId
       ? [payload.truckId]
       : await trucksInRange(
@@ -70,19 +85,66 @@ export async function runDistance(db: Db, payload: DistancePayload, now = new Da
           from,
           to,
         );
-    for (const t of trucks) written += await rewrite(db, zone, t, days);
-    return written;
+    return trucks.map((truckId) => ({ truckId, from, to }));
   }
+  const floor = new Date(now.getTime() - MAX_RECOMPUTE_DAYS * DAY_MS);
   const cursor = await getTenantSetting<string>(db, CURSOR_KEY);
-  const since = cursor ? new Date(Date.parse(cursor) - MARGIN_MS) : null;
+  const since = cursor ? new Date(Date.parse(cursor) - MARGIN_MS) : floor;
+  const work: Work[] = [];
   for (const t of await touchedTrucks(db, since)) {
-    if (!t.truckId) continue;
-    const from = localDay(t.first, zone);
-    const last = localDay(t.last, zone);
-    const to = new Date(Date.parse(`${last}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
-    written += await rewrite(db, zone, t.truckId, daysFrom(from, to));
+    if (!t.truckId || t.last < floor) continue;
+    const first = t.first < floor ? floor : t.first;
+    const next = await fixAfter(db, t.truckId, t.last);
+    const from = localDay(first, zone);
+    const to = localDay(next ?? new Date(t.last.getTime() + DAY_MS), zone);
+    work.push({ truckId: t.truckId, from, to: to < from ? from : to });
   }
-  await setTenantSetting(db, CURSOR_KEY, now.toISOString());
+  return work;
+}
+
+// Rewrites up to CHUNKS_PER_RUN chunks of work; returns what is left.
+async function slice(db: Db, zone: string, work: Work[]): Promise<{ written: number; left: Work[] }> {
+  const left = [...work];
+  let written = 0;
+  for (let n = 0; n < CHUNKS_PER_RUN && left.length; n++) {
+    const w = left[0] as Work;
+    const end = daysFrom(w.from, w.to).slice(0, CHUNK).at(-1) as string;
+    written += await db.transaction((tx) => rewriteDays(tx, zone, w.truckId, w.from, end));
+    if (end >= w.to) left.shift();
+    else left[0] = { ...w, from: addDays(end, 1) };
+  }
+  return { written, left };
+}
+
+// Runs one job. With `all`, keeps going until the work is done instead of
+// queueing the rest (for tests and scripts). Returns the days written.
+export async function runDistance(
+  db: Db,
+  payload: DistancePayload,
+  now = new Date(),
+  all = false,
+): Promise<number> {
+  const zone = await fleetZone(db);
+  let work = payload.work;
+  if (!work) {
+    work = await plan(db, payload, zone, now);
+    if (!payload.from) {
+      // The cursor and the planned work commit together.
+      const planned = work;
+      await db.transaction(async (tx) => {
+        await setTenantSetting(tx, CURSOR_KEY, now.toISOString());
+        if (planned.length && !all) await queueIftaDistance(tx, { work: planned });
+      });
+      if (!all) return 0;
+    }
+  }
+  let written = 0;
+  do {
+    const r = await slice(db, zone, work);
+    written += r.written;
+    work = r.left;
+  } while (all && work.length);
+  if (work.length) await queueIftaDistance(db, { work });
   return written;
 }
 

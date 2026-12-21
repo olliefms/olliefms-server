@@ -148,10 +148,12 @@ export function presentTruckDays(p: SignedIn, days: TruckDay[]) {
   const where = hasScope(p.scopes, SCOPE.positionsRead);
   return days.map((d) => ({
     ...d,
-    firstFixAt: d.firstFixAt?.toISOString() ?? null,
-    lastFixAt: d.lastFixAt?.toISOString() ?? null,
+    // When and where a truck was are positions: a crossing's minute on a
+    // known road, or a day's first and last fix, says as much as a point.
+    firstFixAt: where ? (d.firstFixAt?.toISOString() ?? null) : null,
+    lastFixAt: where ? (d.lastFixAt?.toISOString() ?? null) : null,
     crossings: d.crossings.map((c) => ({
-      at: c.at.toISOString(),
+      at: where ? c.at.toISOString() : null,
       from: c.from,
       to: c.to,
       odometer: c.odometer,

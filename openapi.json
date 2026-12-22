@@ -187,6 +187,11 @@
             "type": "string",
             "format": "date-time"
           },
+          "lastSeenAt": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the account's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
+          },
           "hasPassword": {
             "type": "boolean"
           },
@@ -211,7 +216,8 @@
           "userStatus",
           "principalStatus",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "lastSeenAt"
         ]
       },
       "IdpClient": {
@@ -1134,7 +1140,7 @@
             "type": ["string", "null"],
             "minLength": 1,
             "maxLength": 1000,
-            "description": "Left out: keep the stored one. null: none."
+            "description": "Left out: keep the stored one, for the same host and user only (else 409 smtp-password-required). null: none."
           },
           "fromAddress": {
             "type": "string",
@@ -30000,7 +30006,8 @@
                           },
                           "lastSeenAt": {
                             "type": ["string", "null"],
-                            "format": "date-time"
+                            "format": "date-time",
+                            "description": "When the principal's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
                           }
                         },
                         "required": [
@@ -30208,7 +30215,8 @@
                     },
                     "lastSeenAt": {
                       "type": ["string", "null"],
-                      "format": "date-time"
+                      "format": "date-time",
+                      "description": "When the principal's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
                     }
                   },
                   "required": [
@@ -30420,7 +30428,8 @@
                     },
                     "lastSeenAt": {
                       "type": ["string", "null"],
-                      "format": "date-time"
+                      "format": "date-time",
+                      "description": "When the principal's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
                     }
                   },
                   "required": [
@@ -30710,7 +30719,8 @@
                     },
                     "lastSeenAt": {
                       "type": ["string", "null"],
-                      "format": "date-time"
+                      "format": "date-time",
+                      "description": "When the principal's credential was last accepted on an API request, to within five minutes. Null: not since the server began recording it, so for a new account never"
                     }
                   },
                   "required": [
@@ -32592,7 +32602,7 @@
             }
           },
           "409": {
-            "description": "This server does not let tenants use their own SMTP server (tenant-smtp-off), or cannot store a password (secret-key-missing)",
+            "description": "This server does not let tenants use their own SMTP server (tenant-smtp-off), cannot store a password (secret-key-missing), or holds one for another host or user and none was given (smtp-password-required)",
             "content": {
               "application/problem+json": {
                 "schema": {

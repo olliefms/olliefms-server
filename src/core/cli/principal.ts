@@ -42,6 +42,7 @@ const COLUMNS = {
   emailVerified: principalTable.emailVerified,
   createdAt: principalTable.createdAt,
   updatedAt: principalTable.updatedAt,
+  lastSeenAt: principalTable.lastSeenAt,
 };
 type Row = { [K in keyof typeof COLUMNS]: PrincipalRecord[K] };
 
@@ -61,6 +62,7 @@ function present(row: Row, config: Config) {
     ...(row.email ? { email: row.email, emailVerified: row.emailVerified } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    lastSeenAt: row.lastSeenAt,
   };
 }
 
@@ -77,6 +79,7 @@ const showLines = (row: Row, config: Config) =>
     ...(row.email ? [["email", `${row.email}${row.emailVerified ? " (verified)" : ""}`]] : []),
     ["created", row.createdAt.toISOString()],
     ["updated", row.updatedAt.toISOString()],
+    ["last seen", row.lastSeenAt?.toISOString() ?? "never recorded"],
   ]);
 
 const EXTERNAL_OWNER_WARNING =

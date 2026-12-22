@@ -529,7 +529,9 @@ Invariants:
 - **R11.** Unlinked and device principals are never linked by provisioning, and device principals are never relinked or unlinked by the CLI. A revoked device's principal is never enabled.
 - **R12.** No built-in session, and no device credential, that exists when a disabled principal is enabled through `setPrincipalStatus` survives it. Passkeys do.
 
-`last_seen_at` is not written yet. The principal routes show it, so it is null for now; they show a built-in account's issuer as null in external mode.
+- **R13.** `last_seen_at` is when a credential of the principal was last accepted by `resolvePrincipal`, whatever the route then answers, in either mode and for every kind. Only `noteSeen` (`src/core/auth/directory.ts`) writes it, outside any request transaction, and only when the stored value is null or over five minutes old. It takes the row `for no key update skip locked`, so a request never waits for it, and leaves `updated_at` alone; a failure is logged and refuses nothing. It decides nothing: no access check reads it. Null means not since the server began recording it.
+
+The principal routes show a built-in account's issuer as null in external mode.
 
 ## 13. Credential resolution
 
@@ -583,7 +585,7 @@ Only an access token from that one issuer, or a device's `olldv_` bearer (above)
 
 A public route (declared `public`: `/v1/system/health`, `/v1/system/version`, `/openapi.json`, `/llms.txt`, `/.well-known/oauth-protected-resource`) is `anonymous` whatever was presented: its credential is not judged, so nothing is fetched, provisioned or refused. Another method on such a path is not public. The refusal never quotes the token.
 
-The `token` principal carries the principal id, the issuer and subject, the client id (`client_id`, else `azp`), the display name from the row, the token's effective scopes, and its `exp`. Its `label` is `service` when `sub` equals the client id, otherwise `user`, computed per request: the row's `kind` is not rewritten and `last_seen_at` is not written. There is no principal cache, so a disable is seen on the next request.
+The `token` principal carries the principal id, the issuer and subject, the client id (`client_id`, else `azp`), the display name from the row, the token's effective scopes, and its `exp`. Its `label` is `service` when `sub` equals the client id, otherwise `user`, computed per request: the row's `kind` is not rewritten. `last_seen_at` is recorded (R13). There is no principal cache, so a disable is seen on the next request.
 
 **The verifier** (`IssuerVerifier`, `src/core/auth/issuer.ts`), in order: a bearer over 8 KiB; not three base64url parts; `iss` (read unverified) not exactly `OIDC_ISSUER`; `alg` outside `OIDC_ALGORITHMS`; no `kid` (string, at most 256 characters). None of these fetches anything. Then the key, the signature and the claims (`jose` `jwtVerify` with explicit algorithms, issuer, audiences, required `exp`, `sub`, `aud`, `iss`, and the clock tolerance for `exp` and `nbf`; an `iat` further ahead than the tolerance is refused too); `typ` (`id+jwt` and `logout+jwt` always refused; `at+jwt` required with `OIDC_REQUIRE_AT_JWT`); `sub` a non-empty string; the client (`client_id`, else `azp`; neither, or both differing, is refused); at least one well-formed scope claim (`scope` string, `scp` string or array of strings, or `OIDC_SCOPE_CLAIM` in either shape); the client allow-list. Effective scopes are the union of those claims, split on spaces, keeping only names with the prefix, stripped once, and only catalog names. Any unexpected error is a refusal.
 
@@ -1480,7 +1482,7 @@ Invariants:
 
 - **E1.** No message is sent inside a request or a transaction: only the `email.send` job sends, after the queueing transaction commits.
 - **E2.** A message's body lives only while it is `queued`; every finished state has `body_text` and `body_html` null.
-- **E3.** A tenant's own SMTP host is resolved and refused when any address is private or reserved, and the connection goes to the address checked (as webhooks, section 32); its port is 25, 465, 587 or 2525 with TLS. Its password is AES-256-GCM ciphertext bound to the tenant (`src/email/settings.ts`), never returned, logged or audited.
+- **E3.** A tenant's own SMTP host is resolved and refused when any address is private or reserved, and the connection goes to the address checked (as webhooks, section 32); its port is 25, 465, 587 or 2525 with TLS. Its password is AES-256-GCM ciphertext bound to the tenant (`src/email/settings.ts`), never returned, logged or audited, and kept only for the host and user it was given for: a change of either without a password is refused (409 `smtp-password-required`).
 - **E4.** An address on the tenant's suppression list (`email_suppression`, lowercase, unique per tenant) gets no message until someone removes it.
 - **E5.** Only a tenant's own `system:admin` changes its SMTP server, brand or suppressions over the API, each audited; the operator's CLI works in one tenant (`--tenant`).
 

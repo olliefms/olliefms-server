@@ -29,6 +29,8 @@ scope as an alternative.
 ## Built-in accounts (built-in mode only)
 
 /v1/idp/users lists (cursor pages; filters `status`, `role`, `username`) and reads built-in users with `users:read`.
+`lastSeenAt` there and on /v1/principals is when the account last made an API request, to within five minutes; null:
+not since the server began recording it.
 POST /v1/idp/users, POST /v1/idp/users/{id}/disable and /enable, PUT /v1/idp/users/{id}/roles and /scopes, POST
 /v1/idp/users/{id}/password and POST /v1/idp/users/{id}/links need `users:write`, and the caller's scopes must cover
 every scope the user holds before and after the change (403 `insufficient_scope` naming the first missing): an
@@ -227,8 +229,8 @@ shows whether it can send (`available`), the server's default (`server.provider`
 tenants may use their own SMTP server (`tenantSmtpAllowed`), its own (`own`, null for none) and `sendsAs` (From
 name and address, Reply-To). PUT /v1/system/email/smtp `{host, port, tls: starttls|implicit, user, password?,
 fromAddress}` sets its own SMTP server (host on a public address, port 25, 465, 587 or 2525; `password` left out
-keeps the stored one, null clears it; never returned: `hasPassword`); 409 `tenant-smtp-off` or
-`secret-key-missing`. DELETE /v1/system/email/smtp goes back to the server's. POST /v1/system/email/test `{to}`
+keeps the stored one while host and user stay the same, null clears it; never returned: `hasPassword`); 409
+`tenant-smtp-off`, `secret-key-missing` or `smtp-password-required` (host or user changed and no password given). DELETE /v1/system/email/smtp goes back to the server's. POST /v1/system/email/test `{to}`
 queues a test message (202, the message; 409 `email-off`; refuses Idempotency-Key). GET
 /v1/system/email/messages (`status` queued|sent|failed|suppressed|cancelled) is the log, newest first, without
 bodies; GET /v1/system/email/suppressions and DELETE /v1/system/email/suppressions/{address} manage addresses it

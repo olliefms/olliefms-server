@@ -75,6 +75,12 @@ address), the connection goes to the address checked, and the port must be
 25, 465, 587 or 2525, with STARTTLS or implicit TLS. The server's own
 `SMTP_HOST` is the operator's choice and is not restricted.
 
+A stored password is kept only for the host and user it was given for. A `PUT`
+that changes either must carry `password` again, or `null` for none; without
+it the change is refused (`409 smtp-password-required`) and nothing is stored,
+so one mail service's password is never sent to another's server. Changing
+only the port, `tls` or the From address keeps the password.
+
 ## Egress
 
 SMTP is plain TCP to the relay's port, not HTTP: it does not go through

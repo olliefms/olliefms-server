@@ -157,7 +157,7 @@ describe("a real provider's tokens", () => {
     });
     const [row] = await t.db.select().from(principalTable).where(eq(principalTable.subject, "svc-sync"));
     expect(row?.kind).toBe("user");
-    expect(row?.lastSeenAt).toBeNull();
+    expect(row?.lastSeenAt).toBeInstanceOf(Date);
   });
 
   it("refuse a client-credentials token requested without a resource (opaque)", async () => {

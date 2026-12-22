@@ -92,6 +92,7 @@ export type AccountView = {
   principalStatus: string | null;
   createdAt: string;
   updatedAt: string;
+  lastSeenAt: string | null;
   hasPassword?: boolean;
   passkeys?: number;
   sessions?: number;
@@ -112,6 +113,7 @@ const SHOWN = fields<AccountView>()(
   "principalStatus",
   "createdAt",
   "updatedAt",
+  "lastSeenAt",
   "hasPassword",
   "passkeys",
   "sessions",

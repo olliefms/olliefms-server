@@ -44,7 +44,12 @@ export async function findUser(
     const [row] = options.lock ? await query.for("no key update") : await query;
     if (!row) continue;
     const principal = await findPrincipalBySubject(store, BUILTIN_ISSUER, row.id, options);
-    return { ...row, principalId: principal?.id ?? null, principalStatus: principal?.status ?? null };
+    return {
+      ...row,
+      principalId: principal?.id ?? null,
+      principalStatus: principal?.status ?? null,
+      lastSeenAt: principal?.lastSeenAt ?? null,
+    };
   }
   return undefined;
 }

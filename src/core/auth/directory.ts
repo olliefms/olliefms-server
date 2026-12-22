@@ -1,4 +1,4 @@
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, or, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Db, Tx } from "../../db/client.js";
 import { type PrincipalStatus, principal } from "../../db/schema/index.js";
@@ -131,6 +131,37 @@ export async function retireServicePrincipal(
     .returning();
   if (!after) throw new Error("the retired principal is missing");
   return { before, after };
+}
+
+// How stale last_seen_at may get before a request writes it again.
+export const LAST_SEEN_EVERY_MS = 5 * 60 * 1000;
+
+// Records that the principal used its credential just now, at most once every
+// LAST_SEEN_EVERY_MS. lastSeenAt is the value the caller read with the row, so
+// a request inside that time runs no statement. It never waits for a lock: a
+// row someone holds is skipped, and a later request writes it. updated_at
+// stays, since being used is not a change to the account.
+export async function noteSeen(
+  db: Db,
+  seen: { principalId: string; lastSeenAt: Date | null },
+  now = new Date(),
+): Promise<void> {
+  const cutoff = new Date(now.getTime() - LAST_SEEN_EVERY_MS);
+  if (seen.lastSeenAt !== null && seen.lastSeenAt >= cutoff) return;
+  const free = db
+    .select({ id: principal.id })
+    .from(principal)
+    .where(
+      and(
+        eq(principal.id, seen.principalId),
+        or(isNull(principal.lastSeenAt), lt(principal.lastSeenAt, cutoff)),
+      ),
+    )
+    .for("no key update", { skipLocked: true });
+  await db
+    .update(principal)
+    .set({ lastSeenAt: now, updatedAt: sql`${principal.updatedAt}` })
+    .where(eq(principal.id, free));
 }
 
 // The local kill switch. It deletes no credential: each stops resolving while the

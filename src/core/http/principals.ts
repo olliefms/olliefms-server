@@ -31,6 +31,10 @@ import type { AppDeps } from "./deps.js";
 const KINDS = ["user", "service", "device"] as const;
 const STATUSES = ["active", "disabled"] as const;
 
+const LAST_SEEN =
+  "When the principal's credential was last accepted on an API request, to within five minutes. Null: not " +
+  "since the server began recording it, so for a new account never";
+
 const Principal = z.object({
   id: z.string(),
   kind: z.enum(KINDS),
@@ -56,7 +60,7 @@ const Principal = z.object({
       "matches it",
   }),
   createdAt: z.string().datetime(),
-  lastSeenAt: z.string().datetime().nullable(),
+  lastSeenAt: z.string().datetime().nullable().openapi({ description: LAST_SEEN }),
 });
 
 const ListQuery = listParamsSchema.extend({

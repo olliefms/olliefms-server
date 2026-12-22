@@ -23,6 +23,7 @@ import {
   getTenantSmtp,
   presentTenantSmtp,
   putTenantSmtp,
+  SmtpPasswordNeeded,
 } from "./settings.js";
 import {
   listMessages,
@@ -87,7 +88,11 @@ const SmtpPut = z
       .max(1000)
       .nullable()
       .optional()
-      .openapi({ description: "Left out: keep the stored one. null: none." }),
+      .openapi({
+        description:
+          "Left out: keep the stored one, for the same host and user only (else 409 " +
+          "smtp-password-required). null: none.",
+      }),
     fromAddress: z.string().max(254).openapi({ description: "The address the tenant's mail comes from" }),
   })
   .strict()
@@ -181,7 +186,7 @@ const putSmtp = def({
     200: json(SmtpOwn, "Stored"),
     400: problemResponse("A host, port or address that is not allowed (validation)"),
     409: problemResponse(
-      "This server does not let tenants use their own SMTP server (tenant-smtp-off), or cannot store a password (secret-key-missing)",
+      "This server does not let tenants use their own SMTP server (tenant-smtp-off), cannot store a password (secret-key-missing), or holds one for another host or user and none was given (smtp-password-required)",
     ),
   },
 });
@@ -437,6 +442,13 @@ export function mountEmailRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) 
           });
           return presentTenantSmtp(stored);
         } catch (err) {
+          if (err instanceof SmtpPasswordNeeded)
+            throw new Problem(
+              409,
+              "smtp-password-required",
+              "Conflict",
+              "The stored password is for another host or user; give the password again, or null for none",
+            );
           if (err instanceof EmailKeyMissing)
             throw new Problem(
               409,

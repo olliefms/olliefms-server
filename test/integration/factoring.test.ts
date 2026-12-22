@@ -255,28 +255,29 @@ describe("schedules and the ledger", () => {
     expect(afterReject).toMatchObject({ total: 1000 });
     expect(await ok(send("GET", `/v1/invoices/${b.id}`))).toMatchObject({ factorId: null });
 
-    // a: 1000 at 90% advance, 3% fee, 7% reserve: 900 - 30 - 5 wire = 865.
+    // a: 1000 at 90% after the fee, 3% fee, 7% reserve: 930 - 30 - 5 wire = 895.
     const mismatch = await refused(
-      send("POST", `/v1/factoring/schedules/${s.id}/fund`, {
-        fundedOn: "2026-10-03",
-        deposit: 870,
-        otherFees: 5,
-      }),
-      409,
-      "funding-mismatch",
-    );
-    expect(mismatch.expected).toBe(865);
-    const funded = await ok(
       send("POST", `/v1/factoring/schedules/${s.id}/fund`, {
         fundedOn: "2026-10-03",
         deposit: 865,
         otherFees: 5,
       }),
+      409,
+      "funding-mismatch",
     );
-    expect(funded).toMatchObject({ status: "funded", funded: { on: "2026-10-03", deposit: 865 } });
+    expect(mismatch.expected).toBe(895);
+    expect(mismatch.lines).toEqual([{ invoiceId: a.id, advance: 930, fee: 30, reserve: 70 }]);
+    const funded = await ok(
+      send("POST", `/v1/factoring/schedules/${s.id}/fund`, {
+        fundedOn: "2026-10-03",
+        deposit: 895,
+        otherFees: 5,
+      }),
+    );
+    expect(funded).toMatchObject({ status: "funded", funded: { on: "2026-10-03", deposit: 895 } });
     const ledger = await ok(send("GET", `/v1/factors/${f.id}/ledger`));
     expect((ledger.items as Rec[]).map((e) => [e.kind, e.amount])).toEqual([
-      ["advance", 900],
+      ["advance", 930],
       ["fee", 30],
       ["reserve_held", 70],
       ["other_fee", 5],
@@ -311,7 +312,7 @@ describe("schedules and the ledger", () => {
     const summary = await ok(send("GET", `/v1/factors/${f.id}/summary`));
     expect(summary).toMatchObject({
       factored: 1000,
-      advanced: 900,
+      advanced: 930,
       fees: 30,
       otherFees: 5,
       reserveHeld: 0,
@@ -342,6 +343,60 @@ describe("schedules and the ledger", () => {
     });
   });
 
+  it("reads an advance quoted before or after the fee, and keeps it before", async () => {
+    const cases = [
+      // terms, a line given, the deposit, the advance kept, on (1000)
+      [{ reservePercent: 10 }, undefined, 870, 900],
+      [{ advanceRate: 93 }, undefined, 900, 930],
+      [{}, { advance: 900, fee: 30, reserve: 70 }, 900, 930],
+      [{}, { advance: 930, fee: 30, reserve: 70 }, 900, 930],
+      [{}, { advance: 900, fee: 30, reserve: 100 }, 870, 900],
+      [{}, { advance: 800, fee: 30, reserve: 70 }, 770, 800],
+      // No reserve recorded: the deposit tells.
+      [{ reservePercent: 0 }, undefined, 900, 930],
+      [{ reservePercent: 0 }, undefined, 870, 900],
+      // The factor's terms say how its advance is meant, whatever the line's reserve.
+      [{ reservePercent: 10 }, { reserve: 70 }, 870, 900],
+      // Rounded one by one, the three come to a cent over, or under.
+      [{}, undefined, 900.23, 930.24, 1000.25],
+      [{}, { advance: 900.23, fee: 30.01, reserve: 70.02 }, 900.23, 930.24, 1000.25],
+      [{ advanceRate: 97, reservePercent: 0 }, undefined, 970.49, 1000.5, 1000.5],
+    ] as const;
+    for (const [terms, line, deposit, advance, amount = 1000] of cases) {
+      const f = await newFactor(terms);
+      const c = await newCustomer();
+      await ok(send("PUT", `/v1/customers/${c.id}/factoring`, { mode: "factored", factorId: f.id }));
+      const a = await invoiceFor(c.id, amount);
+      const s = await ok(
+        send("POST", "/v1/factoring/schedules", { factorId: f.id, invoiceIds: [a.id] }),
+        201,
+      );
+      await ok(send("POST", `/v1/factoring/schedules/${s.id}/submit`, { method: "portal" }));
+      // A deposit neither reading comes to is refused.
+      await refused(
+        send("POST", `/v1/factoring/schedules/${s.id}/fund`, {
+          fundedOn: "2026-10-03",
+          deposit: deposit - 10,
+          ...(line ? { lines: [{ invoiceId: a.id, ...line }] } : {}),
+        }),
+        409,
+        "funding-mismatch",
+      );
+      await ok(
+        send("POST", `/v1/factoring/schedules/${s.id}/fund`, {
+          fundedOn: "2026-10-03",
+          deposit,
+          ...(line ? { lines: [{ invoiceId: a.id, ...line }] } : {}),
+        }),
+      );
+      const ledger = await ok(send("GET", `/v1/factors/${f.id}/ledger`));
+      const items = ledger.items as Rec[];
+      expect(items.find((e) => e.kind === "advance")?.amount).toBe(advance);
+      const held = (items.find((e) => e.kind === "reserve_held")?.amount as number | undefined) ?? 0;
+      if (amount !== 1000) expect(advance + held).toBeCloseTo(amount, 5);
+    }
+  });
+
   it("warns before recourse, and a chargeback ends the assignment", async () => {
     const f = await newFactor({ recourseDays: 30 });
     const c = await newCustomer();
@@ -349,8 +404,8 @@ describe("schedules and the ledger", () => {
     const a = await invoiceFor(c.id, 400);
     const s = await ok(send("POST", "/v1/factoring/schedules", { factorId: f.id, invoiceIds: [a.id] }), 201);
     await ok(send("POST", `/v1/factoring/schedules/${s.id}/submit`, { method: "portal", reference: "B-77" }));
-    // 400: 360 - 12 = 348.
-    await ok(send("POST", `/v1/factoring/schedules/${s.id}/fund`, { fundedOn: "2026-11-01", deposit: 348 }));
+    // 400: 372 - 12 = 360.
+    await ok(send("POST", `/v1/factoring/schedules/${s.id}/fund`, { fundedOn: "2026-11-01", deposit: 360 }));
 
     const recourse = async () =>
       (await t.db.select().from(job).where(eq(job.kind, "notifications.fanout")))
@@ -435,8 +490,8 @@ describe("schedules and the ledger", () => {
     );
     const submitted = await ok(send("POST", `/v1/factoring/schedules/${s.id}/submit`, { method: "portal" }));
     expect(submitted).toMatchObject({ total: 900 });
-    // 900: 810 advance - 27 fee = 783.
-    await ok(send("POST", `/v1/factoring/schedules/${s.id}/fund`, { fundedOn: "2026-10-06", deposit: 783 }));
+    // 900: 837 advance - 27 fee = 810.
+    await ok(send("POST", `/v1/factoring/schedules/${s.id}/fund`, { fundedOn: "2026-10-06", deposit: 810 }));
     await refused(
       send("POST", `/v1/invoices/${a.id}/void`, { reason: "rate fix" }),
       409,

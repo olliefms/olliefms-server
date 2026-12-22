@@ -73,7 +73,22 @@ the collections reminder; the day it last ran is kept in the tenant setting
    reserve from the factor's terms unless you give them from the purchase
    report, and refuses (409 `funding-mismatch`, with its working) unless
    advances less fees less other fees equal the deposit to the cent. That one
-   check catches most keying errors.
+   check catches most keying errors. Factors quote the advance both ways, and
+   both work: with 90 advance, 3 fee and 10 reserve the fee comes out of the
+   90, and 87 is deposited; with 90, 3 and 7 the 90 is what is deposited. A
+   factor that pays the 90 and takes its fee from a 10 reserve when it releases
+   it is the second kind: enter 7, what it will release. The
+   ledger keeps the advance before the fee (93 in the second case), so advance
+   and reserve make up the whole invoice; a cent of rounding goes to the
+   reserve or, with none held, to the fee. An advance given in `lines` may be
+   either kind too: the deposit tells which.
+
+   Before 2026-12-22 the second kind of terms expected 87 for a 90 deposit, and
+   now refuses 87. If the factor really takes the fee out of the 90, correct
+   its reserve (10, not 7), or give the invoice's advance in `lines`. A
+   schedule funded that way with the deposit keyed as 87 leaves the fee in the
+   factor's account after the reserve is released; correct it with a journal
+   entry.
 7. **The debtor pays.** When the factor reports the customer paid, record a
    payment with method `paid_to_factor` against the invoice (receivables), so
    its balance and aging are right. Then record the reserve release.

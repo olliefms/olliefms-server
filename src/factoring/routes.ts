@@ -143,7 +143,10 @@ const FactorFields = {
     description: "A loaded module with a factoring backend, by name (409 module-unavailable otherwise)",
   }),
   sends: z.enum(FACTOR_SENDS).optional(),
-  advanceRate: percent("What it advances of an invoice"),
+  advanceRate: percent(
+    "What it advances of an invoice, before or after its fee: when advance, fee and reserve come to 100 or less " +
+      "(90, 3 and 7), the advance is taken as after the fee",
+  ),
   feePercent: percent("Its fee on an invoice"),
   reservePercent: percent("What it holds back until the debtor pays"),
   recourseDays: z.number().int().min(1).max(365).nullable().optional(),

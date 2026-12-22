@@ -1268,7 +1268,9 @@ It offers the authorization code flow with PKCE (S256 only), refresh tokens
 the client's whole grant for that user), userinfo, RFC 7009 revocation of
 refresh tokens and RP-initiated logout (`end_session_endpoint`; see below). Every request
 must name `resource=<API_RESOURCE>`: the server issues no other kind of access
-token. A token carries the scopes requested, less any the user's roles and
+token. `<API_RESOURCE>/mcp`, the MCP server's address, is a second name for the
+same resource, and its tokens are the same (`aud` is `API_RESOURCE`;
+[docs/operations/agents.md](docs/operations/agents.md)). A token carries the scopes requested, less any the user's roles and
 extra scopes do not give and any the client may not ask for (`scope` and
 `scp`, with the prefix); a request left with no API scope is refused with
 `access_denied`, and so is an account that is not active. A refresh re-checks all of this, so a demotion reaches the next token.
@@ -1572,7 +1574,7 @@ never both modes at once.
 | --- | --- | --- |
 | `OIDC_ISSUER` | unset | The provider's exact `iss`, compared character for character (a trailing slash matters). https, or http on a loopback host, written with a lowercase `https://` or `http://` and no whitespace or control characters. Setting it turns external mode on |
 | `API_RESOURCE` | `PUBLIC_BASE_URL` | This API's resource identifier: an origin, with no path and no trailing slash |
-| `OIDC_AUDIENCE` | `API_RESOURCE` | Comma list. A token's `aud` must contain one. For a provider that sets `aud` to the client id, set the client id here |
+| `OIDC_AUDIENCE` | `API_RESOURCE` | Comma list. A token's `aud` must contain one. `API_RESOURCE` here, or by default, accepts `<API_RESOURCE>/mcp` too ([agents](docs/operations/agents.md)). For a provider that sets `aud` to the client id, set the client id here |
 | `OIDC_CLIENT_IDS` | any | Comma list of accepted `client_id` (or `azp`) values. `*` means any, and is refused when `OIDC_AUDIENCE` is set to anything but `API_RESOURCE` |
 | `OIDC_ALGORITHMS` | `RS256,ES256,PS256,EdDSA` | Accepted signing algorithms, from RS, PS and ES 256/384/512 and EdDSA. `none` and `HS*` are refused at boot |
 | `OIDC_JWKS_URI` | from discovery | The key set URL, when it is not the one `{issuer}/.well-known/openid-configuration` names. Written like `OIDC_ISSUER`. This and a discovered `jwks_uri` must be https when the issuer is |
@@ -1742,6 +1744,9 @@ for 5 minutes) says where to get a token:
 `GET /v1/system/version` that is not `backlog`, less the server
 operator's `instance:*` (shortened here). Every
 `WWW-Authenticate` challenge names the document in `resource_metadata`.
+`GET /.well-known/oauth-protected-resource/mcp` is the same document with
+`resource` set to `<API_RESOURCE>/mcp`, for the MCP server on that address
+([docs/operations/agents.md](docs/operations/agents.md)).
 
 `GET /v1/system/version` lists the capabilities `auth.oidc` and
 `auth.device-credentials` in both modes, and `idp.builtin` in built-in mode.

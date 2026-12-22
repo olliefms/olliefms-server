@@ -76,7 +76,7 @@ const get = async (url: string) => {
   return (await res.json()) as Record<string, unknown>;
 };
 
-async function serviceToken(tenant: string, base: string) {
+async function serviceToken(tenant: string, base: string, resource = new URL(base).origin) {
   const made = await runInTenant(tenant, async () => {
     await authServer.$context;
     return t.db.transaction((tx) =>
@@ -97,10 +97,10 @@ async function serviceToken(tenant: string, base: string) {
     },
     body: new URLSearchParams({
       grant_type: "client_credentials",
-      resource: new URL(base).origin,
+      resource,
     }).toString(),
   });
-  expect(res.status, await res.clone().text()).toBe(200);
+  if (res.status !== 200) return JSON.stringify(await res.json());
   return ((await res.json()) as { access_token: string }).access_token;
 }
 
@@ -113,6 +113,10 @@ describe("the built-in identity provider per tenant", () => {
     expect(String(b.token_endpoint)).toMatch(/^https:\/\/b\.test\/idp\//);
     const meta = await get("http://b.test/.well-known/oauth-protected-resource");
     expect(meta).toMatchObject({ resource: "https://b.test", authorization_servers: ["https://b.test/idp"] });
+    expect(await get("http://b.test/.well-known/oauth-protected-resource/mcp")).toEqual({
+      ...meta,
+      resource: "https://b.test/mcp",
+    });
   });
 
   it("publishes and signs with each tenant's own keys", async () => {
@@ -123,6 +127,18 @@ describe("the built-in identity provider per tenant", () => {
     expect(a.length).toBeGreaterThan(0);
     expect(b.length).toBeGreaterThan(0);
     expect(b.filter((kid) => a.includes(kid))).toEqual([]);
+  });
+
+  it("takes a tenant's own MCP address as its API, and no other tenant's", async () => {
+    noteTenantBaseUrl(tenantB, "https://b.test");
+    const token = await serviceToken(tenantB, "https://b.test", "https://b.test/mcp");
+    const me = await app.request("http://b.test/v1/terminals", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(me.status).toBe(200);
+    expect(await serviceToken(tenantB, "https://b.test", "http://localhost:3000/mcp")).toContain(
+      "invalid_target",
+    );
   });
 
   it("accepts a tenant's token at that tenant only", async () => {

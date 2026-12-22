@@ -17,6 +17,7 @@ import type { Db } from "../db/client.js";
 import { session as sessionTable, verification } from "../db/schema/auth.js";
 import { oauthClient, oauthConsent, oauthRefreshToken } from "../db/schema/idp.js";
 import { foreignOrigin } from "../http/cors.js";
+import { canonicalResources, mcpResource } from "../http/mcpResource.js";
 import { type AuthServer, CONSENT_PAGE, DENIED_PAGE, LOGIN_PAGE, OIDC_SCOPES } from "./authServer.js";
 import { unwantedPageFetch } from "./csrf.js";
 import { oneHost } from "./dcr.js";
@@ -420,6 +421,15 @@ export function mountAuthorizationServer(
   const cookies = () => idpCookieNames(live().issuer);
   const lookup = sessionLookup(authServer);
   const prefix = config.scopePrefix;
+  // The resources a request names, rewritten in place so that the plugin only
+  // ever sees API_RESOURCE for the API's second name (src/http/mcpResource.ts).
+  const readResources = (params: URLSearchParams): string[] => {
+    const resources = canonicalResources(params.getAll("resource"), config.apiResource);
+    params.delete("resource");
+    for (const name of resources) params.append("resource", name);
+    return resources;
+  };
+  const resourceRule = () => `resource must be ${config.apiResource} or ${mcpResource(config.apiResource)}`;
   // Built once per tenant address, on first use: the plugin's document depends
   // on nothing else that changes. Only the grant types follow the clients
   // registered.
@@ -481,8 +491,8 @@ export function mountAuthorizationServer(
   app.get(JWKS_PATH, async (c) => c.json({ keys: await keys().get() }, 200, { "cache-control": JWKS_CACHE }));
 
   // Authorize. With a client and a redirect URI the server can trust, the
-  // request must name exactly the API resource (else no token it buys would be
-  // a JWT for the API), and its scopes are reduced to those the client may ask
+  // request must name exactly the API resource, by either of its names (else no
+  // token it buys would be a JWT for the API), and its scopes are reduced to those the client may ask
   // for and the server offers; a request left with no API scope is refused.
   // The claims parameter and DPoP binding are not supported, so they are
   // dropped. Anything the plugin can judge without these is left to it: a
@@ -541,9 +551,9 @@ export function mountAuthorizationServer(
         : errorPage(branding, errorCodeOf(error), { detail: `authorize: ${error}` });
     if (trusted) {
       const state = params.get("state");
-      const resources = params.getAll("resource");
+      const resources = readResources(params);
       if (resources.length !== 1 || resources[0] !== config.apiResource) {
-        return refuse("invalid_target", `resource must be ${config.apiResource}`, state);
+        return refuse("invalid_target", resourceRule(), state);
       }
       const allowed = trusted.client.scopes ? new Set(trusted.client.scopes) : offered;
       const kept = splitScope(params.get("scope")).filter((name) => offered.has(name) && allowed.has(name));
@@ -583,18 +593,18 @@ export function mountAuthorizationServer(
       }
     }
     params.delete("dpop_jkt");
-    const resources = params.getAll("resource");
+    const resources = readResources(params);
     const resourceOk = resources.length === 1 && resources[0] === config.apiResource;
     const grantType = params.get("grant_type");
     if (grantType === "client_credentials" && !resourceOk) {
-      return oauthError(400, "invalid_target", `resource must be ${config.apiResource}`);
+      return oauthError(400, "invalid_target", resourceRule());
     }
     if (
       (grantType === "authorization_code" || grantType === "refresh_token") &&
       resources.length > 0 &&
       !resourceOk
     ) {
-      return oauthError(400, "invalid_target", `resource must be ${config.apiResource}`);
+      return oauthError(400, "invalid_target", resourceRule());
     }
     // What a user grant stands on, read before the plugin runs, to confirm the
     // grant once it has been written (src/idp/issuance.ts).

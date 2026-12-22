@@ -28,7 +28,7 @@ export type TenantSmtpInput = {
   port: number;
   tls: "starttls" | "implicit";
   user: string | null;
-  // undefined: keep the stored password; null: clear it.
+  // undefined: keep the stored password, for the same host and user only; null: clear it.
   password?: string | null | undefined;
   fromAddress: string;
 };
@@ -37,6 +37,8 @@ const BOX_NAME = "core.email";
 const fieldOf = () => `smtp_password:${requireTenantId()}`;
 
 export class EmailKeyMissing extends Error {}
+// The stored password belongs to another host or user, and none was given.
+export class SmtpPasswordNeeded extends Error {}
 
 export function emailBox(key: Buffer | null): SecretBox {
   if (!key) throw new EmailKeyMissing("MODULES_SECRET_KEY is not set");
@@ -55,8 +57,13 @@ export async function putTenantSmtp(
 ): Promise<TenantSmtpStored> {
   const before = await getTenantSmtp(db);
   let passwordSealed: string | null;
-  if (input.password === undefined) passwordSealed = before?.passwordSealed ?? null;
-  else if (input.password === null) passwordSealed = null;
+  if (input.password === undefined) {
+    passwordSealed = before?.passwordSealed ?? null;
+    // One mail service's password never goes to another's server, nor out
+    // under another sign-in name.
+    if (passwordSealed !== null && (before?.host !== input.host || before.user !== input.user))
+      throw new SmtpPasswordNeeded();
+  } else if (input.password === null) passwordSealed = null;
   else passwordSealed = emailBox(key).seal(BOX_NAME, fieldOf(), input.password);
   const value: TenantSmtpStored = {
     host: input.host,

@@ -212,6 +212,36 @@ describe("a tenant's own SMTP server", () => {
       hasPassword: true,
     });
 
+    // Never for another host or user: it is asked for again, and nothing changes.
+    const kept = {
+      host: "93.184.215.14",
+      port: 465,
+      tls: "implicit",
+      user: "dispatch@carrier.example",
+      fromAddress: "dispatch@carrier.example",
+    };
+    for (const other of [{ host: "93.184.215.15" }, { user: "someone@carrier.example" }, { user: null }]) {
+      const refused = await send(owner, "PUT", "/v1/system/email/smtp", { ...kept, ...other });
+      expect(refused.status).toBe(409);
+      expect((await refused.json()).type).toMatch(/smtp-password-required$/);
+    }
+    expect((await ok(send(owner, "GET", "/v1/system/email"))).own).toMatchObject({
+      ...kept,
+      hasPassword: true,
+    });
+    const moved = { ...kept, host: "93.184.215.15" };
+    expect(
+      await ok(send(owner, "PUT", "/v1/system/email/smtp", { ...moved, password: "new-one" })),
+    ).toMatchObject({ host: "93.184.215.15", hasPassword: true });
+    expect(await ok(send(owner, "PUT", "/v1/system/email/smtp", { ...kept, password: null }))).toMatchObject({
+      host: "93.184.215.14",
+      hasPassword: false,
+    });
+    // With none stored there is none to protect.
+    expect(await ok(send(owner, "PUT", "/v1/system/email/smtp", moved))).toMatchObject({
+      hasPassword: false,
+    });
+
     await ok(send(owner, "DELETE", "/v1/system/email/smtp"), 204);
     await ok(send(owner, "POST", "/v1/system/email/test", { to: "y@example.com" }), 202);
     await drain();

@@ -1,0 +1,240 @@
+# Truck routes: choosing and running a routing service
+
+For whoever deploys and administers an olliefms server. The decisions are in
+`docs/design/truck-routes.md`, the rules in `docs/STATE_MACHINES.md`
+(section 52).
+
+A routing service works out how a truck drives between two places. With one set
+up, the server has
+
+- the **route to draw** for each trip and load, `GET /v1/trips/{id}/route` and
+  `GET /v1/loads/{id}/route`: a line along the road for every leg, what is
+  driven apart from what is ahead;
+- **suggested miles** beside the ones people enter
+  ([computed-miles.md](computed-miles.md)), which hours of service plans use too.
+
+With none, the default, both still answer: the route is straight lines
+(`status` `off`), and there are no suggested miles.
+
+A route is for the office to see and plan by. It is no substitute for a truck
+navigator, a permit's route or the signs on the road.
+
+## Choosing one
+
+All three are free software on OpenStreetMap data. Set up one: naming two fails
+boot.
+
+| | Valhalla | openrouteservice | OSRM |
+| --- | --- | --- | --- |
+| Setting | `VALHALLA_URL` | `ORS_API_KEY`, or `ORS_URL` for your own | `OSRM_URL` |
+| Truck's height, weight, length, axles | Asked for with every route | Asked for with every route | Fixed when the map is built, with our profile; its own profiles are for cars, bicycles and walking |
+| Hazardous freight | Yes | Yes | **No**: such legs say `hazmat` `not_checked` |
+| Who runs it | You | HeiGIT's hosted one with a key, or you | You |
+| Memory | Tiles are read from disk as needed, so running it takes little. Building takes much more | Your own holds the map in memory | Holds the whole map in memory: about 24 GB for North America, and 64 GB to build it ([one report](https://gist.github.com/akiatoji/42c04598535e823637ba18a54747fca5)) |
+| Good for | **Most fleets** | Trying it out in a minute; a fleet coming from olliefms v2, whose key works as it is | A fleet that already runs OSRM |
+
+**Use Valhalla** unless you have a reason not to: it is the only one of the
+three that both knows trucks and is light to run. If you are only trying the
+server out, an openrouteservice key is quickest.
+
+Every service is asked about one truck: 13'6" high, 8'6" wide, 71' long,
+80,000 lb on five axles.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `VALHALLA_URL` | unset | The base URL of a Valhalla server |
+| `OSRM_URL` | unset | The base URL of an OSRM server (`osrm-routed`) |
+| `ORS_API_KEY` | unset | A key for openrouteservice. By itself, the hosted one is asked |
+| `ORS_URL` | `https://api.heigit.org/openrouteservice` | The base URL of your own openrouteservice, up to but not including `/v2`. No key is needed unless yours asks for one |
+
+URLs are `http` or `https`, with no credentials, query or fragment. A value that
+is not valid fails boot. They are the server operator's settings, for every
+company on the server.
+
+## What is sent, and to whom
+
+One leg at a time: the coordinates of its two ends, the truck's size, and (but
+to OSRM) whether it carries hazardous materials. Never a name, an address, a
+customer, a load or a time.
+
+Valhalla, OSRM and your own openrouteservice keep that on your machines. **With
+`ORS_API_KEY` alone, the coordinates of your stops go to HeiGIT in Germany.** Read
+its terms and its plan's limits on requests before you rely on it: a free key
+allows a number a day. The server waits 1.6 seconds between requests to it, and
+a day's allowance used up is waited out like any outage. Each lane is asked for
+once and kept, so a fleet's day to day use is small, but the first day after
+turning it on asks for every open trip and load.
+
+The public demonstration servers of Valhalla and OSRM are not for this: run your
+own.
+
+## Running Valhalla
+
+The project's image downloads a map extract and builds its routing tiles on
+first start, for Intel and ARM:
+
+```yaml
+services:
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    restart: unless-stopped
+    environment:
+      # The area your trucks drive, from https://download.geofabrik.de
+      tile_urls: https://download.geofabrik.de/north-america/us-latest.osm.pbf
+    volumes:
+      - valhalla:/custom_files
+volumes:
+  valhalla:
+```
+
+Then set `VALHALLA_URL=http://valhalla:8002`. Give the container no published
+port: it has no sign-in.
+
+The whole US is an 11 GB download, and building it takes hours, tens of
+gigabytes of disk and a machine with plenty of memory. If the build is killed,
+it ran out: give it more memory, or fewer threads (`server_threads`). A regional
+extract (`us-south-latest`, or one state) is much lighter, and a leg that leaves
+it says `no_route`. The tiles can be built on a large machine and the volume
+copied to a small one.
+
+Rebuild now and then to take in map changes: replace the extract and set
+`force_rebuild=True` for one start. Answers already kept are used for up to 180
+days; to have them all again at once, see "In psql" below.
+
+### On a Mac, with Apple's `container`
+
+Docker is not needed. A container gets 1 GB of memory unless told otherwise,
+which is too little to build anything but a small state:
+
+```bash
+mkdir -p ~/valhalla
+container run -d --name valhalla --memory 16G --cpus 6 \
+  -v ~/valhalla:/custom_files \
+  -e tile_urls=https://download.geofabrik.de/north-america/us/texas-latest.osm.pbf \
+  -p 127.0.0.1:8002:8002 \
+  ghcr.io/valhalla/valhalla-scripted:latest
+container logs -f valhalla
+```
+
+Pick the state or region your trial trips are in. When the log says the service
+is up, set the server's setting:
+
+- the server runs on the Mac itself: `VALHALLA_URL=http://127.0.0.1:8002`;
+- the server runs in a container too: use the address `container list` shows for
+  `valhalla`, such as `VALHALLA_URL=http://192.168.64.5:8002`. Inside a container
+  `127.0.0.1` is that container. The address can change when it is started
+  again.
+
+Once built, stop it and run it again with `--memory 4G`: the tiles are kept in
+`~/valhalla`.
+
+## Using openrouteservice
+
+Make an account and a key at <https://account.heigit.org>, then set
+`ORS_API_KEY`. A key from olliefms v2 (the same setting) works as it is. Nothing
+else is needed.
+
+To run your own, follow
+[its guide](https://giscience.github.io/openrouteservice/run-instance/), enable
+the `driving-hgv` profile, and set `ORS_URL` (`http://ors:8082/ors` with its
+image). Raise its `maximum_distance` and `maximum_distance_dynamic_weights` too: they
+start at 100 km, and a longer leg would say `no_route`. It holds its map in memory: allow far more than for Valhalla.
+
+Its routes are to be credited to it as well as to OpenStreetMap; `attribution` on
+a route has the words.
+
+## Running OSRM
+
+OSRM ships no truck profile, and with its car profile it sends a truck under low
+bridges. `deploy/osrm/truck.lua` in this repository is one: OSRM's own car
+profile with a truck's size, weight and access signs. Copy it beside `car.lua`
+and build the map with it:
+
+```bash
+mkdir -p osrm && cd osrm
+curl -LO https://download.geofabrik.de/north-america/us-south-latest.osm.pbf
+cp ../deploy/osrm/truck.lua .
+osrm() {
+  docker run --rm -v "$PWD:/data" ghcr.io/project-osrm/osrm-backend:latest "$@"
+}
+osrm sh -c 'cp /data/truck.lua /opt/truck.lua &&
+  osrm-extract -p /opt/truck.lua /data/us-south-latest.osm.pbf'
+osrm osrm-partition /data/us-south-latest.osrm
+osrm osrm-customize /data/us-south-latest.osrm
+docker run -d --name osrm --restart unless-stopped -v "$PWD:/data" \
+  ghcr.io/project-osrm/osrm-backend:latest \
+  osrm-routed --algorithm mld /data/us-south-latest.osrm
+```
+
+Then set `OSRM_URL=http://osrm:5000`, on a network the server shares. On a Mac the
+same commands work with `container` in place of `docker` (without `--restart`),
+and `--memory` on each.
+
+The server can't tell which profile a map was built with, so nothing warns you of
+a car's. The truck's size is changed in `truck.lua`, by building again. Freight
+that is hazardous is routed as any other: its legs say `hazmat` `not_checked`, and
+its suggested miles may be short of what the driver must drive.
+
+## The route
+
+Each leg has `kind`: `road`, or `straight` where the road is not known, with
+`issue` saying why. `driven` and `ahead` are GeoJSON lines.
+
+- A leg is **done** once its stop, or a later one, has an arrival; **current** from
+  the departure before it (for a trip's first leg, from dispatch).
+- The current leg is split where the truck last was, for a caller with
+  `positions:read`. A position from before the leg began does not count, nor one
+  more than 5 miles off the line. `truck.onRoute` is false over 1 mile from it.
+- `driven` is the planned road behind the truck, not where it went: that is
+  `GET /v1/positions`.
+- A trip's stops are the trip's, and a load's its planned ones, whatever trips
+  carry it.
+- Lines are thinned for a map: within about 10 metres of the road on a short leg,
+  more on a long one, 2,000 points at most.
+
+A trip's route goes to whoever reads its stops (`stops:read`, or
+`stops:read:self` for a driver's own trip), a load's needs `loads:read`. A driver
+is not shown the miles, nor where another driver's trip before theirs ended.
+
+## Changing service, several instances, outages
+
+Change the settings and restart. Answers of the service before are used until the
+new one has answered, in the background, for every open trip and load. Give every
+instance the same service: two would ask again for each other's answers.
+
+How legs are queued, retried and kept is in
+[computed-miles.md](computed-miles.md).
+
+## Upgrading
+
+Migration 0082 adds two empty columns to `route_leg`, which are filled as legs are
+asked for again. With `VALHALLA_URL` set, that is every open trip's and load's
+legs, once, in the background after the upgrade: until then their routes are
+straight lines with `status` `pending`, and suggested miles stay as they were.
+Trips and loads already closed keep straight lines. With no routing service
+nothing changes.
+
+## A route without its road
+
+| `issue` | Meaning | What to do |
+| --- | --- | --- |
+| `waiting` | Not answered yet | Wait a minute. If it stays, look at the job, below, and the server's log |
+| `no_previous_trip` | Where the truck comes from is not known, or not the caller's to see | Name the trip this one follows (`previousTripId`) |
+| `no_coordinates` | A facility has none | Fix its address, or set `lat` and `lng` |
+| `no_route` | No truck route joins the two: a place more than 5 km from a road, outside the map, or shut to trucks | Check the coordinates and the map's area |
+| `not_known` | The trip or load was closed before the road was known | Nothing |
+
+In `psql`:
+
+```sql
+-- As the server's own database role: see every company's rows (tenancy.md).
+select set_config('app.tenant_scope', 'all', false);
+-- Whether the service answers: the last error of the job.
+select status, attempts, run_after, last_error from job where kind = 'miles.route';
+-- Who answered what is kept.
+select provider, count(*), count(line) as with_line from route_leg group by 1;
+-- Ask for everything again, after building a new map.
+delete from route_leg;
+```

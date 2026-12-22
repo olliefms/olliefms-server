@@ -43,10 +43,13 @@ import { listParamsSchema, page } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad, showsWholeLoad } from "../policy/loads.js";
+import { showsTruckOnRoute } from "../policy/route.js";
 import { showsListedStops, tripReach } from "../policy/trips.js";
+import { lastFix, Route } from "../routing/http.js";
 import { askSoon } from "../routing/job.js";
 import { LOAD_LEG_ISSUES, type LoadSuggestion, loadSuggestionOf, type RoutedLeg } from "../routing/legs.js";
-import { loadRoutesOf, loadStillAsked } from "../routing/store.js";
+import { currentLeg, routeView } from "../routing/route.js";
+import { loadRoutesOf, loadStillAsked, ownersOfTripId } from "../routing/store.js";
 import { loadOwners } from "../trips/coverage.js";
 import {
   cancelLoad,
@@ -579,6 +582,24 @@ const getRoute = classifyRoute(
   readScoped,
 );
 
+const mapRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/loads/{id}/route",
+    tags: ["loads"],
+    operationId: "loads.route",
+    summary: "Read a load's route, to draw on a map",
+    description:
+      "The way a truck drives between the load's planned stops, leg by leg, whether or not a trip carries it. " +
+      "Which part is driven comes from the trips that do. A trip's own route goes by its own stops " +
+      "(/v1/trips/{id}/route).",
+    middleware: [requireScope(SCOPE.loadsRead)],
+    request: { params: LoadId },
+    responses: { 200: { description: "The route", content: json(Route) }, 404: missing },
+  }),
+  scoped(SCOPE.loadsRead),
+);
+
 const createLoadRoute = classifyRoute(
   createRoute({
     method: "post",
@@ -845,6 +866,37 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const expenses = await expensesOf(deps.db, p, { loadId: row.id });
     const suggested = (await suggestions(p, [row])).get(row.id);
     return c.json({ ...(presentLoad(p, row, suggested) as LoadBody), ...expenses }, 200);
+  });
+
+  app.openapi(mapRoute, async (c) => {
+    const p = caller(c);
+    const id = idOf(c.req.valid("param").id);
+    const row = id ? await findLoad(deps.db, id) : undefined;
+    if (!row) throw noSuchLoad();
+    const legs = (await loadRoutesOf(deps.db, [row.id], { lines: true })).get(row.id) ?? [];
+    const stops = row.stops.map((s) => ({
+      id: s.id,
+      arrivedAt: s.trip?.actualArrival ?? null,
+      departedAt: s.trip?.actualDeparture ?? null,
+    }));
+    const current = row.status === "cancelled" ? null : currentLeg(legs, stops, null);
+    // The truck driving that leg, when one trip makes both of its stops.
+    const place = current ? row.stops.findIndex((s) => s.id === legs[current.at]?.stopId) : -1;
+    const tripId = row.stops[place]?.trip?.tripId;
+    const same = tripId !== undefined && row.stops[place - 1]?.trip?.tripId === tripId;
+    const truckId =
+      same && showsTruckOnRoute(p) ? ((await ownersOfTripId(deps.db, tripId))?.truckId ?? null) : null;
+    return c.json(
+      routeView({
+        provider: deps.config.routing?.provider ?? null,
+        legs,
+        stops,
+        current,
+        fix: await lastFix(deps.db, truckId),
+        asked: loadStillAsked(row),
+      }),
+      200,
+    );
   });
 
   app.openapi(createLoadRoute, async (c) => {

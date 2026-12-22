@@ -1938,17 +1938,25 @@ API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
 
-### Suggested trip and load miles
+### Truck routes and suggested miles
 
-Name a Valhalla routing server in `VALHALLA_URL` and every trip shows the
-loaded and deadhead miles a truck route takes (`suggestedMiles`), for the
-office to accept or not. A load shows them for its planned stops too, before any
-trip carries it, to enter as its `miles`. They are never entered by themselves: pay and reports
-count only miles a person entered, and entered miles are never changed. Hours
-of service plans use them where no miles are entered. Off unless set; the
-server is sent coordinates of trips' and loads' stops and whether the freight is
-hazardous, and nothing else. Running Valhalla, egress, upgrade notes and how to
-look into a trip or load without miles:
+Name a routing service and trips and loads get a route to draw on a map
+(`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`): the road a truck takes
+between stops, what is driven apart from what is ahead. Set one of
+`VALHALLA_URL` (your own Valhalla, recommended), `ORS_API_KEY` or `ORS_URL`
+(openrouteservice, hosted or your own) or `OSRM_URL` (your own OSRM, its map built
+with `deploy/osrm/truck.lua`). With none, the default, routes are straight lines
+and nothing is asked. The service is sent coordinates of trips' and loads' stops,
+the truck's size and whether the freight is hazardous, and nothing else.
+Comparing them, running one (on a Mac too), egress and upgrade notes:
+[docs/operations/routing.md](docs/operations/routing.md).
+
+The same service gives every trip the loaded and deadhead miles a truck route
+takes (`suggestedMiles`), for the office to accept or not. A load shows them for
+its planned stops too, before any trip carries it, to enter as its `miles`. They
+are never entered by themselves: pay and reports count only miles a person
+entered, and entered miles are never changed. Hours of service plans use them
+where no miles are entered. How to look into a trip or load without miles:
 [docs/operations/computed-miles.md](docs/operations/computed-miles.md).
 
 ### Background jobs and geocoding

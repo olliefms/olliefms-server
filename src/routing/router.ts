@@ -1,0 +1,108 @@
+import type { Point } from "./legs.js";
+
+// The routing service: the way a truck drives between two places, and how
+// long it is. One of three, which the deployer runs or names (src/config.ts):
+// Valhalla, OSRM or openrouteservice, all on OpenStreetMap data. Only
+// coordinates, the truck's size and whether the freight is hazardous are sent.
+// Each answers a drive time too, which is not read: plans go by the fleet's
+// average speed, and routed drive times are a premium module's (ADR 0002).
+
+export const ROUTE_PROVIDERS = ["valhalla", "osrm", "openrouteservice"] as const;
+export type RouteProvider = (typeof ROUTE_PROVIDERS)[number];
+
+// Whether a provider routes hazardous freight as such. OSRM's roads are fixed
+// when its map is built, for any freight.
+export const ROUTES_HAZMAT: Record<RouteProvider, boolean> = {
+  valhalla: true,
+  osrm: false,
+  openrouteservice: true,
+};
+
+// Who is to be credited wherever a route is shown.
+export const ROUTE_CREDIT: Record<RouteProvider, string> = {
+  valhalla: "© OpenStreetMap contributors",
+  osrm: "© OpenStreetMap contributors",
+  openrouteservice: "© openrouteservice.org by HeiGIT | Map data © OpenStreetMap contributors",
+};
+
+export type RoadRoute = { miles: number; line: Point[] };
+
+export type TruckRouter = {
+  provider: RouteProvider;
+  // Null when the service answered that no truck route joins them. Throws
+  // RouterUnavailable when it could not answer.
+  route(from: Point, to: Point, hazmat: boolean): Promise<RoadRoute | null>;
+};
+
+export class RouterUnavailable extends Error {
+  constructor(
+    message: string,
+    public readonly retryAfterMs?: number,
+  ) {
+    super(message);
+  }
+}
+
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+export type RouterOptions = { baseUrl: string; userAgent: string; fetch?: Fetch };
+
+const TIMEOUT_MS = 20_000;
+
+// A five-axle tractor and 53-foot trailer at the federal limits, in metres and
+// metric tons: 13'6" high, 8'6" wide, 71' long, 80,000 lb.
+export const TRUCK = { height: 4.11, width: 2.6, length: 21.64, weight: 36.29, axleLoad: 9.07, axles: 5 };
+
+// How far from a road a place may be, in metres. The services' own limits
+// (Valhalla's is 35 km) would quietly route from the wrong town.
+export const OFF_ROAD_METERS = 5_000;
+
+export const METERS_PER_MILE = 1609.344;
+
+function retryAfterMs(res: Response): number | undefined {
+  const raw = res.headers.get("retry-after");
+  if (!raw) return undefined;
+  const at = Number.isFinite(Number(raw)) ? Date.now() + Number(raw) * 1000 : Date.parse(raw);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
+}
+
+// The service's answer, whatever its status; body null when it is not JSON.
+export async function askService(
+  opts: RouterOptions,
+  path: string,
+  init: { method: "GET" } | { method: "POST"; body: unknown; headers?: Record<string, string> },
+): Promise<{ res: Response; body: unknown }> {
+  const fetch = opts.fetch ?? globalThis.fetch;
+  let res: Response;
+  try {
+    res = await fetch(`${opts.baseUrl.replace(/\/+$/, "")}${path}`, {
+      method: init.method,
+      headers: {
+        "user-agent": opts.userAgent,
+        ...(init.method === "POST" ? { "content-type": "application/json", ...init.headers } : {}),
+      },
+      ...(init.method === "POST" ? { body: JSON.stringify(init.body) } : {}),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    throw new RouterUnavailable(err instanceof Error ? err.message : "request failed");
+  }
+  try {
+    return { res, body: await res.json() };
+  } catch {
+    return { res, body: null };
+  }
+}
+
+export const refused = (res: Response, name: string, code: unknown) =>
+  new RouterUnavailable(
+    `HTTP ${res.status}${typeof code === "number" || typeof code === "string" ? ` (${name} error ${String(code).slice(0, 40)})` : ""}`,
+    retryAfterMs(res),
+  );
+
+export const unreadable = () => new RouterUnavailable("an unreadable answer");
+
+// A length in the service's own unit, as miles.
+export function milesOf(length: unknown, perMile = 1): number {
+  if (typeof length !== "number" || !Number.isFinite(length) || length < 0) throw unreadable();
+  return length / perMile;
+}

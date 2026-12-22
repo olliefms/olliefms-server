@@ -1,4 +1,5 @@
 import { and, asc, eq, exists, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import type { RecordOwners } from "../core/auth/reach.js";
 import type { Db, Tx } from "../db/client.js";
 import { facility, load, loadStop, routeLeg, trip, tripStop } from "../db/schema/index.js";
 import { centreOf } from "../facilities/polygon.js";
@@ -12,6 +13,8 @@ import {
   type RoutedLeg,
   roundPoint,
 } from "./legs.js";
+import { decodeLine, encodeLine } from "./line.js";
+import type { RoadRoute, RouteProvider } from "./router.js";
 
 // The legs of trips and loads and the distances kept for them. What their
 // miles would be is worked out here each time it is asked for, never written on
@@ -127,11 +130,31 @@ async function legsOfTrips(
   });
 }
 
-export type Wanted = { from: Point; to: Point; hazmat: boolean };
-type Kept = { miles: number | null; stale: boolean };
+// Whose trip it is, and its truck.
+export async function ownersOfTripId(db: Pick<Tx, "select">, id: string): Promise<RecordOwners | null> {
+  const [row] = await db
+    .select({ driverId: trip.driverId, coDriverId: trip.coDriverId, truckId: trip.truckId })
+    .from(trip)
+    .where(eq(trip.id, id));
+  return row ? { driverProfileIds: [row.driverId, row.coDriverId], truckId: row.truckId } : null;
+}
 
-// The distances kept for these legs, by keyOf.
-async function keptFor(db: Pick<Tx, "execute">, wanted: Map<string, Wanted>): Promise<Map<string, Kept>> {
+export type Wanted = { from: Point; to: Point; hazmat: boolean };
+type Kept = {
+  miles: number | null;
+  line: string | null;
+  provider: RouteProvider | null;
+  stale: boolean;
+};
+
+// The answers kept for these legs, by keyOf; with their lines, which are long,
+// only when asked. asking: the service that would be asked now, whose own
+// answers alone are not stale.
+async function keptFor(
+  db: Pick<Tx, "execute">,
+  wanted: Map<string, Wanted>,
+  opts: { lines?: boolean; asking?: RouteProvider } = {},
+): Promise<Map<string, Kept>> {
   if (!wanted.size) return new Map();
   const list = JSON.stringify(
     [...wanted].map(([key, w]) => ({
@@ -144,15 +167,14 @@ async function keptFor(db: Pick<Tx, "execute">, wanted: Map<string, Wanted>): Pr
     })),
   );
   const result = await db.execute(sql`
-    select w.key, r.miles::float8 as miles,
-      r.answered_at < now() - make_interval(days =>
+    select w.key, r.miles::float8 as miles, r.provider,
+      ${opts.lines ? sql`r.line` : sql`null`} as line,
+      (r.provider is distinct from ${opts.asking ?? null}::text) or r.answered_at < now() - make_interval(days =>
         case when r.miles is null then ${NO_ROUTE_DAYS}::int else ${FRESH_DAYS}::int end) as stale
     from jsonb_to_recordset(${list}::jsonb) as w(key text, a float8, b float8, c float8, d float8, h boolean)
     join ${routeLeg} r on r.from_lat = w.a and r.from_lng = w.b and r.to_lat = w.c and r.to_lng = w.d
       and r.hazmat = w.h`);
-  return new Map(
-    (result.rows as Array<{ key: string } & Kept>).map((r) => [r.key, { miles: r.miles, stale: r.stale }]),
-  );
+  return new Map((result.rows as Array<{ key: string } & Kept>).map((r) => [r.key, r]));
 }
 
 function wantedOf(legs: Leg[]): Map<string, Wanted> {
@@ -167,19 +189,27 @@ function wantedOf(legs: Leg[]): Map<string, Wanted> {
 
 function routed(l: Leg, kept: Map<string, Kept>): RoutedLeg {
   if (!l.from || !l.to) return { ...l, miles: null, why: "no_coordinates" };
-  if (same(l.from, l.to)) return { ...l, miles: 0, why: null };
+  if (same(l.from, l.to)) return { ...l, miles: 0, why: null, line: [l.from, l.to] };
   const answer = kept.get(keyOf(l.from, l.to, l.hazmat));
   if (!answer) return { ...l, miles: null, why: "waiting" };
-  return { ...l, miles: answer.miles, why: answer.miles === null ? "no_route" : null };
+  return {
+    ...l,
+    miles: answer.miles,
+    why: answer.miles === null ? "no_route" : null,
+    line: answer.line === null ? null : decodeLine(answer.line),
+    provider: answer.provider,
+  };
 }
 
-// The legs of these trips with the miles known for each, by trip id.
+// The legs of these trips with the miles known for each, by trip id, and with
+// lines the way there.
 export async function routesOf(
   db: Pick<Tx, "select" | "execute">,
   trips: TripRef[],
+  opts: { lines?: boolean } = {},
 ): Promise<Map<string, RoutedLeg[]>> {
   const found = await legsOfTrips(db, trips);
-  const kept = await keptFor(db, wantedOf(found.flatMap((f) => f.legs)));
+  const kept = await keptFor(db, wantedOf(found.flatMap((f) => f.legs)), opts);
   return new Map(
     found.map(({ trip: t, legs, follows }) => [
       t.id,
@@ -222,9 +252,10 @@ async function legsOfLoads(db: Pick<Tx, "select">, ids: string[]): Promise<Map<s
 export async function loadRoutesOf(
   db: Pick<Tx, "select" | "execute">,
   ids: string[],
+  opts: { lines?: boolean } = {},
 ): Promise<Map<string, RoutedLeg[]>> {
   const found = await legsOfLoads(db, ids);
-  const kept = await keptFor(db, wantedOf([...found.values()].flat()));
+  const kept = await keptFor(db, wantedOf([...found.values()].flat()), opts);
   return new Map([...found].map(([id, legs]) => [id, legs.map((l) => routed(l, kept))]));
 }
 
@@ -233,26 +264,34 @@ export async function loadRoutesOf(
 // forTrip: a trip drives it, and plans wait for it, so it is asked for first.
 export async function legsToAsk(
   db: Pick<Db, "select" | "execute">,
+  provider: RouteProvider,
 ): Promise<Array<Wanted & { forTrip: boolean }>> {
   const out: ToAsk = new Map();
-  await tripsToAsk(db, out);
-  await loadsToAsk(db, out);
+  await tripsToAsk(db, provider, out);
+  await loadsToAsk(db, provider, out);
   return [...out.values()];
 }
 
 type ToAsk = Map<string, Wanted & { forTrip: boolean }>;
 
-// Adds the legs of these not answered, or answered long ago.
-async function addUnanswered(db: Pick<Db, "execute">, legs: Leg[], forTrip: boolean, out: ToAsk) {
+// Adds the legs of these not answered, or answered long ago or by another
+// service.
+async function addUnanswered(
+  db: Pick<Db, "execute">,
+  provider: RouteProvider,
+  legs: Leg[],
+  forTrip: boolean,
+  out: ToAsk,
+) {
   const wanted = wantedOf(legs);
-  const kept = await keptFor(db, wanted);
+  const kept = await keptFor(db, wanted, { asking: provider });
   for (const [key, w] of wanted) {
     const answer = kept.get(key);
     if (!out.has(key) && (!answer || answer.stale)) out.set(key, { ...w, forTrip });
   }
 }
 
-async function loadsToAsk(db: Pick<Db, "select" | "execute">, out: ToAsk) {
+async function loadsToAsk(db: Pick<Db, "select" | "execute">, provider: RouteProvider, out: ToAsk) {
   const since = new Date(Date.now() - DELIVERED_DAYS * 86_400_000);
   let after: string | undefined;
   for (;;) {
@@ -297,13 +336,13 @@ async function loadsToAsk(db: Pick<Db, "select" | "execute">, out: ToAsk) {
       db,
       asked.map((l) => l.id),
     );
-    await addUnanswered(db, [...legs.values()].flat(), false, out);
+    await addUnanswered(db, provider, [...legs.values()].flat(), false, out);
     if (loads.length < PAGE) return;
     after = loads.at(-1)?.id;
   }
 }
 
-async function tripsToAsk(db: Pick<Db, "select" | "execute">, out: ToAsk) {
+async function tripsToAsk(db: Pick<Db, "select" | "execute">, provider: RouteProvider, out: ToAsk) {
   let after: string | undefined;
   for (;;) {
     const trips = await db
@@ -323,7 +362,7 @@ async function tripsToAsk(db: Pick<Db, "select" | "execute">, out: ToAsk) {
       .orderBy(asc(trip.id))
       .limit(PAGE);
     const legs = (await legsOfTrips(db, trips)).flatMap((f) => f.legs);
-    await addUnanswered(db, legs, true, out);
+    await addUnanswered(db, provider, legs, true, out);
     if (trips.length < PAGE) return;
     after = trips.at(-1)?.id;
   }
@@ -331,15 +370,29 @@ async function tripsToAsk(db: Pick<Db, "select" | "execute">, out: ToAsk) {
 
 // Whether nobody has answered for this leg since it was listed: another run
 // may have.
-export async function stillWanted(db: Pick<Tx, "execute">, w: Wanted): Promise<boolean> {
-  const answer = (await keptFor(db, new Map([["leg", w]]))).get("leg");
+export async function stillWanted(
+  db: Pick<Tx, "execute">,
+  w: Wanted,
+  provider: RouteProvider,
+): Promise<boolean> {
+  const answer = (await keptFor(db, new Map([["leg", w]]), { asking: provider })).get("leg");
   return !answer || answer.stale;
 }
 
 export const legKey = (w: Wanted) => keyOf(w.from, w.to, w.hazmat);
 
-export async function keepLeg(db: Pick<Tx, "insert">, w: Wanted, miles: number | null): Promise<void> {
-  const answer = { miles: miles === null ? null : miles.toFixed(2), answeredAt: new Date() };
+export async function keepLeg(
+  db: Pick<Tx, "insert">,
+  w: Wanted,
+  route: RoadRoute | null,
+  provider: RouteProvider,
+): Promise<void> {
+  const answer = {
+    miles: route && route.miles.toFixed(2),
+    line: route && encodeLine(route.line),
+    provider,
+    answeredAt: new Date(),
+  };
   await db
     .insert(routeLeg)
     .values({

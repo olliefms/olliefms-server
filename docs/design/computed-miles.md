@@ -42,7 +42,8 @@ rather than the shortest
   self-hosted server. OSRM's stock profiles are for cars, bicycles
   and walking. Off unless
   `VALHALLA_URL` is set, and with no default address, since asking sends the
-  places a fleet serves to another server.
+  places a fleet serves to another server. (openrouteservice and OSRM can be
+  chosen instead since [truck-routes.md](truck-routes.md), TR1 to TR3.)
 - **CM8. One truck.** Routes are for a five-axle, 13'6", 80,000 lb
   combination, the usual one and the safe one for a lighter truck. Sizes per
   trailer can come later.

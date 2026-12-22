@@ -1949,9 +1949,9 @@ Invariants:
 - **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.
 
-## 52. Suggested trip and load miles
+## 52. Truck routes and suggested miles
 
-`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM17: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`.
+`suggestedMiles` on a trip or a load (operations: docs/operations/computed-miles.md; decisions CM1 to CM17: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`. The route of a trip or load (`GET /v1/trips/{id}/route`, `GET /v1/loads/{id}/route`; operations: docs/operations/routing.md; decisions TR1 to TR12: docs/design/truck-routes.md) is worked out from the same rows and has no states of its own either.
 
 A leg between two places, as `legsToAsk` sees it:
 
@@ -1960,11 +1960,15 @@ A leg between two places, as `legsToAsk` sees it:
 | no row | the service answers miles, or that no truck route joins them | row, with miles or null |
 | no row | the service is down or busy | no row (`miles.route` retried with backoff, or the one leg held back on that instance) |
 | row older than 180 days, or 7 with null miles | `miles.route` | asked again; the old answer is used until then |
+| row whose `provider` is not the service the server asks now (null: from before migration 0082) | `miles.route` | the same |
 
 Invariants:
 
 - **CM-1.** `trip.loaded_miles`, `trip.deadhead_miles` and `load.miles` are written only from what a caller sends. Nothing copies a suggestion into them, and pay, settlements, percent shares, reports and IFTA never read one.
 - **CM-2.** A total is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago; and of a load only while it is open, not delivered over 30 days ago, and, if never delivered, changed or with an appointment since then (`loadStillAsked`). A load whose last stop is a pickup has no total (`no_delivery`).
 - **CM-3.** A leg is known by its two places (coordinates rounded to five decimals) and whether hazardous freight is aboard, never by facility or trip, so a facility that moves is a new leg by itself.
-- **CM-4.** The routing service is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates and the hazmat flag are sent.
+- **CM-4.** The routing service (Valhalla, OSRM or openrouteservice, one at a time) is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates, the truck's fixed size and the hazmat flag are sent.
 - **CM-5.** Its drive times are not read: routed drive times are a premium module's (ADR 0002).
+- **CM-6.** A route's line is by `road` only when a routing service answered for that leg; any other line is `straight` and says why in `issue` (with no service, `status` is `off`). A hazardous leg is `routed` only when the service that answered routes hazardous freight (`ROUTES_HAZMAT`).
+- **CM-7.** A leg is `done` when its stop or a later one has an arrival, and `current` from the departure of the stop before it (a trip's first: from dispatch). It is split at the truck's last position only for a caller with `positions:read`, from a position not older than the leg and within 5 miles of the line.
+- **CM-8.** A caller who may not read the trip before is not shown where it ended: the first leg then says `no_previous_trip`. Miles on a trip's route need `trips:read`.

@@ -26,7 +26,8 @@ For whoever sets up and administers an olliefms server. The rules are in
   event. One caller can record 10 on a trip every 10 minutes, then gets 429
   with `Retry-After`: a delayed or issue call notifies the whole office. Other
   callers, and the same caller on other trips, are not held up.
-- **The geofence**: a circle around each facility's coordinates. When a truck
+- **The geofence**: a circle around each facility's coordinates, or the outline
+  drawn for it ([facilities.md](facilities.md#drawn-geofences)). When a truck
   on a dispatched trip stays inside its current stop's circle for the dwell
   time, the stop gets an arrival at the moment the truck entered; when it then
   stays outside for the dwell time, it gets a departure at the moment it left.
@@ -40,7 +41,8 @@ For whoever sets up and administers an olliefms server. The rules are in
   worked out on every read. Once it passes `RUNNING_LATE_NOTIFY_MINUTES`,
   the office gets a `stop.running_late` notification, once while it stays late;
   late again after being back under says so again at most hourly, and a new
-  appointment starts over; a delayed or issue check call notifies
+  appointment starts over. A stop late at all, whose facility is closed by its
+  ETA, says so whatever the setting ([facilities.md](facilities.md#what-they-do)); a delayed or issue check call notifies
   the office too ([notifications-and-webhooks.md](notifications-and-webhooks.md)).
 - **Provisional time zones**: a new facility without coordinates or a zone
   typed by hand takes its state's zone at once (`timezoneSource: state`), so
@@ -84,7 +86,8 @@ with `olliefms tenant settings set` (docs/operations/tenancy.md, "Settings per
 tenant"). Every instance uses a change within ten seconds.
 
 A truck leaving counts only once it is beyond 1.2 times the radius, so GPS
-jitter at the edge does not flap a stop. Big yards and distribution centres
+jitter at the edge does not flap a stop (for a drawn outline, more than 50 m
+outside it). Big yards and distribution centres
 often need 800 metres or more; a downtown dock less than the default.
 
 The geofence and the pruning run as background jobs (`trip.geofence`,
@@ -95,7 +98,8 @@ bundled data.
 ## How the geofence decides
 
 - Only the trip's **current stop** is judged: the first stop neither departed
-  nor skipped, on a dispatched or moving trip, at a facility with coordinates.
+  nor skipped, on a dispatched or moving trip, at a facility with coordinates
+  or a drawn outline.
   Points from before the previous stop's departure (or the dispatch) do not
   count.
 - **A person always wins.** The geofence fills only empty times. A time
@@ -151,9 +155,10 @@ From this version points closer together than 5 seconds are thinned out. Set
 ## Day to day
 
 - **A stop didn't arrive by itself.** Check that the facility has coordinates
-  (`geocode.status` geocoded or manual), that the truck's positions reach the
+  (`geocode.status` geocoded or manual) or a `geofencePolygon`, that the truck's positions reach the
   server (`GET /v1/positions?truckId=…`), that the stop is the trip's current
-  one, that `geofencePaused` is false, and that the radius fits the site.
+  one, that `geofencePaused` is false, and that the radius or the outline fits
+  the site.
 - **A stop arrived when the truck only drove past.** Raise
   `GEOFENCE_DWELL_SECONDS`, or shrink the facility's radius. Clear the time;
   that pauses the geofence on the stop.

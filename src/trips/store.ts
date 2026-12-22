@@ -19,6 +19,7 @@ import { lapsedRecords, complianceWarnings as recordWarnings } from "../complian
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
 import {
+  type AppointmentKind,
   type CancelReason,
   driver,
   facility,
@@ -48,6 +49,7 @@ import { holdInvoiceEvidence, papersOfTrip } from "../documents/evidence.js";
 import { isTerminated } from "../drivers/store.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
+import type { Site } from "../facilities/hours.js";
 import { fleetToday, lockFleet } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { FOREIGN_KEY_VIOLATION, pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
@@ -73,7 +75,7 @@ import { overdueWarnings } from "../maintenance/due.js";
 import { type PayRatesPatch, payRateChanges } from "../pay/rates.js";
 import { assertNotSettled } from "../settlements/lock.js";
 import { loadDeliveredAt } from "./coverage.js";
-import { tripNotices } from "./notices.js";
+import { facilityWarnings, tripNotices } from "./notices.js";
 
 // Every write to a trip, its trailers and its stops. Each takes the fleet
 // write lock first (assignments and dispatch are decided one writer at a time,
@@ -100,6 +102,10 @@ export type TripStopRecord = TripStopRow & {
   place: { id: string; name: string; city: string; state: string };
   // The stop's time zone and planned times: the load stop's for a load's stop.
   zone: string;
+  // What bears on when a truck is served there (src/facilities/hours.ts).
+  site: Site;
+  // The load stop's; null for a stop of the trip's own.
+  appointmentKind: AppointmentKind | null;
   plannedStart: Date | null;
   plannedEnd: Date | null;
   // A load's stop whose appointment is not booked yet.
@@ -312,6 +318,9 @@ const stopColumns = {
   facilityName: facility.name,
   facilityCity: facility.city,
   facilityState: facility.state,
+  facilityHours: facility.hours,
+  facilityZone: facility.timezone,
+  appointmentRequired: facility.appointmentRequired,
 };
 
 async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripStopRecord[]> {
@@ -329,6 +338,12 @@ async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripS
     type: (r.loadStopType ?? r.stop.kind) as StopType | TripStopKind,
     place: { id: r.facilityId, name: r.facilityName, city: r.facilityCity, state: r.facilityState },
     zone: (r.stop.timezone ?? r.loadStopZone) as string,
+    site: {
+      hours: r.facilityHours,
+      appointmentRequired: r.appointmentRequired,
+      zone: r.facilityZone ?? ((r.stop.timezone ?? r.loadStopZone) as string),
+    },
+    appointmentKind: r.loadStopKind,
     unscheduled: r.loadStopKind === "to_schedule",
     plannedStart: r.stop.loadStopId ? r.loadStopStart : r.stop.appointmentStart,
     plannedEnd: r.stop.loadStopId ? r.loadStopEnd : r.stop.appointmentEnd,
@@ -1809,7 +1824,7 @@ export async function dispatchTrip(tx: Tx, actor: SignedIn, id: string, now = ne
     .returning()) as TripRow[];
   await snapshotPay(tx, row as TripRow);
   const after = await tripUpdated(tx, actor, was, ["status", "dispatch"]);
-  const warnings = await complianceWarnings(tx, after);
+  const warnings = [...(await complianceWarnings(tx, after)), ...facilityWarnings(after)];
   return warnings.length ? { ...after, warnings } : after;
 }
 

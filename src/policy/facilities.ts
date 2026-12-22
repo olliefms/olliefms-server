@@ -1,7 +1,14 @@
 import type { SignedIn } from "../core/auth/principal.js";
 import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
-import type { FacilityContact, facility, GeocodeStatus, TimezoneSource } from "../db/schema/index.js";
+import type {
+  FacilityContact,
+  FacilityHours,
+  facility,
+  GeocodeStatus,
+  LatLng,
+  TimezoneSource,
+} from "../db/schema/index.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
 import { fields, internal, present } from "./present.js";
@@ -39,6 +46,9 @@ export type FacilityView = {
   timezone: string | null;
   timezoneSource: TimezoneSource | null;
   geofenceRadiusMeters: number | null;
+  geofencePolygon: LatLng[] | null;
+  hours: FacilityHours | null;
+  appointmentRequired: boolean | null;
   notes: string | null;
   tags: string[];
   contacts: FacilityContact[];
@@ -59,6 +69,9 @@ const SHOWN = fields<FacilityView>()(
   "timezone",
   "timezoneSource",
   "geofenceRadiusMeters",
+  "geofencePolygon",
+  "hours",
+  "appointmentRequired",
   "notes",
   "tags",
   "contacts",
@@ -101,6 +114,9 @@ function viewOf(row: FacilityRow): FacilityView {
     timezone: row.timezone,
     timezoneSource: row.timezoneSource,
     geofenceRadiusMeters: row.geofenceRadiusMeters,
+    geofencePolygon: row.geofencePolygon,
+    hours: row.hours,
+    appointmentRequired: row.appointmentRequired,
     notes: row.notes,
     tags: row.tags,
     contacts: row.contacts,

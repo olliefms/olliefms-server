@@ -17,6 +17,7 @@ import {
   TRAILER_TYPES,
 } from "../db/schema/index.js";
 import { BillableExpense, ExpenseSummary, expensesOf } from "../expenses/summary.js";
+import { FACILITY_ISSUES, FACILITY_ISSUES_ARE } from "../facilities/hours.js";
 import {
   authorityFor,
   caller,
@@ -76,6 +77,7 @@ const Stop = z
       description: "Shown in place of the facility's name (Bldg 1A); a trip stop's own label wins",
     }),
     notes: z.string().nullable(),
+    facilityIssues: z.array(z.enum(FACILITY_ISSUES)).openapi({ description: FACILITY_ISSUES_ARE }),
     trip: z
       .object({
         id: z.string(),

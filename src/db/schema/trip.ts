@@ -277,6 +277,8 @@ export const tripStop = pgTable(
     lateNotifiedAt: timestamp("late_notified_at", { withTimezone: true }),
     // Back under the threshold since then: late again may be said again.
     lateRecovered: boolean("late_recovered").notNull().default(false),
+    // The last notice said the facility would be closed by the ETA.
+    lateClosed: boolean("late_closed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()

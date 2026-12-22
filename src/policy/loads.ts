@@ -4,6 +4,7 @@ import { inReach, reachOf } from "../core/auth/reach.js";
 import { covers, hasScope, SCOPE } from "../core/auth/scopes.js";
 import { registerChangeView } from "../events/changes.js";
 import { registerEventVisibility } from "../events/policy.js";
+import { type FacilityIssue, facilityIssues } from "../facilities/hours.js";
 import { LOAD_KIND, type LoadRecord } from "../loads/store.js";
 import { formatInZone } from "../loads/time.js";
 import { fields, internal, present } from "./present.js";
@@ -29,6 +30,7 @@ export type StopView = {
   reference: string | null;
   label: string | null;
   notes: string | null;
+  facilityIssues: FacilityIssue[];
   trip: {
     id: string;
     tripNumber: string;
@@ -158,6 +160,15 @@ function viewOf(row: LoadRecord): LoadView {
       reference: s.reference,
       label: s.label,
       notes: s.notes,
+      facilityIssues:
+        row.status === "cancelled" || s.trip?.actualArrival
+          ? []
+          : facilityIssues(s.site, {
+              service: s.type,
+              kind: s.appointmentKind,
+              start: s.appointmentStart,
+              end: s.appointmentEnd,
+            }),
       trip: s.trip
         ? {
             id: s.trip.tripId,

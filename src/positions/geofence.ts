@@ -1,7 +1,16 @@
 import { and, asc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { PositionsConfig } from "../config.js";
 import type { Db, Tx } from "../db/client.js";
-import { facility, loadStop, type PositionSource, position, trip, tripStop } from "../db/schema/index.js";
+import {
+  facility,
+  type LatLng,
+  loadStop,
+  type PositionSource,
+  position,
+  trip,
+  tripStop,
+} from "../db/schema/index.js";
+import { metersOutside } from "../facilities/polygon.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
@@ -22,7 +31,8 @@ import type { RecordedPositions } from "./store.js";
 // and a later point still outside at least the dwell time after it; the
 // departure is the first outside point's time. Points in the margin between
 // the radius and 1.2 times it neither start nor end a run, so GPS jitter at
-// the edge does not flap.
+// the edge does not flap. A facility with a polygon drawn is judged by that
+// in place of the circle: inside it, and outside it by more than 50 m.
 
 export const GEOFENCE_JOB = "trip.geofence";
 
@@ -38,6 +48,7 @@ async function withTenantTunables(db: Pick<Db, "select">, config: PositionsConfi
   };
 }
 const EXIT_MARGIN = 1.2;
+const POLYGON_EXIT_METERS = 50;
 // How far back the job reads points; a stop longer than this is not judged.
 const LOOKBACK_MS = 48 * 3600_000;
 const MAX_POINTS = 20_000;
@@ -58,11 +69,15 @@ export function distanceMeters(aLat: number, aLng: number, bLat: number, bLng: n
 type Point = { recordedAt: Date; lat: number; lng: number };
 type Zone = "in" | "edge" | "out";
 const zoneOf = (p: Point, fence: Fence): Zone => {
+  if ("polygon" in fence) {
+    const outside = metersOutside(fence.polygon, p);
+    return outside === 0 ? "in" : outside > POLYGON_EXIT_METERS ? "out" : "edge";
+  }
   const d = distanceMeters(p.lat, p.lng, fence.lat, fence.lng);
   return d <= fence.radius ? "in" : d > fence.radius * EXIT_MARGIN ? "out" : "edge";
 };
 
-type Fence = { lat: number; lng: number; radius: number };
+type Fence = { lat: number; lng: number; radius: number } | { polygon: LatLng[] };
 
 // The first run of points in zone `want` that lasts at least dwellMs, among
 // points at or after `from`: the time of its first point, or undefined. A
@@ -133,7 +148,7 @@ type Current = {
 
 // The current stop of each trip asked about, with its geofence: the first stop
 // neither departed nor skipped on a dispatched or moving trip, at a facility
-// with coordinates, not paused. since is when the truck could first have
+// with coordinates or a polygon, not paused. since is when the truck could first have
 // reached it: the last departure before it, else the dispatch.
 async function currentStops(
   db: Pick<Tx, "select">,
@@ -179,6 +194,7 @@ async function currentStops(
       lat: facility.lat,
       lng: facility.lng,
       radius: facility.geofenceRadiusMeters,
+      polygon: facility.geofencePolygon,
     })
     .from(tripStop)
     .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
@@ -195,7 +211,13 @@ async function currentStops(
     const own = stops.filter((s) => s.tripId === t.id);
     const index = own.findIndex((s) => s.departure === null && s.skippedAt === null);
     const s = own[index];
-    if (!s || s.paused || s.lat === null || s.lng === null || !t.dispatchedAt) continue;
+    if (!s || s.paused || !t.dispatchedAt) continue;
+    const fence: Fence | null = s.polygon
+      ? { polygon: s.polygon }
+      : s.lat !== null && s.lng !== null
+        ? { lat: s.lat, lng: s.lng, radius: s.radius ?? config.geofenceRadiusMeters }
+        : null;
+    if (!fence) continue;
     const before = own
       .slice(0, index)
       .map((x) => x.departure)
@@ -209,7 +231,7 @@ async function currentStops(
       stopId: s.id,
       arrival: s.arrival,
       since,
-      fence: { lat: s.lat, lng: s.lng, radius: s.radius ?? config.geofenceRadiusMeters },
+      fence,
     });
   }
   return out;

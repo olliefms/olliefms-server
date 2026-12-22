@@ -238,11 +238,18 @@ it in the new zone at once.
 A terminal's time zone may be an older name (`US/Central`) or an offset
 (`-05:00`); both work, though a name such as `America/Chicago` is better,
 because an offset does not follow daylight saving. Before the fix of
-2026-12-22, with such a default terminal the reports with miles, the checks and
-the month close failed (500) or, with an offset, counted evening work and voids
-on the wrong day. Nothing needs changing after the upgrade. If you closed a
-month with an offset, compare `GET /v1/accounting/checks?asOf=` that month's
-end, and reopen and close it again if its accruals missed a trip.
+2026-12-22, with such a default terminal the reports with miles, payables
+aging, the checks and the month close failed (500) or, with an offset, counted
+work and voids near midnight on the wrong day. No setting needs changing after
+the upgrade. A month closed while the default terminal had an offset may have
+left out, or taken in, a trip's driver pay (its delivery near midnight on the
+month's last day). `checks` does not show this. Compare `unsettled` and
+`unbilled` in `GET /v1/accounting/close?through=` that month's end with what the
+close booked to 2250 and 1150 that day; statements approved and invoices dated
+in the month since then change them too. To correct it, reopen and close again;
+reopening takes back only the last close, so later months are reopened first.
+The driver pay comes back out the next day either way, so only the split
+between the two months is affected.
 
 ## Reports
 

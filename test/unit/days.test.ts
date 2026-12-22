@@ -40,7 +40,7 @@ it("never hands the database a time zone", () => {
   const uses = files.flatMap((f) =>
     readFileSync(`src/${f}`, "utf8")
       .split("\n")
-      .filter((line) => /at time zone/i.test(line) && !line.trimStart().startsWith("//"))
+      .filter((line) => /at time zone|\btimezone\(/i.test(line) && !line.trimStart().startsWith("//"))
       .map((line) => `${f}: ${line.trim()}`),
   );
   expect(files.length).toBeGreaterThan(100);

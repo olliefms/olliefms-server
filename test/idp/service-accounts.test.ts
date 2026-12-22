@@ -454,16 +454,16 @@ describe("rotate, disable, enable and delete", () => {
       endpoint: "https://fcm.googleapis.com/fcm/send/halves",
       p256dh: "x",
       auth: "x",
-      // Push from before does not come back with it.
-    expect(
-      await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, made.principalId)),
-    ).toEqual([]);
-  });
+    });
     const on = await auditDuring(t, () =>
       cli(t, ["idp", "service-account", "enable", made.clientId, "--json"]),
     );
     expect(on.result.json()).toMatchObject({ status: "enabled", principalStatus: "active" });
     expect(on.rows[0]?.detail).toMatchObject({ principalBefore: "disabled", changed: true });
+    // Push from before does not come back with it.
+    expect(
+      await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, made.principalId)),
+    ).toEqual([]);
   });
 
   it("principal disable alone withholds new tokens (unauthorized_client) and refuses old ones", async () => {

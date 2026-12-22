@@ -353,7 +353,8 @@ counts the browsers signed in now, and `signIns` those and every app
 sign-in that can still renew its access although the session it was made in is over
 (an app that signed in twice counts twice). Both
 leave out what has run out. `signIns` 0 means signed in nowhere, once the last
-access token has expired.
+access token has expired. Signing out also deletes their push
+subscriptions, so the phone stops showing notifications.
 
 ## Machine access
 

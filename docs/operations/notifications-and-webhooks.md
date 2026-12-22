@@ -76,6 +76,7 @@ devices).
 
 Push reaches a browser without a sign-in, so signing a person out everywhere
 also removes their push subscriptions: `olliefms user sessions revoke <user>`,
+`POST /v1/idp/users/{id}/sign-out`,
 disabling or re-enabling the account, a new password, a passkey reset, or the
 person themselves at `POST /v1/me/sign-out-everywhere`. An access token the
 phone still holds lasts until it expires (15 minutes by default) but cannot

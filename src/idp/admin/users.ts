@@ -323,8 +323,8 @@ const signOutRoute = classifyRoute(
     operationId: "idp.users.signOut",
     summary: "Sign a user out everywhere",
     description:
-      "For a lost phone. Ends every session and refresh token of the user, and deletes the one-time links " +
-      "issued to them. The account stays active, and its password, passkeys and consents stay, so the user " +
+      "For a lost phone. Ends every session and refresh token of the user, and deletes their push " +
+      "subscriptions and the one-time links issued to them. The account stays active, and its password, passkeys and consents stay, so the user " +
       "can sign in again: if somebody else may be able to, first set a new password and remove the lost " +
       "device's passkey, then sign out. An access token already " +
       "issued works until it expires (15 minutes by default); to cut the user off at once, disable the " +

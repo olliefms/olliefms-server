@@ -2097,8 +2097,9 @@ Until this check has been run, the client address the limiters key on is not ver
 ### Database
 
 At startup the server waits up to `DATABASE_WAIT_SECONDS` (60 unless set, 0 to
-3600) for a database that does not answer yet, and says so in its log. 0 fails
-at once. A wrong password or a database that does not exist always does.
+3600) for a database that does not answer yet, and says so in its log. 0
+turns the wait off: the server tries once. A wrong password or a database that
+does not exist fails at once either way.
 
 The server needs PostgreSQL 13 or later. The compose file runs
 `pgvector/pgvector:pg17`. Migrations run at boot, as the user in

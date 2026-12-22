@@ -5,11 +5,20 @@ For whoever runs an olliefms server on a Mac with Apple's
 trial, development or a small office. Why it is set up this way:
 [design/macos-containers.md](../design/macos-containers.md).
 
-You need a Mac with Apple silicon, `container`, and
+You need a Mac with Apple silicon and macOS 26 or later, `container`, and
 [`opossum`](https://github.com/suruseas/opossum), which reads compose files for
 it. Tested with container 1.7.1 and 1.8.0 and opossum 1.1.0 and 1.2.0.
 
 ## Start
+
+Once on each Mac, let the containers find each other by name. It asks for your
+Mac password:
+
+```bash
+sudo container system dns create opossum
+```
+
+Then:
 
 ```bash
 container system start
@@ -51,7 +60,7 @@ is not running.
 | --- | --- |
 | Stop it, keeping the data | `opossum -f compose.macos.yml stop` |
 | Start it again, after a restart of the Mac too | `opossum -f compose.macos.yml up` |
-| Install a new version of the server | `git pull`, then `opossum -f compose.macos.yml up --build` |
+| Install a new version of the server | `git pull`, `opossum -f compose.macos.yml stop`, then `opossum -f compose.macos.yml up --build` |
 | Before `brew upgrade` changes `container` | `opossum -f compose.macos.yml stop`, then `container system stop` |
 | After it | `container system start`, then `opossum -f compose.macos.yml up` |
 
@@ -80,6 +89,9 @@ Have the proxy send that secret as `X-OllieFMS-Proxy-Secret`, and replace any
 `nginx.conf.example` do. In that Caddyfile, point `reverse_proxy` at
 `127.0.0.1:3000` and give the site your host name.
 
+Run `opossum -f compose.macos.yml up` again so that the server takes the new
+settings.
+
 The secret is not optional here. The server sees the Mac's side of the
 containers' network, which can change when the container service restarts, so
 the setting names the range those networks came from in our tests. Check yours
@@ -92,5 +104,6 @@ that range, and without the secret it could name any client address.
 | --- | --- |
 | `container system start` hangs, or `opossum` says the runtime isn't running | A network that can't be made holds up all the others. We saw this with a network that had a fixed subnet, after an upgrade. Look for one in `container network ls` if it answers; networks made by `compose.macos.yml` have none |
 | The server stops answering, and its log or commands say `EAI_AGAIN` | The containers' network was lost. We saw it once, when an image build started. `opossum -f compose.macos.yml stop`, then `up` |
+| The server can't find `postgres` from the first start | `container system dns list` must show `opossum`. If not, create it as under [Start](#start) |
 | `waiting up to 60 seconds for the database` in the log | Normal after a restart: the database's name can lead to its old address for a moment |
 | `heap out of memory` while building | The builder has 2 GB unless changed, which this image fits in. Give it more: `container builder stop`, then `container builder start --memory 4g` |

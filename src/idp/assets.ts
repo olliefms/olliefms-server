@@ -89,7 +89,7 @@ export const PAGE_STYLE = `:root {
   --background: #f1f5f3; --surface: #ffffff; --text: #17211f; --muted: #55635f;
   --border: #dce4e1; --control: #7d8f89; --accent: #0e5a47; --on-accent: #ffffff;
   --danger: #a02a10; --danger-soft: #fbe5de; --warning: #754800; --warning-soft: #fbebc6;
-  font: 16px/1.5 system-ui, sans-serif;
+  font: 100%/1.5 system-ui, sans-serif;
   color: var(--text);
   background: var(--background);
 }
@@ -117,7 +117,7 @@ form + #passkey-form button, button[value="deny"] { color: var(--text); backgrou
 form + #passkey-form button { margin-top: 0.75rem; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 [role="status"] { margin: 0.75rem 0 0; }
-[role="status"]:empty { display: none; }
+[role="status"]:empty { margin: 0; }
 .error, .notice { padding: 0.75rem; border-radius: 7px; }
 .error { color: var(--danger); background: var(--danger-soft); }
 .notice { color: var(--warning); background: var(--warning-soft); }

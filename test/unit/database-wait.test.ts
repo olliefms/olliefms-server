@@ -29,7 +29,7 @@ describe("waiting for the database at boot", () => {
     expect(lines).toEqual(["waiting up to 10 seconds for the database (ETIMEDOUT)", "the database answers"]);
   });
 
-  it.each(["28P01", "28000", "3D000", "53300", "ERR_TLS_CERT_ALTNAME_INVALID"])(
+  it.each(["28P01", "28000", "3D000", "ERR_TLS_CERT_ALTNAME_INVALID"])(
     "fails at once on %s, which waiting does not change",
     async (code) => {
       let tries = 0;
@@ -64,6 +64,26 @@ describe("waiting for the database at boot", () => {
     expect(notThereYet(new Error("SASL: client password must be a string"))).toBeNull();
     expect(notThereYet("ECONNREFUSED")).toBeNull();
   });
+
+  it("waits for a socket file, not for a missing certificate", () => {
+    expect(notThereYet(Object.assign(coded("ENOENT"), { syscall: "connect" }))).toBe("ENOENT");
+    expect(notThereYet(Object.assign(coded("ENOENT"), { syscall: "open" }))).toBeNull();
+  });
+
+  it("waits when any of a name's addresses may still answer", () => {
+    const both = (...codes: string[]) =>
+      Object.assign(new AggregateError(codes.map((code) => coded(code))), { code: codes[0] });
+    expect(notThereYet(both("EAFNOSUPPORT", "ECONNREFUSED"))).toBe("ECONNREFUSED");
+    expect(notThereYet(both("EAFNOSUPPORT", "EADDRNOTAVAIL"))).toBeNull();
+  });
+
+  it("gives a try no longer than what is left", async () => {
+    const given: number[] = [];
+    await waitForDatabase(URL, 2, { attempt: async (ms) => void given.push(ms) });
+    await waitForDatabase(URL, 60, { attempt: async (ms) => void given.push(ms) });
+    expect(given[0]).toBeLessThanOrEqual(2_000);
+    expect(given[1]).toBe(5_000);
+  });
 });
 
 describe("a real connection", () => {
@@ -90,6 +110,27 @@ describe("a real connection", () => {
       waitForDatabase(`postgres://u:p@127.0.0.1:${port}/db`, 10, { pauseMs: 1, log: () => {} }),
     ).rejects.toMatchObject({ code: "28P01" });
     expect(connections).toBe(2);
+  });
+
+  it("does not wait for a refusal's connection to close", async () => {
+    server = createServer({ allowHalfOpen: true }, (socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => {
+        const fields = Buffer.from("SFATAL\0C28P01\0Mno\0\0");
+        const head = Buffer.alloc(5);
+        head.write("E");
+        head.writeInt32BE(fields.length + 4, 1);
+        socket.write(Buffer.concat([head, fields]));
+        setTimeout(() => socket.destroy(), 4_000).unref();
+      });
+    });
+    await new Promise<void>((done) => server?.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as { port: number };
+    const start = Date.now();
+    await expect(waitForDatabase(`postgres://u:p@127.0.0.1:${port}/db`, 10)).rejects.toMatchObject({
+      code: "28P01",
+    });
+    expect(Date.now() - start).toBeLessThan(3_000);
   });
 });
 

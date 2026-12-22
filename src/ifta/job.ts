@@ -4,8 +4,20 @@ import { getTenantSetting, iftaProfile, job, setTenantSetting } from "../db/sche
 import { fleetZone } from "../fleet/common.js";
 import { enqueue } from "../jobs/queue.js";
 import type { JobHandler } from "../jobs/runner.js";
+import { BOUNDARIES_VERSION } from "./boundaries.data.js";
 import { localDay } from "./distance.js";
-import { daysFrom, fixAfter, rewriteDays, touchedTrucks, trucksInRange } from "./store.js";
+import { previous } from "./due.js";
+import { filings } from "./returns.js";
+import {
+  daysFrom,
+  fixAfter,
+  quarterDays,
+  quarterName,
+  quarterOf,
+  rewriteDays,
+  touchedTrucks,
+  trucksInRange,
+} from "./store.js";
 
 // The ifta.distance job (decisions IF4, IF5): turns a tenant's truck positions
 // into GPS days. It runs as its tenant, and every day it touches is rewritten
@@ -17,7 +29,8 @@ import { daysFrom, fixAfter, rewriteDays, touchedTrucks, trucksInRange } from ".
 //   writes that committed late) lists the days those positions were taken on,
 //   through the day of the truck's next fix after them (a stretch belongs to
 //   the day of its later fix). It saves the cursor and queues the work in one
-//   transaction, so a crash loses nothing.
+//   transaction, so a crash loses nothing. The first run after the bundled
+//   state lines change also plans every day of the quarters not filed yet.
 // - {from, to, truckId?} (POST /v1/ifta/distance/recompute) plans a range.
 // - {work} rewrites a bounded slice of the planned days and queues the rest,
 //   so no run holds the shared default lane, or outlives its lease, for long.
@@ -28,6 +41,11 @@ import { daysFrom, fixAfter, rewriteDays, touchedTrucks, trucksInRange } from ".
 
 export const IFTA_DISTANCE_JOB = "ifta.distance";
 const CURSOR_KEY = "ifta.distance.cursor";
+// The boundaries the tenant's GPS days were last planned with.
+const BOUNDARIES_KEY = "ifta.distance.boundaries";
+// Quarters looked at for days worked out with older boundaries: this one and
+// the year before it.
+const REDO_QUARTERS = 5;
 const MARGIN_MS = 15 * 60_000;
 const DAY_MS = 86_400_000;
 // Days rewritten in one transaction, and transactions in one run.
@@ -87,8 +105,12 @@ async function plan(db: Db, payload: DistancePayload, zone: string, now: Date): 
         );
     return trucks.map((truckId) => ({ truckId, from, to }));
   }
-  const floor = new Date(now.getTime() - MAX_RECOMPUTE_DAYS * DAY_MS);
   const cursor = await getTenantSetting<string>(db, CURSOR_KEY);
+  const redo =
+    cursor && (await getTenantSetting<string>(db, BOUNDARIES_KEY)) !== BOUNDARIES_VERSION
+      ? await unfiledDays(db, zone, now)
+      : [];
+  const floor = new Date(now.getTime() - MAX_RECOMPUTE_DAYS * DAY_MS);
   const since = cursor ? new Date(Date.parse(cursor) - MARGIN_MS) : floor;
   const work: Work[] = [];
   for (const t of await touchedTrucks(db, since)) {
@@ -98,6 +120,21 @@ async function plan(db: Db, payload: DistancePayload, zone: string, now: Date): 
     const from = localDay(first, zone);
     const to = localDay(next ?? new Date(t.last.getTime() + DAY_MS), zone);
     work.push({ truckId: t.truckId, from, to: to < from ? from : to });
+  }
+  return [...work, ...redo];
+}
+
+// Every truck's days in the quarters with no filing (decision BL5). A filed
+// quarter's days are the records behind its return, so they stay as they are
+// until someone asks for a recompute.
+async function unfiledDays(db: Db, zone: string, now: Date): Promise<Work[]> {
+  const today = localDay(now, zone);
+  const work: Work[] = [];
+  let q = quarterOf(today);
+  for (let n = 0; n < REDO_QUARTERS; n++, q = previous(q)) {
+    if ((await filings(db, quarterName(q))).length) continue;
+    const { from, to } = quarterDays(q);
+    work.push(...(await plan(db, { from, to: to < today ? to : today }, zone, now)));
   }
   return work;
 }
@@ -133,6 +170,7 @@ export async function runDistance(
       const planned = work;
       await db.transaction(async (tx) => {
         await setTenantSetting(tx, CURSOR_KEY, now.toISOString());
+        await setTenantSetting(tx, BOUNDARIES_KEY, BOUNDARIES_VERSION);
         if (planned.length && !all) await queueIftaDistance(tx, { work: planned });
       });
       if (!all) return 0;

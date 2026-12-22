@@ -1,8 +1,10 @@
 import { BOUNDARIES } from "./boundaries.data.js";
 
-// Which state, province or Mexican state a point is in (decision IF3), from
-// Natural Earth's boundaries (public domain) bundled with the server: no
-// PostGIS and no outside service. Built by scripts/build-jurisdictions.ts.
+// Which state, province or Mexican state a point is in (decision IF3, and BL1
+// to BL8 in docs/design/ifta-border-lines.md), from public domain boundaries
+// bundled with the server: the Census Bureau's state lines, and Natural
+// Earth's rougher ones for Canada and Mexico. No PostGIS and no outside
+// service. Built by scripts/build-jurisdictions.ts.
 
 // IFTA's member jurisdictions: the 48 contiguous states and the 10 provinces.
 // Miles anywhere else (Alaska, Hawaii, the District of Columbia, the
@@ -34,6 +36,10 @@ type Area = {
 };
 
 const CELL = 0.5; // degrees
+const KM_PER_DEGREE = 111.195;
+// How far past Natural Earth's line, or shore, a point still counts as in the
+// Canadian province or Mexican state it is nearest to.
+const NEIGHBOUR_KM = 10;
 let areas: Area[] | undefined;
 let grid: Map<string, Area[]> | undefined;
 let known: Set<string> | undefined;
@@ -44,7 +50,7 @@ function decode(): Area[] {
     const [country, code, body] = line.split(":") as [string, string, string];
     const rings: Ring[] = [];
     for (const raw of body.split(";")) {
-      const nums = (raw.startsWith("h") ? raw.slice(1) : raw).split(",").map(Number);
+      const nums = raw.split(",").map(Number);
       const n = nums.length / 2;
       const xs = new Float64Array(n);
       const ys = new Float64Array(n);
@@ -68,18 +74,18 @@ function decode(): Area[] {
       }
       rings.push({ xs, ys, minX, minY, maxX, maxY });
     }
-    const outer = rings.length ? rings : [];
     out.push({
       code,
       country,
       rings,
-      minX: Math.min(...outer.map((r) => r.minX)),
-      minY: Math.min(...outer.map((r) => r.minY)),
-      maxX: Math.max(...outer.map((r) => r.maxX)),
-      maxY: Math.max(...outer.map((r) => r.maxY)),
+      minX: Math.min(...rings.map((r) => r.minX)),
+      minY: Math.min(...rings.map((r) => r.minY)),
+      maxX: Math.max(...rings.map((r) => r.maxX)),
+      maxY: Math.max(...rings.map((r) => r.maxY)),
     });
   }
-  return out;
+  // The state lines are exact and the neighbours' are not, so they are asked first.
+  return out.sort((a, b) => Number(b.country === "US") - Number(a.country === "US"));
 }
 
 const cellKey = (cx: number, cy: number) => `${cx}:${cy}`;
@@ -126,18 +132,56 @@ function inside(a: Area, x: number, y: number): boolean {
   return odd;
 }
 
+// Km from the point to the nearest line of the area, or `limit` if none is
+// nearer.
+function kmTo(a: Area, lat: number, lng: number, limit: number): number {
+  const perLng = KM_PER_DEGREE * Math.cos((lat * Math.PI) / 180);
+  let best = limit;
+  for (const { xs, ys, minX, maxX, minY, maxY } of a.rings) {
+    const boxX = Math.max(minX - lng, 0, lng - maxX) * perLng;
+    const boxY = Math.max(minY - lat, 0, lat - maxY) * KM_PER_DEGREE;
+    if (Math.hypot(boxX, boxY) >= best) continue;
+    for (let i = 0, j = xs.length - 1; i < xs.length; j = i++) {
+      const ax = ((xs[j] as number) - lng) * perLng;
+      const ay = ((ys[j] as number) - lat) * KM_PER_DEGREE;
+      const dx = ((xs[i] as number) - lng) * perLng - ax;
+      const dy = ((ys[i] as number) - lat) * KM_PER_DEGREE - ay;
+      const len = dx * dx + dy * dy;
+      const t = len ? Math.min(Math.max(-(ax * dx + ay * dy) / len, 0), 1) : 0;
+      const km = Math.hypot(ax + t * dx, ay + t * dy);
+      if (km < best) best = km;
+    }
+  }
+  return best;
+}
+
 // The jurisdiction code (TN, ON, SON) a point lies in, or null when it lies
-// in none: at sea, outside North America, or in a sliver the simplified
-// borders leave between two neighbours.
+// in none: at sea, or outside North America. Past the state lines a point is
+// abroad whatever Natural Earth says, so where its lines leave a strip that is
+// in no country, or put a harbour in the sea, the nearest province or Mexican
+// state takes it.
 export function jurisdictionAt(lat: number, lng: number): string | null {
   const { grid } = load();
-  const list = grid.get(cellKey(Math.floor(lng / CELL), Math.floor(lat / CELL)));
-  if (!list) return null;
-  for (const a of list) {
+  const cx = Math.floor(lng / CELL);
+  const cy = Math.floor(lat / CELL);
+  for (const a of grid.get(cellKey(cx, cy)) ?? []) {
     if (lng < a.minX || lng > a.maxX || lat < a.minY || lat > a.maxY) continue;
     if (inside(a, lng, lat)) return a.code;
   }
-  return null;
+  const near = new Set<Area>();
+  for (let x = cx - 1; x <= cx + 1; x++)
+    for (let y = cy - 1; y <= cy + 1; y++)
+      for (const a of grid.get(cellKey(x, y)) ?? []) if (a.country !== "US") near.add(a);
+  let best: string | null = null;
+  let bestKm = NEIGHBOUR_KM;
+  for (const a of near) {
+    const km = kmTo(a, lat, lng, bestKm);
+    if (km < bestKm) {
+      best = a.code;
+      bestKm = km;
+    }
+  }
+  return best;
 }
 
 // A code the bundled boundaries know: a US state or DC, a province or

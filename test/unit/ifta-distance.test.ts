@@ -39,6 +39,54 @@ describe("jurisdictions", () => {
     expect(isIftaMember("DC")).toBe(false);
     expect(isIftaMember("AK")).toBe(false);
   });
+
+  // Real places near a line, most of which Natural Earth's lines alone put on
+  // the wrong side of it, or in the sea.
+  it.each([
+    ["Laredo", 27.5064, -99.5075, "TX"],
+    ["Nuevo Laredo", 27.4779, -99.5496, "TAM"],
+    ["Brownsville", 25.9017, -97.4975, "TX"],
+    ["Matamoros", 25.8797, -97.5042, "TAM"],
+    ["El Paso", 31.7587, -106.4869, "TX"],
+    ["Ciudad Juárez", 31.7386, -106.487, "CHH"],
+    ["San Ysidro", 32.552, -117.043, "CA"],
+    ["Tijuana", 32.5332, -117.0193, "BCN"],
+    ["Blaine", 48.9937, -122.7471, "WA"],
+    ["Detroit", 42.3314, -83.0458, "MI"],
+    ["Windsor", 42.3149, -83.0364, "ON"],
+    ["Sault Ste. Marie, Ontario", 46.5136, -84.3358, "ON"],
+    ["Fort Frances", 48.6103, -93.3974, "ON"],
+    ["Calais", 45.1884, -67.2786, "ME"],
+    ["St. Stephen", 45.1942, -67.2757, "NB"],
+    ["The Dalles", 45.5946, -121.1787, "OR"],
+    ["East Grand Forks", 47.93, -97.0245, "MN"],
+    ["San Francisco", 37.7749, -122.4194, "CA"],
+    ["the Golden Gate Bridge", 37.8199, -122.4783, "CA"],
+    ["Key West", 24.5551, -81.78, "FL"],
+    ["Halifax", 44.6488, -63.5752, "NS"],
+  ])("puts %s on the right side of the line", (_name, lat, lng, code) => {
+    expect(jurisdictionAt(lat, lng)).toBe(code);
+  });
+
+  it("leaves no gap or overlap in a line two states share", () => {
+    // Across the Mississippi at Memphis, and the Kansas-Missouri line.
+    for (const [lat, from, to, west, east] of [
+      [35.1495, -90.2, -89.9, "AR", "TN"],
+      [38.9, -94.7, -94.5, "KS", "MO"],
+    ] as const) {
+      const seen: Array<string | null> = [];
+      for (let lng = from; lng <= to; lng += 0.0001) {
+        const code = jurisdictionAt(lat, lng);
+        if (code !== seen.at(-1)) seen.push(code);
+      }
+      expect(seen).toEqual([west, east]);
+    }
+  });
+
+  it("is nowhere far out at sea", () => {
+    expect(jurisdictionAt(27, -94)).toBeNull();
+    expect(jurisdictionAt(43.5, -67)).toBeNull();
+  });
 });
 
 describe("milesByDay", () => {
@@ -53,6 +101,24 @@ describe("milesByDay", () => {
     expect(day?.gaps).toBe(0);
     expect(day?.estimatedMiles).toBe(0);
     expect(day?.crossings).toHaveLength(0);
+  });
+
+  it("counts no miles in Mexico for a drive along the Rio Grande", () => {
+    const fixes = drive([27.5064, -99.5075], [27.6, -99.49], start, 60);
+    const [day] = milesByDay(fixes, ZONE, new Set(["2026-10-05"]));
+    expect([...(day?.byJurisdiction.keys() ?? [])]).toEqual(["TX"]);
+    expect(day?.crossings).toHaveLength(0);
+  });
+
+  it("logs a crossing wherever between two fixes the line falls", () => {
+    // The Kansas-Missouri line, with fixes a mile apart, shifted a little each time.
+    for (let shift = 0; shift < 1; shift += 0.1) {
+      const west = -94.7 - shift * 0.0185;
+      const fixes = drive([38.9, west], [38.9, west + 0.2], start, 60);
+      const [day] = milesByDay(fixes, ZONE, new Set(["2026-10-05"]));
+      expect(day?.crossings.map((c) => [c.from, c.to])).toEqual([["KS", "MO"]]);
+      expect(day?.crossings[0]?.lng).toBeCloseTo(-94.608, 1);
+    }
   });
 
   it("splits across a border and logs the crossing", () => {

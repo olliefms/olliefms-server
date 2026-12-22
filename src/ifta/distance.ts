@@ -136,7 +136,8 @@ function split(
   end: string | null;
 } {
   const ja = jurisdictionAt(a.lat, a.lng) ?? last;
-  const jb = jurisdictionAt(b.lat, b.lng) ?? ja;
+  const there = jurisdictionAt(b.lat, b.lng);
+  const jb = there ?? ja;
   if (ja !== null && ja === jb && straight < 5) {
     return { shares: [[ja, 1]], changes: [], end: jb };
   }
@@ -154,6 +155,11 @@ function split(
       current = here;
     }
   }
+  // A line between the last point looked at and b: the next stretch starts
+  // past it, so it is logged here or never.
+  if (there !== null && current !== null && there !== current)
+    changes.push({ f: 1, from: current, to: there });
+  current = there ?? current;
   if (shares.size === 0) return { shares: [], changes: [], end: current };
   return { shares: [...shares], changes, end: current };
 }

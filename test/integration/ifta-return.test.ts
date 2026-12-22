@@ -1,7 +1,19 @@
 import { inflateRawSync } from "node:zlib";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { iftaReturn, notification, position, principal, truck } from "../../src/db/schema/index.js";
+import {
+  getTenantSetting,
+  iftaCrossing,
+  iftaGpsDay,
+  iftaGpsMiles,
+  iftaReturn,
+  notification,
+  position,
+  principal,
+  setTenantSetting,
+  truck,
+} from "../../src/db/schema/index.js";
+import { BOUNDARIES_VERSION } from "../../src/ifta/boundaries.data.js";
 import { haversineMiles } from "../../src/ifta/distance.js";
 import { scanIftaDue } from "../../src/ifta/due.js";
 import { runDistance } from "../../src/ifta/job.js";
@@ -275,6 +287,53 @@ describe("the return", () => {
       403,
       "insufficient_scope",
     );
+  });
+
+  it("works out unfiled quarters again when the state lines change, and leaves filed ones", async () => {
+    const id = (await newTruck()).id;
+    const run = () => runDistance(t.db, {}, new Date("2026-12-10T12:00:00Z"), true);
+    await drive(id, MEMPHIS, LITTLE_ROCK, new Date("2026-08-20T14:00:00Z"));
+    await drive(id, MEMPHIS, LITTLE_ROCK, new Date("2026-11-20T15:00:00Z"));
+    await run();
+    // Both days as older lines might have left them, and nothing new since.
+    const spoil = () =>
+      t.db
+        .update(iftaGpsMiles)
+        .set({ jurisdiction: "MS" })
+        .where(and(eq(iftaGpsMiles.truckId, id), eq(iftaGpsMiles.jurisdiction, "TN")));
+    const states = async (day: string) =>
+      (
+        await t.db
+          .select({ code: iftaGpsMiles.jurisdiction })
+          .from(iftaGpsMiles)
+          .where(and(eq(iftaGpsMiles.truckId, id), eq(iftaGpsMiles.day, day)))
+      )
+        .map((r) => r.code)
+        .sort();
+    await spoil();
+    await t.db
+      .update(position)
+      .set({ receivedAt: new Date("2026-08-20T20:00:00Z") })
+      .where(eq(position.truckId, id));
+    await run();
+    expect(await states("2026-11-20")).toEqual(["AR", "MS"]);
+    const filed = await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3/filings/2"));
+    await setTenantSetting(t.db, "ifta.distance.boundaries", "older");
+    await run();
+    expect(await states("2026-11-20")).toEqual(["AR", "TN"]);
+    expect(await states("2026-08-20")).toEqual(["AR", "MS"]);
+    expect(await getTenantSetting(t.db, "ifta.distance.boundaries")).toBe(BOUNDARIES_VERSION);
+    // Once only.
+    await spoil();
+    await run();
+    expect(await states("2026-11-20")).toEqual(["AR", "MS"]);
+    // A recompute redoes the filed quarter's days; the filing itself stays.
+    await runDistance(t.db, { from: "2026-08-20", to: "2026-08-20" }, new Date(), true);
+    expect(await states("2026-08-20")).toEqual(["AR", "TN"]);
+    expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3/filings/2"))).toEqual(filed);
+    await t.db.delete(position).where(eq(position.truckId, id));
+    for (const table of [iftaGpsMiles, iftaGpsDay, iftaCrossing])
+      await t.db.delete(table).where(eq(table.truckId, id));
   });
 
   it("keeps positions for a quarter filed late (IF14)", async () => {

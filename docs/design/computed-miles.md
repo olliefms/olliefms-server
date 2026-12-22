@@ -1,6 +1,7 @@
 # Computed miles: decisions
 
 A record of what was chosen for `suggestedMiles` on trips (2026-12-22) and why.
+CM13 to CM17 add the same on loads, the same day.
 The rules themselves are in `docs/STATE_MACHINES.md` (section 52).
 
 Dispatchers typed every trip's miles from another program, or left them out,
@@ -57,3 +58,31 @@ rather than the shortest
 - **CM12. For the office.** Suggestions need `trips:read`. A driver sees the
   miles they are paid by, not a figure still being decided. (An hours plan of
   their own trip shows the miles it was planned with.)
+
+## On loads
+
+A load's `miles` are what a customer is quoted and billed by, and were typed in
+too. Alvys keeps one customer mileage per load, automatic, manual, from the
+contract or from the tender: only the automatic one follows the stops, and the
+others show a notice that they did not
+([Alvys](https://docs.alvys.com/en/help/loads-trips/mileage-sources-and-types)).
+
+- **CM13. The planned stops, in order, trip or no trip.** From the first pickup
+  to the last delivery, so the miles are there while a load is being priced and
+  before it is covered. Which trips carry it, and how, changes nothing here.
+- **CM14. Beside the entered miles, never in place of them.** The customer's
+  or the contract's miles stay what was agreed, and the road's miles show next
+  to them for as long as the load is open. *This is where we do better*: a
+  load rated on a customer's short miles shows what the truck will really
+  drive, where others keep one figure or the other.
+- **CM15. One cache with trips.** The same places are the same leg, so a load
+  and the trip that carries it agree, and planning the trip asks nothing new.
+  Which legs are loaded and hazardous is decided by the same rule.
+- **CM16. No part passed off as the whole.** A load whose last stop is a pickup
+  has no total and says `no_delivery`, as one with a missing leg says why.
+  There is no deadhead: where a truck comes from belongs to a trip.
+- **CM17. Asked for while open, after trips.** Not for a load cancelled,
+  invoiced or delivered over 30 days ago, which keeps what was known, nor for
+  one that never rode a trip and was left behind as long ago. A trip's legs go
+  first, since hours plans wait on them. Shown to whoever
+  sees the load itself; drivers see its number and instructions only.

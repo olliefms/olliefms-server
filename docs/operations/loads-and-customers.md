@@ -37,6 +37,10 @@ records whether it is dispatched or delivered: its trips say that, so it can
 never disagree with them. The load shows `deliveredAt` once every delivery
 stop has been departed on a trip.
 
+`miles` is what people enter. With a routing service set up, `suggestedMiles`
+shows what a truck route takes over the planned stops, to accept or not:
+[computed-miles.md](computed-miles.md).
+
 ## Settings and upgrade
 
 This feature adds no environment variable and needs nothing installed. Its

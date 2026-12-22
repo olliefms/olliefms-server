@@ -1,12 +1,22 @@
-import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db, Tx } from "../db/client.js";
 import { facility, load, loadStop, routeLeg, trip, tripStop } from "../db/schema/index.js";
 import { centreOf } from "../facilities/polygon.js";
-import { type Leg, legsOf, type PathStop, type Point, type RoutedLeg, roundPoint } from "./legs.js";
+import { deliveredAtOf } from "../trips/coverage.js";
+import {
+  type Leg,
+  legsOf,
+  loadLegsOf,
+  type PathStop,
+  type Point,
+  type RoutedLeg,
+  roundPoint,
+} from "./legs.js";
 
-// The legs of trips and the distances kept for them. What a trip's miles would
-// be is worked out here each time it is asked for, never written on the trip:
-// trip.loaded_miles and deadhead_miles hold only what a person entered.
+// The legs of trips and loads and the distances kept for them. What their
+// miles would be is worked out here each time it is asked for, never written on
+// them: trip.loaded_miles and deadhead_miles and load.miles hold only what a
+// person entered.
 
 type TripRef = { id: string; previousTripId: string | null };
 
@@ -14,11 +24,12 @@ type TripRef = { id: string; previousTripId: string | null };
 // data change), and how long "no route" is, which better data may change.
 const FRESH_DAYS = 180;
 const NO_ROUTE_DAYS = 7;
-// How long after delivery an uncompleted trip still has distances asked for.
+// How long after delivery an uncompleted trip, or a load not invoiced, still
+// has distances asked for.
 const DELIVERED_DAYS = 30;
 const PAGE = 500;
 
-// Whether distances are still asked for on this trip (as legsToAsk selects).
+// Whether distances are still asked for on this trip (as tripsToAsk selects).
 export const stillAsked = (
   row: { completedAt: Date | null; cancelledAt: Date | null; deliveredAt: Date | null },
   now = Date.now(),
@@ -27,9 +38,34 @@ export const stillAsked = (
   row.cancelledAt === null &&
   (row.deliveredAt === null || row.deliveredAt.getTime() > now - DELIVERED_DAYS * 86_400_000);
 
+// The same for a load (as loadsToAsk selects). One that never rode a trip is
+// never delivered, so a load nobody has touched, and whose last appointment
+// has passed, as long ago is left alone too.
+export function loadStillAsked(
+  row: {
+    status: string;
+    deliveredAt: Date | null;
+    updatedAt: Date;
+    stops: ReadonlyArray<{ appointmentStart: Date | null }>;
+  },
+  now = Date.now(),
+): boolean {
+  const since = now - DELIVERED_DAYS * 86_400_000;
+  if (row.status !== "open") return false;
+  if (row.deliveredAt !== null) return row.deliveredAt.getTime() > since;
+  return [row.updatedAt, ...row.stops.map((s) => s.appointmentStart)].some((d) => d && d.getTime() > since);
+}
+
 const same = (a: Point, b: Point) => a.lat === b.lat && a.lng === b.lng;
 const keyOf = (from: Point, to: Point, hazmat: boolean) =>
   `${from.lat},${from.lng},${to.lat},${to.lng},${hazmat}`;
+
+// A site drawn but not geocoded is taken to be at its drawing's centre.
+function pointOf(site: Pick<typeof facility.$inferSelect, "lat" | "lng" | "geofencePolygon">): Point | null {
+  const { lat, lng, geofencePolygon: drawn } = site;
+  const at = lat !== null && lng !== null ? { lat, lng } : drawn ? centreOf(drawn) : null;
+  return at && roundPoint(at);
+}
 
 async function pathsOf(
   db: Pick<Tx, "select">,
@@ -46,7 +82,7 @@ async function pathsOf(
       hazmat: load.hazmat,
       lat: facility.lat,
       lng: facility.lng,
-      polygon: facility.geofencePolygon,
+      geofencePolygon: facility.geofencePolygon,
     })
     .from(tripStop)
     .innerJoin(trip, eq(trip.id, tripStop.tripId))
@@ -59,15 +95,12 @@ async function pathsOf(
   for (const r of rows) {
     const path = out.get(r.tripId) ?? { cancelled: r.cancelledAt !== null, stops: [] };
     out.set(r.tripId, path);
-    // A site drawn but not geocoded is taken to be at its drawing's centre.
-    const at =
-      r.lat !== null && r.lng !== null ? { lat: r.lat, lng: r.lng } : r.polygon ? centreOf(r.polygon) : null;
     path.stops.push({
       id: r.id,
       type: (r.loadType ?? r.kind) as string,
       loadId: r.loadId,
       hazmat: r.hazmat ?? false,
-      at: at && roundPoint(at),
+      at: pointOf(r),
     });
   }
   return out;
@@ -132,6 +165,14 @@ function wantedOf(legs: Leg[]): Map<string, Wanted> {
   return out;
 }
 
+function routed(l: Leg, kept: Map<string, Kept>): RoutedLeg {
+  if (!l.from || !l.to) return { ...l, miles: null, why: "no_coordinates" };
+  if (same(l.from, l.to)) return { ...l, miles: 0, why: null };
+  const answer = kept.get(keyOf(l.from, l.to, l.hazmat));
+  if (!answer) return { ...l, miles: null, why: "waiting" };
+  return { ...l, miles: answer.miles, why: answer.miles === null ? "no_route" : null };
+}
+
 // The legs of these trips with the miles known for each, by trip id.
 export async function routesOf(
   db: Pick<Tx, "select" | "execute">,
@@ -139,26 +180,130 @@ export async function routesOf(
 ): Promise<Map<string, RoutedLeg[]>> {
   const found = await legsOfTrips(db, trips);
   const kept = await keptFor(db, wantedOf(found.flatMap((f) => f.legs)));
-  const routed = (l: Leg, unknownStart: boolean): Pick<RoutedLeg, "miles" | "why"> => {
-    if (unknownStart) return { miles: null, why: "no_previous_trip" };
-    if (!l.from || !l.to) return { miles: null, why: "no_coordinates" };
-    if (same(l.from, l.to)) return { miles: 0, why: null };
-    const answer = kept.get(keyOf(l.from, l.to, l.hazmat));
-    if (!answer) return { miles: null, why: "waiting" };
-    return { miles: answer.miles, why: answer.miles === null ? "no_route" : null };
-  };
   return new Map(
     found.map(({ trip: t, legs, follows }) => [
       t.id,
-      legs.map((l, i) => ({ ...l, ...routed(l, i === 0 && !follows) })),
+      legs.map((l, i) =>
+        i === 0 && !follows ? { ...l, miles: null, why: "no_previous_trip" as const } : routed(l, kept),
+      ),
     ]),
   );
 }
 
-// The legs of the current tenant's open trips the service has yet to answer
-// for, or should be asked about again. Each once, however many trips drive it.
-export async function legsToAsk(db: Pick<Db, "select" | "execute">): Promise<Wanted[]> {
-  const out = new Map<string, Wanted>();
+// Each load's own legs, by load id: its planned stops, whatever trips make of
+// them.
+async function legsOfLoads(db: Pick<Tx, "select">, ids: string[]): Promise<Map<string, Leg[]>> {
+  if (!ids.length) return new Map();
+  const rows = await db
+    .select({
+      id: loadStop.id,
+      type: loadStop.type,
+      loadId: loadStop.loadId,
+      hazmat: load.hazmat,
+      lat: facility.lat,
+      lng: facility.lng,
+      geofencePolygon: facility.geofencePolygon,
+    })
+    .from(loadStop)
+    .innerJoin(load, eq(load.id, loadStop.loadId))
+    .innerJoin(facility, eq(facility.id, loadStop.facilityId))
+    .where(inArray(loadStop.loadId, ids))
+    .orderBy(asc(loadStop.loadId), asc(loadStop.position));
+  const stops = new Map<string, PathStop[]>();
+  for (const { lat, lng, geofencePolygon, ...r } of rows) {
+    const own = stops.get(r.loadId) ?? [];
+    stops.set(r.loadId, own);
+    own.push({ ...r, at: pointOf({ lat, lng, geofencePolygon }) });
+  }
+  return new Map([...stops].map(([id, own]) => [id, loadLegsOf(own)]));
+}
+
+// The legs of these loads with the miles known for each, by load id.
+export async function loadRoutesOf(
+  db: Pick<Tx, "select" | "execute">,
+  ids: string[],
+): Promise<Map<string, RoutedLeg[]>> {
+  const found = await legsOfLoads(db, ids);
+  const kept = await keptFor(db, wantedOf([...found.values()].flat()));
+  return new Map([...found].map(([id, legs]) => [id, legs.map((l) => routed(l, kept))]));
+}
+
+// The legs of the current tenant's open trips and loads the service has yet to
+// answer for, or should be asked about again. Each once, however many drive it.
+// forTrip: a trip drives it, and plans wait for it, so it is asked for first.
+export async function legsToAsk(
+  db: Pick<Db, "select" | "execute">,
+): Promise<Array<Wanted & { forTrip: boolean }>> {
+  const out: ToAsk = new Map();
+  await tripsToAsk(db, out);
+  await loadsToAsk(db, out);
+  return [...out.values()];
+}
+
+type ToAsk = Map<string, Wanted & { forTrip: boolean }>;
+
+// Adds the legs of these not answered, or answered long ago.
+async function addUnanswered(db: Pick<Db, "execute">, legs: Leg[], forTrip: boolean, out: ToAsk) {
+  const wanted = wantedOf(legs);
+  const kept = await keptFor(db, wanted);
+  for (const [key, w] of wanted) {
+    const answer = kept.get(key);
+    if (!out.has(key) && (!answer || answer.stale)) out.set(key, { ...w, forTrip });
+  }
+}
+
+async function loadsToAsk(db: Pick<Db, "select" | "execute">, out: ToAsk) {
+  const since = new Date(Date.now() - DELIVERED_DAYS * 86_400_000);
+  let after: string | undefined;
+  for (;;) {
+    const loads = await db
+      .select({ id: load.id })
+      .from(load)
+      .where(
+        and(
+          eq(load.status, "open"),
+          eq(load.kind, "freight"),
+          or(
+            gt(load.updatedAt, since),
+            exists(
+              db
+                .select({ one: sql`1` })
+                .from(loadStop)
+                .where(and(eq(loadStop.loadId, load.id), gt(loadStop.appointmentStart, since))),
+            ),
+            // Delivered lately, whatever was planned.
+            exists(
+              db
+                .select({ one: sql`1` })
+                .from(loadStop)
+                .innerJoin(tripStop, eq(tripStop.loadStopId, loadStop.id))
+                .where(and(eq(loadStop.loadId, load.id), gt(tripStop.actualDeparture, since))),
+            ),
+          ),
+          after ? gt(load.id, after) : undefined,
+        ),
+      )
+      .orderBy(asc(load.id))
+      .limit(PAGE);
+    const delivered = await deliveredAtOf(
+      db,
+      loads.map((l) => l.id),
+    );
+    const asked = loads.filter((l) => {
+      const at = delivered.get(l.id);
+      return !at || at > since;
+    });
+    const legs = await legsOfLoads(
+      db,
+      asked.map((l) => l.id),
+    );
+    await addUnanswered(db, [...legs.values()].flat(), false, out);
+    if (loads.length < PAGE) return;
+    after = loads.at(-1)?.id;
+  }
+}
+
+async function tripsToAsk(db: Pick<Db, "select" | "execute">, out: ToAsk) {
   let after: string | undefined;
   for (;;) {
     const trips = await db
@@ -177,13 +322,9 @@ export async function legsToAsk(db: Pick<Db, "select" | "execute">): Promise<Wan
       )
       .orderBy(asc(trip.id))
       .limit(PAGE);
-    const wanted = wantedOf((await legsOfTrips(db, trips)).flatMap((f) => f.legs));
-    const kept = await keptFor(db, wanted);
-    for (const [key, w] of wanted) {
-      const answer = kept.get(key);
-      if (!answer || answer.stale) out.set(key, w);
-    }
-    if (trips.length < PAGE) return [...out.values()];
+    const legs = (await legsOfTrips(db, trips)).flatMap((f) => f.legs);
+    await addUnanswered(db, legs, true, out);
+    if (trips.length < PAGE) return;
     after = trips.at(-1)?.id;
   }
 }

@@ -210,7 +210,7 @@ id.
 
 | Command | What it does |
 | --- | --- |
-| `principal list [--issuer I] [--orphaned] [--status active\|disabled] [--kind user\|service]` | List principals with their labels (`preferred_username`, else `name`, else `sub`). `--orphaned` lists those whose issuer is not the configured one, unlinked ones included: they match no token. |
+| `principal list [--issuer I] [--orphaned] [--status active\|disabled] [--kind user\|service]` | List principals with their labels (`name`, else `preferred_username`, else `sub`). `--orphaned` lists those whose issuer is not the configured one, unlinked ones included: they match no token. |
 | `principal show <principal>` | One principal. |
 | `principal add --issuer I --subject S [--name N]` | Register a person or service, active, so that provisioning `off` admits them. A service account's subject is its token's `sub` (the client id at Hydra-based issuers; check with `oidc verify`). Refused (4) when that issuer and subject exist. |
 | `principal relink <principal> --issuer I --subject S` | Point a principal at another issuer and subject, keeping its id and history. Refused (4) when another principal holds them. |
@@ -1596,7 +1596,7 @@ needs a caller: a public route never creates or links anything.
 | `create` | A token with at least one catalog scope creates a principal: `service` when `sub` equals the client id, else `user`. Without a catalog scope, 403 `principal_not_provisioned`. |
 | `link-verified-email` | As `create`, except that a person's token whose verified email matches exactly one existing principal is linked to it instead (below). More than one match is 403 `principal_ambiguous` and nothing is written: link it with `principal relink`. |
 
-The label (`preferred_username`, else `name`, else `sub`) and the name and
+The label (`name`, else `preferred_username`, else `sub`) and the name and
 email are copied when a principal is created or linked, from the token, else
 from userinfo, and never synced afterwards. Two different subjects with the
 same email are two principals.

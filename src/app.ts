@@ -221,7 +221,7 @@ const Me = z.object({
   id: z.string().openapi({ description: "The principal id" }),
   username: z.string().optional(),
   displayName: z.string().openapi({
-    description: "The principal's display name, set from the username, else the name, else the id",
+    description: "The principal's display name, the name, else the username, else the id",
   }),
   kind: z.enum(["user", "service", "device"]),
   scopes: z.array(z.string()).openapi({

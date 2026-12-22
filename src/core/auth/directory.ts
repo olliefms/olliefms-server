@@ -76,7 +76,7 @@ export async function createBuiltinPrincipal(tx: Tx, account: BuiltinAccount): P
       issuer: BUILTIN_ISSUER,
       subject: account.id,
       status: "active",
-      displayName: account.username || account.name || account.id,
+      displayName: account.name.trim() || account.username || account.id,
       username: account.username,
       name: account.name,
       email: real ? account.email : null,

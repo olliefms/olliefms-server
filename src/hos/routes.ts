@@ -2,7 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type PrincipalEnv, requireScope, type SignedIn } from "../core/auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
 import type { AppDeps } from "../core/http/deps.js";
-import { HOS_DUTY_STATUSES, HOS_SOURCES, STOP_TYPES } from "../db/schema/index.js";
+import { STOP_TYPES } from "../db/schema/index.js";
 import { authorityFor, caller, IDEMPOTENT, idField, idOf, keyResponses } from "../fleet/http.js";
 import { multiLine, problemResponse } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
@@ -21,12 +21,13 @@ import {
 } from "../policy/hos.js";
 import { tenantTunables } from "../tenancy/settings.js";
 import { findTrip } from "../trips/store.js";
+import { Hours, type HoursBody, hoursFields, instant, minutes, toInput } from "./fields.js";
 import { PLAN_EVENTS } from "./plan.js";
 import { CYCLES, type HoursLeft, hoursLeft, MINUTE } from "./rules.js";
 import {
   activeDriverIds,
   checkHours,
-  type HoursInput,
+  hoursColumns,
   hoursNow,
   listHours,
   MAX_START_AHEAD,
@@ -41,40 +42,11 @@ import { PLAN_VERDICTS, PLAN_WARNINGS, type Planned, planTrip } from "./trip.js"
 // against them. A planning aid, never the record of duty status (HS1).
 
 export const PLAN_NOTICE =
-  "A planning aid, not a record of duty status. US property-carrier rules only; split sleeper berth, adverse " +
-  "driving conditions and short-haul exceptions are not worked out. The driver's log decides.";
+  "A planning aid, not a record of duty status. US property-carrier rules only; adverse driving conditions " +
+  "and short-haul exceptions are not worked out. A split rest counts only with its long part in a sleeper berth. The driver's log decides.";
 
-const instant = z.string().datetime({ offset: true });
 const local = (description: string) => z.string().openapi({ description });
-const minutes = (max: number) => z.number().int().min(0).max(max);
 
-const hoursFields = {
-  asOf: instant.optional().openapi({
-    description: "When these were the hours left; now when left out. Within the last 30 days",
-  }),
-  status: z.enum(HOS_DUTY_STATUSES).openapi({ description: "The duty status at asOf" }),
-  driveMinutes: minutes(660).openapi({ description: "Driving time left of the 11 hours" }),
-  windowMinutes: minutes(840).openapi({ description: "Time left in the 14-hour window" }),
-  cycleMinutes: minutes(4200).openapi({
-    description: "On-duty time left of the 70 hours in 8 days, or 60 in 7",
-  }),
-  breakMinutes: minutes(480).nullable().optional().openapi({
-    description: "Driving time left before a 30-minute break is due; worked out at its least when left out",
-  }),
-  restingSince: instant.nullable().optional().openapi({
-    description: "When the rest under way began, with status off_duty or sleeper; asOf when left out",
-  }),
-  recapMinutes: z
-    .array(minutes(1440))
-    .max(8)
-    .optional()
-    .openapi({
-      description:
-        "On-duty minutes that come back at each coming midnight (home terminal time), the next one first; together " +
-        "at most the cycle minutes used so far. " +
-        "Left out, a plan counts on none coming back",
-    }),
-};
 const GivenHours = z.object(hoursFields).strict().openapi("HosHoursGiven");
 const HoursCreate = z
   .object({
@@ -87,25 +59,6 @@ const HoursCreate = z
   })
   .strict()
   .openapi("HosHoursCreate");
-
-const Hours = z
-  .object({
-    id: z.string(),
-    driverId: z.string(),
-    asOf: z.string().datetime(),
-    status: z.enum(HOS_DUTY_STATUSES),
-    driveMinutes: z.number().int(),
-    windowMinutes: z.number().int(),
-    cycleMinutes: z.number().int(),
-    breakMinutes: z.number().int().nullable(),
-    restingSince: z.string().datetime().nullable(),
-    recapMinutes: z.array(z.number().int()),
-    source: z.enum(HOS_SOURCES).openapi({ description: "Who entered it" }),
-    notes: z.string().nullable(),
-    createdBy: z.string(),
-    createdAt: z.string().datetime(),
-  })
-  .openapi("HosHours");
 
 const Left = z
   .object({
@@ -159,7 +112,7 @@ const PlanEventView = z
     type: z.enum(PLAN_EVENTS).openapi({
       description:
         "drive; pre_trip and service (on duty, not driving); wait (early for a stop, or it is closed; off duty); break (30 " +
-        "minutes); rest (10 hours); recap (waiting for hours to come back at midnight); restart (34 hours)",
+        "minutes); rest (10 hours); split_rest (one part of a split rest, in the sleeper berth); recap (waiting for hours to come back at midnight); restart (34 hours)",
     }),
     from: local("In timezone, with its offset"),
     to: z.string(),
@@ -219,11 +172,42 @@ const Plan = z
           "one may exist, but this one works. Null when late, under way, after another trip, with nothing due, or " +
           "with the miles to the first stop unknown",
       }),
+    splitSleeper: z.boolean().openapi({
+      description:
+        "Whether rests were taken in a sleeper berth and could be split (49 CFR 395.1(g)): asked for, or a " +
+        "driver's hours say they are doing it. True does not mean a rest was split",
+    }),
+    splitSuggestion: z
+      .object({
+        verdict: z.enum(PLAN_VERDICTS),
+        finishAt: z.string(),
+        rests: z
+          .array(z.object({ from: z.string(), to: z.string(), sleeper: z.boolean() }))
+          .openapi({ description: "The rests shorter than 10 hours it takes; sleeper: in the berth" }),
+        owes: z
+          .array(z.object({ driver: z.number().int(), minutes: z.number().int(), sleeper: z.boolean() }))
+          .openapi({
+            description:
+              "The rest that must still follow for its driving to be within the limits, by place in `drivers`; " +
+              "sleeper: in the berth",
+          }),
+      })
+      .nullable()
+      .openapi({
+        description:
+          "For a plan that is late with full rests: a split sleeper berth makes every appointment. Ask again " +
+          "with splitSleeper true for the whole plan. Null otherwise, with HOS_SPLIT_SLEEPER off, without usable " +
+          "hours, or in a truck recorded without a berth",
+      }),
     stops: z.array(PlanStopResult),
     events: z.array(PlanEventView),
     warnings: z.array(z.object({ code: z.enum(PLAN_WARNINGS), message: z.string() })),
   })
   .openapi("HosPlan");
+
+const SPLIT_ASKED =
+  "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full " +
+  "rests only and no suggestion, and the first part of a split entered gives nothing more back. Left out: split only for a driver whose hours say they are doing it";
 
 const speed = z.number().min(20).max(75);
 const PlanBody = z
@@ -238,6 +222,7 @@ const PlanBody = z
       description: "Now when left out; at most 14 days ahead. The driver rests until then",
     }),
     averageSpeedMph: speed.optional(),
+    splitSleeper: z.boolean().optional().openapi({ description: SPLIT_ASKED }),
     stops: z
       .array(
         z
@@ -382,6 +367,7 @@ const tripPlanRoute = classifyRoute(
           description: "When the trip starts, at most 14 days ahead; now when left out. Not once under way",
         }),
         averageSpeedMph: z.coerce.number().min(20).max(75).optional(),
+        splitSleeper: z.enum(["true", "false"]).optional().openapi({ description: SPLIT_ASKED }),
       }),
     },
     responses: {
@@ -442,6 +428,17 @@ function planView(caller: SignedIn, p: Planned, labels: StopLabel[]): z.infer<ty
     ),
     cycleStrategy: p.result.cycle,
     leaveBy: p.leave ? at(p.leave.startAt) : null,
+    splitSleeper: p.split,
+    splitSuggestion: p.suggestion && {
+      verdict: p.suggestion.verdict,
+      finishAt: at(p.suggestion.finishAt),
+      rests: p.suggestion.rests.map((r) => ({ from: at(r.from), to: at(r.to), sleeper: r.berth })),
+      owes: p.suggestion.owes.map((o) => ({
+        driver: o.driver,
+        minutes: Math.ceil(o.length / MINUTE),
+        sleeper: o.berth,
+      })),
+    },
     stops: stops.map((s, i) => {
       const label = labels[i] as StopLabel;
       return {
@@ -469,12 +466,6 @@ function planView(caller: SignedIn, p: Planned, labels: StopLabel[]): z.infer<ty
   };
 }
 
-const toInput = (h: z.infer<typeof GivenHours>): HoursInput => ({
-  ...h,
-  asOf: h.asOf ? new Date(h.asOf) : undefined,
-  restingSince: h.restingSince ? new Date(h.restingSince) : null,
-});
-
 const bad = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
 
 function startOf(given: string | undefined, now: Date): Date | undefined {
@@ -484,8 +475,6 @@ function startOf(given: string | undefined, now: Date): Date | undefined {
   if (at.getTime() > now.getTime() + MAX_START_AHEAD) throw bad("startAt: at most 14 days ahead");
   return at;
 }
-
-type HoursBody = z.infer<typeof Hours>;
 
 export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
   app.openapi(enterRoute, async (c) => {
@@ -571,13 +560,7 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     if (input.hours) {
       const h = toInput(input.hours);
       const asOf = checkHours(h, CYCLES[tunables.hosCycle].limit, now);
-      given = statementOf({
-        ...h,
-        asOf,
-        breakMinutes: h.breakMinutes ?? null,
-        restingSince: h.restingSince ?? null,
-        recapMinutes: h.recapMinutes ?? [],
-      });
+      given = statementOf(hoursColumns(h, asOf));
     }
     const when = (v: string | undefined) => (v ? new Date(v) : null);
     const planned = await planTrip(
@@ -595,7 +578,7 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
           type: s.type ?? null,
         })),
       },
-      { now, startAt: startOf(input.startAt, now), mph: input.averageSpeedMph },
+      { now, startAt: startOf(input.startAt, now), mph: input.averageSpeedMph, split: input.splitSleeper },
     );
     const labels = input.stops.map((s, i) => ({
       id: null,
@@ -625,7 +608,12 @@ export function mountHosRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const planned = await planTrip(
       deps.db,
       { trip: row },
-      { now, startAt: startOf(query.startAt, now), mph: query.averageSpeedMph },
+      {
+        now,
+        startAt: startOf(query.startAt, now),
+        mph: query.averageSpeedMph,
+        split: query.splitSleeper === undefined ? undefined : query.splitSleeper === "true",
+      },
     );
     const labels = planned.refs.map((s) => ({
       id: s.id,

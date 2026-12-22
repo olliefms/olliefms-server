@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { DRIVER_KIND } from "../../fleet/kinds.js";
 import { uuidv7 } from "../../ids.js";
 import { driver } from "./driver.js";
@@ -41,6 +41,15 @@ export const driverHours = pgTable(
     restingSince: timestamp("resting_since", { withTimezone: true }),
     // On-duty minutes that come back at each coming midnight, the next first.
     recapMinutes: integer("recap_minutes").array().notNull().default(sql`'{}'::integer[]`),
+    // The last rest of 2 hours or more before the one under way, when the
+    // driver is splitting their rest (49 CFR 395.1(g)(1)(ii)): when it ended,
+    // how long it was, whether 7 hours of it in a row were in the berth, the
+    // driving since, and whether window_minutes still counts it.
+    splitEndedAt: timestamp("split_ended_at", { withTimezone: true }),
+    splitMinutes: integer("split_minutes"),
+    splitSleeper: boolean("split_sleeper"),
+    splitDrivenMinutes: integer("split_driven_minutes"),
+    splitCounted: boolean("split_counted"),
     source: text("source", { enum: HOS_SOURCES }).notNull(),
     notes: text("notes"),
     createdBy: uuid("created_by")
@@ -59,6 +68,16 @@ export const driverHours = pgTable(
     check(
       "driver_hours_resting",
       sql`${table.restingSince} is null or (${table.status} in ('off_duty', 'sleeper') and ${table.restingSince} <= ${table.asOf})`,
+    ),
+    check(
+      "driver_hours_split_whole",
+      sql`num_nonnulls(${table.splitEndedAt}, ${table.splitMinutes}, ${table.splitSleeper}, ${table.splitCounted}) in (0, 4)
+        and (${table.splitDrivenMinutes} is null or ${table.splitEndedAt} is not null)`,
+    ),
+    check(
+      "driver_hours_split_range",
+      sql`${table.splitMinutes} between 120 and 2880 and (not ${table.splitSleeper} or ${table.splitMinutes} >= 420)
+        and ${table.splitDrivenMinutes} between 0 and 660 and ${table.splitEndedAt} <= ${table.asOf}`,
     ),
     check("driver_hours_recap_size", sql`cardinality(${table.recapMinutes}) <= 8`),
   ],

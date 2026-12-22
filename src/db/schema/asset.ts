@@ -82,6 +82,9 @@ export const truck = pgTable(
     // is an IFTA qualified motor vehicle (and what IRP registers).
     axles: integer("axles"),
     registeredWeightLbs: integer("registered_weight_lbs"),
+    // Whether it has a sleeper berth; null: not known. A plan never splits a
+    // rest in a truck known to have none (src/hos/trip.ts).
+    sleeperBerth: boolean("sleeper_berth"),
   },
   (table) => [
     uniqueIndex("truck_unit_number_active")

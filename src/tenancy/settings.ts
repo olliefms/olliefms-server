@@ -1,5 +1,13 @@
 import { eq, like } from "drizzle-orm";
-import { type Config, GEOFENCE_MODES, type GeofenceMode, HOS_CYCLES, type HosCycle } from "../config.js";
+import {
+  type Config,
+  GEOFENCE_MODES,
+  type GeofenceMode,
+  HOS_CYCLES,
+  HOS_SPLIT_MODES,
+  type HosCycle,
+  type HosSplitMode,
+} from "../config.js";
 import type { Db } from "../db/client.js";
 import { tenantSetting } from "../db/schema/index.js";
 import { currentTenantId } from "./context.js";
@@ -26,6 +34,7 @@ export type Tunables = {
   hosAverageSpeedMph: number;
   hosServiceMinutes: number;
   hosPreTripMinutes: number;
+  hosSplitSleeper: HosSplitMode;
 };
 
 type Def = {
@@ -147,6 +156,16 @@ export const TENANT_TUNABLES = {
     parse: whole(0, 120),
     show: String,
   },
+  HOS_SPLIT_SLEEPER: {
+    field: "hosSplitSleeper",
+    summary:
+      "suggest a split sleeper berth where it makes a plan on time that is late without: suggest or off",
+    parse: (raw) =>
+      (HOS_SPLIT_MODES as readonly string[]).includes(raw)
+        ? { value: raw as HosSplitMode }
+        : { error: "must be suggest or off" },
+    show: (v: HosSplitMode) => v,
+  },
 } as const satisfies { [name: string]: Def };
 
 export type TunableName = keyof typeof TENANT_TUNABLES;
@@ -171,6 +190,7 @@ let instance: Tunables = {
   hosAverageSpeedMph: 50,
   hosServiceMinutes: 120,
   hosPreTripMinutes: 15,
+  hosSplitSleeper: "suggest",
 };
 export function setInstanceTunables(values: Tunables): void {
   instance = { ...values, complianceNoticeDays: [...values.complianceNoticeDays] };
@@ -204,6 +224,7 @@ export function setInstanceTunablesFrom(config: {
     hosAverageSpeedMph: h.averageSpeedMph ?? instance.hosAverageSpeedMph,
     hosServiceMinutes: h.serviceMinutes ?? instance.hosServiceMinutes,
     hosPreTripMinutes: h.preTripMinutes ?? instance.hosPreTripMinutes,
+    hosSplitSleeper: h.splitSleeper ?? instance.hosSplitSleeper,
   });
 }
 export function instanceTunables(): Tunables {

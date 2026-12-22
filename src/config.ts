@@ -892,15 +892,22 @@ function maintenanceConfig(env: NodeJS.ProcessEnv) {
 
 export const HOS_CYCLES = ["70_8", "60_7"] as const;
 export type HosCycle = (typeof HOS_CYCLES)[number];
+export const HOS_SPLIT_MODES = ["suggest", "off"] as const;
+export type HosSplitMode = (typeof HOS_SPLIT_MODES)[number];
 
 // Hours of service planning (src/hos/, docs/operations/hours-of-service.md):
-// the carrier's 60/7 or 70/8 rule and what a trip plan assumes. All four are
+// the carrier's 60/7 or 70/8 rule and what a trip plan assumes. All five are
 // tunables a tenant may override.
 function hosConfig(env: NodeJS.ProcessEnv) {
   const cycle = isSet(env.HOS_CYCLE) ? (env.HOS_CYCLE as string) : "70_8";
   if (!(HOS_CYCLES as readonly string[]).includes(cycle)) fail("HOS_CYCLE", "must be 70_8 or 60_7");
+  const split = isSet(env.HOS_SPLIT_SLEEPER) ? (env.HOS_SPLIT_SLEEPER as string) : "suggest";
+  if (!(HOS_SPLIT_MODES as readonly string[]).includes(split)) {
+    fail("HOS_SPLIT_SLEEPER", "must be suggest or off");
+  }
   return {
     cycle: cycle as HosCycle,
+    splitSleeper: split as HosSplitMode,
     averageSpeedMph: wholeIn("HOS_AVERAGE_SPEED_MPH", env.HOS_AVERAGE_SPEED_MPH, 20, 75, 50),
     serviceMinutes: wholeIn("HOS_SERVICE_MINUTES", env.HOS_SERVICE_MINUTES, 0, 1440, 120),
     preTripMinutes: wholeIn("HOS_PRE_TRIP_MINUTES", env.HOS_PRE_TRIP_MINUTES, 0, 120, 15),

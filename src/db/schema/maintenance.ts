@@ -185,6 +185,11 @@ export const maintenanceRecord = pgTable(
     // Readings when the work was done.
     odometer: integer("odometer"),
     engineHours: numeric("engine_hours", { precision: 8, scale: 1 }),
+    // The fleet's day each reading was taken: the day the work was done when
+    // given at completion, else the day it was entered. Null with a reading: a
+    // row from before migration 0078 (src/maintenance/due.ts falls back).
+    odometerReadOn: date("odometer_read_on", { mode: "string" }),
+    engineHoursReadOn: date("engine_hours_read_on", { mode: "string" }),
     scheduledFor: date("scheduled_for", { mode: "string" }),
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedOn: date("completed_on", { mode: "string" }),

@@ -16,6 +16,11 @@ Migration 0053 (`0053_me_and_defects`) adds driver defect reports: the
 and a `photo` document type. It adds no setting and one notification type,
 `maintenance.defect_reported`, and three scopes (below).
 
+Migration 0078 (`0078_maintenance_reading_days`) adds two empty columns to
+`maintenance_record`, the day each reading was taken. It rewrites no rows and
+takes a moment. A reading entered before it counts from the day its record was
+completed, else from when it was started or entered, whichever is earlier.
+
 ## What there is
 
 - **Records** (`/v1/maintenance`) are work orders on exactly one truck or one
@@ -64,8 +69,9 @@ and a `photo` document type. It adds no setting and one notification type,
   lower typed reading never moves a reminder back. Each due item shows the
   readings it used in `current`, with the day each was read
   (`odometerReadOn`, `engineHoursReadOn`, in the fleet's time zone): the
-  position's day, the expense's `incurredOn`, or the day the record was
-  completed (opened, until it is). What is left is as of that day, so an old
+  position's day, the expense's `incurredOn`, or for a record the day the
+  work was done when the reading came with its completion, else the day the
+  reading was entered. What is left is as of that day, so an old
   one means the truck has probably gone further since.
 - **Costs over a period** (`GET /v1/maintenance/costs?from=&to=`): approved
   expenses naming a record, by unit (with a truck's miles over the period

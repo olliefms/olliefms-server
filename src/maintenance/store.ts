@@ -361,6 +361,15 @@ function columnsOf(input: MaintenanceFields): Record<string, unknown> {
   return out;
 }
 
+// The days to store beside the readings being set: a reading was taken on
+// `on`, and one cleared has no day.
+function readOn(set: Record<string, unknown>, on: { odometer: string; engineHours: string }) {
+  const out: Record<string, string | null> = {};
+  if (set.odometer !== undefined) out.odometerReadOn = set.odometer === null ? null : on.odometer;
+  if (set.engineHours !== undefined) out.engineHoursReadOn = set.engineHours === null ? null : on.engineHours;
+  return out;
+}
+
 async function checkFields(tx: Tx, unit: Unit, f: MaintenanceFields) {
   if (f.serviceId) await checkService(tx, unit, f.serviceId);
   if (f.facilityId) await checkFacility(tx, f.facilityId);
@@ -392,10 +401,14 @@ export async function createMaintenance(
     throw badInput("outOfService", "work already done does not take the unit out of service");
   }
   await checkFields(tx, unit, input);
+  const columns = columnsOf(input);
+  // Work already done was read when it was done; else the reading is today's.
+  const read = input.completion?.completedOn ?? (await fleetToday(tx, now));
   const [created] = await tx
     .insert(maintenanceRecord)
     .values({
-      ...(columnsOf(input) as Partial<typeof maintenanceRecord.$inferInsert>),
+      ...(columns as Partial<typeof maintenanceRecord.$inferInsert>),
+      ...readOn(columns, { odometer: read, engineHours: read }),
       truckId: unit.kind === "truck" ? unit.id : null,
       trailerId: unit.kind === "trailer" ? unit.id : null,
       category: input.category,
@@ -479,6 +492,20 @@ export async function updateMaintenance(
     patch.documentIds !== undefined &&
     [...new Set(patch.documentIds)].sort().join() !== [...was.documentIds].sort().join();
   const set: Record<string, unknown> = Object.fromEntries(changed.map((k) => [k, next[k]]));
+  if (set.odometer !== undefined || set.engineHours !== undefined) {
+    // On a job in hand a new reading is today's. On a finished one it corrects
+    // the reading that was there, or adds the one from when it ended.
+    const today = await fleetToday(tx, now);
+    const ended =
+      before.completedOn ?? (before.cancelledAt ? await fleetToday(tx, before.cancelledAt) : today);
+    Object.assign(
+      set,
+      readOn(set, {
+        odometer: finished ? (before.odometerReadOn ?? ended) : today,
+        engineHours: finished ? (before.engineHoursReadOn ?? ended) : today,
+      }),
+    );
+  }
   let outChanged = false;
   if (patch.outOfService === true && !before.outOfServiceSetAt) {
     const setAt = await holdOutOfService(
@@ -572,6 +599,14 @@ export async function completeMaintenance(
     set.engineHours = hours(input.engineHours);
     names.push("engineHours");
   }
+  // One already there keeps its day; a row from before those days were kept
+  // gets the one it has counted from, before completing it hides that.
+  const { startedAt, createdAt } = before;
+  const entered = await fleetToday(tx, startedAt && startedAt < createdAt ? startedAt : createdAt);
+  if (before.odometer !== null) set.odometerReadOn = before.odometerReadOn ?? entered;
+  if (before.engineHours !== null) set.engineHoursReadOn = before.engineHoursReadOn ?? entered;
+  // One given now was read when the work was done.
+  Object.assign(set, readOn(set, { odometer: completedOn, engineHours: completedOn }));
   await releaseOutOfService(tx, actor, before, now);
   if (before.outOfServiceSetAt) names.push("outOfService");
   if (before.annualInspection) {

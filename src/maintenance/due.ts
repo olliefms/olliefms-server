@@ -16,6 +16,7 @@ import {
   truck,
 } from "../db/schema/index.js";
 import { fleetToday, fleetZone } from "../fleet/common.js";
+import { localDay } from "../ifta/distance.js";
 import { raiseFromJob } from "../notifications/raise.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 
@@ -116,27 +117,44 @@ export async function currentReadings(
   for (const id of ids) out.set(id, unread());
   const zone = await fleetZone(db);
   const unitCol = kind === "truck" ? maintenanceRecord.truckId : maintenanceRecord.trailerId;
-  // A record's readings are of the day the work was done; until it is done, of
-  // the day it was opened (older rather than newer, so an estimate from it
-  // errs early).
-  const recordDay = sql`coalesce(${maintenanceRecord.completedOn},
-    (${maintenanceRecord.createdAt} at time zone ${zone}::text)::date)`;
-  const highest = (col: AnyPgColumn, day: SQL) => ({
-    value: sql<string | null>`max(${col})`,
-    // The latest day among the rows with the highest reading.
-    on: sql<
-      string | null
-    >`((array_agg(${day} order by ${col} desc, ${day} desc) filter (where ${col} is not null))[1])::text`,
-  });
-  const odometers = highest(maintenanceRecord.odometer, recordDay);
-  const hours = highest(maintenanceRecord.engineHours, recordDay);
+  // The day a record's reading was taken. A row from before those days were
+  // kept (migration 0078) has none: the day it was completed, else the moment it
+  // was started or entered, whichever is earlier, made the fleet's day here.
+  // Days are worked out in Node, never by the database: it refuses or misreads
+  // some of the zone names a terminal may have (US/Central, -05:00).
+  const entered = sql`least(${maintenanceRecord.startedAt}, ${maintenanceRecord.createdAt})`;
+  // The highest value and, of the rows that have it, the latest day.
+  const highest = (col: AnyPgColumn, day: SQL, moment: SQL) => {
+    const first = (what: SQL) => sql<string | null>`((array_agg(${what}
+      order by ${col} desc, coalesce(${day}, ${moment}::date) desc, ${day} desc nulls last, ${moment} desc)
+      filter (where ${col} is not null))[1])::text`;
+    return {
+      value: sql<string | null>`max(${col})`,
+      day: first(day),
+      moment: first(sql`extract(epoch from ${moment})`),
+    };
+  };
+  const dayOf = (day: string | null, epoch: string | null) =>
+    day ?? (epoch === null ? null : localDay(new Date(Number(epoch) * 1000), zone));
+  const odometers = highest(
+    maintenanceRecord.odometer,
+    sql`coalesce(${maintenanceRecord.odometerReadOn}, ${maintenanceRecord.completedOn})`,
+    entered,
+  );
+  const hours = highest(
+    maintenanceRecord.engineHours,
+    sql`coalesce(${maintenanceRecord.engineHoursReadOn}, ${maintenanceRecord.completedOn})`,
+    entered,
+  );
   const records = await db
     .select({
       id: unitCol,
       odometer: odometers.value,
-      odometerOn: odometers.on,
+      odometerDay: odometers.day,
+      odometerMoment: odometers.moment,
       hours: hours.value,
-      hoursOn: hours.on,
+      hoursDay: hours.day,
+      hoursMoment: hours.moment,
     })
     .from(maintenanceRecord)
     .where(inArray(unitCol, ids))
@@ -144,14 +162,18 @@ export async function currentReadings(
   for (const r of records) {
     const cur = out.get(r.id as string);
     if (cur) {
-      take(cur, "odometer", r.odometer, r.odometerOn);
-      take(cur, "engineHours", r.hours, r.hoursOn);
+      take(cur, "odometer", r.odometer, dayOf(r.odometerDay, r.odometerMoment));
+      take(cur, "engineHours", r.hours, dayOf(r.hoursDay, r.hoursMoment));
     }
   }
   const expenseCol = kind === "truck" ? expense.truckId : expense.trailerId;
-  const spends = highest(expense.odometer, sql`${expense.incurredOn}`);
   const spent = await db
-    .select({ id: expenseCol, odometer: spends.value, on: spends.on })
+    .select({
+      id: expenseCol,
+      odometer: sql<string | null>`max(${expense.odometer})`,
+      on: sql<string | null>`((array_agg(${expense.incurredOn}
+        order by ${expense.odometer} desc, ${expense.incurredOn} desc))[1])::text`,
+    })
     .from(expense)
     .where(and(inArray(expenseCol, ids), isNotNull(expense.odometer)))
     .groupBy(expenseCol);
@@ -168,13 +190,13 @@ export async function currentReadings(
       .select({
         id: truck.id,
         odometer: latest(sql`floor(p.odometer_miles)`),
-        on: latest(sql`(p.recorded_at at time zone ${zone}::text)::date::text`),
+        on: latest(sql`extract(epoch from p.recorded_at)`),
       })
       .from(truck)
       .where(inArray(truck.id, ids));
     for (const r of read) {
       const cur = out.get(r.id);
-      if (cur) take(cur, "odometer", r.odometer, r.on);
+      if (cur) take(cur, "odometer", r.odometer, dayOf(null, r.on));
     }
   }
   return out;

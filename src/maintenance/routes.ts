@@ -256,8 +256,9 @@ export const Due = z
           .nullable()
           .openapi({
             description:
-              "The day it was read, in the fleet's time zone: the position's, the expense's, or the maintenance " +
-              "record's completion (its opening, until completed). Null exactly when odometer is",
+              "The day it was read, in the fleet's time zone: the position's, the expense's, or for a maintenance " +
+              "record the day the work was done when given at completion, else the day it was entered. " +
+              "Null exactly when odometer is",
           }),
         engineHours: z.number().nullable(),
         engineHoursReadOn: z.string().nullable().openapi({

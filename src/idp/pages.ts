@@ -1,6 +1,6 @@
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { compactVerify, createLocalJWKSet } from "jose";
 import type { Config, IdpConfig } from "../config.js";
@@ -13,7 +13,7 @@ import {
   type TrustedProxies,
 } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
-import { user as userTable } from "../db/schema/auth.js";
+import { session as sessionTable, user as userTable } from "../db/schema/auth.js";
 import {
   afterCharge,
   chargeSignIn,
@@ -36,6 +36,7 @@ import {
   idpCookieNames,
   readCookie,
   resolveIdpSession,
+  usableIdpSession,
   withoutCookie,
 } from "./idpSession.js";
 import { confirmConsent } from "./issuance.js";
@@ -542,6 +543,15 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
     }
   };
 
+  const sessionLives = async (id: string) => {
+    const [row] = await db
+      .select({ id: sessionTable.id })
+      .from(sessionTable)
+      .where(and(eq(sessionTable.id, id), usableIdpSession()))
+      .limit(1);
+    return row !== undefined;
+  };
+
   // The post-logout address a request names, when its client registered it.
   const logoutTarget = (client: ClientRow | undefined, uri: string | null, state: string | null) => {
     if (!client || client.disabled || !client.enableEndSession || !uri) return null;
@@ -580,8 +590,8 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
   };
 
   // RP-initiated logout. Nothing is ended without the browser's own IdP
-  // session: a hint is believed only for the session the request's cookie
-  // carries (sid and sub both), and anything short of an unexpired hint for
+  // session: a hint ends only the session the request's cookie carries (sid
+  // and sub both), and anything short of an unexpired hint for
   // that session needs the user to confirm on our page, which ends only that
   // same session.
   const endSession = async (c: Context) => {
@@ -624,9 +634,16 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
       : null;
 
     if (current.state === "none") {
-      // Nothing to end. The client still gets its registered address back.
-      if (hint) return fail("session_invalid", "end-session: hint without its session");
-      return target ? seeOther(target, []) : signedOutPage();
+      // The hint's session still lives and this browser doesn't carry it: not
+      // ours to end, and not to be reported as ended.
+      if (hint && (await sessionLives(hint.sid))) {
+        return fail("session_invalid", "end-session: hint without its session");
+      }
+      // Nothing this request can end: no cookie came (a cross-site POST never
+      // carries it), or its session is over, as the hint's is. The client
+      // still gets its registered address back, but not one that registered
+      // itself: without the session nothing says the hint is this browser's.
+      return target && client?.kind !== "dynamic" ? seeOther(target, []) : signedOutPage();
     }
     const signedIn = current.session;
     if (hint && (hint.sid !== signedIn.id || hint.sub !== signedIn.userId)) {

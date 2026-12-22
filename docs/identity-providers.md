@@ -56,7 +56,7 @@ mode that trusts both.
   claim unless its values are prefixed scope names the provider grants per
   bundle (the Entra recipe below is that case).
 - **Ask for `openid profile email` too**, in clients that sign people in:
-  userinfo needs `openid`, the display label comes from `preferred_username`,
+  userinfo needs `openid`, the display label comes from `name` or `preferred_username`,
   and `link-verified-email` needs a verified address.
 
 ## Recommended role bundles

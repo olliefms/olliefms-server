@@ -1219,6 +1219,39 @@ describe("sign-out confirmation", () => {
     expect(await sessionByToken(idpSessionToken(other))).toBeDefined();
   });
 
+  it("returns a browser whose session has ended to the hint's client, unless another user is signed in", async () => {
+    const b = new Browser();
+    const tokens = await signedIn(b);
+    const token = idpSessionToken(b);
+    const other = new Browser();
+    await signedIn(other);
+    const hint = {
+      id_token_hint: tokens.id_token ?? "",
+      post_logout_redirect_uri: LOGOUT,
+      state: "z",
+    };
+    // Past the idle limit; the browser may still send the cookie.
+    await t.db
+      .update(sessionTable)
+      .set({ expiresAt: new Date(0) })
+      .where(eq(sessionTable.token, token));
+    for (const browser of [new Browser(), b]) {
+      const res = await endSession(browser, hint);
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe(`${LOGOUT}?state=z`);
+      const elsewhere = await endSession(browser, {
+        ...hint,
+        post_logout_redirect_uri: "https://evil.example/",
+      });
+      expect(elsewhere.status).toBe(200);
+      expect(elsewhere.headers.get("location")).toBeNull();
+    }
+    const refused = await endSession(other, hint);
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get("location")).toBeNull();
+    expect(await sessionByToken(idpSessionToken(other))).toBeDefined();
+  });
+
   it("returns a signed-out browser to a registered address only", async () => {
     const b = new Browser();
     const registered = await endSession(b, {

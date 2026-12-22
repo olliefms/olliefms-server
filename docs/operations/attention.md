@@ -15,13 +15,16 @@ positions wait while it is built.
 
 An item reaches a person who may read what it speaks of **and** could call at
 least one operation that puts it right. It lists those operations and leaves
-out the ones that person may not call. Roles are never looked at, so a custom
+out the ones that person may not call. The server can still refuse one for the
+record's own state, such as a dispatch while a paper has lapsed. Roles are never looked at, so a custom
 role or an external identity provider's scopes work the same way.
 
 A driver or a truck's device with only `:self` scopes gets its own trips and
 no other section. Amounts are shown only with `rates:read`, promised and
 follow-up days only with `revenue-settlements:read`, and trip items never
-carry money.
+carry money. When a silent trip last reported is shown only with
+`positions:read`, `check-calls:read` and `hos:read`, and a missing paper that
+shows money (a rate confirmation) only with `rates:read`.
 
 ## What is listed
 
@@ -29,12 +32,12 @@ carry money.
 | --- | --- | --- |
 | `trip_late` | An appointment has passed with no arrival, or the ETA is late by `RUNNING_LATE_NOTIFY_MINUTES` or finds the facility closed (either way also for a trip not dispatched yet); or driving from now can't make it | now; by the plan alone before departure, today |
 | `trip_hours_short` | The drivers' hours, as entered, force a stop that makes the trip late. Only when every driver on it has usable hours | now once dispatched, else today |
-| `trip_silent` | Under way, not at a stop, and no position, check call, hours entry or stop time for `ATTENTION_SILENT_MINUTES` | today; now when the next stop is due within four hours, or after twice as long |
+| `trip_silent` | Under way, not at a stop, and no position, check call, hours entry or stop time for `ATTENTION_SILENT_MINUTES`. A driver alone who was entered as off duty or in the sleeper gets ten hours first | today; now when the next stop is due within four hours, or after twice as long |
 | `trip_unassigned` | Its first appointment is within `ATTENTION_PICKUP_HOURS` and it has no truck or no driver | by the time left |
 | `trip_held` | At a pickup, delivery or other service stop for `ATTENTION_FREE_MINUTES`, counted from the appointment when the truck came early | now |
-| `load_uncovered` | A pickup within `ATTENTION_PICKUP_HOURS` is on no live trip | by the time left |
+| `load_uncovered` | A stop of a load not delivered is due within `ATTENTION_PICKUP_HOURS` and no trip makes it: usually the pickup, or a later leg nobody planned | by the time left |
 | `load_papers_missing` | Delivered, and a document its customer requires is not there | today |
-| `load_rate_missing` | Delivered with no revenue entered: it can't be billed, and nobody would be told | today |
+| `load_rate_missing` | Delivered with no revenue entered, a TONU with no fee, or an administrative load with no lines: it can't be billed, and nobody would be told | today |
 | `load_ready_to_invoice` | Delivered (or a TONU or administrative load) with revenue and its papers | today |
 | `invoice_overdue` | Past due with nothing paid | today; now from 30 days, or when a promise or follow-up day has come |
 | `invoice_short_paid` | Paid in part, due or not | as above |
@@ -48,9 +51,16 @@ carry money.
 fleet is, and soon after that.
 
 **An invoice being chased waits.** While the latest collection note has a
-follow-up day ahead, or a promised day not past, the invoice is left out. It
-comes back by itself that day, as now. An invoice a factor has bought is the
-factor's to collect and is left out too.
+follow-up day ahead, or no follow-up day and a promised day not past, the
+invoice is left out. It comes back by itself, as now, on the follow-up day or
+the day after the promise. An invoice a factor has bought is the factor's to
+collect and is left out too.
+
+**What it does not do yet.** An item can't be dismissed: a paper nobody will
+renew goes when its record, truck or driver is archived, and a fleet that
+invoices in another system sees every delivered load as ready to invoice.
+Revenue lines added to a load already invoiced are not listed; they need a
+supplemental invoice.
 
 ## Settings
 
@@ -66,10 +76,15 @@ settings named above.
 ## Load on the server
 
 A call takes a few queries for each section the caller has, however many
-records there are, and only for those sections. The exception is planning a
-trip against its drivers' hours: each server process keeps a trip's answer for
-three minutes, and works it out again as soon as the trip, a stop or the hours
-entered change. Several instances need nothing shared.
+records there are, and only for those sections.
+
+Planning a trip against its drivers' hours costs more, some twenty queries, so
+each server process shares the answers. One is worked out again when the trip,
+a stop or the hours entered change, and otherwise renewed every ten minutes or
+so while somebody asks. Three plans run at a time in a process, and a call
+waits a second and a half for them at most: after a restart, a large fleet's
+`trip_hours_short` items can take a few calls to appear. Several instances
+need nothing shared.
 
 An app should ask again when it opens, on an event that concerns it, and every
 minute or two otherwise, not every few seconds.

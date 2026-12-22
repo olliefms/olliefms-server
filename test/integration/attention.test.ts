@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { forgetPlans } from "../../src/attention/hours.js";
+import { forgetPlans, hoursShortfalls } from "../../src/attention/hours.js";
 import {
   iftaProfile,
   invoice,
@@ -9,6 +9,7 @@ import {
   trip as tripTable,
 } from "../../src/db/schema/index.js";
 import type { Role } from "../../src/idp/roles.js";
+import { stopsOf } from "../../src/trips/store.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
 import { accessTokenFor } from "../helpers/tokens.js";
@@ -268,7 +269,33 @@ describe("trips", () => {
       201,
     );
     expect(await one(as.dispatcher, trip.id, "trip_hours_short")).toBeUndefined();
+    // Many asking at once share one plan, and each gets it.
     forgetPlans();
+    await ok(
+      send(as.dispatcher, "POST", "/v1/hos/hours", {
+        driverId: who.id,
+        status: "off_duty",
+        driveMinutes: 60,
+        windowMinutes: 300,
+        cycleMinutes: 2000,
+      }),
+      201,
+    );
+    const [plan] = await t.db.select().from(tripTable).where(eq(tripTable.id, trip.id));
+    const row = {
+      id: trip.id,
+      updatedAt: plan?.updatedAt as Date,
+      driverIds: [who.id],
+      truckId: plan?.truckId ?? null,
+      stops: await stopsOf(t.db, [trip.id]),
+    };
+    const now = new Date();
+    const answers = await Promise.all([1, 2, 3].map(() => hoursShortfalls(t.db, [row], now)));
+    for (const a of answers) expect(a.get(trip.id)).toMatchObject({ rest: "rest" });
+    // One asking with no time to wait goes without, and finds it later.
+    forgetPlans();
+    expect((await hoursShortfalls(t.db, [row], now, { waitMs: 0 })).size).toBe(0);
+    await expect.poll(async () => (await hoursShortfalls(t.db, [row], now, { waitMs: 0 })).size).toBe(1);
   });
 
   it("notices a trip gone quiet, and a truck held", async () => {

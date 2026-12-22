@@ -1922,9 +1922,9 @@ Invariants:
 
 Invariants:
 
-- **AT-1.** An item is given only to a caller who may read what it speaks of and may call at least one of its operations on its subject; `operations` holds exactly those. The counts are the list, counted.
+- **AT-1.** An item is given only to a caller who may read what it speaks of and may call at least one of its operations on its subject; `operations` holds exactly those. The state of the record can still refuse one. The counts are the list, counted.
 - **AT-2.** A key names the problem, not the moment: it stays while urgency changes, and when due soon becomes overdue (`maintenance:<unit>:<service>`) or expiring becomes expired (`compliance:<holder or record>:<item>`). No two items share one.
 - **AT-3.** One late item a trip, for the first stop it misses. A trip is judged by the stops after the last with a recorded time.
 - **AT-4.** Order is urgency, `dueAt` (null last), key, and the cursor is a place in that order, so a page after a change skips nothing that stayed put.
-- **AT-5.** Hours plans are kept per process, by tenant and trip, three minutes at most, and only while the trip, its stops, truck and hours entries are the same.
+- **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.

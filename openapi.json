@@ -19266,7 +19266,7 @@
           "dueAt": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When it became, or becomes, a problem: the appointment, the end of the due day where the fleet is, the delivery, the report. Null when it is not by a time"
+            "description": "When it became, or becomes, a problem: the appointment, the end of the due day where the fleet is, the delivery, the report. Null when it is not by a time, or follows from one the caller may not see"
           },
           "subject": {
             "$ref": "#/components/schemas/AttentionReference"
@@ -19316,7 +19316,7 @@
               ]
             },
             "minItems": 1,
-            "description": "Operation ids that put it right, the likeliest first: only those this caller could call on the subject"
+            "description": "Operation ids that put it right, the likeliest first: only those this caller's scopes allow on the subject. The record's own state can still refuse one"
           }
         },
         "required": [
@@ -19411,7 +19411,7 @@
           "lastReportAt": {
             "type": "string",
             "format": "date-time",
-            "description": "trip_silent: the last position, check call, hours entry or stop time"
+            "description": "trip_silent: the last position, check call, hours entry or stop time. This and minutesSilent are shown with positions:read, check-calls:read and hos:read"
           },
           "minutesSilent": {
             "type": "integer"

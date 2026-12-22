@@ -81,9 +81,15 @@ const FactsBody = z
           "trip_hours_short: the longest stop the hours force before that stop: a 30-minute break, a 10-hour " +
           "rest, waiting for cycle hours to come back at midnight, a 34-hour restart",
       }),
-    lastReportAt: z.string().datetime().optional().openapi({
-      description: "trip_silent: the last position, check call, hours entry or stop time",
-    }),
+    lastReportAt: z
+      .string()
+      .datetime()
+      .optional()
+      .openapi({
+        description:
+          "trip_silent: the last position, check call, hours entry or stop time. This and minutesSilent are shown " +
+          "with positions:read, check-calls:read and hos:read",
+      }),
     minutesSilent: count.optional(),
     missing: z
       .array(z.enum(["truck", DRIVER_KIND]))
@@ -152,7 +158,7 @@ const Item = z
       .openapi({
         description:
           "When it became, or becomes, a problem: the appointment, the end of the due day where the fleet is, the " +
-          "delivery, the report. Null when it is not by a time",
+          "delivery, the report. Null when it is not by a time, or follows from one the caller may not see",
       }),
     subject: Reference,
     related: z.array(Reference).openapi({
@@ -161,10 +167,14 @@ const Item = z
         "and loads; a defect's unit; a record's holder",
     }),
     facts: FactsBody,
-    operations: z.array(z.enum(FIXES)).min(1).openapi({
-      description:
-        "Operation ids that put it right, the likeliest first: only those this caller could call on the subject",
-    }),
+    operations: z
+      .array(z.enum(FIXES))
+      .min(1)
+      .openapi({
+        description:
+          "Operation ids that put it right, the likeliest first: only those this caller's scopes " +
+          "allow on the subject. The record's own state can still refuse one",
+      }),
   })
   .openapi("AttentionItem");
 

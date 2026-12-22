@@ -42,8 +42,11 @@ import {
 import { listParamsSchema, page } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
-import { canReadLoad, loadReach, presentLoad } from "../policy/loads.js";
+import { canReadLoad, loadReach, presentLoad, showsWholeLoad } from "../policy/loads.js";
 import { showsListedStops, tripReach } from "../policy/trips.js";
+import { askSoon } from "../routing/job.js";
+import { LOAD_LEG_ISSUES, type LoadSuggestion, loadSuggestionOf, type RoutedLeg } from "../routing/legs.js";
+import { loadRoutesOf, loadStillAsked } from "../routing/store.js";
 import { loadOwners } from "../trips/coverage.js";
 import {
   cancelLoad,
@@ -126,6 +129,27 @@ const RateItem = z
   })
   .openapi("LoadRateItem");
 
+const SuggestedMiles = z
+  .object({
+    miles: z.number().nullable().openapi({
+      description: "From the first pickup to the last delivery. Null while a leg is not known",
+    }),
+    status: z.enum(["ready", "pending", "incomplete"]).openapi({
+      description:
+        "ready: miles is known. pending: the routing service has yet to answer for a leg; read the load again " +
+        "shortly. incomplete: a leg can't be routed, or the stops are not all there (issues)",
+    }),
+    issues: z.array(z.enum(LOAD_LEG_ISSUES)).openapi({
+      description:
+        "no_delivery: the last stop is a pickup, so where its freight goes is not known. no_coordinates: a " +
+        "facility has none. no_route: no truck route joins two stops",
+    }),
+    legs: z
+      .array(z.object({ stopId: z.string(), miles: z.number().nullable() }))
+      .openapi({ description: "The drive to each stop after the first, in order" }),
+  })
+  .openapi("LoadSuggestedMiles");
+
 const Load = z
   .object({
     id: z.string(),
@@ -155,7 +179,18 @@ const Load = z
       .nullable()
       .optional()
       .openapi({ description: "The trailer type the load needs" }),
-    miles: z.number().nullable().optional().openapi({ description: "As entered; nothing recomputes it" }),
+    miles: z.number().nullable().optional().openapi({
+      description: "As entered; nothing recomputes it",
+    }),
+    suggestedMiles: SuggestedMiles.nullable()
+      .optional()
+      .openapi({
+        description:
+          "Truck-route miles from the server's routing service, worked out from the planned stops each time the " +
+          "load is read, whether or not a trip carries it. Never entered by itself: to accept them, PATCH miles " +
+          "with the number shown. Null with fewer than two stops, when the server has no routing service, and on " +
+          "a load closed before they were known.",
+      }),
     cargoValue: z.number().nullable().optional().openapi({
       description: "What the freight is worth; dispatch warns when it is more than the cargo cover",
     }),
@@ -719,12 +754,38 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       async (tx, current) => {
         const row = await run(tx, current);
         if (!row) throw noSuchLoad();
-        return { status: 200, body: presentLoad(current, row) };
+        return { status: 200, body: presentLoad(current, row, await afterWrite(tx, current, row)) };
       },
       authority.config,
       authority.current,
     );
+    deps.jobs?.wake();
     return body as LoadBody;
+  };
+  // The miles suggested for a load, for a caller shown them. A load no longer
+  // asked about has them only if they were known.
+  const suggestedFrom = (p: SignedIn, row: LoadRecord, legs: RoutedLeg[] = []): LoadSuggestion | null => {
+    const s = showsWholeLoad(p) ? loadSuggestionOf(legs, row.stops.at(-1)?.type === "delivery") : null;
+    return s?.status === "pending" && !loadStillAsked(row) ? null : s;
+  };
+  const suggestions = async (
+    p: SignedIn,
+    rows: LoadRecord[],
+  ): Promise<Map<string, LoadSuggestion | null>> => {
+    if (!deps.config.routing || !showsWholeLoad(p)) return new Map();
+    const routes = await loadRoutesOf(
+      deps.db,
+      rows.map((row) => row.id),
+    );
+    return new Map(rows.map((row) => [row.id, suggestedFrom(p, row, routes.get(row.id))]));
+  };
+  // After a write to a load: its answer's suggestion, and a leg nobody has
+  // asked about yet is asked for as soon as this commits.
+  const afterWrite = async (tx: Tx, p: SignedIn, row: LoadRecord): Promise<LoadSuggestion | null> => {
+    if (!deps.config.routing) return null;
+    const legs = (await loadRoutesOf(tx, [row.id])).get(row.id);
+    if (loadStillAsked(row) && legs?.some((l) => l.why === "waiting")) await askSoon(tx);
+    return suggestedFrom(p, row, legs);
   };
   const loadPath = (c: Context<PrincipalEnv>, id: string | null, suffix = "") =>
     id === null ? c.req.path : `/v1/loads/${id}${suffix}`;
@@ -766,7 +827,11 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
     });
     const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
-    return c.json({ items: items.map((row) => presentLoad(p, row) as LoadBody), nextCursor }, 200);
+    const suggested = await suggestions(p, items);
+    return c.json(
+      { items: items.map((row) => presentLoad(p, row, suggested.get(row.id)) as LoadBody), nextCursor },
+      200,
+    );
   });
 
   app.openapi(getRoute, async (c) => {
@@ -777,7 +842,8 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const row = id && allowed ? await findLoad(deps.db, id) : undefined;
     if (!row) throw noSuchLoad();
     const expenses = await expensesOf(deps.db, p, { loadId: row.id });
-    return c.json({ ...(presentLoad(p, row) as LoadBody), ...expenses }, 200);
+    const suggested = (await suggestions(p, [row])).get(row.id);
+    return c.json({ ...(presentLoad(p, row, suggested) as LoadBody), ...expenses }, 200);
   });
 
   app.openapi(createLoadRoute, async (c) => {
@@ -793,11 +859,12 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       async (tx, current) => {
         if (input.rateItems) assertStillHolds(current, SCOPE.ratesWrite, c.get("scopePrefix"));
         const row = await createLoad(tx, current, input);
-        return { status: 201, body: presentLoad(current, row) };
+        return { status: 201, body: presentLoad(current, row, await afterWrite(tx, current, row)) };
       },
       authority.config,
       authority.current,
     );
+    deps.jobs?.wake();
     return c.json(body as LoadBody, status as 201);
   });
 

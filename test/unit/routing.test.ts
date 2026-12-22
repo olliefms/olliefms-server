@@ -3,6 +3,8 @@ import { loadConfig } from "../../src/config.js";
 import {
   believable,
   legsOf,
+  loadLegsOf,
+  loadSuggestionOf,
   type PathStop,
   type RoutedLeg,
   roundPoint,
@@ -109,6 +111,35 @@ describe("the miles suggested", () => {
   it("keeps places to about a metre, with one zero", () => {
     expect(roundPoint({ lat: 32.7800049, lng: -0.000001 })).toEqual({ lat: 32.78, lng: 0 });
     expect(Object.is(roundPoint({ lat: -0.000001, lng: 0 }).lat, 0)).toBe(true);
+  });
+});
+
+describe("the miles suggested for a load", () => {
+  const load = (...types: string[]) => loadLegsOf(types.map((type) => stop(type, "x", true)));
+  const withMiles = (legs: ReturnType<typeof load>, miles: Array<number | null>): RoutedLeg[] =>
+    legs.map((l, i) => ({ ...l, miles: miles[i] ?? null, why: miles[i] == null ? "waiting" : null }));
+
+  it("start at its first stop, hazardous while it is aboard", () => {
+    expect(load("pickup")).toEqual([]);
+    expect(load("pickup", "pickup", "delivery").map((l) => l.hazmat)).toEqual([true, true]);
+  });
+
+  it("add before rounding, and are never a part of the whole", () => {
+    const legs = load("pickup", "delivery", "delivery");
+    expect(loadSuggestionOf(withMiles(legs, [100.04, 100.04]), true)).toMatchObject({
+      miles: 200.1,
+      status: "ready",
+    });
+    expect(loadSuggestionOf(withMiles(legs, [100, null]), true)).toMatchObject({
+      miles: null,
+      status: "pending",
+    });
+    expect(loadSuggestionOf(withMiles(legs, [100, 50]), false)).toMatchObject({
+      miles: null,
+      status: "incomplete",
+      issues: ["no_delivery"],
+    });
+    expect(loadSuggestionOf([], true)).toBeNull();
   });
 });
 

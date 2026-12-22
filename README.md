@@ -1891,16 +1891,17 @@ API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
 
-### Suggested trip miles
+### Suggested trip and load miles
 
 Name a Valhalla routing server in `VALHALLA_URL` and every trip shows the
 loaded and deadhead miles a truck route takes (`suggestedMiles`), for the
-office to accept or not. They are never entered by themselves: pay and reports
+office to accept or not. A load shows them for its planned stops too, before any
+trip carries it, to enter as its `miles`. They are never entered by themselves: pay and reports
 count only miles a person entered, and entered miles are never changed. Hours
 of service plans use them where no miles are entered. Off unless set; the
-server is sent coordinates of trips' stops and whether the freight is
+server is sent coordinates of trips' and loads' stops and whether the freight is
 hazardous, and nothing else. Running Valhalla, egress, upgrade notes and how to
-look into a trip without miles:
+look into a trip or load without miles:
 [docs/operations/computed-miles.md](docs/operations/computed-miles.md).
 
 ### Background jobs and geocoding

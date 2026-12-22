@@ -1,11 +1,11 @@
 import { haversineMiles } from "../ifta/distance.js";
 
-// A trip as the legs it drives, and what they add up to. Pure: no database, no
+// A trip or a load as the legs it drives, and what they add up to. Pure: no database, no
 // network. src/routing/store.ts reads the stops and the distances.
 
 export type Point = { lat: number; lng: number };
 
-// A stop of the trip not skipped, in order.
+// A stop of the trip not skipped, or of the load, in order.
 export type PathStop = {
   id: string;
   type: string;
@@ -111,5 +111,37 @@ export function suggestionOf(legs: readonly RoutedLeg[]): Suggestion | null {
       miles: l.miles === null ? null : tenth(l.miles),
       loaded: l.loaded,
     })),
+  };
+}
+
+// A load's own legs: from its first stop to its last, however trips carry it.
+// Which are loaded, and hazardous, is said as for a trip, so a trip that makes
+// just these stops drives the same legs.
+export const loadLegsOf = (stops: readonly PathStop[]): Leg[] => legsOf(stops, null).slice(1);
+
+export const LOAD_LEG_ISSUES = ["no_delivery", "no_coordinates", "no_route"] as const;
+export type LoadLegIssue = (typeof LOAD_LEG_ISSUES)[number];
+
+export type LoadSuggestion = {
+  // Null while a leg is not known, or freight picked up is not delivered.
+  miles: number | null;
+  status: "ready" | "pending" | "incomplete";
+  issues: LoadLegIssue[];
+  legs: Array<{ stopId: string; miles: number | null }>;
+};
+
+// The miles suggested for a load, from its first pickup to its last delivery;
+// null with fewer than two stops. delivers: its last stop is a delivery.
+export function loadSuggestionOf(legs: readonly RoutedLeg[], delivers: boolean): LoadSuggestion | null {
+  if (!legs.length) return null;
+  const issues = LOAD_LEG_ISSUES.filter((issue) =>
+    issue === "no_delivery" ? !delivers : legs.some((l) => l.why === issue),
+  );
+  const known = delivers && legs.every((l) => l.miles !== null);
+  return {
+    miles: known ? tenth(legs.reduce((sum, l) => sum + (l.miles as number), 0)) : null,
+    status: legs.some((l) => l.why === "waiting") ? "pending" : issues.length ? "incomplete" : "ready",
+    issues,
+    legs: legs.map((l) => ({ stopId: l.stopId, miles: l.miles === null ? null : tenth(l.miles) })),
   };
 }

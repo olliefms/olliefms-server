@@ -29,9 +29,22 @@ export function publishedScopes(
     }));
 }
 
-// The names RFC 9728 scopes_supported lists: those the version route publishes,
-// less the backlog ones, which no token can usefully ask for.
+// The names the built-in authorization server accepts: those the version route
+// publishes, less the backlog ones, which no token can usefully ask for.
 export const supportedScopeNames = (prefix: string): string[] =>
   publishedScopes(prefix)
     .filter((scope) => scope.status !== "backlog")
     .map((scope) => scope.name);
+
+// The names discovery lists (scopes_supported): those above, less the server
+// operator's. A client that asks for everything listed must not ask for them:
+// no person can hold them, and an outside provider that never registered them
+// may refuse the whole sign-in.
+export const advertisedScopeNames = (prefix: string): string[] => {
+  const operator = new Set(
+    allScopes()
+      .filter((scope) => scopeDef(scope).operatorOnly)
+      .map((scope) => toWire(scope, prefix)),
+  );
+  return supportedScopeNames(prefix).filter((name) => !operator.has(name));
+};

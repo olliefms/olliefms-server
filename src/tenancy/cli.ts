@@ -1,9 +1,9 @@
 import { type AuditDraft, audited } from "../cli/audit.js";
-import { notFound, refused, usage } from "../cli/errors.js";
+import { usage } from "../cli/errors.js";
 import { table } from "../cli/output.js";
 import type { Command } from "../cli/runner.js";
-import { pgErrorOf, UNIQUE_VIOLATION } from "../http/fields.js";
-import { asSystem, DEFAULT_TENANT_ID } from "./context.js";
+import { asSystem } from "./context.js";
+import { addTenant, changeTenantStatus, parseBaseUrl, TENANT_NAME_MAX } from "./ops.js";
 import {
   clearTunable,
   describeTunables,
@@ -13,21 +13,12 @@ import {
   TUNABLE_NAMES,
   type TunableName,
 } from "./settings.js";
-import {
-  createTenant,
-  findTenantBySlug,
-  listTenants,
-  setTenantStatus,
-  TENANT_SLUG_RE,
-  type TenantRow,
-} from "./store.js";
+import { listTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
 
 // The tenants this instance serves (docs/operations/tenancy.md). Instance-level
 // commands: they act on the tenant list, not inside a tenant, and their audit
 // rows belong to no tenant. Without a tenancy provider only `default` is ever
 // reached over HTTP; the others exist for a provider to serve.
-
-const NAME_MAX = 200;
 
 const shown = (t: TenantRow) => ({
   id: t.id,
@@ -49,16 +40,9 @@ function slugArg(value: string | undefined): string {
 
 function baseUrlArg(value: string | undefined): string | null {
   if (value === undefined) return null;
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw usage("--base-url must be an https URL");
-  }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
-    throw usage("--base-url must be an https URL with no credentials, query or fragment");
-  }
-  return url.toString().replace(/\/$/, "");
+  const url = parseBaseUrl(value);
+  if (url === null) throw usage("--base-url must be an https URL with no credentials, query or fragment");
+  return url;
 }
 
 const list: Command = {
@@ -87,25 +71,18 @@ const create: Command = {
     "without one, use --tenant <slug> with other commands to work in it.",
   args: [1, 1],
   options: { name: { type: "string" }, "base-url": { type: "string" } },
-  prepare(input) {
+  prepare(input, { config }) {
     const slug = slugArg(input.positionals[0]);
     const name = input.string("name")?.trim();
-    if (!name || name.length > NAME_MAX) throw usage(`--name must be 1 to ${NAME_MAX} characters`);
+    if (!name || name.length > TENANT_NAME_MAX)
+      throw usage(`--name must be 1 to ${TENANT_NAME_MAX} characters`);
     const baseUrl = baseUrlArg(input.string("base-url"));
     return async ({ db }) => {
       const draft: AuditDraft = { target: slug, detail: { slug, name, baseUrl } };
       // System work: the audit row belongs to no tenant.
       const row = await asSystem(() =>
         audited(db, "tenant create", draft, async (tx) => {
-          if (await findTenantBySlug(tx, slug)) throw refused("tenant-exists", "a tenant has that slug");
-          let made: TenantRow;
-          try {
-            made = await createTenant(tx, { slug, name, baseUrl });
-          } catch (err) {
-            if (pgErrorOf(err).code === UNIQUE_VIOLATION)
-              throw refused("tenant-exists", "a tenant has that slug");
-            throw err;
-          }
+          const made = await addTenant(tx, config, { slug, name, baseUrl });
           Object.assign(draft.detail, { tenantId: made.id });
           return made;
         }),
@@ -131,13 +108,9 @@ const statusCommand = (to: TenantRow["status"]): Command => ({
       const draft: AuditDraft = { target: slug, detail: { slug } };
       const row = await asSystem(() =>
         audited(db, command, draft, async (tx) => {
-          const found = await findTenantBySlug(tx, slug);
-          if (!found) throw notFound("no_such_tenant", "no such tenant");
-          if (to === "suspended" && found.id === DEFAULT_TENANT_ID) {
-            throw refused("default-tenant", "the default tenant cannot be suspended");
-          }
-          Object.assign(draft.detail, { tenantId: found.id, previousStatus: found.status });
-          return (await setTenantStatus(tx, found.id, to)) ?? found;
+          const { before, after } = await changeTenantStatus(tx, slug, to);
+          Object.assign(draft.detail, { tenantId: before.id, previousStatus: before.status });
+          return after;
         }),
       );
       return { data: shown(row), text: [`tenant ${row.slug} is ${row.status}`] };

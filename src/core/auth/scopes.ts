@@ -3,6 +3,8 @@
 
 export const SCOPE = {
   systemAdmin: "system:admin",
+  instanceRead: "instance:read",
+  instanceWrite: "instance:write",
   usersRead: "users:read",
   usersWrite: "users:write",
   meRead: "me:read",
@@ -120,6 +122,10 @@ export type ScopeDef = {
   // Kept for one release after removal, so a token carrying it is not unknown.
   retired?: true;
   serviceAccountsOnly?: true;
+  // The instance operator's (docs/operations/operator-access.md): it reaches
+  // past one tenant. No role holds it, no route grants it, and it counts only in
+  // the default tenant (scopesHere).
+  operatorOnly?: true;
   heldByNone?: true;
 };
 
@@ -128,9 +134,19 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   // Platform and identity
   [SCOPE.systemAdmin]: {
     description:
-      "Instance settings, key rotation, OAuth clients, owner transfer, dataset maintenance, and disabling " +
-      "or enabling an owner",
+      "Administer the company: its email, brand, fleet settings and modules, its OAuth clients and service " +
+      "accounts, everyone's webhooks, and who is an owner",
+    reach: "all",
+  },
+  [SCOPE.instanceRead]: {
+    description: "List and read the tenants this server serves, never a tenant's own records",
     reach: "instance",
+    operatorOnly: true,
+  },
+  [SCOPE.instanceWrite]: {
+    description: "Add, suspend and resume tenants of this server",
+    reach: "instance",
+    operatorOnly: true,
   },
   [SCOPE.usersRead]: { description: "List and read principals and built-in IdP users", reach: "all" },
   [SCOPE.usersWrite]: {
@@ -506,6 +522,14 @@ export function scopeDef(scope: Scope): Readonly<ScopeDef> {
 export function hasScope(scopes: Iterable<string> | readonly string[], required: Scope): boolean {
   for (const scope of scopes) if (scope === required) return true;
   return false;
+}
+
+// A token's scopes as they count in the tenant the request is for: an operator
+// scope only in the default tenant. An external issuer serves every tenant
+// (docs/operations/tenancy.md), so its tokens are cut down here; the built-in
+// one gives an operator scope to nobody elsewhere to begin with.
+export function scopesHere(scopes: readonly Scope[], inDefaultTenant: boolean): Scope[] {
+  return scopes.filter((scope) => inDefaultTenant || !scopeDef(scope).operatorOnly);
 }
 
 const SELF_SUFFIX = ":self";

@@ -3,6 +3,7 @@ import { boot } from "../../src/boot.js";
 import { loadConfig } from "../../src/config.js";
 import { principal } from "../../src/db/schema/index.js";
 import { getSetting } from "../../src/db/schema/settings.js";
+import { defineModule } from "../../src/module-api/index.js";
 import { startTestDb, type TestDb } from "../helpers/db.js";
 
 let t: TestDb;
@@ -39,6 +40,33 @@ describe("boot", () => {
       warn.mockRestore();
     }
   });
+
+  it.each(["create", "link-verified-email"])(
+    "refuses OIDC_PROVISIONING=%s with a tenancy module, before anything is written",
+    async (mode) => {
+      const config = loadConfig({
+        DATABASE_URL: t.url,
+        AUTH_SECRET: "t".repeat(40),
+        PUBLIC_BASE_URL: "http://localhost:3000",
+        RP_ID: "localhost",
+        OIDC_ISSUER: "https://id.example.com",
+        OIDC_PROVISIONING: mode,
+        OLLIE_MODULES: "tenants",
+      });
+      const tenants = defineModule({
+        name: "tenants",
+        title: "Tenants",
+        publisher: "test",
+        version: "1.0.0",
+        license: "Apache-2.0",
+        coreApi: "^0.3.0",
+        tenancy: { resolve: async () => ({ notFound: true }) },
+      });
+      await expect(
+        boot(config, "9.9.9", { importModule: async () => ({ default: tenants }) }),
+      ).rejects.toThrow(`OIDC_PROVISIONING=${mode} is refused with a tenancy module`);
+    },
+  );
 
   it("logs that OIDC_BOOTSTRAP_SUBJECT is ignored once a user or service principal exists", async () => {
     const config = loadConfig({

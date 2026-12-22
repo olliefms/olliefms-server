@@ -701,7 +701,7 @@ Every interactive or dynamic client uses the code grant with PKCE (`requirePKCE`
 
 | From | Event | To | Effect |
 | --- | --- | --- | --- |
-| (none) | `idp service-account create`, or `POST /v1/idp/clients` `kind: "service"` [catalog scopes, not backlog or retired; `system:admin` and `users:write` only with `--allow-privileged`; over HTTP the caller covers each scope but a service-account-only one] | client Enabled, principal Active | in one transaction; the secret shown once, its SHA-256 stored |
+| (none) | `idp service-account create`, or `POST /v1/idp/clients` `kind: "service"` [catalog scopes, not backlog or retired; `system:admin`, `users:write` and `instance:*` only with `--allow-privileged`; `instance:*` from the CLI and in the default tenant only (else exit 4, over HTTP 422 `operator-scope`); over HTTP the caller covers each scope but a service-account-only one] | client Enabled, principal Active | in one transaction; the secret shown once, its SHA-256 stored |
 | any | `disable` | client Disabled, principal Disabled | new tokens `invalid_client`; tokens already issued 403 `principal_disabled`; streams end at the next heartbeat |
 | any | `enable` | client Enabled, principal Active | whatever the principal's status was (`principalBefore` in the audit row) |
 | any | `rotate-secret` | same | the old secret refused at once; tokens already issued run out |
@@ -1430,13 +1430,13 @@ Invariants:
 
 ## 35. Tenant
 
-Since migration 0046 (the tenant-aware core, ADR 0002 phase 2; operations: docs/operations/tenancy.md). One `tenant` row per company the server holds; `default` (`00000000-0000-0000-0000-000000000001`) always exists and is the only one served without a tenancy module. Written only by `src/tenancy/store.ts`, through `olliefms tenant ...` (`src/tenancy/cli.ts`), audited with no tenant. Explicit: `status` (CHECK, `active` or `suspended`). Never deleted.
+Since migration 0046 (the tenant-aware core, ADR 0002 phase 2; operations: docs/operations/tenancy.md). One `tenant` row per company the server holds; `default` (`00000000-0000-0000-0000-000000000001`) always exists and is the only one served without a tenancy module. Written only by `src/tenancy/store.ts`, through `src/tenancy/ops.ts`: by `olliefms tenant ...` (`src/tenancy/cli.ts`), audited with no tenant, or by the operator's API (`/v1/instance/tenants`, `src/tenancy/routes.ts`, `instance:write`), audited in the default tenant (docs/operations/operator-access.md). Explicit: `status` (CHECK, `active` or `suspended`). Never deleted.
 
 | From | Event | To |
 | --- | --- | --- |
-| (none) | `tenant create` | active |
-| active | `tenant suspend` (not `default`) | suspended: requests answer 403 `tenant-suspended`, its jobs stay queued |
-| suspended | `tenant resume` | active |
+| (none) | `tenant create`, or `POST /v1/instance/tenants` | active |
+| active | `tenant suspend`, or `PUT .../suspension` (not `default`) | suspended: requests answer 403 `tenant-suspended`, its jobs stay queued |
+| suspended | `tenant resume`, or `DELETE .../suspension` | active |
 
 Invariants:
 
@@ -1448,6 +1448,7 @@ Invariants:
 - **T6.** Unique numbers (invoice and trip numbers, unit numbers, usernames, names) are unique per tenant; event, job and row ids stay global.
 - **T7.** Blob files of a tenant other than `default` live under `t/<tenant id>/` in the blob store.
 - **T8.** A tenant with a base URL answers at its own addresses (`src/tenancy/urls.ts`, `tenantConfig`): public links, passkey RP ID, and in built-in mode its own issuer `<base URL>/idp`, signing keys, discovery, key set, cookies and API resource. A token signed by one tenant's issuer is refused at every other tenant. An instance learns a base URL from the request, job or command that names the tenant; a non-default tenant it hasn't learned has no address. With an external issuer the issuer and resource are the server's, not the tenant's.
+- **T9.** An operator scope (`operatorOnly` in src/core/auth/scopes.ts: `instance:read`, `instance:write`) is in no role bundle, is never given to a user, a self-registered client or over HTTP, and is given by the CLI only to a service account of the default tenant. A token's operator scopes are dropped outside the default tenant (`scopesHere`). A caller changing a service account that holds one must hold it too, so a tenant's owner cannot take it over. Pinned by test/idp/operator-access.test.ts and test/integration/tenancy.test.ts.
 
 ## 36. Email message
 

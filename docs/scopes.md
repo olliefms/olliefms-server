@@ -13,10 +13,14 @@ Status: `in use` means a route requires the scope. `reserved: X` names the chang
 first such route. `backlog` means no feature is planned.
 `service accounts only` means no role bundle holds the scope: it is meant for an integration's
 client. `held by nobody` means the name is defined but deliberately left out of every bundle.
+`operator only` means it reaches past one company, no role holds it, and only the server's operator can
+give it, to a service account (docs/operations/operator-access.md).
 
 | Scope | Wire name | Reach | Built-in bundles | Status | Description |
 | --- | --- | --- | --- | --- | --- |
-| `system:admin` | `olliefms:system:admin` | instance | O | in use | Instance settings, key rotation, OAuth clients, owner transfer, dataset maintenance, and disabling or enabling an owner |
+| `system:admin` | `olliefms:system:admin` | all | O | in use | Administer the company: its email, brand, fleet settings and modules, its OAuth clients and service accounts, everyone's webhooks, and who is an owner |
+| `instance:read` | `olliefms:instance:read` | instance | - | in use; operator only | List and read the tenants this server serves, never a tenant's own records |
+| `instance:write` | `olliefms:instance:write` | instance | - | in use; operator only | Add, suspend and resume tenants of this server |
 | `users:read` | `olliefms:users:read` | all | O F | in use | List and read principals and built-in IdP users |
 | `users:write` | `olliefms:users:write` | all | O F | in use | Disable and enable principals; manage built-in IdP users |
 | `me:read` | `olliefms:me:read` | own | O F D B S V T | in use | Own principal details and driver profile, or a truck device's truck and roster |

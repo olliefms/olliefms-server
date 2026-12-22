@@ -1,0 +1,123 @@
+# Company administrators and the server's operator
+
+For whoever deploys an olliefms server, and whoever administers a company on
+it. Two different jobs, kept apart since issue #78:
+
+| | Company administrator | Server operator |
+| --- | --- | --- |
+| Who | A person in the company with the `owner` role | Whoever runs the server |
+| Holds | `system:admin` (and the rest of the owner's scopes) | The host's shell; optionally a service account with `instance:read` and `instance:write` |
+| Reaches | One company (tenant), everything in it | Every tenant's entry in the server's list; no company's records |
+| Works through | The API and any app built on it | The environment, `olliefms ...` on the host, and `/v1/instance/tenants` |
+
+On a self-hosted server with one company the same person usually does both.
+Nothing needs setting up for that: the operator scopes are optional.
+
+## Who controls what
+
+| Setting or action | Company administrator | Operator |
+| --- | --- | --- |
+| Fleet settings: geofence, late notices, compliance notice days, tracking link lifetimes, maintenance and hours of service defaults ([the list](tenancy.md#settings-per-tenant)) | Its own value: `/v1/settings/fleet` | The value a company follows until it sets its own (environment); `olliefms tenant settings` for support |
+| Outbound email | Own SMTP server, display name, Reply-To, logo ([email and branding](email-and-branding.md)) | Default relay, and whether companies may bring their own (`EMAIL_TENANT_SMTP`) |
+| Modules | Turn on, set up and connect a loaded one (`/v1/modules`) | Which are loaded (`OLLIE_MODULES`), `MODULES_SECRET_KEY` |
+| Users, roles, owners, OAuth clients, service accounts | Its own | Break-glass commands (`olliefms user ...`, `create-owner`); `IDP_*` settings |
+| Everyone's webhooks | List and turn off its own people's | `WEBHOOKS=off` for all |
+| Tenants: add, suspend, resume | No | `olliefms tenant ...` or `/v1/instance/tenants` |
+| Rate limits, retention, storage, jobs, signing and push keys, IFTA rate table | No | Environment and CLI only |
+
+## Upgrading
+
+Nothing to do for a server with one company, no migration, and nobody's access
+changes:
+
+- `system:admin` keeps its name, so roles, OAuth clients, service accounts,
+  consents and an external provider's grants work as before. It has reached
+  only the caller's own company since tenancy (migration 0046); its description
+  and `docs/scopes.md` now say so.
+- `instance:read` and `instance:write` are new, and nobody holds them after the
+  upgrade: not the owner role, not an account with `system:admin`, and not a
+  token issued earlier. Discovery (`scopes_supported`) leaves them out, so no
+  sign-in client starts asking for them. Someone with a shell on the host grants them, below.
+- An owner can now change the company's fleet settings over the API
+  (`/v1/settings/fleet`). They are the settings `olliefms tenant settings` sets,
+  for the owner's own company only.
+
+A multi-tenant server (a tenancy module) with an external provider now needs
+`OIDC_PROVISIONING=off`, or it does not start
+([why](tenancy.md#addresses-and-sign-in)). A server without such a module is not
+affected.
+
+With an external identity provider, check one thing: it must grant a scope by
+role, not hand any requested `olliefms:` scope to whoever asks
+([identity providers](../identity-providers.md)). A provider that does the
+latter already gives everyone `system:admin`, and would give them these too.
+
+## Giving a control plane or a script operator access
+
+Only needed for automation (provisioning, billing suspension, monitoring). The
+CLI needs no scope.
+
+Built-in accounts:
+
+```bash
+olliefms idp service-account create --name "Control plane" \
+  --scope instance:read --scope instance:write --allow-privileged
+```
+
+Give a monitor `instance:read` alone; `instance:write` does not include reading.
+Get a token as for any [service account](../../README.md#service-accounts), at
+the default tenant's address, and call:
+
+| Call | Scope | What it does |
+| --- | --- | --- |
+| `GET /v1/instance/tenants`, `GET /v1/instance/tenants/{slug}` | `instance:read` | Slug, name, status, base URL |
+| `POST /v1/instance/tenants` `{slug, name, baseUrl?}` | `instance:write` | As `olliefms tenant create`. The base URL's host name must be in use by no other tenant nor the server (409 `base-url-taken`). Make its first owner on the host: `olliefms --tenant <slug> create-owner ...` |
+| `PUT /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant suspend`: requests answer 403 within ten seconds, jobs wait, nothing is deleted. Never the default tenant |
+| `DELETE /v1/instance/tenants/{slug}/suspension` | `instance:write` | As `olliefms tenant resume` |
+
+Without a tenancy module the server serves only `default`, so the other
+tenants on the list sit idle ([tenancy](tenancy.md)).
+
+What the server enforces:
+
+- An operator scope can't be given over the API at all (422 `operator-scope`),
+  nor to a person. The CLI gives it only to a service account of the default
+  tenant.
+- It counts only at the default tenant's address. On any other, a token
+  carrying it is treated as if it did not.
+- An owner of the default tenant sees the operator's service account in
+  `/v1/idp/clients` but can't rotate its secret, disable, enable or delete it
+  (403 naming `instance:read` or `instance:write`). Use the CLI.
+- It opens no company's records: `system:admin`, loads, users and the rest are
+  separate scopes. Keep them off the operator's account.
+
+External identity provider: register the two scopes there and grant them to the
+control plane's machine client only. The server can't tell who holds a scope at
+an outside provider, so there a `users:write` holder of the default tenant can
+disable the operator's principal (`olliefms principal enable` undoes it), and can
+enable one you disabled on the host. To revoke a control plane there, remove the
+grant or the client at the provider first.
+
+With several tenants behind one external provider, `system:admin` there is not
+tied to a company by its token, only by where the user has a principal: see
+[Addresses and sign-in](tenancy.md#addresses-and-sign-in).
+
+## Taking it away, and looking at it
+
+```bash
+olliefms idp service-account list               # who has instance:* scopes
+olliefms idp service-account disable <client>   # refused from its next request
+olliefms idp service-account rotate-secret <client>
+```
+
+Every change writes an `admin_audit` row under the CLI's command name. One made
+over the API has `os_user` `(api)`, the account's principal, and belongs to the
+default tenant; a `tenant create`, `suspend` or `resume` made with the CLI belongs to no
+tenant, and the service-account commands above to the default tenant. As a superuser:
+
+```sql
+select at, command, target, os_user, actor_principal_id, result, detail
+from admin_audit
+where command in ('tenant create', 'tenant suspend', 'tenant resume')
+order by at desc;
+```

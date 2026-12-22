@@ -125,6 +125,15 @@ export async function boot(
     throw new Error(`more than one module provides tenancy: ${providers.map((m) => m.def.name).join(", ")}`);
   }
   const provider = providers[0]?.def.tenancy;
+  // One outside issuer serves every tenant and its tokens name none, so with
+  // provisioning on (link-verified-email creates too, where it finds nobody to
+  // link), anyone it grants a scope would be let into every tenant with it.
+  if (provider && config.provisioning && config.provisioning.mode !== "off") {
+    throw new Error(
+      `OIDC_PROVISIONING=${config.provisioning.mode} is refused with a tenancy module: it would admit every tenant's people to ` +
+        "every other tenant. Use off and register each principal in its tenant (docs/operations/tenancy.md)",
+    );
+  }
   setFallbackTenant(provider ? undefined : DEFAULT_TENANT_ID);
   // Fleet tunables: the instance's values, which a tenant may override.
   setInstanceTunablesFrom(config);

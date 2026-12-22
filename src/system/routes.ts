@@ -7,7 +7,7 @@ import { RESOURCE_METADATA_PATH } from "../http/challenges.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { collectCapabilities } from "./capabilities.js";
 import { checkHealth } from "./health.js";
-import { publishedScopes, SCOPE_STATUSES, supportedScopeNames } from "./scopeList.js";
+import { advertisedScopeNames, publishedScopes, SCOPE_STATUSES } from "./scopeList.js";
 
 const llms = readFileSync(new URL("../llms.txt", import.meta.url), "utf8");
 
@@ -144,7 +144,7 @@ function mountResourceMetadata(app: OpenAPIHono<PrincipalEnv>, { config }: AppDe
   const metadata = () => ({
     resource: config.apiResource,
     authorization_servers: [(config.oidc?.issuer ?? config.idp?.issuer) as string],
-    scopes_supported: supportedScopeNames(config.scopePrefix),
+    scopes_supported: advertisedScopeNames(config.scopePrefix),
     bearer_methods_supported: ["header"],
   });
   declareRoute("GET", RESOURCE_METADATA_PATH, { kind: "public" });

@@ -194,6 +194,7 @@ a company may override:
 ```bash
 olliefms --tenant acme tenant settings set TRACKING_EXPIRE_AFTER_DELIVERY_DAYS 3
 olliefms --tenant acme tenant settings unset TRACKING_EXPIRE_AFTER_DELIVERY_DAYS
+# or, by the company's owner: PATCH /v1/settings/fleet
 ```
 
 ## Limits and abuse

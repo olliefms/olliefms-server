@@ -65,6 +65,7 @@ export function problemOf(err: CliError): Problem {
     case "owner-only-scope":
     case "unavailable-scope":
     case "privileged-scope":
+    case "operator-scope":
     case "no-scope":
       return refusalProblem(422, reason, "Unprocessable Content", err.message);
     default:

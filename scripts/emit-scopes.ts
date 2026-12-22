@@ -27,6 +27,7 @@ function status(def: ScopeDef): string {
   else if (def.backlog) parts.push("backlog");
   else parts.push(def.reserved ? `reserved: ${def.reserved}` : "in use");
   if (def.serviceAccountsOnly) parts.push("service accounts only");
+  if (def.operatorOnly) parts.push("operator only");
   if (def.heldByNone) parts.push("held by nobody");
   return parts.join("; ");
 }
@@ -62,6 +63,8 @@ export function renderScopesDoc(): string {
     "first such route. `backlog` means no feature is planned.",
     "`service accounts only` means no role bundle holds the scope: it is meant for an integration's",
     "client. `held by nobody` means the name is defined but deliberately left out of every bundle.",
+    "`operator only` means it reaches past one company, no role holds it, and only the server's operator can",
+    "give it, to a service account (docs/operations/operator-access.md).",
     "",
     "| Scope | Wire name | Reach | Built-in bundles | Status | Description |",
     "| --- | --- | --- | --- | --- | --- |",
@@ -78,8 +81,8 @@ export const BUNDLES_END = "<!-- bundles:end -->";
 const ROLE_RULES: ReadonlyArray<readonly [string, string]> = [
   [
     "owner",
-    "Every scope a role may hold, including `system:admin` (not the service-account-only, held-by-nobody " +
-      "or backlog ones).",
+    "Every scope a role may hold, including `system:admin` (not the service-account-only, operator-only, " +
+      "held-by-nobody or backlog ones).",
   ],
   ["fleet_manager", "The owner's bundle without `system:admin`."],
   [

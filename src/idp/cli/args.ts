@@ -49,6 +49,12 @@ export function assertGrantable(scopes: readonly Scope[], allowPrivileged: boole
       throw refused("owner-only-scope", `${scope} comes only with the owner role`);
     }
     const def = scopeDef(scope);
+    if (def.operatorOnly) {
+      throw refused(
+        "operator-scope",
+        `${scope} is the server operator's: only a service account made with the CLI may hold it`,
+      );
+    }
     if (def.backlog || def.retired || def.heldByNone || def.serviceAccountsOnly) {
       throw refused("unavailable-scope", `${scope} cannot be granted to a user`);
     }

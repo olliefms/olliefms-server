@@ -216,7 +216,8 @@ const createClientRoute = classifyRoute(
       "authMethod is none; firstParty skips consent. kind service: a service account, an OAuth client " +
       "using client_credentials for exactly the scopes listed, and its principal, together; system:admin " +
       "and users:write need allowPrivileged, and the caller must hold every scope listed except a " +
-      "service-account-only one (403 insufficient_scope naming the first it lacks). A secret is returned " +
+      "service-account-only one (403 insufficient_scope naming the first it lacks). The operator's " +
+      "instance:* scopes are refused (422 operator-scope): only the CLI gives them. A secret is returned " +
       `once and only its hash is stored.${SECRET}`,
     middleware: [requireScope(SCOPE.systemAdmin), refuseIdempotencyKey()],
     request: { body: { content: { "application/json": { schema: CreateBody } }, required: true } },
@@ -236,8 +237,8 @@ const createClientRoute = classifyRoute(
       ),
       413: payloadTooLargeResponse("1 MiB"),
       422: problemResponse(
-        "invalid-client (a redirect URI this server refuses), unknown-scope, unavailable-scope or " +
-          "privileged-scope",
+        "invalid-client (a redirect URI this server refuses), unknown-scope, unavailable-scope, " +
+          "operator-scope or privileged-scope",
       ),
     },
   }),
@@ -483,7 +484,7 @@ export function mountIdpClients(
         },
         async (tx, current) => {
           // What may be asked first (422), then whether this caller may (403).
-          assertServiceScopes(unique, allowPrivileged);
+          assertServiceScopes(unique, { allowPrivileged });
           assertCanManageServiceAccount(current, unique, prefix);
           const made = await createServiceAccount(tx, config, {
             name: body.name,

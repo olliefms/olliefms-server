@@ -141,7 +141,7 @@ server's own guide has the proxy configuration.
 
 ## Upgrading
 
-Migration `0082` runs at start and changes no client; sign-in by web address
+Migration `0083` runs at start and changes no client; sign-in by web address
 stays off until `IDP_CIMD=on`. Going back to an earlier version after turning it
 on: turn it off and remove the clients of kind `metadata` first, since an
 earlier version does not know them.

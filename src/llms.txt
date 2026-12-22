@@ -518,7 +518,14 @@ that window: a reached stop counts from arrival to departure, one not reached fr
 appointment, and a trip dispatched and not delivered always takes in now (403 `insufficient_scope` naming `stops:read`
 for a caller not shown the stops); `q` finds text in the trip number, truck or trailer unit, driver name and, for a caller
 shown the stops, a load number or a stop's name, facility or "City, ST") and GET /v1/trips/{id} need `trips:read`, or `trips:read:self` for the caller's own trips
-(driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`.
+(driver or co-driver, or a device's truck). GET /v1/trips/{id}/stops needs `stops:read` or `stops:read:self`,
+and so does GET /v1/trips/{id}/route, the line to draw on a map: `{provider, status ready|pending|incomplete|off,
+attribution, truck: {recordedAt, onRoute, milesFromRoute, milesToNextStop}|null, legs: [{fromStopId, stopId, loaded, kind
+road|straight|null, progress done|current|ahead, miles, hazmat none|routed|not_checked, issue
+waiting|no_previous_trip|no_coordinates|no_route|not_known|null, driven, ahead}]}`, `driven` and `ahead` GeoJSON LineStrings
+([lng, lat]) or null. `off`: the server has no routing service and every line is straight. `truck` and the split of the
+current leg need `positions:read`, `miles` `trips:read`. No drive times. GET /v1/loads/{id}/route (`loads:read`) is the
+same over a load's planned stops.
 POST /v1/trips `{tripNumber?, truckId?, driverId?, coDriverId?, trailerIds?, previousTripId?, loadedMiles?,
 deadheadMiles?, notes?, internalNotes?, payRates?, stops?}` and PATCH /v1/trips/{id} need `trips:write`; `stops`
 needs `stops:write` too and `payRates` needs `pay:write`. PATCH also takes `paidHours` `[{driverId, hours}]` (hours

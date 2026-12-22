@@ -89,6 +89,8 @@ set its times.
 - **Miles**: `loadedMiles` and `deadheadMiles` are what people enter. With a
   routing service set up, `suggestedMiles` shows what a truck route takes, to
   accept or not: [computed-miles.md](computed-miles.md).
+- **Route**: `GET /v1/trips/{id}/route` is the line to draw on a map, by road with
+  a routing service set up and straight without: [routing.md](routing.md).
 - **Labels**: a stop's `label` is shown to the driver in place of the
   facility's name ("Dock 4, north gate"). Set it on the trip stop, or on the
   load's stop for every trip that carries it; the trip stop's wins.

@@ -115,7 +115,7 @@ beforeAll(async () => {
     ).map((r) => r.c),
   ).toContain("scopes");
   // Today's code writes principal and client columns added since (migrations 0053
-  // and 0082): lend them for the seeding, and take them away before migrating on.
+  // and 0083): lend them for the seeding, and take them away before migrating on.
   await pool.query(LATER_COLUMNS.add);
 
   // Today's code on yesterday's schema issues real grants, as the server did.

@@ -39,7 +39,8 @@ stop has been departed on a trip.
 
 `miles` is what people enter. With a routing service set up, `suggestedMiles`
 shows what a truck route takes over the planned stops, to accept or not:
-[computed-miles.md](computed-miles.md).
+[computed-miles.md](computed-miles.md). `GET /v1/loads/{id}/route` is the line
+to draw on a map: [routing.md](routing.md).
 
 ## Settings and upgrade
 

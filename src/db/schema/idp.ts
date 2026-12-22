@@ -86,7 +86,7 @@ export const oauthClient = pgTable(
   (table) => [
     // Per tenant: the same document may be a client of every one. The tables
     // that name a client refer to (tenant_id, client_id), with their rows
-    // deleted when it is, by foreign keys written in migration 0082 and not
+    // deleted when it is, by foreign keys written in migration 0083 and not
     // here, because drizzle leaves tenant_id undeclared (schema/tenant.ts).
     uniqueIndex("oauth_client_tenant_client_id").on(TENANT_COLUMN, table.clientId),
     index("oauth_client_user_id_idx").on(table.userId),

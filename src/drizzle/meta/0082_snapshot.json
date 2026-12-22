@@ -1,5 +1,5 @@
 {
-  "id": "0ce346c5-981d-41f0-b9cf-202a22692ba5",
+  "id": "5d70ec41-bcfc-41da-8440-fe6cc1599f40",
   "prevId": "a6902d45-485f-4107-a76a-1479cbd31d9d",
   "version": "7",
   "dialect": "postgresql",
@@ -10635,6 +10635,19 @@
         }
       },
       "foreignKeys": {
+        "oauth_access_token_client_id_oauth_client_client_id_fk": {
+          "name": "oauth_access_token_client_id_oauth_client_client_id_fk",
+          "tableFrom": "oauth_access_token",
+          "tableTo": "oauth_client",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "client_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "oauth_access_token_session_id_session_id_fk": {
           "name": "oauth_access_token_session_id_session_id_fk",
           "tableFrom": "oauth_access_token",
@@ -10930,36 +10943,9 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "metadata_expires_at": {
-          "name": "metadata_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
-        "oauth_client_tenant_client_id": {
-          "name": "oauth_client_tenant_client_id",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "client_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "oauth_client_user_id_idx": {
           "name": "oauth_client_user_id_idx",
           "columns": [
@@ -11013,12 +10999,20 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "oauth_client_client_id_unique": {
+          "name": "oauth_client_client_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "client_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "oauth_client_kind": {
           "name": "oauth_client_kind",
-          "value": "\"oauth_client\".\"kind\" in ('interactive', 'service', 'dynamic', 'metadata')"
+          "value": "\"oauth_client\".\"kind\" in ('interactive', 'service', 'dynamic')"
         },
         "oauth_client_service_grant": {
           "name": "oauth_client_service_grant",
@@ -11026,11 +11020,7 @@
         },
         "oauth_client_dynamic_public": {
           "name": "oauth_client_dynamic_public",
-          "value": "\"oauth_client\".\"kind\" not in ('dynamic', 'metadata') or (\"oauth_client\".\"token_endpoint_auth_method\" = 'none' and coalesce(\"oauth_client\".\"skip_consent\", false) = false)"
-        },
-        "oauth_client_metadata_expiry": {
-          "name": "oauth_client_metadata_expiry",
-          "value": "(\"oauth_client\".\"kind\" = 'metadata') = (\"oauth_client\".\"metadata_expires_at\" is not null)"
+          "value": "\"oauth_client\".\"kind\" <> 'dynamic' or (\"oauth_client\".\"token_endpoint_auth_method\" = 'none' and coalesce(\"oauth_client\".\"skip_consent\", false) = false)"
         },
         "oauth_client_service_confidential": {
           "name": "oauth_client_service_confidential",
@@ -11132,6 +11122,19 @@
         }
       },
       "foreignKeys": {
+        "oauth_client_resource_client_id_oauth_client_client_id_fk": {
+          "name": "oauth_client_resource_client_id_oauth_client_client_id_fk",
+          "tableFrom": "oauth_client_resource",
+          "tableTo": "oauth_client",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "client_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "oauth_client_resource_resource_id_oauth_resource_identifier_fk": {
           "name": "oauth_client_resource_resource_id_oauth_resource_identifier_fk",
           "tableFrom": "oauth_client_resource",
@@ -11253,6 +11256,19 @@
         }
       },
       "foreignKeys": {
+        "oauth_consent_client_id_oauth_client_client_id_fk": {
+          "name": "oauth_consent_client_id_oauth_client_client_id_fk",
+          "tableFrom": "oauth_consent",
+          "tableTo": "oauth_client",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "client_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "oauth_consent_user_id_user_id_fk": {
           "name": "oauth_consent_user_id_user_id_fk",
           "tableFrom": "oauth_consent",
@@ -11449,6 +11465,19 @@
         }
       },
       "foreignKeys": {
+        "oauth_refresh_token_client_id_oauth_client_client_id_fk": {
+          "name": "oauth_refresh_token_client_id_oauth_client_client_id_fk",
+          "tableFrom": "oauth_refresh_token",
+          "tableTo": "oauth_client",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "client_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "oauth_refresh_token_session_id_session_id_fk": {
           "name": "oauth_refresh_token_session_id_session_id_fk",
           "tableFrom": "oauth_refresh_token",
@@ -19749,6 +19778,18 @@
         "miles": {
           "name": "miles",
           "type": "numeric(8, 2)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "line": {
+          "name": "line",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

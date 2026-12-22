@@ -1,4 +1,5 @@
 import { haversineMiles } from "../ifta/distance.js";
+import type { RouteProvider } from "./router.js";
 
 // A trip or a load as the legs it drives, and what they add up to. Pure: no database, no
 // network. src/routing/store.ts reads the stops and the distances.
@@ -27,7 +28,14 @@ export type Leg = {
 export const LEG_ISSUES = ["no_previous_trip", "no_coordinates", "no_route"] as const;
 export type LegIssue = (typeof LEG_ISSUES)[number];
 // waiting: the routing service has not been asked yet, or has not answered.
-export type RoutedLeg = Leg & { miles: number | null; why: LegIssue | "waiting" | null };
+export type RoutedLeg = Leg & {
+  miles: number | null;
+  why: LegIssue | "waiting" | null;
+  // The way there, and which service answered it: read only for a route
+  // (src/routing/route.ts), null everywhere else and when it is not known.
+  line?: Point[] | null;
+  provider?: RouteProvider | null;
+};
 
 // Coordinates as distances are kept by.
 const rounded = (n: number) => Math.round(n * 1e5) / 1e5 + 0;

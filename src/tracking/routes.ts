@@ -594,6 +594,15 @@ const PublicView = z
         lat: z.number(),
         lng: z.number(),
         precise: z.boolean(),
+        near: z
+          .string()
+          .nullable()
+          .openapi({
+            description:
+              "The town the point shown is near, such as Jackson, TN: worked out from this lat and lng, never from " +
+              "a finer point. Null when no town in the bundled data is near",
+            example: "Jackson, TN",
+          }),
         recordedAt: z.string().datetime(),
         timezone: z.string().nullable().openapi({ description: "The IANA time zone the point lies in" }),
       })

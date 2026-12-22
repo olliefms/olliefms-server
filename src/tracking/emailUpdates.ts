@@ -94,10 +94,14 @@ function compose(
 ) {
   const name = `Load ${loadNumber}${ref ? ` (ref ${ref})` : ""}`;
   const lines = items.map((i) => describe(i.type, i.detail).line);
-  if (pos)
+  if (pos) {
+    const point = `${pos.lat.toFixed(pos.precise ? 5 : 2)}, ${pos.lng.toFixed(pos.precise ? 5 : 2)}`;
     lines.push(
-      `Last known position${pos.precise ? "" : " (near)"}: ${pos.lat.toFixed(pos.precise ? 5 : 2)}, ${pos.lng.toFixed(pos.precise ? 5 : 2)}.`,
+      pos.near
+        ? `Last known position: near ${pos.near} (${pos.precise ? "" : "about "}${point}).`
+        : `Last known position${pos.precise ? "" : " (near)"}: ${point}.`,
     );
+  }
   const first = items[0];
   const subject =
     items.length === 1 && first

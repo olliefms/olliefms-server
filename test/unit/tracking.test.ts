@@ -64,6 +64,7 @@ describe("tracking page", () => {
       lat: 35.71,
       lng: -88.46,
       precise: false,
+      near: null,
       recordedAt: "2026-12-01T15:00:00Z",
       timezone: "America/Chicago",
     },
@@ -81,6 +82,20 @@ describe("tracking page", () => {
     // The position's time, and the page's, in the position's zone.
     expect(page).toContain("As of Dec 1, 9:00 AM CST");
     expect(page).toContain("Updated Dec 1, 9:01 AM CST");
+  });
+
+  it("names the town, with the coordinates below it", () => {
+    const at = (over: object) =>
+      trackingPage({
+        ...view,
+        position: { ...(view.position as NonNullable<TrackingView["position"]>), ...over },
+      });
+    const coarse = at({ near: "Coeur d'Alene & <b>, ID" });
+    expect(coarse).toContain("Near Coeur d&#39;Alene &amp; &lt;b&gt;, ID");
+    expect(coarse).toContain("About 35.71, -88.46");
+    const precise = at({ near: "Jackson, TN", precise: true, lat: 35.71234, lng: -88.45678 });
+    expect(precise).toContain("Near Jackson, TN");
+    expect(precise).toContain(">35.71234, -88.45678<");
   });
 
   it("does not refresh a page for a gone link", () => {

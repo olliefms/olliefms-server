@@ -1492,7 +1492,7 @@ Invariants:
 
 - **T1.** Only an active link shows the load; a paused one shows only the carrier; revoked and expired answer 410 and unknown tokens 404, the same for the page and the JSON.
 - **T2.** What a link shows is built from an allow-list (`src/tracking/view.ts`): never a driver, truck, trailer, rate, document, note, instruction or check call. Pushed updates (section 38) add only a check call's status and delay reason.
-- **T3.** A position is shown only while a dispatched, live trip carrying the load has one of its stops not yet departed and the load is not delivered or cancelled, only a point taken since that dispatch and under two hours old, rounded to 0.01 degree unless `load_tracking.precise`.
+- **T3.** A position is shown only while a dispatched, live trip carrying the load has one of its stops not yet departed and the load is not delivered or cancelled, only a point taken since that dispatch and under two hours old, rounded to 0.01 degree unless `load_tracking.precise`. `position.near` is `placeNear` (`src/geocoding/places.ts`, bundled data, no network) of the coordinates shown, never of the point they were rounded from.
 - **T4.** A token is 256 random bits (`olltr_` and 43 base64url characters), unique per tenant, and looked up only in the request's tenant. It is kept as is, so the office can copy the URL at any time (decision B6 as changed).
 - **T5.** Email about a load goes only to an active email link whose holder has not unsubscribed (`unsubscribed_at`), through `queueEmail`, with List-Unsubscribe one-click headers.
 - **T6.** Customer defaults (`customer_tracking`, `customer_tracking_contact`) affect only loads created or moved after the change.

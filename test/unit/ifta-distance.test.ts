@@ -40,10 +40,14 @@ describe("jurisdictions", () => {
     expect(isIftaMember("AK")).toBe(false);
   });
 
-  // Real places near a line, most of which Natural Earth's lines alone put on
-  // the wrong side of it, or in the sea.
+  // Real places near a line; Natural Earth's lines alone put about half on the
+  // wrong side of it, or in the sea.
   it.each([
     ["Laredo", 27.5064, -99.5075, "TX"],
+    ["the west side of Laredo", 27.505, -99.515, "TX"],
+    ["Laughlin", 35.168, -114.573, "NV"],
+    ["Washougal", 45.5826, -122.3534, "WA"],
+    ["Dallesport", 45.62, -121.16, "WA"],
     ["Nuevo Laredo", 27.4779, -99.5496, "TAM"],
     ["Brownsville", 25.9017, -97.4975, "TX"],
     ["Matamoros", 25.8797, -97.5042, "TAM"],
@@ -103,8 +107,8 @@ describe("milesByDay", () => {
     expect(day?.crossings).toHaveLength(0);
   });
 
-  it("counts no miles in Mexico for a drive along the Rio Grande", () => {
-    const fixes = drive([27.5064, -99.5075], [27.6, -99.49], start, 60);
+  it("counts no miles in Mexico for a drive across Laredo", () => {
+    const fixes = drive([27.505, -99.515], [27.505, -99.45], start, 60);
     const [day] = milesByDay(fixes, ZONE, new Set(["2026-10-05"]));
     expect([...(day?.byJurisdiction.keys() ?? [])]).toEqual(["TX"]);
     expect(day?.crossings).toHaveLength(0);

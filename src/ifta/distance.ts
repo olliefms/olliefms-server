@@ -84,8 +84,17 @@ export function haversineMiles(aLat: number, aLng: number, bLat: number, bLng: n
   return 2 * EARTH_MILES * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-export const localDay = (at: Date, zone: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(at);
+// Kept per zone: making one costs far more than using it, and every fix asks.
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+export function localDay(at: Date, zone: string): string {
+  let format = formats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+    formats.set(zone, format);
+  }
+  return format.format(at);
+}
 
 function emptyDay(day: string): DayMiles {
   return {

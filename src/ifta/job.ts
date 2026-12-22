@@ -3,25 +3,15 @@ import type { Db, Tx } from "../db/client.js";
 import { getTenantSetting, iftaProfile, job, setTenantSetting } from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
 import { enqueue } from "../jobs/queue.js";
-import type { JobHandler } from "../jobs/runner.js";
-import { BOUNDARIES_VERSION } from "./boundaries.data.js";
+import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { localDay } from "./distance.js";
-import { previous } from "./due.js";
-import { filings } from "./returns.js";
-import {
-  daysFrom,
-  fixAfter,
-  quarterDays,
-  quarterName,
-  quarterOf,
-  rewriteDays,
-  touchedTrucks,
-  trucksInRange,
-} from "./store.js";
+import { CURSOR_KEY, IFTA_DISTANCE_JOB } from "./pending.js";
+import { runRedo, startRedo } from "./redo.js";
+import { daysFrom, fixAfter, rewriteDays, touchedTrucks, trucksInRange } from "./store.js";
 
 // The ifta.distance job (decisions IF4, IF5): turns a tenant's truck positions
 // into GPS days. It runs as its tenant, and every day it touches is rewritten
-// whole, so it is safe to repeat. One job kind, three payloads:
+// whole, so it is safe to repeat. One job kind, four payloads:
 //
 // - {} (hourly, queued by the compliance scan for each tenant with an IFTA
 //   profile) plans: it follows a cursor over positions' received_at, and for
@@ -29,23 +19,18 @@ import {
 //   writes that committed late) lists the days those positions were taken on,
 //   through the day of the truck's next fix after them (a stretch belongs to
 //   the day of its later fix). It saves the cursor and queues the work in one
-//   transaction, so a crash loses nothing. The first run after the bundled
-//   state lines change also plans every day of the quarters not filed yet.
+//   transaction, so a crash loses nothing. When the bundled
+//   state lines changed, it also starts or takes up the redo.
 // - {from, to, truckId?} (POST /v1/ifta/distance/recompute) plans a range.
 // - {work} rewrites a bounded slice of the planned days and queues the rest,
 //   so no run holds the shared default lane, or outlives its lease, for long.
+// - {redo} goes on with the redo of unfiled quarters (src/ifta/redo.ts).
 //
 // Positions taken more than MAX_RECOMPUTE_DAYS ago are left to an explicit
 // recompute: a device whose clock jumped back years must not rewrite a
 // truck's whole history every hour.
 
-export const IFTA_DISTANCE_JOB = "ifta.distance";
-const CURSOR_KEY = "ifta.distance.cursor";
-// The boundaries the tenant's GPS days were last planned with.
-const BOUNDARIES_KEY = "ifta.distance.boundaries";
-// Quarters looked at for days worked out with older boundaries: this one and
-// the year before it.
-const REDO_QUARTERS = 5;
+const REDO_JOB = `${IFTA_DISTANCE_JOB}.redo`;
 const MARGIN_MS = 15 * 60_000;
 const DAY_MS = 86_400_000;
 // Days rewritten in one transaction, and transactions in one run.
@@ -56,7 +41,7 @@ export const MAX_RECOMPUTE_DAYS = 400;
 export const MAX_QUEUED_RECOMPUTES = 10;
 
 export type Work = { truckId: string; from: string; to: string };
-export type DistancePayload = { from?: string; to?: string; truckId?: string; work?: Work[] };
+export type DistancePayload = { from?: string; to?: string; truckId?: string; work?: Work[]; redo?: true };
 
 const addDays = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
@@ -64,9 +49,10 @@ const addDays = (day: string, n: number) =>
 export const queueIftaDistance = (tx: Tx | Db, payload?: DistancePayload) =>
   enqueue(tx, {
     kind: IFTA_DISTANCE_JOB,
-    // Only the hourly plan is deduplicated: a recompute or a slice of work is
-    // never swallowed by another.
+    // Only the hourly plan and the redo are deduplicated: a recompute or a
+    // slice of work is never swallowed by another.
     ...(payload ? { payload } : { dedupeKey: IFTA_DISTANCE_JOB }),
+    ...(payload?.redo ? { dedupeKey: REDO_JOB } : {}),
     maxAttempts: 5,
   });
 
@@ -106,10 +92,6 @@ async function plan(db: Db, payload: DistancePayload, zone: string, now: Date): 
     return trucks.map((truckId) => ({ truckId, from, to }));
   }
   const cursor = await getTenantSetting<string>(db, CURSOR_KEY);
-  const redo =
-    cursor && (await getTenantSetting<string>(db, BOUNDARIES_KEY)) !== BOUNDARIES_VERSION
-      ? await unfiledDays(db, zone, now)
-      : [];
   const floor = new Date(now.getTime() - MAX_RECOMPUTE_DAYS * DAY_MS);
   const since = cursor ? new Date(Date.parse(cursor) - MARGIN_MS) : floor;
   const work: Work[] = [];
@@ -120,21 +102,6 @@ async function plan(db: Db, payload: DistancePayload, zone: string, now: Date): 
     const from = localDay(first, zone);
     const to = localDay(next ?? new Date(t.last.getTime() + DAY_MS), zone);
     work.push({ truckId: t.truckId, from, to: to < from ? from : to });
-  }
-  return [...work, ...redo];
-}
-
-// Every truck's days in the quarters with no filing (decision BL5). A filed
-// quarter's days are the records behind its return, so they stay as they are
-// until someone asks for a recompute.
-async function unfiledDays(db: Db, zone: string, now: Date): Promise<Work[]> {
-  const today = localDay(now, zone);
-  const work: Work[] = [];
-  let q = quarterOf(today);
-  for (let n = 0; n < REDO_QUARTERS; n++, q = previous(q)) {
-    if ((await filings(db, quarterName(q))).length) continue;
-    const { from, to } = quarterDays(q);
-    work.push(...(await plan(db, { from, to: to < today ? to : today }, zone, now)));
   }
   return work;
 }
@@ -162,18 +129,28 @@ export async function runDistance(
   all = false,
 ): Promise<number> {
   const zone = await fleetZone(db);
+  if (payload.redo) {
+    let more = await runRedo(db, zone, now);
+    while (all && more) more = await runRedo(db, zone, now);
+    if (more) await queueIftaDistance(db, { redo: true });
+    return 0;
+  }
   let work = payload.work;
   if (!work) {
     work = await plan(db, payload, zone, now);
     if (!payload.from) {
       // The cursor and the planned work commit together.
       const planned = work;
-      await db.transaction(async (tx) => {
+      const redo = await db.transaction(async (tx) => {
+        // Before the cursor is set: without one there is nothing to redo.
+        const redo = await startRedo(tx, zone, now);
+        if (redo && !all) await queueIftaDistance(tx, { redo: true });
         await setTenantSetting(tx, CURSOR_KEY, now.toISOString());
-        await setTenantSetting(tx, BOUNDARIES_KEY, BOUNDARIES_VERSION);
         if (planned.length && !all) await queueIftaDistance(tx, { work: planned });
+        return redo;
       });
       if (!all) return 0;
+      if (redo) await runDistance(db, { redo: true }, now, true);
     }
   }
   let written = 0;
@@ -193,7 +170,13 @@ export function iftaDistanceHandler(db: Db): JobHandler {
     maxAttempts: 5,
     backoff: { baseMs: 60_000, capMs: 60 * 60_000 },
     async run(payload) {
-      await runDistance(db, payload as DistancePayload);
+      try {
+        await runDistance(db, payload as DistancePayload);
+      } catch (err) {
+        // Every payload is safe to repeat, and giving up at once would leave
+        // days worked out half: a dropped connection is worth another try.
+        throw new RetryableJobError(err instanceof Error ? err.message : String(err));
+      }
     },
   };
 }

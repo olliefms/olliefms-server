@@ -12,7 +12,7 @@ Census Bureau's lines:
 | About 235,000 at random in the lower 48 | 2.0%, nearly all "in no state" on coasts | under 0.01% |
 | 13,250 on the US side, within 3 km of Mexico | 39% | 0 |
 | 8,315 on the US side, within 3 km of Canada | 22% | 0 |
-| The middles of 15,280 US towns | 153 (San Francisco, Washington DC, Laredo) | 0 |
+| The average point of the outlines of 15,280 US towns (some are on water) | 153 (Laredo, Laughlin, Washougal) | 0 |
 
 The border rows leave out points within 80 m of the line, where GPS can't
 tell either.
@@ -33,15 +33,20 @@ tell either.
   not.** A quarter half on old lines and half on new would be hard to
   explain, so the current quarter and the four before it are redone after an
   upgrade. A filing never changes, and the days behind a filed quarter are
-  its audit records, so they move only when someone asks for a recompute.
-  The return then shows what changed since filing.
+  its audit records, so they move only when someone asks for a recompute
+  (or a late position arrives). The return then shows what changed since
+  filing. The work keeps its place, so an error or a restart loses none of
+  it, and a quarter can't be filed while its miles are about to move: a
+  filing would freeze a mix of old and new.
 - **BL6. The lines carry a version** worked out from the data, so the next
   change of lines is picked up the same way with nothing to remember.
-- **BL7. Every crossing is logged.** Found on the way: a line that fell
+- **BL7. No crossing between two counted fixes goes missing.** Found on the way: a line that fell
   between the last point sampled on a stretch and the stretch's end never
   made it into the crossing log (an audit record), though the miles were
   split right. With a fix every minute that was about one in eight; with
-  fixes closer together, up to half. The redone quarters get them.
+  fixes closer together, up to half. The redone quarters get them. A `jump`
+  still logs none, nor does clipping a corner of a state between two fixes
+  less than 5 miles apart.
 - **BL8. No migration and no setting.**
 
 ## Compared with other products
@@ -57,7 +62,8 @@ quarter shows as a line-by-line difference from what was filed.
 ## Limits
 
 - Lines between provinces, and between Mexican states, are Natural Earth's
-  and can be off by a kilometre or more: Gatineau reads as Ontario. That
+  and can be off by a kilometre or more: Hull, in Gatineau, reads as
+  Ontario. That
   matters for IFTA between provinces. Statistics Canada publishes exact ones
   under a licence that asks for attribution, so using them is a licensing
   choice for the project's owner.

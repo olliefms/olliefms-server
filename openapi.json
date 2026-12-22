@@ -13379,9 +13379,13 @@
               },
               "required": ["version", "filedOn"]
             }
+          },
+          "recomputing": {
+            "type": "boolean",
+            "description": "Some of the quarter's miles are waiting to be worked out again, so the draft may still move; a filing is refused meanwhile"
           }
         },
-        "required": ["quarter", "status", "draft", "filed", "changedSinceFiled", "versions"]
+        "required": ["quarter", "status", "draft", "filed", "changedSinceFiled", "versions", "recomputing"]
       },
       "IftaReturnFigures": {
         "type": "object",

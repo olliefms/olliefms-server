@@ -108,7 +108,7 @@ export async function tripNotices(tx: Tx, was: TripRecord, now: TripRecord, at: 
       // A new appointment: the stop may notify again at once.
       await tx
         .update(tripStop)
-        .set({ lateNotifiedAt: null, lateRecovered: false })
+        .set({ lateNotifiedAt: null, lateRecovered: false, lateClosed: false })
         .where(eq(tripStop.id, s.id));
       flagged = null;
     }
@@ -118,9 +118,15 @@ export async function tripNotices(tx: Tx, was: TripRecord, now: TripRecord, at: 
       continue;
     }
     // Late again after being back under: said again, at most once an hour, so
-    // an ETA going back and forth doesn't call the office each time.
-    if (flagged && (!s.lateRecovered || at.getTime() - flagged.getTime() < LATE_AGAIN_MS)) continue;
-    await tx.update(tripStop).set({ lateNotifiedAt: at, lateRecovered: false }).where(eq(tripStop.id, s.id));
+    // an ETA going back and forth doesn't call the office each time. Said again
+    // at once, too, the first time it slips past closing: hours late became days.
+    const nowClosed = opens !== null && !s.lateClosed;
+    const again = s.lateRecovered && flagged && at.getTime() - flagged.getTime() >= LATE_AGAIN_MS;
+    if (flagged && !nowClosed && !again) continue;
+    await tx
+      .update(tripStop)
+      .set({ lateNotifiedAt: at, lateRecovered: false, lateClosed: opens !== null })
+      .where(eq(tripStop.id, s.id));
     raiseNotification(tx, {
       type: "stop.running_late",
       entity,

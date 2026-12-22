@@ -5,6 +5,7 @@ import {
   dayAndTime,
   etaOpensAt,
   facilityIssues,
+  firstOpening,
   openings,
   type Site,
   servedFrom,
@@ -124,7 +125,7 @@ describe("issues and ETAs", () => {
     expect(facilityIssues(DAYS, sunday)).toEqual(["closed"]);
     // A window that takes in any opening is fine.
     expect(facilityIssues(DAYS, { ...sunday, end: at("2026-12-07T08:00:00-06:00") })).toEqual([]);
-    expect(facilityIssues(DAYS, booking({ start: at("2026-12-07T15:30:00-06:00") }))).toEqual(["closed"]);
+    expect(facilityIssues(DAYS, booking({ start: at("2026-12-07T15:31:00-06:00") }))).toEqual(["closed"]);
     const strict = { ...DAYS, appointmentRequired: true };
     expect(facilityIssues(strict, booking({ kind: "to_schedule" }))).toEqual(["appointment_required"]);
     expect(facilityIssues(strict, booking({ start: at("2026-12-07T08:00:00-06:00") }))).toEqual([]);
@@ -144,5 +145,29 @@ describe("issues and ETAs", () => {
     expect(etaOpensAt(DAYS, friday, at("2026-12-04T05:00:00-06:00"))).toBeNull();
     expect(etaOpensAt(DAYS, booking(), at("2026-12-05T05:00:00-06:00"))).toBe(monday);
     expect(etaOpensAt(site({}, { hours: null }), booking(), at("2026-12-05T05:00:00-06:00"))).toBeNull();
+  });
+});
+
+describe("dates far apart", () => {
+  it("finds the first opening past a long closure without working out every day", () => {
+    const shut = site({
+      weekly: [{ days: ["mon"], opens: "07:00", closes: "15:00" }],
+      exceptions: Array.from({ length: 100 }, (_, i) => ({
+        date: new Date(ms("2027-01-04T00:00:00Z") + i * 7 * 86_400_000).toISOString().slice(0, 10),
+        windows: [],
+      })),
+    });
+    const started = performance.now();
+    const open = firstOpening(shut, null, ms("2027-01-01T00:00:00Z"), ms("9999-01-01T00:00:00Z"));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(open && dayAndTime(open.start, ZONE)).toBe("Mon 2028-12-04 07:00");
+    expect(firstOpening(shut, null, ms("2027-01-01T00:00:00Z"), ms("2028-01-01T00:00:00Z"))).toBeNull();
+    expect(firstOpening(site({}), null, 0, 1)).toBeUndefined();
+  });
+
+  it("takes a set time at closing, but not a truck there after it", () => {
+    const at = (s: string) => facilityIssues(DAYS, booking({ start: new Date(s) }));
+    expect(at("2026-12-04T15:30:00-06:00")).toEqual([]);
+    expect(at("2026-12-04T15:31:00-06:00")).toEqual(["closed"]);
   });
 });

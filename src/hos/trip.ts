@@ -4,6 +4,7 @@ import { facility, position, SERVICE_STOP_KINDS, trip } from "../db/schema/index
 import {
   dayAndTime,
   facilityIssues,
+  firstOpening,
   type HoursService,
   hoursServiceOf,
   type Opening,
@@ -243,12 +244,13 @@ async function usualService(db: Pick<Tx, "execute">, places: Map<string, Place>,
       from (
         select s.facility_id, ${columns}
         from trip_stop s left join load_stop ls on ls.id = s.load_stop_id
-        where s.facility_id in (${ids}) and s.actual_departure > ${since}
+        where s.facility_id in (${ids}) and s.actual_departure > ${since} and s.actual_arrival > ${since}
           and (ls.id is not null or s.kind in ('relay', 'empty_move'))
         union all
         select ls.facility_id, ${columns}
         from load_stop ls join trip_stop s on s.load_stop_id = ls.id
-        where ls.facility_id in (${ids}) and s.facility_id is null and s.actual_departure > ${since}
+        where ls.facility_id in (${ids}) and s.facility_id is null
+          and s.actual_departure > ${since} and s.actual_arrival > ${since}
       ) x
     ) y where n <= ${LEARNED_AT_MOST}`);
   type Past = {
@@ -294,7 +296,7 @@ function hoursOf(site: Site, service: HoursService, now: number, horizon: number
   let list: Opening[] | null = null;
   return (at) => {
     // Asked of a time before now only for a truck already there.
-    if (at < now) return openingAt(openings(site, service, at, horizon) ?? [], at);
+    if (at < now) return firstOpening(site, service, at, horizon) ?? null;
     list ??= openings(site, service, now, horizon) ?? [];
     return openingAt(list, at);
   };

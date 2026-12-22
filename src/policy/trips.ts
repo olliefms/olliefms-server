@@ -536,7 +536,11 @@ const ownersInPayload = (payload: Record<string, unknown>) => {
   return { driverId, coDriverId, truckId: owners?.truckId ?? null } as TripRecord;
 };
 registerChangeView<TripRecord>(TRIP_KIND, {
-  view: (row) => viewOf(row, false),
+  // A facility's hours are not the trip's to change, and can be long.
+  view: (row) => {
+    const view = viewOf(row, false);
+    return { ...view, stops: view.stops.map(({ facilityHours: _, ...s }) => s) };
+  },
   mask: (p, payload) => tripFieldMask(p as SignedIn, ownersInPayload(payload)),
   names: {
     truckId: ["truck"],

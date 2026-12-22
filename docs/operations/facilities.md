@@ -9,7 +9,8 @@ in the facility details decisions record.
 ## Upgrading
 
 Migration 0072 (`0072_facility_details`) adds three empty columns to
-`facility`: `hours`, `appointment_required` and `geofence_polygon`. It is quick
+`facility` (`hours`, `appointment_required` and `geofence_polygon`) and a flag to
+`trip_stop` that keeps late notices from repeating. It is quick
 and changes nothing until they are filled in. There is no new setting, scope or
 job, and truck devices need no new enrolment.
 
@@ -43,14 +44,16 @@ manager, dispatcher):
 - An exception replaces the windows that open on its date. A night window that
   opened the evening before still runs to its end; give that date an exception
   too if it does not.
-- `closes` is when the last truck is taken, not when the last one leaves.
+- `closes` is when the last truck is taken, not when the last one leaves. A set
+  appointment at that very time is inside the hours.
 - A `PATCH` replaces `hours` whole. `null` means not known, which is how every
   facility starts, and is never read as open or closed.
 
 `appointmentRequired` is `true` (by appointment only), `false` (trucks are
 taken in the order they come too) or `null` (not known).
 
-Drivers see the hours and the rule on each stop of their trips.
+Drivers see the hours, exception notes included, and the rule on each stop of
+their trips, so keep notes fit for them to read.
 
 ## What they do
 
@@ -60,13 +63,16 @@ phone.
 - **While booking.** Each stop of a load or trip shows `facilityIssues` until
   it is reached: `closed` when its whole booking lies outside the hours (a
   Sunday, or 02:00 typed for 14:00), `appointment_required` when the facility
-  needs an appointment and none is booked.
+  needs an appointment and none is booked. A cancelled load shows none. A stop
+  its trip skipped still shows them on the load, where it needs covering again,
+  and not on the trip.
 - **At dispatch.** The same, as `warnings` in the answer.
 - **On the road.** A stop whose ETA finds the facility closed shows
   `etaOpensAt`, when it next opens. The `stop.running_late` notification is
   then sent however few minutes late the truck is, not only past
   `RUNNING_LATE_NOTIFY_MINUTES`: ten minutes after the gate shuts is a night.
-  It carries `opensAt` and `appointmentRequired`.
+  It carries `opensAt` and `appointmentRequired`. A stop already reported late
+  is reported once more when its ETA first slips past closing.
 - **In hours of service plans.** A truck that finds a facility closed waits for
   it to open, off duty, and what follows moves with it. Warnings say so
   ([hours-of-service.md](hours-of-service.md#facility-hours)). A stop's usual

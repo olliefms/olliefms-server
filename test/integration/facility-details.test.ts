@@ -29,6 +29,7 @@ let t: TestApp;
 let runner: JobRunner;
 let owner: H;
 let dispatcher: H;
+let driver: H;
 let customerId: string;
 let n = 0;
 
@@ -39,6 +40,8 @@ beforeAll(async () => {
   await createUser(t, { username: "fd-dispatcher", password: PASSWORD, roles: ["dispatcher"] });
   owner = (await accessTokenFor(t, "fd-owner")).headers;
   dispatcher = (await accessTokenFor(t, "fd-dispatcher")).headers;
+  await createUser(t, { username: "fd-driver", password: PASSWORD, roles: ["driver"] });
+  driver = (await accessTokenFor(t, "fd-driver")).headers;
   customerId = (await ok(send(owner, "POST", "/v1/customers", { name: "Acme" }), 201)).id;
 });
 afterAll(async () => {
@@ -232,6 +235,28 @@ describe("booking and dispatch", () => {
   });
 });
 
+describe("dates a person typed", () => {
+  it("answers at once for a window that ends in 9999, and shows none once cancelled", async () => {
+    const at = await place({ hours: weekly("07:00", "15:00"), appointmentRequired: true });
+    const started = performance.now();
+    const { load, trip } = await tripBetween([
+      {
+        type: "pickup",
+        facilityId: at.id,
+        appointmentKind: "fcfs",
+        appointmentStart: "2030-01-05T08:00",
+        appointmentEnd: "9999-01-04T08:00",
+      },
+      { type: "delivery", facilityId: at.id },
+    ]);
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect((load.stops as Rec[])[0]?.facilityIssues).toEqual(["appointment_required"]);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/cancellation`, { reason: "weather" }));
+    const gone = await ok(send(owner, "PUT", `/v1/loads/${load.id}/cancellation`, { reason: "weather" }));
+    expect((gone.stops as Rec[]).map((s) => s.facilityIssues)).toEqual([[], []]);
+  });
+});
+
 describe("running late", () => {
   it("tells the office of a few minutes late when the gate closes first", async () => {
     const from = await place();
@@ -264,6 +289,35 @@ describe("running late", () => {
     const open = await run(await place({ hours: weekly("08:00", "20:00") }));
     expect(open.stop).toMatchObject({ runningLateMinutes: 5, etaOpensAt: null });
     expect(open.raised).toHaveLength(0);
+    // The hours are the facility's own news, not each trip event's.
+    const events = await ok<{ data: Rec[] }>(send(dispatcher, "GET", "/v1/events?limit=200"));
+    expect(JSON.stringify(events)).toContain("etaOpensAt");
+    expect(JSON.stringify(events)).not.toContain("facilityHours");
+  });
+
+  it("says a late stop's news once more when its ETA slips past closing", async () => {
+    const from = await place();
+    const to = await place({ hours: weekly("08:00", "16:30") });
+    const { trip } = await tripBetween([
+      { type: "pickup", facilityId: from.id, appointmentStart: "2030-01-03T08:00" },
+      { type: "delivery", facilityId: to.id, appointmentStart: "2030-01-04T15:00" },
+    ]);
+    await ok(send(dispatcher, "PUT", `/v1/trips/${trip.id}/dispatch`));
+    const stop = (trip.stops as Rec[])[1] as Rec;
+    const raised = async (clock: string) => {
+      const eta = `2030-01-04T${clock}:00-06:00`;
+      await ok(send(dispatcher, "PATCH", `/v1/trips/${trip.id}/stops/${stop.id}`, { eta }));
+      return (await t.db.select().from(job).where(eq(job.kind, "notifications.fanout"))).filter((j) => {
+        const p = JSON.stringify(j.payload);
+        return p.includes("stop.running_late") && p.includes(stop.id);
+      }).length;
+    };
+    expect(await raised("16:15")).toBe(1);
+    expect(await raised("16:20")).toBe(1);
+    expect(await raised("16:45")).toBe(2);
+    // Back and forth over closing is not said each time.
+    expect(await raised("16:20")).toBe(2);
+    expect(await raised("16:50")).toBe(2);
   });
 });
 
@@ -323,6 +377,7 @@ describe("hours of service plans", () => {
     const p = await ok<PlanRec>(send(dispatcher, "POST", "/v1/hos/plan", body));
     expect(p.stops[0]?.name).toBe("Late Dock");
     expect(p.warnings.map((w) => w.code)).toContain("closed_on_arrival");
+    expect((await send(driver, "POST", "/v1/hos/plan", body)).status).toBe(403);
     const gone = { stops: [{ miles: 1, facilityId: "00000000-0000-7000-8000-000000000000" }] };
     expect((await send(dispatcher, "POST", "/v1/hos/plan", gone)).status).toBe(409);
   });
@@ -347,11 +402,27 @@ describe("hours of service plans", () => {
         })
         .where(eq(tripStop.id, stop.id));
     }
+    // One with its arrival typed in the year 226 is no usual time.
+    const { trip: typo } = await tripBetween([
+      { type: "pickup", facilityId: pickup.id },
+      { type: "delivery", facilityId: to.id },
+    ]);
+    await t.db
+      .update(tripStop)
+      .set({
+        actualArrival: new Date("0226-12-01T09:00:00Z"),
+        actualDeparture: new Date(`${day}T12:00:00Z`),
+        arrivalSource: "manual",
+        departureSource: "manual",
+      })
+      .where(eq(tripStop.id, ((typo.stops as Rec[])[0] as Rec).id));
+    const started = performance.now();
     const p = await ok<PlanRec>(
       send(dispatcher, "POST", "/v1/hos/plan", {
         stops: [{ miles: 1, facilityId: pickup.id, type: "pickup" }],
       }),
     );
+    expect(performance.now() - started).toBeLessThan(2000);
     const served = p.events.find((e) => e.type === "service");
     expect(Date.parse(served?.to as string) - Date.parse(served?.from as string)).toBe(0.75 * HOUR);
   });

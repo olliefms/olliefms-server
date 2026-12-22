@@ -160,14 +160,15 @@ function viewOf(row: LoadRecord): LoadView {
       reference: s.reference,
       label: s.label,
       notes: s.notes,
-      facilityIssues: s.trip?.actualArrival
-        ? []
-        : facilityIssues(s.site, {
-            service: s.type,
-            kind: s.appointmentKind,
-            start: s.appointmentStart,
-            end: s.appointmentEnd,
-          }),
+      facilityIssues:
+        row.status === "cancelled" || s.trip?.actualArrival
+          ? []
+          : facilityIssues(s.site, {
+              service: s.type,
+              kind: s.appointmentKind,
+              start: s.appointmentStart,
+              end: s.appointmentEnd,
+            }),
       trip: s.trip
         ? {
             id: s.trip.tripId,

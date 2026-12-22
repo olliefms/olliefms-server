@@ -12,7 +12,8 @@ import { formatInZone, instantOf, wallClockMs } from "../loads/time.js";
 // load views and the running-late notice all ask here, so they never disagree.
 
 const DAY = 86_400_000;
-// How far ahead of an ETA an opening is looked for.
+// How far ahead of an ETA an opening is looked for, and how much is worked out
+// at a time where the end is a caller's own date.
 const LOOK_AHEAD = 21 * DAY;
 
 // What of a facility bears on when a truck is served there. zone: the
@@ -34,6 +35,8 @@ const applies = (w: FacilityWindow, service: HoursService) =>
 
 // The openings that end after `from` and start by `to`, in order. Null when
 // the hours are not known: none given, or none for this service on any day.
+// Every day between is worked out, so the caller bounds the two: for dates as
+// people typed them there is firstOpening.
 export function openings(
   site: Pick<Site, "hours" | "zone">,
   service: HoursService,
@@ -75,6 +78,26 @@ export function openings(
     }
   }
   return out.filter((o) => o.end > from && o.start <= to);
+}
+
+// The first of openings(), looked for a stretch at a time and no further than
+// it is found, however far off "to" is. Hours that are known open some day once
+// their exceptions, which are few, run out, so the search ends. One that goes
+// on for weeks may be cut short at its end. Null: none. Undefined: not known.
+export function firstOpening(
+  site: Pick<Site, "hours" | "zone">,
+  service: HoursService,
+  from: number,
+  to: number,
+): Opening | null | undefined {
+  let at = from;
+  do {
+    const list = openings(site, service, at, Math.min(at + LOOK_AHEAD, to));
+    if (!list) return undefined;
+    if (list[0]) return list[0];
+    at += LOOK_AHEAD;
+  } while (at < to);
+  return null;
 }
 
 // The first opening in a list from openings() that ends after a moment.
@@ -129,7 +152,11 @@ export function facilityIssues(site: Site, b: Booking): FacilityIssue[] {
   const out: FacilityIssue[] = [];
   if (b.start) {
     const start = b.start.getTime();
-    if (openings(site, b.service, start, b.end?.getTime() ?? start)?.length === 0) out.push("closed");
+    // A set time at closing is taken: the last truck of the day.
+    const open = b.end
+      ? firstOpening(site, b.service, start, b.end.getTime())
+      : firstOpening(site, b.service, start - 1, start);
+    if (open === null) out.push("closed");
   }
   if (site.appointmentRequired && (b.kind === "to_schedule" || b.kind === "fcfs")) {
     out.push("appointment_required");
@@ -145,8 +172,8 @@ export function etaOpensAt(site: Site, b: Booking, eta: Date | null): number | n
   const start = b.start?.getTime() ?? null;
   const arrive = eta.getTime();
   const next = (at: number) => {
-    const list = openings(site, b.service, at, at + LOOK_AHEAD);
-    return list ? (list[0] ?? null) : { start: at, end: at };
+    const open = firstOpening(site, b.service, at, at + LOOK_AHEAD);
+    return open === undefined ? { start: at, end: at } : open;
   };
   const from = servedFrom(next, { start, due: b.end?.getTime() ?? start }, arrive);
   return from !== null && from > Math.max(arrive, start ?? arrive) ? from : null;

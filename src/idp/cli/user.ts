@@ -6,12 +6,7 @@ import { list, presentUser, table } from "../../cli/output.js";
 import type { Command, Input } from "../../cli/runner.js";
 import { builtinPrincipalOf, covers, isScope, revokeUserCredentials } from "../../core/auth/public.js";
 import type { Db, Tx } from "../../db/client.js";
-import {
-  account as accountTable,
-  passkey as passkeyTable,
-  session as sessionTable,
-  user as userTable,
-} from "../../db/schema/auth.js";
+import { account as accountTable, passkey as passkeyTable, user as userTable } from "../../db/schema/auth.js";
 import { principal as principalTable } from "../../db/schema/index.js";
 import { accountActive } from "../account.js";
 import { clearIdentifier, signInFailureKey } from "../accountLimit.js";
@@ -23,7 +18,9 @@ import {
   enableAccount,
   issueAccountLink,
   setAccountPassword,
+  signOutAccount,
 } from "../accountOps.js";
+import { liveSignIns } from "../idpSession.js";
 import { type IssuedLink, LINK_TTL_DEFAULT_SECONDS, parseTtl } from "../links.js";
 import { OWNER_ROLE } from "../ownerProtection.js";
 import { entitledScopes, type Role, roleScopes } from "../roles.js";
@@ -169,7 +166,7 @@ const show: Command = {
         ...presentUser(record),
         hasPassword: await hasPassword(db, record.id),
         passkeys: await db.$count(passkeyTable, eq(passkeyTable.userId, record.id)),
-        sessions: await db.$count(sessionTable, eq(sessionTable.userId, record.id)),
+        ...(await liveSignIns(db, record.id)),
       };
       return {
         data: { user },
@@ -189,6 +186,7 @@ const show: Command = {
           ["password", user.hasPassword ? "set" : "not set"],
           ["passkeys", String(user.passkeys)],
           ["sessions", String(user.sessions)],
+          ["sign-ins", String(user.signIns)],
           ["created", user.createdAt.toISOString()],
           ["updated", user.updatedAt.toISOString()],
           ["last seen", user.lastSeenAt?.toISOString() ?? "never recorded"],
@@ -589,12 +587,7 @@ const sessionsRevoke: Command = {
     const ref = userRef(input);
     return async ({ db }) => {
       const draft = userDraft(ref);
-      const done = await audited(db, "user sessions revoke", draft, async (tx) => {
-        const user = await lockUser(tx, ref, draft);
-        const removed = revocation(await revokeUserCredentials(tx, user.id));
-        Object.assign(draft.detail, removed);
-        return { user, removed };
-      });
+      const done = await audited(db, "user sessions revoke", draft, (tx) => signOutAccount(tx, ref, draft));
       return {
         data: { user: presentUser(done.user), ...done.removed },
         text: [`signed ${done.user.username} out`, ...revocationLines(done.removed)],

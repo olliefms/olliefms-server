@@ -24,6 +24,7 @@ export const BUILTIN_ROUTES: readonly BuiltinRoute[] = [
   { method: "POST", path: "/v1/idp/users", auth: USERS_WRITE },
   { method: "POST", path: "/v1/idp/users/{id}/disable", auth: USERS_WRITE },
   { method: "POST", path: "/v1/idp/users/{id}/enable", auth: USERS_WRITE },
+  { method: "POST", path: "/v1/idp/users/{id}/sign-out", auth: USERS_WRITE },
   { method: "PUT", path: "/v1/idp/users/{id}/roles", auth: USERS_WRITE },
   { method: "PUT", path: "/v1/idp/users/{id}/scopes", auth: USERS_WRITE },
   { method: "POST", path: "/v1/idp/users/{id}/password", auth: USERS_WRITE },

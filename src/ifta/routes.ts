@@ -128,6 +128,7 @@ const Sheet = z
   .object({
     id: z.string(),
     truckId: z.string(),
+    unitNumber: z.string(),
     driverId: z.string().nullable(),
     startOn: z.string(),
     endOn: z.string(),
@@ -458,7 +459,10 @@ const Figures = z
     to: z.string(),
     dueOn: z.string(),
     baseJurisdiction: z.string().nullable(),
-    trucks: z.array(z.string()),
+    trucks: z.array(z.object({ truckId: z.string(), unitNumber: z.string() })).openapi({
+      description:
+        "Trucks with miles or fuel in the quarter. In a filing, each unit number is as filed; one filed before unit numbers were kept shows today's (the id, if the truck was deleted)",
+    }),
     fuel: z.array(
       z.object({
         fuelType: z.enum(["diesel", "gasoline"]),
@@ -931,7 +935,7 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       const draft = await draftReturn(tx, q);
       const all = await filings(tx, draft.quarter);
       const latest = all[0];
-      const changed = latest ? changesSince(latest.figures as ReturnFigures, draft) : null;
+      const changed = latest ? changesSince(latest.figures, draft) : null;
       const moved = changed !== null && (changed.lines.length > 0 || changed.totalDue !== 0);
       return {
         quarter: draft.quarter,
@@ -1001,7 +1005,7 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       if (version === undefined) return { figures: await draftReturn(tx, q), filing: null };
       const row = (await filings(tx, `${q.year}-Q${q.quarter}`)).find((f) => f.version === version);
       if (!row) throw notFound("No such filing");
-      return { figures: row.figures as ReturnFigures, filing: row };
+      return { figures: row.figures, filing: row };
     }, REPEATABLE);
   // Exports are files to save, not pages to show.
   const attachment = (name: string) => contentDisposition(name).replace(/^inline/, "attachment");
@@ -1054,7 +1058,7 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       else {
         const row = (await filings(tx, `${q.year}-Q${q.quarter}`)).find((f) => f.version === version);
         if (!row) throw notFound("No such filing");
-        figures = row.figures as ReturnFigures;
+        figures = row.figures;
         at = row.createdAt;
       }
       return auditPackage(tx, presentFigures(p, figures), version ?? null, outputAccess(p), at);

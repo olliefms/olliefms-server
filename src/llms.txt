@@ -916,13 +916,13 @@ firstFixAt?, lastFixAt?, jurisdictions: [{jurisdiction, miles, estimatedMiles}],
 estimated, lat?, lng?}]}]}` (crossing at, lat and lng and the fix times need `positions:read` too); POST /v1/ifta/distance/recompute `{from, to,
 truckId?}` (202). Trip sheets GET|POST /v1/ifta/trip-sheets, GET|PATCH /v1/ifta/trip-sheets/{id} `{truckId, driverId?,
 startOn, endOn (same quarter), origin?, destination?, route?, odometerStart?, odometerEnd?, notes?, lines:
-[{jurisdiction, miles, exemptMiles, exemptReason? (needed with exempt miles)}], archived?}`: a live sheet replaces the
+[{jurisdiction, miles, exemptMiles, exemptReason? (needed with exempt miles)}], archived?}`, read with `unitNumber`: a live sheet replaces the
 truck's GPS days it covers and counts in the range holding its endOn; two live sheets of a truck never share a day
 (409 `ifta-state`). GET /v1/ifta/rates?quarter=YYYY-Qn (instance-wide, loaded by `olliefms ifta rates import`)
 `{items: [{quarter, jurisdiction, fuelType diesel|gasoline, rate, surcharge}]}`. GET /v1/ifta/returns/{quarter}
 `{quarter, status draft|filed|changed_since_filed, draft, filed?, changedSinceFiled? {lines: [{jurisdiction, fuelType,
 totalMiles, taxableMiles, taxPaidGallons, due}], totalDue}, versions, recomputing (its miles may still move)}`, draft and filed.figures being `{quarter, from,
-to, dueOn, baseJurisdiction, trucks, fuel: [{fuelType, trucks, totalMiles, taxableMiles, gallons, mpg}], lines:
+to, dueOn, baseJurisdiction, trucks: [{truckId, unitNumber}], fuel: [{fuelType, trucks, totalMiles, taxableMiles, gallons, mpg}], lines:
 [{jurisdiction, fuelType, member, totalMiles, taxableMiles, estimatedMiles, taxableGallons, taxPaidGallons,
 netTaxableGallons, rate?, surchargeRate?, tax, surcharge, due}], totalMiles, taxableMiles, gallons, tax, surcharge,
 totalDue, warnings: [{code, message, truckId?, expenseId?, jurisdiction?, fuelType?}]}`; fuel comes from `fuel` expenses

@@ -120,6 +120,7 @@ const lineOf = (r: Rec, j: string) =>
   ((r.lines as Line[]) ?? []).find((l) => l.jurisdiction === j && l.fuelType === "diesel") as Line;
 
 let own: string;
+let ownUnit: unknown;
 let carrierTruck: string;
 
 beforeAll(async () => {
@@ -154,7 +155,9 @@ beforeAll(async () => {
       { quarter: "2026-Q3", jurisdiction: "KY", fuelType: "diesel", rate: 0.246, surcharge: 0.105 },
     ]),
   );
-  own = (await newTruck({ axles: 3, registeredWeightLbs: 80000 })).id;
+  const made = await newTruck({ axles: 3, registeredWeightLbs: 80000 });
+  own = made.id;
+  ownUnit = made.unitNumber;
   carrierTruck = (await newTruck({ iftaCoverage: "carrier" })).id;
   await drive(own, MEMPHIS, LITTLE_ROCK, new Date("2026-08-05T14:00:00Z"));
   await drive(carrierTruck, MEMPHIS, LITTLE_ROCK, new Date("2026-08-06T14:00:00Z"));
@@ -187,7 +190,7 @@ describe("the return", () => {
       quarter: "2026-Q3",
       dueOn: "2026-10-31",
       baseJurisdiction: "TN",
-      trucks: [own],
+      trucks: [{ truckId: own, unitNumber: ownUnit }],
     });
     const [diesel] = d.fuel as Rec[];
     expect(diesel).toMatchObject({ fuelType: "diesel", gallons: 35 });
@@ -376,6 +379,47 @@ describe("the return", () => {
     );
     await refused(send(owner, "PATCH", "/v1/ifta/returns/2026-Q9/filings/1", {}), 400, "validation");
     await refused(send(dispatcher, "PATCH", path, { notes: "x" }), 403, "insufficient_scope");
+  });
+
+  it("keeps a filing's unit numbers, and gives an older filing's bare ids today's", async () => {
+    const path = "/v1/ifta/returns/2026-Q3/filings/2";
+    const stored = and(eq(iftaReturn.quarter, "2026-Q3"), eq(iftaReturn.version, 2));
+    const trucks = async (h: H = safety) => ((await ok(send(h, "GET", path))).figures as Rec).trucks;
+    const draft = async () =>
+      ((await ok(send(safety, "GET", "/v1/ifta/returns/2026-Q3"))).draft as Rec).trucks;
+    const rename = (unitNumber: unknown) => ok(send(owner, "PATCH", `/v1/trucks/${own}`, { unitNumber }));
+    const [was] = await t.db.select().from(iftaReturn).where(stored);
+    const figures = was?.figures as Rec;
+    await rename("IR-NEW");
+    expect(await draft()).toEqual([{ truckId: own, unitNumber: "IR-NEW" }]);
+    expect(await trucks()).toEqual([{ truckId: own, unitNumber: ownUnit }]);
+    // The unit number alone does not make a new return.
+    await refused(
+      send(owner, "POST", "/v1/ifta/returns/2026-Q3/filings", { filedOn: "2026-12-01" }),
+      409,
+      "ifta-state",
+    );
+    // As filed before unit numbers were kept.
+    const old = { ...figures, trucks: [own] };
+    await t.db.update(iftaReturn).set({ figures: old }).where(stored);
+    const renamed = [{ truckId: own, unitNumber: "IR-NEW" }];
+    expect(await trucks()).toEqual(renamed);
+    const r = await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"));
+    expect(((r.filed as Rec).figures as Rec).trucks).toEqual(renamed);
+    expect(r.status).toBe("filed");
+    const fixed = await ok(send(owner, "PATCH", path, { notes: "x" }));
+    expect((fixed.figures as Rec).trucks).toEqual(renamed);
+    await ok(send(owner, "PATCH", path, { notes: null }));
+    expect((await send(owner, "GET", "/v1/ifta/returns/2026-Q3/audit?version=2")).status).toBe(200);
+    await refused(
+      send(owner, "POST", "/v1/ifta/returns/2026-Q3/filings", { filedOn: "2026-12-01" }),
+      409,
+      "ifta-state",
+    );
+    const [now] = await t.db.select().from(iftaReturn).where(stored);
+    expect(now?.figures).toEqual(old);
+    await t.db.update(iftaReturn).set({ figures }).where(stored);
+    await rename(ownUnit);
   });
 
   it("warns of jumps only on days no trip sheet covers", async () => {
@@ -639,7 +683,7 @@ describe("carrier check (IF13)", () => {
     expect(((item?.charges ?? []) as Rec[])[0]?.id).toBe(charge.id);
     // The fleet's own return leaves the carrier's truck out.
     const r = await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"));
-    expect((r.draft as Rec).trucks).toEqual([own]);
+    expect((r.draft as Rec).trucks).toEqual([{ truckId: own, unitNumber: ownUnit }]);
     // Safety reads IFTA but not expenses: the total, not the charges.
     const s = await ok(send(safety, "GET", "/v1/ifta/carrier-check/2026-Q3"));
     expect((s.items as Rec[])[0]).toMatchObject({ charged: 40, charges: [] });

@@ -74,6 +74,7 @@ export const presentIftaProfile = (p: SignedIn, row: ProfileView) =>
 export type TripSheetOut = {
   id: string;
   truckId: string;
+  unitNumber: string;
   driverId: string | null;
   startOn: string;
   endOn: string;
@@ -101,6 +102,7 @@ const sheetViewOf = (row: SheetView): TripSheetOut => {
   return {
     id: row.id,
     truckId: row.truckId,
+    unitNumber: row.unitNumber,
     driverId: row.driverId,
     startOn: row.startOn,
     endOn: row.endOn,
@@ -124,6 +126,7 @@ const sheetViewOf = (row: SheetView): TripSheetOut => {
 const SHEET_ALL = fields<TripSheetOut>()(
   "id",
   "truckId",
+  "unitNumber",
   "driverId",
   "startOn",
   "endOn",
@@ -199,7 +202,7 @@ export const presentFiling = (p: SignedIn, row: FilingRow) =>
         keepUntil: row.keepUntil,
         filedBy: row.filedBy,
         createdAt: row.createdAt.toISOString(),
-        figures: presentFigures(p, row.figures as ReturnFigures),
+        figures: presentFigures(p, row.figures),
       }
     : null;
 

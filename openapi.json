@@ -13170,6 +13170,9 @@
           "truckId": {
             "type": "string"
           },
+          "unitNumber": {
+            "type": "string"
+          },
           "driverId": {
             "type": ["string", "null"]
           },
@@ -13249,6 +13252,7 @@
         "required": [
           "id",
           "truckId",
+          "unitNumber",
           "driverId",
           "startOn",
           "endOn",
@@ -13537,8 +13541,18 @@
           "trucks": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
+              "type": "object",
+              "properties": {
+                "truckId": {
+                  "type": "string"
+                },
+                "unitNumber": {
+                  "type": "string"
+                }
+              },
+              "required": ["truckId", "unitNumber"]
+            },
+            "description": "Trucks with miles or fuel in the quarter. In a filing, each unit number is as filed; one filed before unit numbers were kept shows today's (the id, if the truck was deleted)"
           },
           "fuel": {
             "type": "array",

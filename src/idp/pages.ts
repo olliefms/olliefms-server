@@ -104,6 +104,7 @@ const ALWAYS_IN_VIEW: ReadonlySet<string> = new Set([
   SCOPE.driverSettlementsWrite,
   SCOPE.revenueSettlementsWrite,
   SCOPE.accountingWrite,
+  SCOPE.expensesWrite,
 ]);
 
 type JsonRedirect = { redirect?: unknown; url?: unknown };

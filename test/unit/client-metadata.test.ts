@@ -1,5 +1,10 @@
+import { createSocket } from "node:dgram";
 import { describe, expect, it, vi } from "vitest";
-import { DocumentFetchError, fetchPublicDocument } from "../../src/http/publicDocument.js";
+import {
+  cancellableResolver,
+  DocumentFetchError,
+  fetchPublicDocument,
+} from "../../src/http/publicDocument.js";
 import { isClientId, metadataUrl, parseClientDocument, ttlSeconds } from "../../src/idp/clientMetadata.js";
 import { CLAUDE_CODE, CLAUDE_WEB } from "../helpers/clientDocuments.js";
 
@@ -95,8 +100,67 @@ describe("the document", () => {
   });
 
   it("leaves out a name that could mislead", () => {
-    for (const client_name of ["a\u202Eb", "a\u00ADb", "x".repeat(101), "", 7, "a\nb"]) {
+    for (const client_name of [
+      "claude.ai",
+      "Claude, by claude.ai",
+      "claude\u00B7ai",
+      "claude\u2027ai",
+      "claude\uA4F8ai",
+      "claude\uFF0Eai",
+      "claude.\u0301ai",
+      "example.\u092D\u093E\u0930\u0924",
+      "10.0.0.1",
+      "https://x",
+      "a\u202Eb",
+      "a\u00ADb",
+      "x".repeat(101),
+      "",
+      7,
+      "a\nb",
+    ]) {
       expect(parse({ client_name })).toMatchObject({ ok: true, document: { name: null } });
+    }
+  });
+});
+
+describe("a name with a full stop that ends a word", () => {
+  it.each(["Acme Inc. Assistant", "St. Louis Fleet Agent", "Dr. Dispatch", "Agent 2.0"])(
+    "keeps %s",
+    (client_name) => {
+      expect(parse({ client_name })).toMatchObject({ ok: true, document: { name: client_name } });
+    },
+  );
+});
+
+describe("the name lookup", () => {
+  // A name server that answers for IPv4 and never for IPv6.
+  it("does not wait for the family that never answers, and stops when told to", async () => {
+    const server = createSocket("udp4");
+    server.on("message", (query, from) => {
+      const question = query.subarray(12);
+      const end = question.indexOf(0) + 5;
+      if (question.readUInt16BE(end - 4) !== 1 || question.subarray(1, 5).toString() === "mute") return;
+      const header = Buffer.from(query.subarray(0, 12));
+      header.writeUInt16BE(0x8180, 2);
+      header.writeUInt16BE(1, 6);
+      header.writeUInt16BE(0, 10);
+      const answer = Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34]);
+      server.send(Buffer.concat([header, question.subarray(0, end), answer]), from.port, from.address);
+    });
+    await new Promise<void>((resolve) => server.bind(0, "127.0.0.1", resolve));
+    const servers = [`127.0.0.1:${server.address().port}`];
+    try {
+      const started = Date.now();
+      const found = await cancellableResolver(new AbortController().signal, servers)("agent.example.com");
+      expect(found).toEqual([{ address: "93.184.216.34", family: 4 }]);
+      expect(Date.now() - started).toBeLessThan(1500);
+      const abort = new AbortController();
+      setTimeout(() => abort.abort(), 100);
+      const again = Date.now();
+      expect(await cancellableResolver(abort.signal, servers)("mute.example.com")).toEqual([]);
+      expect(Date.now() - again).toBeLessThan(1500);
+    } finally {
+      server.close();
     }
   });
 });

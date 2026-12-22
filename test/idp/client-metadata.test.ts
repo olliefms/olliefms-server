@@ -402,9 +402,16 @@ describe("the document", () => {
     await refused(await authorize({ clientId, redirectUri: `${ORIGIN}/cb` }));
   });
 
-  it("is fetched for a known program while hosts that never answer hold every other fetch", async () => {
-    await authorize();
+  it("is fetched for a program in use while hosts that never answer hold every other fetch", async () => {
+    await signIn();
     await expire(AGENT, "3 days");
+    // Seen before, but nobody ever signed in with them: no better than new.
+    for (let i = 0; i < 5; i++) {
+      const clientId = `https://hang.example.com/${i}`;
+      documents.set(clientId, json(agent({ client_id: clientId })));
+      await authorize({ clientId });
+      await expire(clientId, "3 days");
+    }
     const clients = metadataClients({
       db: t.db,
       config: t.config,

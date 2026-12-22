@@ -751,7 +751,7 @@ Every redirect and post-logout URI of a dynamic client is on one host and port (
 | any | boot, or its tenant made ready | same | `scopes` as `IDP_CIMD_SCOPES` says |
 
 - **M1.** Its user is asked at every authorization (`consent` is added to `prompt`); `prompt=none` is an error page. No earlier consent sends anything to its addresses: only the user's Allow on the page that showed that address does. A denial, and every error, is our page.
-- **M2.** The document is fetched from a public address on port 443, with no redirect, proxy, cookie or credential, at most 10 KiB in 5 s, at most 10 at once per process for programs with a row and 10 for others, one per address; an address that failed is left alone for 10 s.
+- **M2.** The document is fetched from a public address on port 443, with no redirect, proxy, cookie or credential, at most 10 KiB in 5 s, at most 10 at once per process for programs that ever got a token and 10 for others, one per address; an address that failed is left alone for 10 s.
 
 ### Refresh family
 

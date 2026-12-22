@@ -1,11 +1,12 @@
 import { Resolver as DnsResolver } from "node:dns/promises";
 import https from "node:https";
-import { pinnedLookup, type Resolver, resolveTarget, WebhookTargetError } from "../webhooks/ssrf.js";
+import type { LookupFunction } from "node:net";
+import { type Resolver, resolveTarget, WebhookTargetError } from "../webhooks/ssrf.js";
 
 // One GET of a small public document whose address a stranger chose. The same
 // rules as a webhook's call (src/webhooks/ssrf.ts): https only, the host
 // resolved once, every address it resolves to public, the connection made to
-// the address checked, no redirect followed, no proxy, no cookie or
+// an address checked, no redirect followed, no proxy, no cookie or
 // credential sent. The whole exchange has one deadline, and an answer over the
 // size limit is dropped. Only a 200's body is read.
 
@@ -31,23 +32,43 @@ export type DocumentFetcher = (url: string) => Promise<PublicDocument>;
 
 const DEADLINE_MS = 5_000;
 
+// How long the other address family is waited for once one has answered.
+const FAMILY_GRACE_MS = 300;
+
 // Asks the name servers itself, and stops when told to. dns.lookup would hold
 // one of the process's few lookup threads until it gives up on its own, so a
-// stranger's silent name server could stall every other lookup here.
-const cancellableResolver =
-  (signal: AbortSignal): Resolver =>
+// stranger's silent name server could stall every other lookup here. The hosts
+// file is not read. servers: a test's own.
+export const cancellableResolver =
+  (signal: AbortSignal, servers?: readonly string[]): Resolver =>
   async (host) => {
     const dns = new DnsResolver({ timeout: 2_000, tries: 2 });
+    if (servers) dns.setServers(servers);
     const cancel = () => dns.cancel();
     signal.addEventListener("abort", cancel, { once: true });
+    const found: Array<{ address: string; family: number }> = [];
+    const add = (family: number) => (addresses: string[]) => {
+      for (const address of addresses) found.push({ address, family });
+      return addresses.length > 0;
+    };
+    const none = () => false;
+    let grace: NodeJS.Timeout | undefined;
     try {
-      const [v4, v6] = await Promise.allSettled([dns.resolve4(host), dns.resolve6(host)]);
-      return [
-        ...(v4.status === "fulfilled" ? v4.value.map((address) => ({ address, family: 4 })) : []),
-        ...(v6.status === "fulfilled" ? v6.value.map((address) => ({ address, family: 6 })) : []),
-      ];
+      const both = [dns.resolve4(host).then(add(4), none), dns.resolve6(host).then(add(6), none)];
+      // Some name servers answer for one family and never for the other.
+      const oneIsEnough = new Promise<void>((resolve) => {
+        for (const family of both) {
+          void family.then((any) => {
+            if (any) grace ??= setTimeout(resolve, FAMILY_GRACE_MS);
+          });
+        }
+      });
+      await Promise.race([Promise.all(both), oneIsEnough]);
+      return [...found];
     } finally {
+      clearTimeout(grace);
       signal.removeEventListener("abort", cancel);
+      dns.cancel();
     }
   };
 
@@ -76,21 +97,30 @@ async function exchange(
   options: { maxBytes: number; resolve?: Resolver },
   signal: AbortSignal,
 ): Promise<PublicDocument> {
-  const target = await resolveTarget(
-    url,
-    { allowHttp: false, allowedCidrs: [] },
-    options.resolve ?? cancellableResolver(signal),
-  ).catch((err: unknown) => {
+  let addresses: Array<{ address: string; family: number }> = [];
+  const resolveHost = options.resolve ?? cancellableResolver(signal);
+  const target = await resolveTarget(url, { allowHttp: false, allowedCidrs: [] }, async (host) => {
+    addresses = await resolveHost(host);
+    return addresses;
+  }).catch((err: unknown) => {
     if (!(err instanceof WebhookTargetError)) throw err;
     throw new DocumentFetchError(err.message, /did not resolve$/.test(err.message));
   });
+  // Every address was checked, so Node may try each in turn: a host with both
+  // families is reached from a network that has only one (net's own default,
+  // autoSelectFamily, asks for them all).
+  const lookup: LookupFunction = (_host, opts, cb) => {
+    if ((opts as { all?: boolean }).all) {
+      (cb as unknown as (e: null, a: typeof addresses) => void)(null, addresses);
+    } else cb(null, target.address, target.family);
+  };
   return new Promise((resolve, reject) => {
     const failed = (err: Error) => reject(new DocumentFetchError(err.message, true));
     const req = https.request(
       target.url,
       {
         method: "GET",
-        lookup: pinnedLookup(target),
+        lookup,
         headers: { accept: "application/json", "user-agent": "olliefms-server" },
         agent: false,
         signal,

@@ -30,7 +30,7 @@ import { OIDC_SCOPES } from "./grant.js";
 //   server's own and is on IDP_CIMD_HOSTS when that is set;
 // - fetched through src/http/publicDocument.ts: public addresses only, no
 //   redirect, 5 seconds, 10 KiB; at most FETCHES_AT_ONCE at a time for programs
-//   not seen before and as many for those known, one per address, and an
+//   nobody has signed in with and as many for those in use, one per address, and an
 //   address that failed is left alone for 10 seconds;
 // - behind the authorize route's per-network limit;
 // - at most NEW_PER_HOUR new rows an hour and LIVE_MAX in all per tenant, with
@@ -39,7 +39,7 @@ import { OIDC_SCOPES } from "./grant.js";
 // Accepted, as for dynamic registration: with any host allowed, a few networks
 // can spend the hourly budget and keep programs not seen before from
 // connecting, or hold the fetches of new ones with hosts that never answer.
-// Those already known are not affected, and IDP_CIMD_HOSTS ends it.
+// Those in use are not affected, and IDP_CIMD_HOSTS ends it.
 
 export const METADATA_MAX_BYTES = 10 * 1024;
 export const METADATA_NEW_PER_HOUR = 60;
@@ -97,9 +97,15 @@ export function metadataAllowed(idp: IdpConfig, clientId: string): boolean {
 
 export type ClientDocument = { name: string | null; redirectUris: string[] };
 
-// Something in a name that reads as a host ("claude.ai", "x by claude．ai"): on
-// the page it would pass for the one host that is known to be true.
-const HOST_LIKE = /[\p{L}\p{N}]\s*[.\u3002\u2024]\s*\p{L}{2,}|:\/\//u;
+// Something in a name that reads as a host ("claude.ai", "x by claude·ai"): on
+// the page it could pass for the one host that is known to be true. Marks are
+// dropped and what looks like a full stop is read as one. A full stop before a
+// space ends a word ("Acme Inc. Assistant").
+const DOTS =
+  /[\u00B7\u0387\u06D4\u0701\u0702\u1390\u2022\u2024\u2027\u2219\u22C5\u2E31\u2E33\u3002\u30FB\uA4F8\uA60E\uFF61\uFF65]/gu;
+export const readsAsHost = (name: string): boolean =>
+  HOST_LIKE.test(name.normalize("NFKD").replace(/\p{M}/gu, "").replace(DOTS, "."));
+const HOST_LIKE = /[\p{L}\p{N}]\.\p{L}{2,}|\d+\.\d+\.\d+\.\d+|:\/\//u;
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((v) => typeof v === "string");
@@ -172,7 +178,7 @@ export function parseClientDocument(
     given.length <= NAME_MAX &&
     !UNSAFE_NAME.test(given) &&
     !refusedInvisible(given) &&
-    !HOST_LIKE.test(given.normalize("NFKC"));
+    !readsAsHost(given);
   return { ok: true, document: { name: usable ? given : null, redirectUris: [...new Set(redirectUris)] } };
 }
 
@@ -186,6 +192,7 @@ export function ttlSeconds(cacheControl: string): number {
   return maxAge === undefined ? DEFAULT_TTL_S : Math.min(MAX_TTL_S, Math.max(MIN_TTL_S, Number(maxAge)));
 }
 
+type Pool = "used" | "new";
 type Fetched =
   | { kind: "document"; body: string; ttlS: number }
   | { kind: "temporary"; reason: string }
@@ -194,9 +201,9 @@ type Fetched =
 // The documents, fetched. One per process: what is out there is the same for
 // every tenant.
 function documentSource(fetcher: DocumentFetcher, now: () => number) {
-  // By address; known programs apart, so that hosts that never answer, which
-  // anyone can name, do not keep them waiting.
-  const pools = { known: new Map<string, Promise<Fetched>>(), new: new Map<string, Promise<Fetched>>() };
+  // By address; those for programs in use counted apart, so that hosts that
+  // never answer, which anyone can name, do not keep them waiting.
+  const running = new Map<string, { pool: Pool; result: Promise<Fetched> }>();
   const failed = new Map<string, { until: number; result: Fetched }>();
 
   const read = async (clientId: string): Promise<Fetched> => {
@@ -218,14 +225,13 @@ function documentSource(fetcher: DocumentFetcher, now: () => number) {
     return { kind: "document", body: res.body, ttlS: ttlSeconds(res.cacheControl) };
   };
 
-  return (clientId: string, pool: keyof typeof pools): Promise<Fetched> => {
-    const running = pools[pool];
+  return (clientId: string, pool: Pool): Promise<Fetched> => {
     const before = failed.get(clientId);
     if (before && before.until > now()) return Promise.resolve(before.result);
     failed.delete(clientId);
     const already = running.get(clientId);
-    if (already) return already;
-    if (running.size >= FETCHES_AT_ONCE) {
+    if (already) return already.result;
+    if ([...running.values()].filter((r) => r.pool === pool).length >= FETCHES_AT_ONCE) {
       return Promise.resolve({ kind: "temporary", reason: "too many documents being fetched" });
     }
     const fetching = read(clientId)
@@ -238,7 +244,7 @@ function documentSource(fetcher: DocumentFetcher, now: () => number) {
         return result;
       })
       .finally(() => running.delete(clientId));
-    running.set(clientId, fetching);
+    running.set(clientId, { pool, result: fetching });
     return fetching;
   };
 }
@@ -296,7 +302,12 @@ export function metadataClients(deps: {
       if (own.some((u) => u.hostname === new URL(clientId).hostname))
         return "metadata client: this server's own host";
       const [row] = await db
-        .select({ disabled: oauthClient.disabled, expiresAt: oauthClient.metadataExpiresAt })
+        .select({
+          disabled: oauthClient.disabled,
+          expiresAt: oauthClient.metadataExpiresAt,
+          // Set by a first token, so by someone who allowed it.
+          lastUsedAt: oauthClient.lastUsedAt,
+        })
         .from(oauthClient)
         .where(eq(oauthClient.clientId, clientId));
       // Disabled by an administrator: the route says so, and nothing is fetched.
@@ -307,7 +318,7 @@ export function metadataClients(deps: {
       if (full !== null) return full;
       let result: Fetched | { kind: "client"; document: ClientDocument; ttlS: number } = await fetched(
         clientId,
-        row ? "known" : "new",
+        row?.lastUsedAt ? "used" : "new",
       );
       if (result.kind === "document") {
         const parsed = parseClientDocument(

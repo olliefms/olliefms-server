@@ -102,7 +102,8 @@ refresh; boot writes one `idp cimd scopes` audit row when it changed any.
 - **Outbound:** HTTPS on port 443 to the program's host, resolved by this server
   and connected to directly. `HTTPS_PROXY` is not used, since the server must
   itself check that the address is a public one. Private and local addresses
-  are always refused, and no redirect is followed. If egress is filtered, open
+  are always refused, and no redirect is followed. The name is looked up at the
+  configured name servers; the hosts file is not read. If egress is filtered, open
   it to the hosts you listed (`claude.ai`).
 - **When it is fetched:** at a program's first sign-in and once what is known has
   expired: as long as the document's `Cache-Control` says, between 5 minutes and
@@ -113,8 +114,8 @@ refresh; boot writes one `idp cimd scopes` audit row when it changed any.
   that never got a token is forgotten after 7 days (a day when full), one unused
   after 90; a disabled one never is. With any host allowed, someone can use up
   the hour's 60, or name hosts that never answer (10 documents are fetched at a
-  time), which keeps out new programs but not known ones. A list of hosts
-  prevents that.
+  time), which keeps out new programs but not those someone already uses. A list of
+  hosts prevents that.
 - **Several instances and tenants:** programs are kept in the database, per
   tenant: a program disabled in one is not in another. The settings hold for
   the whole server.

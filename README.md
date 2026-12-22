@@ -1890,7 +1890,8 @@ answer with `Access-Control-Allow-Origin`, errors and event streams included,
 and expose `WWW-Authenticate`, `Retry-After`, `Location` and `Content-Disposition`
 (a download's file name). A preflight needs no token, allows `GET`,
 `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE` with `Authorization`, `Content-Type`,
-`Idempotency-Key` and `Last-Event-ID`, and may be cached for 10 minutes. An
+`Idempotency-Key`, `Last-Event-ID` and `MCP-Protocol-Version`, and may be cached
+for 10 minutes. An
 origin that is not listed gets no CORS header, so its browser blocks the
 answer. Credentials are never allowed: send the token in `Authorization`, not a
 cookie. CORS grants no access of its own; every request is still authorized.

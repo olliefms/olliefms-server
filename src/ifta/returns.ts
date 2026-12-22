@@ -626,9 +626,14 @@ export type FilingInput = {
   notes?: string | null | undefined;
 };
 
-const dollars = (v: number | null | undefined) => (v === undefined || v === null ? null : v.toFixed(2));
+const dollars = (v: number | null | undefined) =>
+  v === undefined || v === null ? null : v.toFixed(2).replace(/^-0\.00$/, "0.00");
 
 const addYears = (day: string, n: number) => `${Number(day.slice(0, 4)) + n}${day.slice(4)}`;
+
+// What makes two filings the same: the figures as stored, less the warnings,
+// whose words change with a release or a truck's unit number.
+const filedPart = ({ warnings: _, ...figures }: ReturnFigures) => JSON.parse(JSON.stringify(figures));
 
 // Files the live draft for a quarter: the next version, frozen.
 export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: FilingInput, now = new Date()) {
@@ -660,7 +665,7 @@ export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: Fil
   if (
     latest &&
     latest.filedOn === input.filedOn &&
-    isDeepStrictEqual(latest.figures, JSON.parse(JSON.stringify(figures)))
+    isDeepStrictEqual(filedPart(latest.figures as ReturnFigures), filedPart(figures))
   )
     throw iftaState(
       `Version ${latest.version} already records this filing: change that version to correct its confirmation, amount paid or notes`,

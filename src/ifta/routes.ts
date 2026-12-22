@@ -979,7 +979,7 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       200,
       async (tx, current) => {
         const row = await updateFiling(tx, current, q, p.version, input);
-        return row ? presentFiling(current, row) : undefined;
+        return row ? (presentFiling(current, row) ?? {}) : undefined;
       },
       () => notFound("No such filing"),
     );

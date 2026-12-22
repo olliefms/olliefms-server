@@ -169,7 +169,7 @@ PDF of that version prints the corrected confirmation number.
 A filing is refused (409 `ifta-state`) while a jurisdiction on the return
 has no rate loaded, while the return says `recomputing` (some of its miles
 are waiting to be worked out again; try later), and when it would repeat the latest version exactly
-(same day, same figures). `filedOn` must be after the quarter and not in the
+(same day, same figures, whatever the warnings). `filedOn` must be after the quarter and not in the
 future, and a quarter older than the 52-month record period can't be filed
 (400). While a filing reads its figures, the `ifta.distance` job waits, so
 with `recomputing` a filing never freezes half a recompute.

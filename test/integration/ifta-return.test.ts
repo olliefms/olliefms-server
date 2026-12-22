@@ -1,6 +1,7 @@
 import { inflateRawSync } from "node:zlib";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import {
   events,
   getTenantSetting,
@@ -257,6 +258,20 @@ describe("the return", () => {
       409,
       "ifta-state",
     );
+    // Still the same filing when only a warning reads differently now.
+    const stored = and(eq(iftaReturn.quarter, "2026-Q3"), eq(iftaReturn.version, 1));
+    const [was] = await t.db.select().from(iftaReturn).where(stored);
+    const figures = was?.figures as Rec;
+    await t.db
+      .update(iftaReturn)
+      .set({ figures: { ...figures, warnings: [{ code: "jumps", message: "older words" }] } })
+      .where(stored);
+    await refused(
+      send(owner, "POST", "/v1/ifta/returns/2026-Q3/filings", { filedOn: "2026-10-20" }),
+      409,
+      "ifta-state",
+    );
+    await t.db.update(iftaReturn).set({ figures }).where(stored);
     // Too old to file, and a quarter with no rates loaded.
     await refused(
       send(owner, "POST", "/v1/ifta/returns/2020-Q1/filings", { filedOn: "2020-05-01" }),
@@ -348,6 +363,10 @@ describe("the return", () => {
     // The other version and the return's status did not move.
     expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3/filings/2"))).toEqual(second);
     expect((await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"))).status).toBe("filed");
+    // ifta:write alone is shown nothing of a filing someone else recorded.
+    const writer = (await accessTokenFor(t, "ir-safety", [SCOPE.iftaWrite])).headers;
+    await refused(send(writer, "GET", path), 403, "insufficient_scope");
+    expect(await ok(send(writer, "PATCH", path, {}))).toEqual({});
     await refused(send(owner, "PATCH", path, { filedOn: "2026-10-21" }), 400, "validation");
     await refused(send(owner, "PATCH", path, { figures: {} }), 400, "validation");
     await refused(

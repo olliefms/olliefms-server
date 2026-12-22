@@ -184,9 +184,10 @@ export const outputAccess = (p: SignedIn) => ({
   expenses: hasScope(p.scopes, SCOPE.expensesRead),
 });
 
-// A filing: to ifta:read, and to ifta:write (who just recorded it).
+// A filing: to ifta:read, and to the one who recorded it with ifta:write
+// alone. Correcting someone else's shows such a caller nothing of it.
 export const presentFiling = (p: SignedIn, row: FilingRow) =>
-  mayReadIfta(p) || hasScope(p.scopes, SCOPE.iftaWrite)
+  mayReadIfta(p) || (hasScope(p.scopes, SCOPE.iftaWrite) && row.filedBy === p.principalId)
     ? {
         id: row.id,
         quarter: row.quarter,

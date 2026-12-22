@@ -84,6 +84,7 @@ describe("token validity", () => {
       subject: "alice",
       clientId: "fleet-web",
       scopes: ["events:read"],
+      issuedAt: new Date(Math.floor(START / 1000) * 1000),
       expiresAt: new Date((Math.floor(START / 1000) + 900) * 1000),
       profile: { email: undefined, emailVerified: undefined, preferredUsername: undefined, name: undefined },
     });
@@ -108,6 +109,7 @@ describe("token validity", () => {
     expect(Object.keys(token).sort()).toEqual([
       "clientId",
       "expiresAt",
+      "issuedAt",
       "issuer",
       "profile",
       "scopes",

@@ -14,6 +14,7 @@ import { fromWire } from "./prefix.js";
 import { DEVICE_ISSUER } from "./provisioning.js";
 import type { RevokedCounts } from "./revokeUser.js";
 import { type Scope, scopeDef } from "./scopes.js";
+import { endPushSubscriptions } from "./signedOut.js";
 
 // changed: the principal was relinked while this ran, so nothing was judged.
 // device-revoked: enabling the principal of a revoked device, which stays revoked.
@@ -143,7 +144,11 @@ export async function setPrincipalStatus(tx: Tx, request: StatusRequest): Promis
   if (standing.lastActiveOwner) throw new StatusRefused("last-owner");
   const updated = row.status === status ? row : await setStatus(tx, row.id, status);
   if (!updated) throw new StatusRefused("not-found");
-  if (!user) return { principal: updated, revoked: null };
+  if (!user) {
+    // Its sign-ins are the external issuer's to end; its push subscriptions are ours.
+    if (signOut) await endPushSubscriptions(tx, { principalId: row.id });
+    return { principal: updated, revoked: null };
+  }
   const revoked = signOut
     ? await revokeUserCredentials(tx, user.id, { consents: status === "disabled" })
     : { sessions: 0, refreshTokens: 0 };

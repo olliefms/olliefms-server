@@ -118,7 +118,7 @@ export async function fanout(db: Db, deps: FanoutDeps, n: Payload): Promise<numb
           for (const sub of subs.filter((x) => x.principalId === principalId)) {
             await enqueue(t, {
               kind: PUSH_JOB,
-              payload: { notificationId: row.id, subscriptionId: sub.id },
+              payload: { notificationId: row.id, subscriptionId: sub.id, unlessRead: wants.inApp },
               maxAttempts: PUSH_MAX_ATTEMPTS,
             });
           }

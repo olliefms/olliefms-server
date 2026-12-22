@@ -29,6 +29,9 @@ export const principal = pgTable(
     email: text("email"),
     emailVerified: boolean("email_verified").notNull().default(false),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    // When they were last signed out everywhere. An access token issued before
+    // it may still have minutes to run, but registers no push subscription.
+    signedOutAt: timestamp("signed_out_at", { withTimezone: true }),
     // Own preferences (decision ME1, PATCH /v1/me). Null: not set. A time
     // zone is an IANA name; the server falls back to the home terminal's zone,
     // then the company's. The API itself always answers in UTC and miles.

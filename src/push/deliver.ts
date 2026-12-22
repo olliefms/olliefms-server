@@ -1,12 +1,12 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import * as webpush from "web-push";
 import type { NotificationsConfig } from "../config.js";
 import type { Db } from "../db/client.js";
-import { notification, principal, pushSubscription } from "../db/schema/index.js";
+import { notification, notificationSetting, principal, pushSubscription } from "../db/schema/index.js";
 import { type JobHandler, RetryableJobError } from "../jobs/runner.js";
 import { type Entitlement, stillReceives } from "../notifications/audience.js";
-import { notificationType } from "../notifications/catalog.js";
 import { PUSH_JOB, PUSH_MAX_ATTEMPTS } from "../notifications/fanout.js";
+import { wordingOf } from "../notifications/wording.js";
 import { pushEndpointAllowed, vapidKeys } from "./keys.js";
 
 // One notification to one Web Push subscription (RFC 8030, encrypted per RFC
@@ -15,17 +15,16 @@ import { pushEndpointAllowed, vapidKeys } from "./keys.js";
 // What a push message carries: enough to show it and open the app. Anything
 // more is fetched with the app's own token.
 export function pushMessage(row: typeof notification.$inferSelect) {
-  const def = notificationType(row.type);
-  const entity = { kind: row.entityKind ?? "", id: row.entityId ?? "" };
+  const { title, body, path, urgency } = wordingOf(row);
   return {
     id: row.id,
     type: row.type,
-    title: def ? def.title(row.payload) : row.type,
-    body: def ? def.body(row.payload) : "",
-    path: def ? def.path(entity, row.payload) : "/",
+    title,
+    body,
+    path,
     entityKind: row.entityKind,
     entityId: row.entityId,
-    urgency: def?.urgency ?? "normal",
+    urgency,
   };
 }
 
@@ -44,20 +43,35 @@ const retryAfterMs = (headers: Record<string, string | string[] | undefined> | u
   return Number.isFinite(n) && n >= 0 ? n * 1000 : undefined;
 };
 
+// unlessRead: the notification arrived unread, so one read since needs no
+// push. One that arrived already read (in-app turned off) is still pushed.
+export type PushPayload = { notificationId: number; subscriptionId: string; unlessRead?: boolean };
+
 export async function deliverPush(
   db: Db,
   config: NotificationsConfig,
-  payload: { notificationId: number; subscriptionId: string },
+  payload: PushPayload,
   send: PushSender = defaultSender,
   // Built-in mode: what a person is entitled to now.
   entitlement?: Entitlement,
 ): Promise<"sent" | "gone" | "skipped"> {
   if (!config.vapidSubject) return "skipped";
   const [found] = await db
-    .select({ n: notification, sub: pushSubscription })
+    .select({
+      n: notification,
+      sub: pushSubscription,
+      wanted: sql<boolean>`coalesce(${notificationSetting.push}, true)`,
+    })
     .from(notification)
     .innerJoin(pushSubscription, eq(pushSubscription.principalId, notification.recipientPrincipalId))
     .innerJoin(principal, eq(principal.id, notification.recipientPrincipalId))
+    .leftJoin(
+      notificationSetting,
+      and(
+        eq(notificationSetting.principalId, notification.recipientPrincipalId),
+        eq(notificationSetting.type, notification.type),
+      ),
+    )
     .where(
       and(
         eq(notification.id, payload.notificationId),
@@ -67,6 +81,9 @@ export async function deliverPush(
     );
   // The subscription was removed, or the recipient disabled: nothing to send.
   if (!found) return "skipped";
+  // Judged at each try, so also on a retry: push turned off for the type, or
+  // the notification read in the app, since it was queued.
+  if (!found.wanted || (payload.unlessRead && found.n.readAt !== null)) return "skipped";
   if (!pushEndpointAllowed(found.sub.endpoint, config.pushAllowedHosts)) return "skipped";
   const receives = await stillReceives(
     db,
@@ -126,13 +143,7 @@ export function pushHandler(
     // 5 tries over about an hour.
     backoff: { baseMs: 60_000, capMs: 30 * 60_000 },
     async run(p) {
-      await deliverPush(
-        db,
-        config,
-        p as { notificationId: number; subscriptionId: string },
-        send,
-        entitlement,
-      );
+      await deliverPush(db, config, p as PushPayload, send, entitlement);
     },
   };
 }

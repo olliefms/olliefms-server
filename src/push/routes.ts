@@ -3,6 +3,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
 import { SCOPE } from "../core/auth/scopes.js";
+import { assertSignedInSince } from "../core/auth/signedOut.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { pushSubscription } from "../db/schema/index.js";
 import { problemResponse } from "../http/fields.js";
@@ -88,7 +89,8 @@ const subscribeRoute = classifyRoute(
     summary: "Register a browser's push subscription for the caller",
     description:
       `The endpoint must be https on a known push service. At most ${MAX_SUBSCRIPTIONS} per caller: the ` +
-      "oldest goes when another is added. The same endpoint again replaces its keys. " +
+      "oldest goes when another is added. The same endpoint again replaces its keys. Signing out everywhere " +
+      "removes them all, and an access token from before it is refused here (401 invalid_token); a client that signs out of one browser removes that browser's itself. " +
       NO_KEY,
     middleware: [requireScope(SCOPE.notificationsWrite), refuseIdempotencyKey(NO_KEY)],
     request: { body: { content: { "application/json": { schema: SubscribeBody } }, required: true } },
@@ -169,6 +171,7 @@ export function mountPushRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       );
     const userAgent = c.req.header("user-agent")?.slice(0, 300) ?? null;
     const row = await deps.db.transaction(async (tx) => {
+      await assertSignedInSince(tx, p);
       // An endpoint belongs to one browser profile: registering it again (for
       // this caller or another who signed in there) moves it.
       const [saved] = await tx

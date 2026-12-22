@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
 import { hasScope, SCOPE, type Scope } from "../core/auth/scopes.js";
+import { assertSignedInSince } from "../core/auth/signedOut.js";
 import type { AppDeps } from "../core/http/deps.js";
 import type { Tx } from "../db/client.js";
 import { problemResponse } from "../http/fields.js";
@@ -350,6 +351,8 @@ export function mountWebhookRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     config: { isolationLevel: "read committed" } as const,
     current: async (tx: Tx) => {
       const current = await currentAuthority(tx, deps.builtin, p);
+      // A webhook outlives the token that made it, as a push subscription does.
+      if (scope === SCOPE.webhooksWrite) await assertSignedInSince(tx, p);
       assertStillHolds(current, scope, c.get("scopePrefix"));
       return current;
     },

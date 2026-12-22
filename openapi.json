@@ -478,6 +478,22 @@
             "type": "object",
             "additionalProperties": {}
           },
+          "title": {
+            "type": "string",
+            "description": "What it says, in the words its push message has (US English)"
+          },
+          "body": {
+            "type": "string",
+            "description": "A line more; may be empty"
+          },
+          "path": {
+            "type": "string",
+            "description": "The app route to open"
+          },
+          "urgency": {
+            "type": "string",
+            "enum": ["high", "normal"]
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -491,7 +507,20 @@
             "description": "The event that caused it, if one did"
           }
         },
-        "required": ["id", "type", "entityKind", "entityId", "payload", "createdAt", "readAt", "causeEventId"]
+        "required": [
+          "id",
+          "type",
+          "entityKind",
+          "entityId",
+          "payload",
+          "title",
+          "body",
+          "path",
+          "urgency",
+          "createdAt",
+          "readAt",
+          "causeEventId"
+        ]
       },
       "NotificationSetting": {
         "type": "object",
@@ -22614,7 +22643,7 @@
         "tags": ["idp"],
         "operationId": "idp.users.signOut",
         "summary": "Sign a user out everywhere",
-        "description": "For a lost phone. Ends every session and refresh token of the user, and deletes the one-time links issued to them. The account stays active, and its password, passkeys and consents stay, so the user can sign in again: if somebody else may be able to, first set a new password and remove the lost device's passkey, then sign out. An access token already issued works until it expires (15 minutes by default); to cut the user off at once, disable the account. Truck devices are not affected. Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. Accepts Idempotency-Key.",
+        "description": "For a lost phone. Ends every session and refresh token of the user, and deletes their push subscriptions and the one-time links issued to them. The account stays active, and its password, passkeys and consents stay, so the user can sign in again: if somebody else may be able to, first set a new password and remove the lost device's passkey, then sign out. An access token already issued works until it expires (15 minutes by default); to cut the user off at once, disable the account. Truck devices are not affected. Needs users:write, and the caller's scopes must cover every scope the account holds before and after the change (403 insufficient_scope naming the first missing): an owner's account needs system:admin, and granting or removing the owner role needs it too. A caller may change its own account under the same rule. Accepts Idempotency-Key.",
         "parameters": [
           {
             "schema": {
@@ -26950,7 +26979,7 @@
       "get": {
         "tags": ["notifications"],
         "operationId": "notifications.list",
-        "summary": "List the caller's own notifications, oldest first",
+        "summary": "List the caller's own notifications, oldest or newest first",
         "parameters": [
           {
             "schema": {
@@ -26969,6 +26998,18 @@
             },
             "required": false,
             "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["oldest", "newest"],
+              "default": "oldest",
+              "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from.",
+            "name": "order",
             "in": "query"
           },
           {
@@ -27263,6 +27304,161 @@
                     },
                     "detail": {
                       "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:notifications:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:notifications:write"]
+      }
+    },
+    "/v1/notifications/read": {
+      "post": {
+        "tags": ["notifications"],
+        "operationId": "notifications.markAllRead",
+        "summary": "Mark the caller's own notifications read, up to one",
+        "description": "Sets readAt on every unread notification of the caller's whose id is upTo or lower, whatever page it is on. One that arrives meanwhile has a higher id and stays unread. A retry is safe as it is and marks nothing more. An Idempotency-Key is refused with 400: the response is never recorded for a replay, and none is needed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "upTo": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The id of the newest notification the person was shown. Any later one stays unread"
+                  }
+                },
+                "required": ["upTo"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "How many were unread and are now read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "marked": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": ["marked"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad upTo, or an Idempotency-Key (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": ["type", "title", "status"]
@@ -27920,7 +28116,7 @@
         "tags": ["notifications"],
         "operationId": "push.subscribe",
         "summary": "Register a browser's push subscription for the caller",
-        "description": "The endpoint must be https on a known push service. At most 10 per caller: the oldest goes when another is added. The same endpoint again replaces its keys. An Idempotency-Key is refused with 400: registering the same endpoint again is safe as it is.",
+        "description": "The endpoint must be https on a known push service. At most 10 per caller: the oldest goes when another is added. The same endpoint again replaces its keys. Signing out everywhere removes them all, and an access token from before it is refused here (401 invalid_token); a client that signs out of one browser removes that browser's itself. An Idempotency-Key is refused with 400: registering the same endpoint again is safe as it is.",
         "requestBody": {
           "required": true,
           "content": {
@@ -42371,7 +42567,7 @@
         "tags": ["me"],
         "operationId": "me.signOutEverywhere",
         "summary": "Sign out of OllieFMS on every device",
-        "description": "Built-in sign-in only. Ends every session, refresh token and one-time link of yours, as `olliefms user sessions revoke` does. Access tokens already issued last until they expire (15 minutes by default). Truck devices are not affected. With an external identity provider this route does not exist: sign out there.",
+        "description": "Built-in sign-in only. Ends every session, refresh token and one-time link of yours, and removes your push subscriptions, as `olliefms user sessions revoke` does. Access tokens already issued last until they expire (15 minutes by default). Truck devices are not affected. With an external identity provider this route does not exist: sign out there.",
         "responses": {
           "200": {
             "description": "What was ended",

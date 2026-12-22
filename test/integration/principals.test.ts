@@ -49,6 +49,7 @@ describe("the principal table", () => {
       "language",
       "lastSeenAt",
       "name",
+      "signedOutAt",
       "status",
       "subject",
       "timeZone",

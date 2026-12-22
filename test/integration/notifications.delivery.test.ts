@@ -1,5 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { SignedIn } from "../../src/core/auth/principal.js";
+import { assertSignedInSince, endPushSubscriptions } from "../../src/core/auth/signedOut.js";
 import { user } from "../../src/db/schema/auth.js";
 import {
   driver as driverTable,
@@ -171,6 +173,10 @@ type Note = {
   type: string;
   readAt: string | null;
   payload: Record<string, unknown>;
+  title: string;
+  body: string;
+  path: string;
+  urgency: string;
   causeEventId: number | null;
 };
 async function notesOf(h: H, type?: string): Promise<Note[]> {
@@ -422,12 +428,153 @@ describe("web push", () => {
     const message = JSON.parse(pushed[0]?.body ?? "{}") as { title: string; path: string };
     expect(message.title).toMatch(/New trip/);
     expect(message.path).toContain(dispatched.id);
+    // The list says it in the same words.
+    const listed = (await notesOf(driverUser, "trip.dispatched")).find(
+      (x) => x.payload.tripId === dispatched.id,
+    );
+    const { title, body, path, urgency } = listed as Note;
+    expect(message).toMatchObject({ title, body, path, urgency });
     pushAnswer = 410;
     await cancel(dispatched.id);
     await drain();
     expect(pushed).toHaveLength(2);
     expect(
       await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, driverPrincipalId)),
+    ).toEqual([]);
+  });
+
+  it("skips a push read in the app meanwhile, or whose type was turned off", async () => {
+    const keys = {
+      p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+      auth: "tBHItJI5svbpez7KI4CCXg",
+    };
+    const setting = (set: Record<string, boolean>) =>
+      ok(
+        send(driverUser, "PUT", "/v1/me/notification-settings", {
+          items: [{ type: "trip.dispatched", ...set }],
+        }),
+      );
+    await ok(
+      send(driverUser, "POST", "/v1/push/subscriptions", { endpoint: `${PUSH_ENDPOINT}skip`, keys }),
+      201,
+    );
+    // Runs the fanout only, so the push waits in the queue.
+    const queue = async () => {
+      const dispatched = await trip();
+      const [raised] = await t.db.select().from(job).where(eq(job.kind, "notifications.fanout"));
+      await fanoutHandler(t.db, { config: t.config.notifications }).run(
+        raised?.payload as never,
+        {} as never,
+      );
+      await t.db.delete(job).where(eq(job.kind, "notifications.fanout"));
+      const note = (await notesOf(driverUser, "trip.dispatched")).find(
+        (x) => x.payload.tripId === dispatched.id,
+      );
+      return { tripId: dispatched.id, id: note?.id as number };
+    };
+    const done = async (tripId: string) => {
+      await cancel(tripId);
+      await drain();
+      pushed.length = 0;
+    };
+
+    const read = await queue();
+    await ok(send(driverUser, "POST", "/v1/notifications/read", { upTo: read.id }));
+    await drain();
+    expect(pushed).toEqual([]);
+    await done(read.tripId);
+
+    const off = await queue();
+    await setting({ push: false });
+    await drain();
+    expect(pushed).toEqual([]);
+    await setting({ push: true });
+    await done(off.tripId);
+
+    // In-app off: it arrives already read, which is no reason to skip its push.
+    await setting({ inApp: false });
+    const quiet = await queue();
+    await drain();
+    expect(pushed).toHaveLength(1);
+    await setting({ inApp: true });
+    await done(quiet.tripId);
+  });
+
+  it("signing out everywhere removes the subscriptions, and an old token adds none back", async () => {
+    const keys = {
+      p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM",
+      auth: "tBHItJI5svbpez7KI4CCXg",
+    };
+    const register = (h: H, name: string) =>
+      send(h, "POST", "/v1/push/subscriptions", { endpoint: `${PUSH_ENDPOINT}${name}`, keys });
+    const of = (id: string) =>
+      t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, id));
+    await createUser(t, { username: "nd-lost", password: PASSWORD, roles: ["dispatcher"] });
+    const lost = (await accessTokenFor(t, "nd-lost")).headers;
+    const lostId = (await ok(send(lost, "GET", "/v1/me"))).id as string;
+    await ok(register(lost, "lost"), 201);
+    await ok(register(owner, "kept"), 201);
+    const [kept] = await t.db
+      .select({ id: principal.id })
+      .from(principal)
+      .where(eq(principal.username, "nd-owner"));
+    expect(await of(lostId)).toHaveLength(1);
+    await ok(send(lost, "POST", "/v1/me/sign-out-everywhere"));
+    expect(await of(lostId)).toEqual([]);
+    expect(await of(kept?.id as string)).toHaveLength(1);
+    // Its access token still has minutes to run.
+    await ok(send(lost, "GET", "/v1/notifications"));
+    await refused(register(lost, "lost"), 401, "invalid_token");
+    await refused(send(lost, "POST", "/v1/webhooks", { url: HOOK_URL }), 401, "invalid_token");
+    // A new sign-in, a second later, registers again.
+    await new Promise((r) => setTimeout(r, 1100));
+    const back = (await accessTokenFor(t, "nd-lost")).headers;
+    await ok(register(back, "lost"), 201);
+
+    // The administrator's ways do the same.
+    const run = await cli(t, ["user", "sessions", "revoke", "nd-lost", "--json"]);
+    expect(run.code, run.stderr).toBe(0);
+    expect(await of(lostId)).toEqual([]);
+    const plant = () =>
+      t.db
+        .insert(pushSubscription)
+        .values({ principalId: lostId, endpoint: `${PUSH_ENDPOINT}planted`, p256dh: "x", auth: "x" });
+    for (const command of [
+      ["principal", "disable", lostId],
+      ["principal", "enable", lostId],
+      ["principal", "unlink", lostId],
+      // Unlinked now, so no user behind it: as a principal of an external issuer.
+      ["principal", "disable", lostId],
+    ]) {
+      await plant();
+      const did = await cli(t, [...command, "--json"]);
+      expect(did.code, did.stderr).toBe(0);
+      expect(await of(lostId), command.join(" ")).toEqual([]);
+    }
+    await t.db.delete(pushSubscription).where(eq(pushSubscription.principalId, kept?.id as string));
+  });
+
+  it("a subscription being registered while its owner is signed out does not outlive it", async () => {
+    await createUser(t, { username: "nd-race", password: PASSWORD, roles: ["dispatcher"] });
+    const raceId = (
+      await t.db.select({ id: principal.id }).from(principal).where(eq(principal.username, "nd-race"))
+    )[0]?.id as string;
+    let ended: Promise<void> | undefined;
+    await t.db.transaction(async (tx) => {
+      await assertSignedInSince(tx, {
+        kind: "token",
+        principalId: raceId,
+        issuedAt: new Date(Date.now() + 60_000),
+      } as SignedIn);
+      await tx
+        .insert(pushSubscription)
+        .values({ principalId: raceId, endpoint: `${PUSH_ENDPOINT}race`, p256dh: "x", auth: "x" });
+      ended = t.db.transaction((other) => endPushSubscriptions(other, { principalId: raceId }));
+      await new Promise((r) => setTimeout(r, 200));
+    });
+    await ended;
+    expect(
+      await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, raceId)),
     ).toEqual([]);
   });
 

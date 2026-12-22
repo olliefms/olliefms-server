@@ -14,6 +14,7 @@ import { builtinUserExists, lockBuiltinUsers } from "../auth/builtinAccount.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject, type PrincipalRecord } from "../auth/directory.js";
 import { isDevicePrincipal, StatusRefused, setPrincipalStatus } from "../auth/principalStatus.js";
 import { lockBootstrapShared, matchableIssuers, UNLINKED_ISSUER } from "../auth/provisioning.js";
+import { endPushSubscriptions } from "../auth/signedOut.js";
 import {
   configuredIssuer,
   issuerArg,
@@ -328,6 +329,8 @@ async function relinkOne(tx: Tx, row: PrincipalRecord, to: Target): Promise<Row 
       throw err;
     });
   if (!updated) throw changedMeanwhile();
+  // The old sign-in no longer reaches this principal, so nor may its push.
+  await endPushSubscriptions(tx, { principalId: row.id });
   return updated;
 }
 

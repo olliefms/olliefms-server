@@ -25,8 +25,8 @@ import { firstPartyClient } from "../helpers/tokens.js";
 // passwords, passkeys and the username limiter rows.
 const TARGET = 29;
 const LATER_PRINCIPAL_COLUMNS = {
-  add: "alter table principal add column time_zone text, add column distance_unit text, add column language text",
-  drop: "alter table principal drop column time_zone, drop column distance_unit, drop column language",
+  add: "alter table principal add column time_zone text, add column distance_unit text, add column language text, add column signed_out_at timestamptz",
+  drop: "alter table principal drop column time_zone, drop column distance_unit, drop column language, drop column signed_out_at",
 };
 
 let container: StartedPostgreSqlContainer;

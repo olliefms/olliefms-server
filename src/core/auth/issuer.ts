@@ -42,6 +42,9 @@ export type InvalidTokenReason =
   | "client not allowed"
   | "no scope claim"
   | "malformed scope claim"
+  // Not the verifier's: a route that asks for a sign-in since the last sign-out
+  // everywhere (src/core/auth/signedOut.ts).
+  | "signed out since this token was issued"
   | "invalid token";
 
 // Profile claims as the token carries them, unchecked: provisioning reads them,
@@ -60,6 +63,8 @@ export type VerifiedToken = {
   clientId: string;
   // Catalog names, prefix stripped, in catalog order. May be empty.
   scopes: Scope[];
+  // iat, when the token has one.
+  issuedAt?: Date;
   expiresAt: Date;
   profile: TokenProfile;
 };
@@ -601,6 +606,7 @@ export class IssuerVerifier {
         clientId,
         scopes: allScopes().filter((scope) => held.has(scope)),
         expiresAt,
+        ...(typeof payload.iat === "number" ? { issuedAt: new Date(payload.iat * 1000) } : {}),
         profile: {
           email: payload.email,
           emailVerified: payload.email_verified,

@@ -1,0 +1,1 @@
+ALTER TABLE "principal" ADD COLUMN "signed_out_at" timestamp with time zone;

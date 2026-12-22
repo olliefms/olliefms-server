@@ -6,12 +6,13 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../../src/db/client.js";
 import { migrationsFolderPath, runMigrations } from "../../src/db/migrate.js";
-import { DEFAULT_TENANT_ID, setFallbackTenant } from "../../src/tenancy/context.js";
+import { asSystem, DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "../../src/tenancy/context.js";
 import { asAppRole, endPool } from "../helpers/db.js";
 
 // Migration 0073 shows people by name: a display name that was only the username
 // gives way to the name the account holds. One a person chose stays.
 const TARGET = 73;
+const OTHER = "0190a0a0-0000-7000-8000-0000000000ff";
 
 let container: StartedPostgreSqlContainer;
 let pool: pg.Pool;
@@ -89,6 +90,11 @@ beforeAll(async () => {
   await external(6, "user", "Front desk", "desk", "Desk");
   await external(7, "user", "lone", "lone", null);
   await external(8, "service", "sync", "sync", "Sync robot");
+  // Another company's people too.
+  await asSystem(() =>
+    pool.query("insert into tenant (id, slug, name) values ($1, 'other', 'Other')", [OTHER]),
+  );
+  await runInTenant(OTHER, () => external(9, "user", "cy", "cy", "Cy Young"));
   await migrate();
 });
 afterAll(async () => {
@@ -103,5 +109,8 @@ describe("migration 0073", () => {
         (display_name) => ({ display_name }),
       ),
     );
+    expect(await runInTenant(OTHER, () => rows("select display_name from principal"))).toEqual([
+      { display_name: "Cy Young" },
+    ]);
   });
 });

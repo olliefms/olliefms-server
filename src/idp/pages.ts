@@ -639,7 +639,8 @@ ${scopes.map((scope) => html`<li>${scope.description} <code>${scope.name}</code>
       if (hint && (await sessionLives(hint.sid))) {
         return fail("session_invalid", "end-session: hint without its session");
       }
-      // Nothing to end: never signed in, or signed in too long ago. The client
+      // Nothing this request can end: no cookie came (a cross-site POST never
+      // carries it), or its session is over, as the hint's is. The client
       // still gets its registered address back, but not one that registered
       // itself: without the session nothing says the hint is this browser's.
       return target && client?.kind !== "dynamic" ? seeOther(target, []) : signedOutPage();

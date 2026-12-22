@@ -248,14 +248,16 @@ export function describeIssuer({
         expect(await rowsFor(subjectOf(access))).toEqual([]);
       });
 
-      it("create: makes a principal labelled with preferred_username, with the token's scopes only", async () => {
+      it("create: makes a principal labelled with the name, else preferred_username, with the token's scopes only", async () => {
         const { access } = await idp.userToken("newcomer", wireBundle("dispatcher"));
         const res = await me(access, appWith({ OIDC_PROVISIONING: "create" }));
         expect(res.status).toBe(200);
         // Userinfo may carry roles or groups; scopes are still the token's.
         expect((await res.json()).scopes).toEqual(tokenScopes(access, idp.env.OIDC_SCOPE_CLAIM));
         const [row] = await rowsFor(subjectOf(access));
-        expect(row).toMatchObject({ kind: "user", displayName: "newcomer", status: "active" });
+        expect(row).toMatchObject({ kind: "user", username: "newcomer", status: "active" });
+        // Not every provider here gives a name.
+        expect(row?.displayName).toBe(row?.name ?? "newcomer");
       });
 
       it("link-verified-email: links a local principal by a verified address, keeping its id", async () => {

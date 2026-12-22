@@ -799,9 +799,9 @@ RP-initiated logout (`src/idp/pages.ts`). Nothing is ended without the browser's
 | A valid hint, unexpired, naming (`sid`, `sub`) the session the browser's own cookie carries | forwarded to the plugin, which ends that session; 303 to a registered `post_logout_redirect_uri` (with `state`), else a signed-out page |
 | A valid hint that has expired, naming the browser's own session | the confirmation page (OpenID RP-Initiated Logout §4 accepts an expired hint) |
 | A valid hint, expired or not, naming another session than the cookie's, or a session that still lives with no IdP cookie | 400 page, nothing ended |
-| A valid hint, expired or not, whose session has ended, with no IdP session in the browser | 303 to a registered `post_logout_redirect_uri` (with `state`), else a signed-out page; a dynamic client's address never, since nothing ties the hint to this browser |
+| A valid hint, expired or not, whose session has ended, with no IdP session cookie sent | 303 to a registered `post_logout_redirect_uri` (with `state`), else a signed-out page; a dynamic client's address never, since nothing ties the hint to this browser |
 | No hint, with an IdP session | the confirmation page |
-| No hint, no IdP session | 303 to a registered `post_logout_redirect_uri` of an enabled client allowed to end sessions, else a signed-out page; nothing to end |
+| No hint, no IdP session cookie sent | 303 to a registered `post_logout_redirect_uri` of an enabled client allowed to end sessions, else a signed-out page; nothing to end |
 | A session that is not an IdP session under the IdP cookie (none exists since migration `0029`) | 400 page, cookie cleared, nothing ended |
 
 The confirmation page is ours; the plugin records what is being confirmed (the session, client and address) in its own signed cookie that lives 5 minutes. `POST /idp/oauth2/end-session/confirm` needs `Origin` and a CSRF token bound to the session; it is then forwarded, and the plugin ends the session only if it is the one its cookie recorded and the one the browser's cookie carries.

@@ -1409,7 +1409,7 @@ never saw. A dynamic client's URIs never change: there is no update, so a
 client that needs other addresses registers again. Until the signed-in user
 has consented to it, nothing is sent to its addresses: an error, `prompt=none`
 included, is our error page, and sign-out goes to its post-logout address only
-with its own ID token as `id_token_hint`. It may ask
+with its own ID token as `id_token_hint` and the session that token names. It may ask
 for the OpenID Connect scopes and `IDP_DCR_SCOPES` only, which never include
 `system:admin`, `users:write`, `devices:write`, `webhooks:write` (credentials
 or outbound effects that would outlive the grant), a deferred, a

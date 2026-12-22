@@ -753,6 +753,8 @@ describe("what device management records", () => {
       ["device revoke", "ok", "(api)", ownerId],
       ["device rotate-secret", "refused", "(api)", ownerId],
     ]);
+    // The program whose token was used, as well as whose it was.
+    for (const r of rows) expect(r.actorClientId).toEqual(expect.any(String));
     const text = JSON.stringify(rows);
     for (const value of [secret, rotated.secret, sha256Hex(secret), sha256Hex(rotated.secret)]) {
       expect(text).not.toContain(value);

@@ -1872,7 +1872,8 @@ on the host recovers.
 
 Every disable or enable call by a caller holding `users:write` writes one
 `admin_audit` row, refused calls included, with `os_user` `(api)`, the
-caller's principal id in `actor_principal_id` and, in `detail`, the kind of
+caller's principal id in `actor_principal_id`, the OAuth client whose token it
+used in `actor_client_id` and, in `detail`, the kind of
 credential it presented (`credentialKind`: `user` for a session, `token` for an
 access token); a response replayed under an `Idempotency-Key` writes none. A call refused before
 that, for no credential or no `users:write`, writes none. No event is written.

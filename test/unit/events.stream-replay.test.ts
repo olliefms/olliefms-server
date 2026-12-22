@@ -45,6 +45,7 @@ function row(id: number, entityKind: string, entityId = String(id)): EventRow {
     actorKind: "system",
     actorId: null,
     onBehalfOfUserId: null,
+    clientId: null,
     severity: "info",
     payload: {},
   };

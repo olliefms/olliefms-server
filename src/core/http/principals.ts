@@ -13,6 +13,7 @@ import { assertCanSetPrincipalStatus, type Instance, presentPrincipal } from "..
 import { assertStillHolds, currentAuthority } from "../auth/authority.js";
 import { BUILTIN_ISSUER, builtinIssuerUrl, findPrincipal } from "../auth/directory.js";
 import {
+  clientIdOf,
   errorCodeOrName,
   type PrincipalEnv,
   requireScope,
@@ -258,6 +259,7 @@ async function changeStatus(deps: AppDeps, c: Context<PrincipalEnv>, status: Pri
       target: id,
       osUser: "(api)",
       actorPrincipalId: p.principalId,
+      actorClientId: clientIdOf(p),
       result,
       detail: { ...detail, ...extra },
     });

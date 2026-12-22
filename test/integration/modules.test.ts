@@ -276,7 +276,13 @@ describe("module host", () => {
     expect(row).toMatchObject({ connectionStatus: "connected", connectionAccount: "Acme" });
     expect(row?.credentials).not.toContain("abc");
     const audit = await t.db.select().from(adminAudit).where(eq(adminAudit.command, "module connect"));
-    expect(audit.at(-1)).toMatchObject({ result: "ok", osUser: "(api)", detail: { account: "Acme" } });
+    expect(audit.at(-1)).toMatchObject({
+      result: "ok",
+      osUser: "(api)",
+      // The program that started it, though its end is a browser's redirect.
+      actorClientId: expect.any(String),
+      detail: { account: "Acme" },
+    });
 
     const foreign = await call(owner, "POST", "/v1/modules/hello/connect", {
       returnTo: "https://evil.example/x",

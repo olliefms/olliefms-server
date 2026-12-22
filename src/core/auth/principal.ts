@@ -73,6 +73,10 @@ export type Caller = { username: string | null; expiresAt: Date };
 export type SignedIn = Exclude<Principal, { kind: "anonymous" }>;
 export const isSignedIn = (p: Principal): p is SignedIn => p.kind !== "anonymous";
 
+// The OAuth client whose access token acts, for the record of a change: which
+// program it was. Null for a device, which has none.
+export const clientIdOf = (p: SignedIn): string | null => (p.kind === "token" ? p.clientId : null);
+
 // resolvePrincipal sets principal and scopePrefix, and in external mode
 // resourceMetadata, which challenges name. caller is absent for an anonymous
 // request. authError is set when a credential was presented and refused: the

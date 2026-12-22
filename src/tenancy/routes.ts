@@ -1,6 +1,13 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
-import { type AuditDraft, type AuditedCommand, isRefusal, recordAudit, recordRefusal } from "../cli/audit.js";
+import {
+  type AuditDraft,
+  type AuditedCommand,
+  apiActor,
+  isRefusal,
+  recordAudit,
+  recordRefusal,
+} from "../cli/audit.js";
 import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
 import { SCOPE, type Scope } from "../core/auth/scopes.js";
@@ -255,7 +262,7 @@ export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps
     change: (tx: Tx) => Promise<T>,
   ): Promise<T> {
     const p = caller(c);
-    const actor = { osUser: "(api)", actorPrincipalId: p.principalId };
+    const actor = apiActor(p);
     for (const { draft } of entries) draft.detail.credentialKind = p.kind;
     try {
       return await deps.db.transaction(

@@ -107,7 +107,7 @@ export async function startConnect(
   db: Db,
   host: ModuleHost,
   m: LoadedModule,
-  input: { principalId: string; returnTo: string | null; publicBaseUrl: string },
+  input: { principalId: string; clientId: string | null; returnTo: string | null; publicBaseUrl: string },
 ): Promise<{ url: string; expiresAt: Date }> {
   const flow = m.def.connect;
   if (!flow) throw new ModuleOpError("not-connectable", `${m.def.name} has no connect flow`);
@@ -119,6 +119,7 @@ export async function startConnect(
       stateHash: hashState(state),
       module: m.def.name,
       principalId: input.principalId,
+      clientId: input.clientId,
       returnTo: input.returnTo,
       expiresAt,
     });
@@ -134,7 +135,7 @@ export async function startConnect(
   return { url, expiresAt };
 }
 
-export type PendingConnect = { principalId: string; returnTo: string | null };
+export type PendingConnect = { principalId: string; clientId: string | null; returnTo: string | null };
 
 // Takes a state back: it is deleted whether or not the flow then succeeds.
 export async function takeConnectState(db: Db, m: LoadedModule, state: string): Promise<PendingConnect> {
@@ -150,7 +151,7 @@ export async function takeConnectState(db: Db, m: LoadedModule, state: string): 
     .returning();
   if (!row)
     throw new ModuleOpError("invalid-state", "The connect link is unknown, used or expired; start again");
-  return { principalId: row.principalId, returnTo: row.returnTo };
+  return { principalId: row.principalId, clientId: row.clientId, returnTo: row.returnTo };
 }
 
 // Records what the module's finish returned.

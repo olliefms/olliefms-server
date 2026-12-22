@@ -433,6 +433,10 @@
           "onBehalfOfUserId": {
             "type": ["string", "null"]
           },
+          "clientId": {
+            "type": ["string", "null"],
+            "description": "The OAuth client whose access token acted: the program, where actorId is the person or service it acted for. An https address for a program that signs in by one. Null for a device, the system, and events from before this was recorded"
+          },
           "severity": {
             "type": "string"
           },
@@ -453,6 +457,7 @@
           "actorKind",
           "actorId",
           "onBehalfOfUserId",
+          "clientId",
           "severity",
           "payload"
         ]
@@ -26882,6 +26887,18 @@
             },
             "required": false,
             "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["oldest", "newest"],
+              "default": "oldest",
+              "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from.",
+            "name": "order",
             "in": "query"
           }
         ],

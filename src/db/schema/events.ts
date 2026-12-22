@@ -16,6 +16,10 @@ export const events = pgTable(
     actorKind: text("actor_kind").notNull(),
     actorId: text("actor_id"),
     onBehalfOfUserId: uuid("on_behalf_of_user_id"),
+    // The OAuth client whose access token acted: which program, where actor_id is
+    // whom it acted for. Null without one (a device, the system) and on rows
+    // from before migration 0084. Not a foreign key: a client may be removed.
+    clientId: text("client_id"),
     severity: text("severity").notNull().default("info"),
     payload: jsonb("payload").notNull().default({}),
   },

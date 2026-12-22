@@ -116,7 +116,7 @@ default tenant; a `tenant create`, `suspend` or `resume` made with the CLI belon
 tenant, and the service-account commands above to the default tenant. As a superuser:
 
 ```sql
-select at, command, target, os_user, actor_principal_id, result, detail
+select at, command, target, os_user, actor_principal_id, actor_client_id, result, detail
 from admin_audit
 where command in ('tenant create', 'tenant suspend', 'tenant resume')
 order by at desc;

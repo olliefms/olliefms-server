@@ -75,6 +75,8 @@ export const moduleConnectState = pgTable(
     principalId: uuid("principal_id")
       .notNull()
       .references(() => principal.id),
+    // The OAuth client that started the flow, for the audit row at its end.
+    clientId: text("client_id"),
     // Where to send the browser afterwards, checked when the flow started.
     returnTo: text("return_to"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

@@ -120,6 +120,34 @@ refresh; boot writes one `idp cimd scopes` audit row when it changed any.
   tenant: a program disabled in one is not in another. The settings hold for
   the whole server.
 
+### What an agent changed
+
+A change made through an agent is its person's, and also names the program:
+
+- `GET /v1/events?entityId=<id>` gives `clientId` beside `actorId`: the
+  program's address, such as `https://claude.ai/oauth/mcp-oauth-client-metadata`,
+  where a change made in the app has the app's own client id. The event stream
+  gives it too.
+- `admin_audit` has it in `actor_client_id`, for changes to users, clients,
+  devices and settings.
+
+To list what programs known by an address changed in the last day, run this as a
+superuser. The server's own database role sees no events outside a request, so
+there it returns nothing. It reads the whole table, which may take a while on a
+large one:
+
+```sql
+select tenant_id, occurred_at, type, entity_kind, entity_id, actor_id, client_id
+from events
+where client_id like 'https://%' and occurred_at > now() - interval '1 day'
+order by id desc;
+```
+
+It is recorded from migration `0084` on; earlier rows have none. Work that follows
+later from a change, done by a job, is recorded as the system's and has none. It says whose
+token was used, which the program cannot choose, but any program on a person's
+computer can sign in under the address of another that runs there.
+
 ### When an agent cannot connect
 
 The person sees "This server could not check the application that sent you here"
@@ -141,6 +169,10 @@ server's own guide has the proxy configuration.
 
 ## Upgrading
 
+Migration `0084` adds the program to events and audit rows. It rewrites nothing,
+but needs each table to itself for a moment: if something holds one for 30
+seconds, such as a running backup, it fails and the server does not start. Start
+it again when that is done.
 Migration `0083` runs at start and changes no client; sign-in by web address
 stays off until `IDP_CIMD=on`. Going back to an earlier version after turning it
 on: turn it off and remove the clients of kind `metadata` first, since an

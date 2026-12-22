@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config.js";
@@ -189,6 +189,39 @@ describe("a sign-in by a program nobody registered", () => {
     const again = await kit.refresh(tokens.body.refresh_token as string, CLAUDE_WEB.client_id);
     expect(again.res.status).toBe(200);
     expect(fetches).toEqual([CLAUDE_WEB.client_id]);
+  });
+
+  it("leaves its address on what it changes, with its person", async () => {
+    const { tokens } = await signIn({
+      scope:
+        "openid olliefms:customers:write olliefms:customers:read olliefms:events:read olliefms:system:admin",
+    });
+    const headers = {
+      authorization: `Bearer ${tokens.body.access_token}`,
+      "content-type": "application/json",
+    };
+    const made = await t.app.request("/v1/customers", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "Acme" }),
+    });
+    expect(made.status, await made.clone().text()).toBe(201);
+    const { id } = (await made.json()) as { id: string };
+    const listed = await t.app.request(`/v1/events?entityId=${id}`, { headers });
+    expect(((await listed.json()) as { items: unknown[] }).items).toMatchObject([
+      { type: "customer.created", actorKind: "user", actorId: userId, clientId: AGENT },
+    ]);
+    await t.app.request(`/v1/idp/clients/${encodeURIComponent(CLAUDE_WEB.client_id)}/disable`, {
+      method: "POST",
+      headers,
+    });
+    const [audit] = await t.db
+      .select()
+      .from(adminAudit)
+      .where(and(eq(adminAudit.command, "idp client disable"), eq(adminAudit.actorPrincipalId, userId)))
+      .orderBy(desc(adminAudit.at))
+      .limit(1);
+    expect(audit?.actorClientId).toBe(AGENT);
   });
 
   it("works for Claude Code on a port of the moment, and says where the answer goes", async () => {

@@ -19,18 +19,6 @@ export function decodeCursor<T = Record<string, unknown>>(s: string): T {
   }
 }
 
-const eventCursorSchema = z.object({
-  id: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-});
-
-export function decodeEventCursor(s: string): { id: number } {
-  const parsed = eventCursorSchema.safeParse(decodeCursor(s));
-  if (!parsed.success) {
-    throw new Problem(400, "invalid-cursor", "Invalid Cursor", "The cursor could not be decoded");
-  }
-  return parsed.data;
-}
-
 const idCursorSchema = z.object({ id: z.string().regex(UUID_RE) });
 
 // For a list ordered by a uuid id.

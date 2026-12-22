@@ -1,5 +1,5 @@
 import { userInfo } from "node:os";
-import { errorCodeOrName } from "../core/auth/principal.js";
+import { clientIdOf, errorCodeOrName, type SignedIn } from "../core/auth/principal.js";
 import type { Db, Tx } from "../db/client.js";
 import { adminAudit } from "../db/schema/index.js";
 import { CliError } from "./errors.js";
@@ -166,8 +166,14 @@ function osUser(): string {
 }
 
 // Who acted: the OS account for the CLI; "(api)" and the caller's principal
-// for the admin API; "(server)" for what the server does on its own.
-export type AuditActor = { osUser: string; actorPrincipalId: string | null };
+// for the admin API, with the client whose token it used; "(server)" for what the server does on its own.
+export type AuditActor = { osUser: string; actorPrincipalId: string | null; actorClientId: string | null };
+
+export const apiActor = (p: SignedIn): AuditActor => ({
+  osUser: "(api)",
+  actorPrincipalId: p.principalId,
+  actorClientId: clientIdOf(p),
+});
 
 export type AuditOutcome = { result: "ok" } | { result: "refused"; refusal: string | undefined };
 
@@ -192,6 +198,7 @@ export async function recordAudit(
     target: draft.target === null ? null : safeText(draft.target),
     osUser: actor?.osUser ?? osUser(),
     actorPrincipalId: actor?.actorPrincipalId ?? null,
+    actorClientId: actor?.actorClientId ?? null,
     result: outcome.result,
     detail: outcome.result === "refused" ? { ...detail, refusal: outcome.refusal } : detail,
   });

@@ -438,6 +438,7 @@ ${options.message ? html`<p class="error" role="alert">${options.message}</p>` :
       {
         osUser: "(server)",
         actorPrincipalId: user.principalId,
+        actorClientId: null,
       },
     );
   }

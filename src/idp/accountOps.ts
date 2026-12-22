@@ -96,6 +96,16 @@ export async function disableAccount(tx: Tx, ref: string, draft: AuditDraft, gua
   return { user: updated, removed };
 }
 
+// Signed out everywhere, the account left as it is: its status, password,
+// passkeys and consents stay.
+export async function signOutAccount(tx: Tx, ref: string, draft: AuditDraft, guard: AccountGuard = none) {
+  const user = await lockUser(tx, ref, draft);
+  guard({ user, after: heldBy(user) });
+  const removed = revocation(await revokeUserCredentials(tx, user.id));
+  Object.assign(draft.detail, removed);
+  return { user, removed };
+}
+
 // A request in flight during a disable can commit a credential after it.
 // Nothing legitimate is created while a user is not active, so enable signs such
 // a user out again before they become usable. Enabling an active user removes

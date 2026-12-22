@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config.js";
@@ -321,6 +321,122 @@ describe("disable and enable", () => {
     // Put both back, through the CLI (the host's break-glass).
     for (const name of ["olive", "otto"]) expect((await cli(t, ["user", "enable", name])).code).toBe(0);
     as.olive = (await accessTokenFor(t, "olive")).headers;
+  });
+});
+
+describe("signing out", () => {
+  const live = async (id: string) => {
+    const { body } = await call("GET", `/v1/idp/users/${id}`, as.olive ?? null);
+    return { sessions: body.sessions, signIns: body.signIns };
+  };
+
+  it("counts what is signed in now, and ends all of it", async () => {
+    const id = await make("lena", ["driver"]);
+    const kit = oauthKit(t);
+    const { clientId } = await kit.client({ authMethod: "none", firstParty: true });
+    const signIn = async () => {
+      const token = await kit.issueSession(id);
+      const tokens = await kit.codeFlow({
+        cookie: kit.idpCookie(token),
+        clientId,
+        scope: "offline_access olliefms:me:read",
+      });
+      return { token, refresh: tokens.refresh_token ?? "" };
+    };
+    expect(await live(id)).toEqual({ sessions: 0, signIns: 0 });
+    const phone = await signIn();
+    const laptop = await signIn();
+    const old = await signIn();
+    // Each app stands on its session: three sign-ins, not six.
+    expect(await live(id)).toEqual({ sessions: 3, signIns: 3 });
+
+    const past = new Date(Date.now() - 60_000);
+    // Idle too long; past the absolute limit; and one whose app's grant ran out too.
+    await t.db.update(sessionTable).set({ expiresAt: past }).where(eq(sessionTable.token, phone.token));
+    await t.db
+      .update(sessionTable)
+      .set({ createdAt: new Date(Date.now() - 91 * 86_400_000) })
+      .where(eq(sessionTable.token, laptop.token));
+    const [ended] = await t.db.delete(sessionTable).where(eq(sessionTable.token, old.token)).returning();
+    expect(ended).toBeDefined();
+    expect(await live(id)).toEqual({ sessions: 0, signIns: 3 });
+    // The count is true: such an app does renew, and a used token is not one more.
+    const renewed = await kit.refresh(phone.refresh, clientId);
+    expect(renewed.res.status).toBe(200);
+    expect(await live(id)).toEqual({ sessions: 0, signIns: 3 });
+    await t.db
+      .update(oauthRefreshToken)
+      .set({ expiresAt: past })
+      .where(and(eq(oauthRefreshToken.userId, id), isNull(oauthRefreshToken.sessionId)));
+    expect(await live(id)).toEqual({ sessions: 0, signIns: 2 });
+    await kit.issueSession(id);
+    expect(await live(id)).toEqual({ sessions: 1, signIns: 3 });
+
+    const { result, rows } = await auditDuring(t, () =>
+      call("POST", `/v1/idp/users/${id}/sign-out`, as.fiona ?? null),
+    );
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ user: { id, status: "active" }, revoked: { sessions: 3 } });
+    expect(rows).toEqual([
+      expect.objectContaining({
+        command: "user sessions revoke",
+        target: id,
+        osUser: "(api)",
+        actorPrincipalId: ids.fiona,
+        result: "ok",
+        detail: expect.objectContaining({ userId: id, credentialKind: "token" }),
+      }),
+    ]);
+    expect(await live(id)).toEqual({ sessions: 0, signIns: 0 });
+    expect((await kit.refresh(String(renewed.body.refresh_token), clientId)).res.status).toBe(400);
+    // The account still works.
+    expect((await signIn()).refresh).not.toBe("");
+  });
+
+  it("follows the dominance rule, and lets a caller sign itself out", async () => {
+    const path = (id: string | undefined) => `/v1/idp/users/${id}/sign-out`;
+    const owner = await call("POST", path(ids.olive), as.fiona ?? null);
+    expect(owner.status).toBe(403);
+    expect(owner.body.requiredScope).toMatch(/^olliefms:/);
+    expect((await call("POST", path(ids.drew), as.dan ?? null)).status).toBe(403);
+    expect((await call("POST", path("nobody"), as.olive ?? null)).status).toBe(404);
+    const self = await make("selma", ["fleet_manager"]);
+    const { headers } = await accessTokenFor(t, "selma");
+    const done = await call("POST", path(self), headers, undefined, { "idempotency-key": "out-1" });
+    expect(done.status).toBe(200);
+    expect(done.body.revoked).toMatchObject({ sessions: 1 });
+    expect(await live(self)).toEqual({ sessions: 0, signIns: 0 });
+    // A retry replays the answer and leaves a sign-in made since alone.
+    await oauthKit(t).issueSession(self);
+    const again = await call("POST", path(self), headers, undefined, { "idempotency-key": "out-1" });
+    expect(again.body).toEqual(done.body);
+    expect(await live(self)).toEqual({ sessions: 1, signIns: 1 });
+  });
+
+  it("leaves out a grant that lost offline_access once its session is over", async () => {
+    const id = await make("nora", ["driver"]);
+    const kit = oauthKit(t);
+    const { clientId } = await kit.client({ authMethod: "none", firstParty: true });
+    const token = await kit.issueSession(id);
+    const first = await kit.codeFlow({
+      cookie: kit.idpCookie(token),
+      clientId,
+      scope: "offline_access olliefms:me:read",
+    });
+    const refresh = (value: unknown) =>
+      kit.tokenRequest({
+        grant_type: "refresh_token",
+        refresh_token: String(value),
+        client_id: clientId,
+        scope: "olliefms:me:read",
+      });
+    const narrowed = await refresh(first.refresh_token);
+    expect(narrowed.res.status).toBe(200);
+    expect(narrowed.body.refresh_token).toBeDefined();
+    expect(await live(id)).toEqual({ sessions: 1, signIns: 1 });
+    await t.db.delete(sessionTable).where(eq(sessionTable.token, token));
+    expect(await live(id)).toEqual({ sessions: 0, signIns: 0 });
+    expect((await refresh(narrowed.body.refresh_token)).res.status).toBe(400);
   });
 });
 

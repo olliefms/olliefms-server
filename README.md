@@ -341,6 +341,19 @@ its next request and end its streams within a heartbeat. `password set` and
 `sessions revoke` end the sessions and refresh tokens, not access tokens
 already issued.
 
+For a lost phone, sign the user out everywhere: `olliefms user sessions revoke
+<user>` or `POST /v1/idp/users/{id}/sign-out` (`users:write`, the same rules as
+every change to a user). The account stays active and keeps its password,
+passkeys and consents. If whoever has the phone could sign in again, first set a
+new password and remove the phone's passkey (`user passkey reset` removes them
+all), and sign out last: removing a passkey ends no session. `user show` and `GET
+/v1/idp/users/{id}` then say whether anybody is still signed in: `sessions`
+counts the browsers signed in now, and `signIns` those and every app
+sign-in that can still renew its access although the session it was made in is over
+(an app that signed in twice counts twice). Both
+leave out what has run out. `signIns` 0 means signed in nowhere, once the last
+access token has expired.
+
 ## Machine access
 
 There are no API keys. An integration uses a service account: an OAuth client
@@ -1484,7 +1497,7 @@ described in `/openapi.json` under the `idp` tag.
 
 - `/v1/idp/users`: list and read need `users:read`. Creating a user, disabling
   or enabling one (both the user's status and its principal's, unlike
-  `/v1/principals/{id}/disable`), replacing roles or extra scopes, setting a
+  `/v1/principals/{id}/disable`), signing one out everywhere, replacing roles or extra scopes, setting a
   password and issuing a one-time link need `users:write`, and the caller must
   hold every scope the user holds before and after the change: an owner's
   account, and giving or taking the owner role, need `system:admin`, and nobody

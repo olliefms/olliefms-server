@@ -96,6 +96,7 @@ export type AccountView = {
   hasPassword?: boolean;
   passkeys?: number;
   sessions?: number;
+  signIns?: number;
 };
 
 const SHOWN = fields<AccountView>()(
@@ -117,6 +118,7 @@ const SHOWN = fields<AccountView>()(
   "hasPassword",
   "passkeys",
   "sessions",
+  "signIns",
 );
 const NOTHING = fields<AccountView>()();
 

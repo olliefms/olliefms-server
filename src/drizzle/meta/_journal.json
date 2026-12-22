@@ -519,6 +519,13 @@
       "when": 1797919691235,
       "tag": "0073_principal_display_name",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797922019616,
+      "tag": "0074_list_window_indexes",
+      "breakpoints": true
     }
   ]
 }

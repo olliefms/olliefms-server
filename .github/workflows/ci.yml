@@ -51,8 +51,9 @@ jobs:
       # `--omit=dev` does not mark an installed root devDependency as
       # extraneous. It omits that dependency, so typescript and
       # `@biomejs/biome` on disk would not change the JSON or the exit code.
-      # node inside the image reads the image's package.json and fails if any
-      # devDependency directory exists under /app/node_modules. GATE_IMAGE
+      # scripts/image/check-dev-dependencies.ts, run by node inside the image,
+      # reads the image's package.json and fails if a devDependency is installed
+      # that the lockfile's production tree does not need too. GATE_IMAGE
       # overrides the tag so a local proof can run this same script. CI
       # leaves it unset (`olliefms-server:ci`).
       - name: Runtime image has no dev tooling
@@ -101,38 +102,10 @@ jobs:
           fi
           rm -f "$broken"
           # --omit=dev hides installed devDependencies instead of marking them
-          # extraneous. Fail if any of those directories is on disk.
-          if ! docker run --rm -i --user root --entrypoint node "$image" --input-type=module <<'EOF'
-          import fs from "node:fs";
-
-          let pkg;
-          try {
-            pkg = JSON.parse(fs.readFileSync("/app/package.json", "utf8"));
-          } catch (error) {
-            console.error(`cannot read /app/package.json: ${error.message}`);
-            process.exit(1);
-          }
-          const dev = pkg.devDependencies;
-          if (!dev || typeof dev !== "object" || Array.isArray(dev)) {
-            console.error("package.json devDependencies is missing or not an object");
-            process.exit(1);
-          }
-          const hits = [];
-          for (const name of Object.keys(dev)) {
-            if (name.includes("..") || name.startsWith("/") || name.includes("\\")) {
-              console.error(`unsafe devDependency name: ${name}`);
-              process.exit(1);
-            }
-            const dir = `/app/node_modules/${name}`;
-            if (fs.existsSync(dir)) hits.push(dir);
-          }
-          if (hits.length > 0) {
-            console.error("runtime image contains installed devDependencies:");
-            for (const hit of hits.sort()) console.error(hit);
-            process.exit(1);
-          }
-          EOF
-          then
+          # extraneous. Fail if one production does not need is on disk.
+          if ! docker run --rm --user root --entrypoint node \
+            -v "$PWD/scripts/image:/gate/image:ro" -v "$PWD/package-lock.json:/gate/package-lock.json:ro" \
+            "$image" /gate/image/check-dev-dependencies.ts /app /gate/package-lock.json; then
             echo "devDependency check failed" >&2
             status=1
           fi
@@ -227,4 +200,27 @@ jobs:
           if [ "$status" -ne 0 ]; then
             exit "$status"
           fi
-          echo "runtime image has no dev tooling; no broken symlinks; no installed devDependencies; npm ls --omit=dev and npm ls --omit=dev --all passed; no extraneous packages"
+          echo "runtime image has no dev tooling; no broken symlinks; no leaked devDependencies; npm ls --omit=dev and npm ls --omit=dev --all passed; no extraneous packages"
+      # The size goes in the job summary, next to main's, and in an artifact.
+      # Main's last size is kept in the actions cache, which a pull request can
+      # read and a run on main replaces. A cache that has lapsed only drops the
+      # comparison.
+      - uses: actions/cache/restore@v6
+        with:
+          path: image-size-main.json
+          key: image-size-main-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: image-size-main-
+      - name: Image size
+        run: |
+          set -euo pipefail
+          node scripts/image/size.ts olliefms-server:ci "$GITHUB_SHA" image-size.json image-size-main.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with: { name: image-size, path: image-size.json }
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: cp image-size.json image-size-main.json
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: image-size-main.json
+          key: image-size-main-${{ github.run_id }}-${{ github.run_attempt }}

@@ -15,6 +15,7 @@ import type { FacilityIssue } from "../facilities/hours.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { formatInZone } from "../loads/time.js";
 import { type PayRates, payRatesOf } from "../pay/rates.js";
+import type { Suggestion } from "../routing/legs.js";
 import { closedAtEta, stopIssues } from "../trips/site.js";
 import { TRIP_KIND, type TripDriver, type TripRecord, type TripStopRecord } from "../trips/store.js";
 import { fields, internal, present } from "./present.js";
@@ -24,7 +25,8 @@ import type { FieldSet } from "./types.js";
 // Who may see trips, and what of a trip is shown. trips:read reaches every
 // trip, trips:read:self the trips the caller drives (or, for a truck device,
 // its truck's). Everyone reached sees the trip, its equipment and its driver
-// notes; the office notes need trips:read itself, and the pay rates and the
+// notes; the office notes and the suggested miles, which nobody has agreed to
+// yet, need trips:read itself, and the pay rates and the
 // pay worked out from them need pay:read. The stops show with stops:read, or
 // stops:read:self on the caller's own trip. A load's stop on a trip shows the
 // load's number and special instructions; its reference and notes need
@@ -117,6 +119,7 @@ export type TripView = {
   previousTripId: string | null;
   loadedMiles: number | null;
   deadheadMiles: number | null;
+  suggestedMiles: Suggestion | null;
   notes: string | null;
   internalNotes: string | null;
   payRates: PayRates;
@@ -155,7 +158,7 @@ const BASE = fields<TripView>()(
   "createdAt",
   "updatedAt",
 );
-const OFFICE = fields<TripView>()("internalNotes");
+const OFFICE = fields<TripView>()("internalNotes", "suggestedMiles");
 const PAY = fields<TripView>()("payRates", "pay");
 const REVENUE = fields<TripView>()("loadRevenue");
 
@@ -479,7 +482,7 @@ function stopView(s: TripStopRecord, office: boolean): TripStopView {
   };
 }
 
-function viewOf(row: TripRecord, office: boolean): TripView {
+function viewOf(row: TripRecord, office: boolean, suggested: Suggestion | null = null): TripView {
   return {
     id: row.id,
     tripNumber: row.tripNumber,
@@ -490,6 +493,7 @@ function viewOf(row: TripRecord, office: boolean): TripView {
     previousTripId: row.previousTripId,
     loadedMiles: row.loadedMiles === null ? null : Number(row.loadedMiles),
     deadheadMiles: row.deadheadMiles === null ? null : Number(row.deadheadMiles),
+    suggestedMiles: suggested,
     notes: row.notes,
     internalNotes: row.internalNotes,
     payRates: payRatesOf(row),
@@ -523,8 +527,16 @@ function viewOf(row: TripRecord, office: boolean): TripView {
 }
 
 // stopsOnly: just the stops, for GET /v1/trips/{id}/stops.
-export const presentTrip = (p: SignedIn, row: TripRecord, opts: { stopsOnly?: boolean } = {}) =>
-  present(internal(viewOf(row, hasScope(p.scopes, SCOPE.loadsRead))), tripFieldMask(p, row, opts.stopsOnly));
+// suggested: the miles worked out by the routing service (src/routing/).
+export const presentTrip = (
+  p: SignedIn,
+  row: TripRecord,
+  opts: { stopsOnly?: boolean; suggested?: Suggestion | null } = {},
+) =>
+  present(
+    internal(viewOf(row, hasScope(p.scopes, SCOPE.loadsRead), opts.suggested)),
+    tripFieldMask(p, row, opts.stopsOnly),
+  );
 
 // A trip's events go to whoever reaches the trip: they name its drivers and
 // truck after the write (payload.owners). Old and new values

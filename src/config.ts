@@ -586,6 +586,14 @@ function geocodingConfig(env: NodeJS.ProcessEnv) {
   };
 }
 
+// Suggested trip miles (src/routing/). Null with VALHALLA_URL unset, the
+// default: no routing service is asked, and no stop's location leaves the
+// server for one.
+function routingConfig(env: NodeJS.ProcessEnv) {
+  if (!isSet(env.VALHALLA_URL)) return null;
+  return { valhallaUrl: serviceUrl("VALHALLA_URL", env.VALHALLA_URL, "") };
+}
+
 // A whole number in a range, or the default when unset.
 function wholeIn(name: string, value: string | undefined, min: number, max: number, def: number): number {
   if (!isSet(value)) return def;
@@ -973,12 +981,13 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     // instance's runner stopped: jobs wait for an instance that runs one.
     jobs: onOff("JOBS", env.JOBS),
     // How many delivery jobs (push, webhooks) this instance runs at once. The
-    // geocode and default lanes run one each.
+    // geocode, routing and default lanes run one each.
     jobDeliveryConcurrency: wholeIn("JOBS_DELIVERY_CONCURRENCY", env.JOBS_DELIVERY_CONCURRENCY, 1, 64, 8),
     // Open event and notification streams one principal may hold on this
     // instance (src/events/sse.ts); one more is refused with 429.
     streamsPerPrincipal: wholeIn("STREAMS_PER_PRINCIPAL", env.STREAMS_PER_PRINCIPAL, 1, 100, 5),
     geocoding: geocodingConfig(env),
+    routing: routingConfig(env),
     positions: positionsConfig(env),
     documents: documentsConfig(env),
     notifications: notificationsConfig(env),

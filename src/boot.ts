@@ -33,6 +33,8 @@ import {
 import { geofenceHandler } from "./positions/geofence.js";
 import { pruneHandler, queuePrune } from "./positions/prune.js";
 import { pushHandler } from "./push/deliver.js";
+import { queueRouteTick, routeHandler, routeTickHandler } from "./routing/job.js";
+import { valhallaRouter } from "./routing/valhalla.js";
 import { DEFAULT_TENANT_ID, runInTenant, setFallbackTenant } from "./tenancy/context.js";
 import { moduleTenancy, singleTenant } from "./tenancy/provider.js";
 import { BYPASS_REFUSAL, BYPASS_WARNING, rowSecurityBypassed } from "./tenancy/rls.js";
@@ -52,6 +54,13 @@ export function jobHandlers(
 ): JobHandler[] {
   const handlers: JobHandler[] = [];
   if (config.geocoding) handlers.push(facilityGeocodeHandler(db, defaultGeocoder(config.geocoding, version)));
+  if (config.routing) {
+    const router = valhallaRouter({
+      baseUrl: config.routing.valhallaUrl,
+      userAgent: `olliefms-server/${version}`,
+    });
+    handlers.push(routeHandler(db, router), routeTickHandler(db, opts.wake));
+  }
   const n = config.notifications;
   const builtin = opts.builtin;
   const entitlement: Entitlement | undefined = builtin && ((tx, id) => builtin.entitlement(tx, id));
@@ -186,6 +195,8 @@ export async function boot(
   await queueTrackingTick(db);
   // Every minute: money records that changed are posted to the ledger.
   await queueAccountingTick(db);
+  // Every minute, with a routing service: miles still to ask for.
+  if (config.routing) await queueRouteTick(db);
   const jobs = createJobRunner({
     db,
     handlers: jobHandlers(db, config, version, {

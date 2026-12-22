@@ -18250,10 +18250,58 @@
           },
           "loadedMiles": {
             "type": ["number", "null"],
-            "description": "As entered; nothing recomputes it"
+            "description": "As entered; nothing recomputes it. Pay and reports count these miles only"
           },
           "deadheadMiles": {
-            "type": ["number", "null"]
+            "type": ["number", "null"],
+            "description": "As entered, like loadedMiles"
+          },
+          "suggestedMiles": {
+            "type": ["object", "null"],
+            "properties": {
+              "loaded": {
+                "type": ["number", "null"],
+                "description": "With freight aboard. Null while a leg that counts toward it is not known"
+              },
+              "deadhead": {
+                "type": ["number", "null"],
+                "description": "With none aboard: from where the trip before ended to the first stop, and between or after loads. Null while one of those legs is not known"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["ready", "pending", "incomplete"],
+                "description": "ready: both are known. pending: the routing service has yet to answer for a leg; read the trip again shortly. incomplete: a leg can't be routed (issues)"
+              },
+              "issues": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["no_previous_trip", "no_coordinates", "no_route"]
+                },
+                "description": "no_previous_trip: where the truck comes from is not known, so neither is deadhead; name the trip this one follows. no_coordinates: a facility has none. no_route: no truck route joins two stops"
+              },
+              "legs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "stopId": {
+                      "type": "string"
+                    },
+                    "miles": {
+                      "type": ["number", "null"]
+                    },
+                    "loaded": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["stopId", "miles", "loaded"]
+                },
+                "description": "The drive to each stop not skipped, in order"
+              }
+            },
+            "required": ["loaded", "deadhead", "status", "issues", "legs"],
+            "description": "Truck-route miles from the server's routing service, worked out from the stops each time the trip is read. Never entered by itself: to accept them, PATCH loadedMiles and deadheadMiles with the numbers shown. Null with fewer than two stops, when the server has no routing service, and on a trip closed before they were known. With trips:read only."
           },
           "notes": {
             "type": ["string", "null"],

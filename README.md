@@ -174,7 +174,7 @@ signing anyone in or out.
 Scopes are the names in `docs/scopes.md`, alone or with the configured
 `OIDC_SCOPE_PREFIX`. `system:admin` comes only with the `owner` role.
 `users:write` needs `--allow-privileged`. Scopes marked backlog, held by
-nobody, or for service accounts only cannot be granted.
+nobody, for service accounts only or for the operator only cannot be granted.
 
 ### Roles
 
@@ -184,7 +184,7 @@ in `docs/scopes.md`.
 
 | Role | For | Holds |
 |---|---|---|
-| `owner` | The account that owns the instance | Everything a person can hold, including `system:admin` |
+| `owner` | The person who administers the company | Everything a person can hold, including `system:admin` |
 | `fleet_manager` | Running the fleet | The owner's bundle without `system:admin` |
 | `dispatcher` | Planning and running loads and trips | Loads, invoicing, customers, trips, drivers and equipment, expenses and their review; no delete, pay, user or settlement scope |
 | `billing` | Accounts receivable and driver pay | Reading loads (and trips, to see deliveries), invoicing, revenue lines and customers, reading expenses to bill them back, and driver settlements; no driver, equipment or pay-rate changes |
@@ -196,6 +196,13 @@ dedicated biller `billing` instead of `dispatcher`. Owners and fleet managers
 hold every scope the other roles do, so either can create and change billing
 and safety accounts. With an external identity provider, create the same roles
 there and map their scopes as `docs/identity-providers.md` shows.
+
+`system:admin` administers one company: its settings, email, brand, modules,
+clients and owners. What reaches the whole server (adding or suspending
+tenants) is the operator's: the CLI on the host, or the separate
+`instance:read` and `instance:write` scopes, which no role holds.
+[docs/operations/operator-access.md](docs/operations/operator-access.md) lists
+who controls what.
 
 ### Principals
 
@@ -746,7 +753,8 @@ only. Settings, with their defaults:
 | `POSITION_HOURLY_LIMIT` | `20000` | Points stored per hour from one truck device or driver's app, then 429; `0` for no limit. Service accounts are not limited |
 
 The three geofence settings are the instance's values; a tenant may set its own
-(`olliefms tenant settings set`, docs/operations/tenancy.md).
+(`PATCH /v1/settings/fleet` or `olliefms tenant settings set`,
+docs/operations/tenancy.md).
 
 The geofence and pruning are background jobs, so some instance needs
 `JOBS=on`. Migration 0041 marks every actual time already recorded as
@@ -1342,7 +1350,9 @@ olliefms idp service-account delete <client>
 
 `--scope` takes catalog names only, short or prefixed: no wildcard, no `all`,
 no OpenID Connect scope, and no deferred (backlog) or retired scope.
-`system:admin` and `users:write` need `--allow-privileged`. The secret is
+`system:admin`, `users:write` and the operator's `instance:read` and
+`instance:write` ([operator access](docs/operations/operator-access.md)) need
+`--allow-privileged`. The secret is
 printed once and only its hash is stored; the audit row holds neither the
 secret nor the description. The account gets a token with
 `POST {IDP_ISSUER}/oauth2/token`, `grant_type=client_credentials`,
@@ -1369,7 +1379,8 @@ account cannot disable or delete itself over HTTP.
 Over HTTP, `POST /v1/idp/clients` with `"kind": "service"` does the same
 (`system:admin`), and the caller must hold every scope it gives the account
 except a service-account-only one such as `positions:write`, so a narrowed
-token cannot make an account wider than itself. The same rule applies to
+token cannot make an account wider than itself. The operator's `instance:*`
+scopes are never given over HTTP (422 `operator-scope`). The same rule applies to
 disabling, enabling, rotating and deleting one over HTTP, and to
 `/v1/principals/{id}/disable|enable` on its principal.
 
@@ -2003,6 +2014,12 @@ several tenants: [docs/operations/tenancy.md](docs/operations/tenancy.md)
 ("Database role") has the steps. The admin CLI works in the default tenant
 unless `--tenant SLUG` or `OLLIE_TENANT` names another, and `olliefms tenant
 list|create|suspend|resume` manages tenants.
+
+Since the split of administration (#78) `system:admin` is documented as what it
+is, one company's administrator, and `instance:read` and `instance:write` are
+new scopes for the server's operator. No migration, and nobody gains or loses
+access:
+[docs/operations/operator-access.md](docs/operations/operator-access.md#upgrading).
 
 ## Development
 

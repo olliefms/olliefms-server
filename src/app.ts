@@ -81,6 +81,7 @@ import { mountSettlementRoutes } from "./settlements/routes.js";
 import { mountSystemRoutes } from "./system/routes.js";
 import { currentTenantId } from "./tenancy/context.js";
 import { singleTenant, tenantMiddleware } from "./tenancy/provider.js";
+import { mountTenancyRoutes } from "./tenancy/routes.js";
 import { setInstanceTunablesFrom } from "./tenancy/settings.js";
 import { tenantAddressKey, tenantConfig } from "./tenancy/urls.js";
 import { mountTerminalRoutes } from "./terminals/routes.js";
@@ -409,6 +410,7 @@ export function buildApp(given: AppDeps) {
   mountPrincipalAdmin(app, bound);
   mountModuleRoutes(app, bound);
   mountEmailRoutes(app, bound);
+  mountTenancyRoutes(app, bound);
   mountBrandAssets(app, bound);
   mountTrackingRoutes(app, bound);
   mountTerminalRoutes(app, bound);

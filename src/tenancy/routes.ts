@@ -1,0 +1,376 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Context } from "hono";
+import { type AuditDraft, type AuditedCommand, isRefusal, recordAudit, recordRefusal } from "../cli/audit.js";
+import { assertStillHolds, currentAuthority } from "../core/auth/authority.js";
+import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
+import { SCOPE, type Scope } from "../core/auth/scopes.js";
+import type { AppDeps } from "../core/http/deps.js";
+import type { Tx } from "../db/client.js";
+import { problemResponse, singleLine } from "../http/fields.js";
+import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import { forbidden, notFound, Problem } from "../http/problems.js";
+import { classifyRoute } from "../policy/credentials.js";
+import { addTenant, changeTenantStatus, parseBaseUrl, TENANT_NAME_MAX } from "./ops.js";
+import {
+  clearTunable,
+  describeTunables,
+  forgetTunables,
+  parseTunable,
+  storeTunable,
+  TENANT_TUNABLES,
+  TUNABLE_NAMES,
+  type TunableName,
+} from "./settings.js";
+import { findTenantBySlug, pageTenants, TENANT_SLUG_RE, type TenantRow } from "./store.js";
+
+// The two sides of administration (docs/operations/operator-access.md):
+//
+// - a company's own fleet settings, /v1/settings/fleet, for its administrator
+//   (system:admin), who reaches that tenant only;
+// - the list of tenants, /v1/instance/tenants, for the server's operator
+//   (instance:read and instance:write), who reaches every tenant's entry here
+//   and no tenant's records.
+//
+// The operator's scopes count only in the default tenant (scopesHere), so these
+// routes answer 403 on any other tenant's address. The tenant table has no
+// row-level security, so nothing here runs as the system. Writes judge the
+// caller's authority now and write an admin_audit row (os_user "(api)") in the
+// caller's own tenant, under the CLI's command names, and never an event.
+
+const FleetSetting = z
+  .object({
+    name: z.enum(TUNABLE_NAMES as [TunableName, ...TunableName[]]),
+    summary: z.string(),
+    own: z.string().nullable().openapi({ description: "The company's own value; null follows the server's" }),
+    server: z.string().openapi({ description: "The server's value" }),
+    effective: z.string().openapi({ description: "The value in use: own, else the server's" }),
+  })
+  .openapi("FleetSetting");
+const FleetSettings = z.object({ settings: z.array(FleetSetting) });
+
+const FleetSettingsPatch = z
+  .object(
+    Object.fromEntries(
+      TUNABLE_NAMES.map((name) => [
+        name,
+        z
+          .string()
+          .max(200)
+          .nullable()
+          .optional()
+          .openapi({
+            description: `${TENANT_TUNABLES[name].summary}. null follows the server's value again`,
+          }),
+      ]),
+    ) as Record<TunableName, z.ZodOptional<z.ZodNullable<z.ZodString>>>,
+  )
+  .strict()
+  .openapi("FleetSettingsPatch");
+
+const Tenant = z
+  .object({
+    id: z.string().uuid(),
+    slug: z.string(),
+    name: z.string(),
+    status: z.enum(["active", "suspended"]),
+    baseUrl: z.string().nullable().openapi({ description: "null: the server's PUBLIC_BASE_URL" }),
+    createdAt: z.string().datetime(),
+  })
+  .openapi("InstanceTenant");
+
+const TenantCreate = z
+  .object({
+    slug: z.string().regex(TENANT_SLUG_RE).openapi({
+      description:
+        "1 to 63 lowercase letters, digits and hyphens, not starting or ending with one. Never changes",
+    }),
+    name: singleLine(TENANT_NAME_MAX),
+    baseUrl: z.string().max(2000).nullable().optional().openapi({
+      description: "An https URL with no credentials, query or fragment. Never changes",
+    }),
+  })
+  .strict()
+  .openapi("InstanceTenantCreate");
+
+const scoped = (scope: Scope) => ({ kind: "scoped", scopes: [scope] }) as const;
+const json = (schema: z.ZodTypeAny, description: string) => ({
+  description,
+  content: { "application/json": { schema } },
+});
+const body = (schema: z.ZodTypeAny) => ({
+  body: { content: { "application/json": { schema } }, required: true },
+});
+const slugParam = z.object({ slug: z.string() });
+
+const getFleet = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/settings/fleet",
+    tags: ["settings"],
+    operationId: "settings.fleet.get",
+    summary: "The company's fleet settings: its own value, the server's, and the one in use",
+    middleware: [requireScope(SCOPE.systemAdmin)],
+    responses: { 200: json(FleetSettings, "Every setting") },
+  }),
+  scoped(SCOPE.systemAdmin),
+);
+const patchFleet = classifyRoute(
+  createRoute({
+    method: "patch",
+    path: "/v1/settings/fleet",
+    tags: ["settings"],
+    operationId: "settings.fleet.update",
+    summary: "Change the company's fleet settings",
+    description:
+      "Changes the settings named, all or none; null goes back to the server's value. Every server process " +
+      "uses a change within ten seconds. Audited.",
+    middleware: [requireScope(SCOPE.systemAdmin)],
+    request: body(FleetSettingsPatch),
+    responses: {
+      200: json(FleetSettings, "Every setting, after the change"),
+      400: problemResponse("An unknown setting, or a value that is not allowed (validation)"),
+    },
+  }),
+  scoped(SCOPE.systemAdmin),
+);
+
+const listRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/instance/tenants",
+    tags: ["instance"],
+    operationId: "instance.tenants.list",
+    summary: "The tenants this server serves",
+    description: "For the server's operator, at the default tenant's address only.",
+    middleware: [requireScope(SCOPE.instanceRead)],
+    request: { query: listParamsSchema },
+    responses: {
+      200: json(z.object({ items: z.array(Tenant), nextCursor: z.string().nullable() }), "In id order"),
+    },
+  }),
+  scoped(SCOPE.instanceRead),
+);
+const getRoute = classifyRoute(
+  createRoute({
+    method: "get",
+    path: "/v1/instance/tenants/{slug}",
+    tags: ["instance"],
+    operationId: "instance.tenants.get",
+    summary: "One tenant",
+    middleware: [requireScope(SCOPE.instanceRead)],
+    request: { params: slugParam },
+    responses: { 200: json(Tenant, "The tenant"), 404: problemResponse("No such tenant") },
+  }),
+  scoped(SCOPE.instanceRead),
+);
+const createTenantRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/instance/tenants",
+    tags: ["instance"],
+    operationId: "instance.tenants.create",
+    summary: "Add a tenant",
+    description:
+      "An empty fleet with no users: its first owner is made on the server's host with olliefms --tenant " +
+      "<slug> create-owner. Served over HTTP only when a module maps an address to it. A repeat with the same " +
+      "slug is 409. Audited.",
+    middleware: [requireScope(SCOPE.instanceWrite)],
+    request: body(TenantCreate),
+    responses: {
+      201: json(Tenant, "Added"),
+      400: problemResponse("A bad slug, name or base URL (validation)"),
+      409: problemResponse("A tenant has that slug (tenant-exists)"),
+    },
+  }),
+  scoped(SCOPE.instanceWrite),
+);
+const suspension = (method: "put" | "delete") =>
+  classifyRoute(
+    createRoute({
+      method,
+      path: "/v1/instance/tenants/{slug}/suspension",
+      tags: ["instance"],
+      operationId: method === "put" ? "instance.tenants.suspend" : "instance.tenants.resume",
+      summary: method === "put" ? "Suspend a tenant" : "Resume a suspended tenant",
+      description:
+        method === "put"
+          ? "Its requests answer 403 tenant-suspended within ten seconds and its jobs wait. Nothing is " +
+            "deleted. Suspending a suspended tenant changes nothing. Audited."
+          : "Its requests and jobs run again. Resuming an active tenant changes nothing. Audited.",
+      middleware: [requireScope(SCOPE.instanceWrite)],
+      request: { params: slugParam },
+      responses: {
+        200: json(Tenant, "The tenant, after the change"),
+        404: problemResponse("No such tenant"),
+        ...(method === "put"
+          ? { 409: problemResponse("The default tenant cannot be suspended (default-tenant)") }
+          : {}),
+      },
+    }),
+    scoped(SCOPE.instanceWrite),
+  );
+
+const badInput = (detail: string) => new Problem(400, "validation", "Validation Failed", detail);
+
+// A person or a service. A device administers nothing, whatever it holds.
+const caller = (c: Context<PrincipalEnv>): SignedIn => {
+  const p = c.get("principal");
+  if (p.kind === "anonymous") throw signInRequired(c);
+  if (p.kind === "device") throw forbidden("A device credential cannot administer the server or a company");
+  return p;
+};
+
+const present = (t: TenantRow) => ({
+  id: t.id,
+  slug: t.slug,
+  name: t.name,
+  status: t.status,
+  baseUrl: t.baseUrl,
+  createdAt: t.createdAt.toISOString(),
+});
+
+const presentFleet = (rows: Awaited<ReturnType<typeof describeTunables>>) => ({
+  settings: rows.map((r) => ({
+    name: r.name,
+    summary: r.summary,
+    own: r.value,
+    server: r.instance,
+    effective: r.value ?? r.instance,
+  })),
+});
+
+type Entry = { command: AuditedCommand; draft: AuditDraft };
+
+export function mountTenancyRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
+  // One write: the caller's authority now, the change and an admin_audit row for
+  // each entry in one transaction; a refusal recorded after the rollback.
+  async function adminWrite<T>(
+    c: Context<PrincipalEnv>,
+    scope: Scope,
+    entries: readonly Entry[],
+    change: (tx: Tx) => Promise<T>,
+  ): Promise<T> {
+    const p = caller(c);
+    const actor = { osUser: "(api)", actorPrincipalId: p.principalId };
+    for (const { draft } of entries) draft.detail.credentialKind = p.kind;
+    try {
+      return await deps.db.transaction(
+        async (tx) => {
+          const current = await currentAuthority(tx, deps.builtin, p);
+          assertStillHolds(current, scope, c.get("scopePrefix"));
+          const out = await change(tx);
+          for (const { command, draft } of entries)
+            await recordAudit(tx, command, draft, { result: "ok" }, actor);
+          return out;
+        },
+        { isolationLevel: "read committed" },
+      );
+    } catch (err) {
+      const problem =
+        err instanceof Problem
+          ? err
+          : isRefusal(err)
+            ? err.code === "not_found"
+              ? notFound("Tenant not found")
+              : new Problem(409, err.reason ?? "conflict", "Conflict", err.message)
+            : null;
+      if (!problem) throw err;
+      for (const { command, draft } of entries)
+        await recordRefusal(deps.db, command, draft, problem.slug, actor);
+      throw problem;
+    }
+  }
+
+  app.openapi(getFleet, async (c) => {
+    caller(c);
+    return c.json(presentFleet(await describeTunables(deps.db)), 200);
+  });
+
+  app.openapi(patchFleet, async (c) => {
+    const input = c.req.valid("json") as Partial<Record<TunableName, string | null>>;
+    // In catalog order, so two changes at once lock the rows in the same order.
+    const changes = TUNABLE_NAMES.flatMap((name) => {
+      const raw = input[name];
+      if (raw === undefined) return [];
+      if (raw === null) return [{ name, stored: null as string | null }];
+      const parsed = parseTunable(name, raw);
+      if (typeof parsed === "string") throw badInput(`${name}: ${parsed}`);
+      return [{ name, stored: parsed.stored as string | null }];
+    });
+    const entries = changes.map(
+      ({ name, stored }): Entry =>
+        stored === null
+          ? { command: "tenant settings unset", draft: { target: name, detail: { setting: name } } }
+          : {
+              command: "tenant settings set",
+              draft: { target: name, detail: { setting: name, value: stored } },
+            },
+    );
+    const rows = await adminWrite(c, SCOPE.systemAdmin, entries, async (tx) => {
+      for (const { name, stored } of changes) {
+        if (stored === null) await clearTunable(tx, name);
+        else await storeTunable(tx, name, stored);
+      }
+      return describeTunables(tx);
+    });
+    // Again now that it is committed: a read in between kept the old values.
+    forgetTunables();
+    return c.json(presentFleet(rows), 200);
+  });
+
+  app.openapi(listRoute, async (c) => {
+    caller(c);
+    const { limit, cursor } = c.req.valid("query");
+    const rows = await pageTenants(deps.db, {
+      limit,
+      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+    });
+    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    return c.json({ items: items.map(present), nextCursor }, 200);
+  });
+
+  app.openapi(getRoute, async (c) => {
+    caller(c);
+    const { slug } = c.req.valid("param");
+    const row = TENANT_SLUG_RE.test(slug) ? await findTenantBySlug(deps.db, slug) : undefined;
+    if (!row) throw notFound("Tenant not found");
+    return c.json(present(row), 200);
+  });
+
+  app.openapi(createTenantRoute, async (c) => {
+    const input = c.req.valid("json") as z.infer<typeof TenantCreate>;
+    const baseUrl = input.baseUrl == null ? null : parseBaseUrl(input.baseUrl);
+    if (input.baseUrl != null && baseUrl === null)
+      throw badInput("baseUrl: must be an https URL with no credentials, query or fragment");
+    const { slug, name } = input;
+    const draft: AuditDraft = { target: slug, detail: { slug, name, baseUrl } };
+    const row = await adminWrite(
+      c,
+      SCOPE.instanceWrite,
+      [{ command: "tenant create", draft }],
+      async (tx) => {
+        const made = await addTenant(tx, { slug, name, baseUrl });
+        draft.detail.tenantId = made.id;
+        return made;
+      },
+    );
+    return c.json(present(row), 201);
+  });
+
+  for (const [method, to, command] of [
+    ["put", "suspended", "tenant suspend"],
+    ["delete", "active", "tenant resume"],
+  ] as const) {
+    app.openapi(suspension(method), async (c) => {
+      const { slug } = c.req.valid("param") as { slug: string };
+      if (!TENANT_SLUG_RE.test(slug)) throw notFound("Tenant not found");
+      const draft: AuditDraft = { target: slug, detail: { slug } };
+      const row = await adminWrite(c, SCOPE.instanceWrite, [{ command, draft }], async (tx) => {
+        const { before, after } = await changeTenantStatus(tx, slug, to);
+        Object.assign(draft.detail, { tenantId: before.id, previousStatus: before.status });
+        return after;
+      });
+      return c.json(present(row), 200);
+    });
+  }
+}

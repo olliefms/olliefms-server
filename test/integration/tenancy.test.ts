@@ -124,6 +124,32 @@ describe("every table is tenant-scoped", () => {
   });
 });
 
+describe("the operator's scopes", () => {
+  // One external issuer serves every tenant, so its token reaches each address.
+  it("count only at the default tenant's address", async () => {
+    const authorization = `Bearer ${await local.sign({
+      claims: { scope: "olliefms:instance:read olliefms:instance:write olliefms:terminals:read" },
+    })}`;
+    const at = (host: string, path: string, method = "GET") =>
+      app.request(`http://${host}${path}`, { method, headers: { ...json, authorization } });
+    const listed = await at("a.test", "/v1/instance/tenants");
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { items: unknown[] }).items).toHaveLength(3);
+    expect((await at("b.test", "/v1/instance/tenants")).status).toBe(403);
+    expect((await at("b.test", "/v1/instance/tenants/c/suspension", "DELETE")).status).toBe(403);
+    const me = (await (await at("b.test", "/v1/me")).json()) as { scopes: string[] };
+    expect(me.scopes).toEqual(["olliefms:terminals:read"]);
+  });
+
+  it("suspend and resume another tenant, which takes effect at its address", async () => {
+    const authorization = `Bearer ${await local.sign({ claims: { scope: "olliefms:instance:write" } })}`;
+    const set = (method: string) =>
+      app.request("http://a.test/v1/instance/tenants/c/suspension", { method, headers: { authorization } });
+    expect(((await (await set("DELETE")).json()) as { status: string }).status).toBe("active");
+    expect(((await (await set("PUT")).json()) as { status: string }).status).toBe("suspended");
+  });
+});
+
 describe("requests", () => {
   it("answers an unknown host 404 with no body, and a suspended tenant 403", async () => {
     const unknown = await app.request("http://nowhere.test/v1/terminals", { headers: await headers() });

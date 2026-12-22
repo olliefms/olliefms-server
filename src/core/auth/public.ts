@@ -20,6 +20,7 @@ export {
   assertCanWriteUser,
 } from "../../policy/users.js";
 export { supportedScopeNames } from "../../system/scopeList.js";
+export { inDefaultTenant } from "../../tenancy/context.js";
 // Each tenant's addresses (docs/operations/tenancy.md, "Addresses and sign-in").
 export { tenantAddressKey, tenantConfig } from "../../tenancy/urls.js";
 export {

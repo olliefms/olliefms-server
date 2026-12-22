@@ -1,4 +1,4 @@
-import { isScope, moduleScopeEntries, SCOPE, type Scope } from "../core/auth/public.js";
+import { isScope, moduleScopeEntries, SCOPE, type Scope, scopeDef } from "../core/auth/public.js";
 
 // Role names live only in this directory: they expand to an account's
 // entitlement (entitledScopes), which the authorization server grants from.
@@ -273,7 +273,12 @@ function moduleRoleScopes(role: string): Scope[] {
 
 // Everything a user may hold now: their role bundles plus extra scopes. Extras
 // are stored strings. A wildcard or a name outside the catalog is dropped, never
-// expanded.
+// expanded, and so is an operator scope, which no user may hold.
 export function entitledScopes(roles: readonly string[], extra: readonly string[]): Scope[] {
-  return [...new Set([...roles.flatMap(roleScopes), ...extra.filter(isScope)])];
+  return [
+    ...new Set([
+      ...roles.flatMap(roleScopes),
+      ...extra.filter(isScope).filter((s) => !scopeDef(s).operatorOnly),
+    ]),
+  ];
 }

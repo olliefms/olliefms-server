@@ -141,7 +141,11 @@ Managing tenants themselves:
 | `tenant resume <slug>` | Undo `suspend`. |
 | `tenant settings list\|set\|unset` | A tenant's own fleet settings (below); works in the `--tenant` one. |
 
-Each writes one `admin_audit` row with no tenant. A tenant is never deleted by
+The operator can also list, add, suspend and resume tenants over the API, with
+the `instance:read` and `instance:write` scopes
+([operator access](operator-access.md)).
+
+Each command writes one `admin_audit` row with no tenant. A tenant is never deleted by
 the server. Without a tenancy module the server serves only `default`, so
 tenants created there sit idle until one is loaded.
 
@@ -177,6 +181,11 @@ olliefms --tenant acme tenant settings list            # its value and the insta
 olliefms --tenant acme tenant settings set GEOFENCE_RADIUS_METERS 800
 olliefms --tenant acme tenant settings unset GEOFENCE_RADIUS_METERS
 ```
+
+A company's owner changes the same settings over the API (`system:admin`):
+`GET /v1/settings/fleet` shows its own value, the server's and the one in use,
+and `PATCH /v1/settings/fleet` with `{"GEOFENCE_RADIUS_METERS": "800"}` sets one
+or several, all or none; `null` goes back to the server's.
 
 Values are checked as the environment variable is. Each `set` and `unset`
 writes an `admin_audit` row in that tenant. Every instance uses a change within

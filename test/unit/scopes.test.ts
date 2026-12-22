@@ -5,9 +5,9 @@ import { ALL_SCOPES, hasScope, isScope, SCOPE, SCOPE_CATALOG } from "../../src/c
 const NAME = /^[a-z0-9][a-z0-9:._-]*$/;
 
 describe("scope catalog", () => {
-  it("holds exactly 86 names, each declared once", () => {
-    expect(ALL_SCOPES).toHaveLength(86);
-    expect(new Set(ALL_SCOPES).size).toBe(86);
+  it("holds exactly 88 names, each declared once", () => {
+    expect(ALL_SCOPES).toHaveLength(88);
+    expect(new Set(ALL_SCOPES).size).toBe(88);
     expect(Object.values(SCOPE).sort()).toEqual([...ALL_SCOPES].sort());
     expect(Object.keys(SCOPE_CATALOG)).toEqual(ALL_SCOPES);
   });
@@ -56,10 +56,11 @@ describe("scope catalog", () => {
   });
 
   it("flags the backlog, service-account-only and held-by-nobody scopes", () => {
-    const flagged = (flag: "backlog" | "serviceAccountsOnly" | "heldByNone" | "retired") =>
+    const flagged = (flag: "backlog" | "serviceAccountsOnly" | "heldByNone" | "retired" | "operatorOnly") =>
       ALL_SCOPES.filter((s) => SCOPE_CATALOG[s][flag]);
     expect(flagged("backlog")).toEqual([]);
     expect(flagged("serviceAccountsOnly")).toEqual(["positions:write"]);
+    expect(flagged("operatorOnly")).toEqual(["instance:read", "instance:write"]);
     expect(flagged("heldByNone")).toEqual([]);
     expect(flagged("retired")).toEqual([]);
     for (const scope of flagged("backlog")) expect(SCOPE_CATALOG[scope].reserved).toBeUndefined();
@@ -68,6 +69,7 @@ describe("scope catalog", () => {
   it("reserves each unrouted scope for the change that first enforces it", () => {
     const expected: Array<[RegExp, string | undefined]> = [
       [/^system:admin$/, undefined],
+      [/^instance:/, undefined],
       [/^users:/, undefined],
       [/^me:read$/, undefined],
       [/^me:write$/, undefined],

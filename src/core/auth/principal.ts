@@ -17,12 +17,13 @@ import {
   userinfoUnavailable,
 } from "../../http/problems.js";
 import { routeAuthFor } from "../../policy/credentials.js";
+import { inDefaultTenant } from "../../tenancy/context.js";
 import type { AppDeps } from "../http/deps.js";
 import { DEVICE_TOKEN_PREFIX, deviceCredentialLive, resolveDeviceToken } from "./devices.js";
 import { BUILTIN_ISSUER, findPrincipalBySubject } from "./directory.js";
 import type { TokenVerifier } from "./issuer.js";
 import type { Provisioner } from "./provisioning.js";
-import { covers, type Scope } from "./scopes.js";
+import { covers, type Scope, scopesHere } from "./scopes.js";
 
 // An access token from the one trusted issuer. principalId is the directory row
 // found by (issuer, subject). label is service when sub equals the client id
@@ -212,7 +213,7 @@ async function resolveIssuerToken(
       subject: token.subject,
       clientId: token.clientId,
       displayName: row.displayName,
-      scopes: token.scopes,
+      scopes: scopesHere(token.scopes, inDefaultTenant()),
       ...(driverProfileId ? { driverProfileId } : {}),
       expiresAt: token.expiresAt,
     },
@@ -264,7 +265,7 @@ async function resolveBuiltinToken(
       subject: token.subject,
       clientId: token.clientId,
       displayName: row.displayName,
-      scopes: token.scopes,
+      scopes: scopesHere(token.scopes, inDefaultTenant()),
       ...(driverProfileId ? { driverProfileId } : {}),
       expiresAt: token.expiresAt,
     },

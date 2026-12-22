@@ -68,7 +68,10 @@ holds which scope is [docs/scopes.md](scopes.md); the lists below are ready to
 paste. With an `OIDC_SCOPE_PREFIX` other than `olliefms:`, replace the prefix.
 
 The truck-device bundle (`T` in `docs/scopes.md`) is not provider
-configuration: devices get it from the server when they are enrolled. A
+configuration: devices get it from the server when they are enrolled. No bundle
+holds the operator's `instance:read` and `instance:write`: grant them to a
+control plane's machine client only, if at all
+([operator access](operations/operator-access.md)). A
 service account holds no role; give each integration's client an explicit
 list of the scopes it needs.
 
@@ -77,7 +80,7 @@ list of the scopes it needs.
 
 #### owner (85 scopes)
 
-Every scope a role may hold, including `system:admin` (not the service-account-only, held-by-nobody or backlog ones).
+Every scope a role may hold, including `system:admin` (not the service-account-only, operator-only, held-by-nobody or backlog ones).
 
 ```text
 olliefms:system:admin olliefms:users:read olliefms:users:write olliefms:me:read olliefms:me:write olliefms:notifications:read olliefms:notifications:write olliefms:devices:read olliefms:devices:write olliefms:events:read olliefms:webhooks:read olliefms:webhooks:write olliefms:loads:read olliefms:loads:read:self olliefms:loads:write olliefms:loads:delete olliefms:loads:invoice olliefms:loads:cancel olliefms:rates:read olliefms:rates:write olliefms:customers:read olliefms:customers:write olliefms:pay:read olliefms:pay:write olliefms:revenue-settlements:read olliefms:revenue-settlements:write olliefms:driver-settlements:read olliefms:driver-settlements:write olliefms:driver-settlements:read:self olliefms:trips:read olliefms:trips:read:self olliefms:trips:write olliefms:trips:delete olliefms:stops:read olliefms:stops:read:self olliefms:stops:write olliefms:stops:write:self olliefms:check-calls:read olliefms:check-calls:read:self olliefms:check-calls:write olliefms:check-calls:write:self olliefms:drivers:read olliefms:drivers:write olliefms:drivers:delete olliefms:assets:read olliefms:assets:write olliefms:assets:write:self olliefms:assets:delete olliefms:positions:read olliefms:positions:write:self olliefms:facilities:read olliefms:facilities:write olliefms:facilities:delete olliefms:terminals:read olliefms:terminals:write olliefms:blobs:read olliefms:blobs:write olliefms:blobs:delete olliefms:blobs:read:self olliefms:blobs:write:self olliefms:expenses:read olliefms:expenses:write olliefms:expenses:review olliefms:expenses:delete olliefms:expenses:read:self olliefms:expenses:write:self olliefms:maintenance:read olliefms:maintenance:write olliefms:maintenance:delete olliefms:maintenance:read:self olliefms:maintenance:write:self olliefms:compliance:read olliefms:compliance:write olliefms:ifta:read olliefms:ifta:write olliefms:accounting:read olliefms:accounting:write olliefms:hos:read olliefms:hos:write olliefms:hos:read:self olliefms:hos:write:self olliefms:scale-tickets:read olliefms:scale-tickets:write olliefms:scale-tickets:read:self olliefms:scale-tickets:write:self

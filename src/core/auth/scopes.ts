@@ -78,6 +78,8 @@ export const SCOPE = {
   complianceWrite: "compliance:write",
   iftaRead: "ifta:read",
   iftaWrite: "ifta:write",
+  accountingRead: "accounting:read",
+  accountingWrite: "accounting:write",
   hosRead: "hos:read",
   hosWrite: "hos:write",
   hosReadSelf: "hos:read:self",
@@ -391,6 +393,16 @@ const DEFINITIONS: Record<CoreScope, ScopeDef> = {
   [SCOPE.iftaWrite]: {
     description:
       "Set the IFTA profile, keep trip sheets, recompute miles from positions and record filed returns",
+    reach: "all",
+  },
+  [SCOPE.accountingRead]: {
+    description:
+      "Read the books: accounts, journal, financial reports, driver pay and customer balances included",
+    reach: "all",
+  },
+  [SCOPE.accountingWrite]: {
+    description:
+      "Keep the books: open them, write entries, change accounts and posting rules, close and reopen months",
     reach: "all",
   },
 

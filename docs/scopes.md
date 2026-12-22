@@ -92,6 +92,8 @@ client. `held by nobody` means the name is defined but deliberately left out of 
 | `compliance:write` | `olliefms:compliance:write` | all | O F S | in use | Create, update, renew and archive permits, filings and insurance records |
 | `ifta:read` | `olliefms:ifta:read` | all | O F B S | in use | Read the IFTA profile, miles per state and province, crossings, trip sheets, tax rates, quarterly returns, filings and the carrier check |
 | `ifta:write` | `olliefms:ifta:write` | all | O F B S | in use | Set the IFTA profile, keep trip sheets, recompute miles from positions and record filed returns |
+| `accounting:read` | `olliefms:accounting:read` | all | O F B | in use | Read the books: accounts, journal, financial reports, driver pay and customer balances included |
+| `accounting:write` | `olliefms:accounting:write` | all | O F B | in use | Keep the books: open them, write entries, change accounts and posting rules, close and reopen months |
 | `hos:read` | `olliefms:hos:read` | all | O F D S | in use | Read drivers' hours available and plan trips against them |
 | `hos:write` | `olliefms:hos:write` | all | O F D S | in use | Enter hours available for any driver |
 | `hos:read:self` | `olliefms:hos:read:self` | own | O F V T | in use | Read own hours available and plan own trips against them |

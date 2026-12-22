@@ -1811,3 +1811,46 @@ Invariants:
 - **SCT5.** A driver's own tickets are those naming them as driver or in `on_behalf_of`, and those of trips they drive or co-drive; a truck device's are its truck's (`ownTickets`, and the same rule in `canReadTicket`). A `:self` caller enters tickets only for its own trips and trucks and changes, or adds papers to, only those it entered, for 24 hours. When a device's entry changes truck or time, `on_behalf_of` and the driver taken from it follow.
 - **SCT6.** A fee is recorded as a `scale` expense in the ticket's transaction, by the expense ledger's own rules (section 33). Voiding a ticket leaves its expense.
 - **SCT7.** Nothing here refuses or holds a trip.
+
+## 48. The books: posting, closing and reopening
+
+Since migration 0068 (decisions AC1 to AC16; operations: docs/operations/accounting.md). One `accounting_book` row per tenant once the books are open. The code is `src/accounting/`.
+
+A money record (invoice, payment with its applications and refunds, invoice adjustment, expense, settlement, advance, escrow entry, factor entry):
+
+| State of its posting | Event | Then |
+| --- | --- | --- |
+| Not marked | the record changes, in any store or by hand | Waiting (`ledger_dirty` row, by trigger, in the same transaction) |
+| Waiting | `accounting.tick`, a report, a close or an export posts it | Posted, or nothing to post |
+| Waiting | it can't be posted | Failed (`failed_at`, `error`), the rest go on |
+| Failed | an hour later, the record changes, or a posting rule changes | Waiting |
+
+An entry (`ledger_entry`):
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | the record asks for a movement not posted | Posted, standing |
+| (none) | `POST /v1/accounting/entries` | Manual, standing |
+| Posted, standing | the record asks for another amount, day, account, or no longer for it | Reversed by a new entry, and a new one posted if wanted |
+| Manual, standing | `POST /v1/accounting/entries/{id}/reverse` | Reversed (*terminal*) |
+| Posted late, or a late reversal | the month it belongs to is reopened | Reversed where it stands, and posted on its own day |
+
+The books:
+
+| From | Event | To |
+| --- | --- | --- |
+| Not open | `POST /v1/accounting/books` | Open; every record is waiting |
+| Open | `POST /v1/accounting/close` | Closed through a month's end (`closed_through`) |
+| Closed through a month's end | `POST /v1/accounting/reopen` | Closed through the close before it, or open |
+
+Invariants:
+
+- **ACC1.** Entries and lines are never updated or deleted, and a line is added only with its entry (triggers). Debits equal credits on the accrual lines and on the cash lines of each entry, checked at commit. A line counts on `both`, `accrual` or `cash`.
+- **ACC2.** What is posted for a record equals `movementsOf` that record once nothing is waiting. Posting again changes nothing. The comparison is by movement key: amounts, records named and basis (`signature`), day, and the account the rules give for the day. On a closed day, the account and day it had stand.
+- **ACC3.** Nothing is dated on or before `closed_through`. A change belonging there is dated the day after it, with `belongs_on` the day it is about (`entry_on >= belongs_on`).
+- **ACC4.** A control account is posted to only by the poster, and can't be archived, retyped or written to by hand. `checks` works out the same balance from the records alone.
+- **ACC5.** Every ledger write holds the tenant's ledger lock (`lockLedger`), so numbers run in order and a close never races a posting. The marking trigger holds `ACCOUNTING_OPEN_LOCK` shared and opening the books takes it whole, so a record written meanwhile is either listed by the opening or marked.
+- **ACC6.** What happened before `starts_on` keeps only balance-sheet movements, against `opening_equity`, on the day before. `starts_on` moves only while no month is closed.
+- **ACC7.** A close ends on a month's last day, before today, and refuses while a record is failed. It posts its accruals on that day and their reversal the day after, on the accrual basis, under its own row as the source. Only the latest close is reopened.
+- **ACC8.** Retained earnings of earlier fiscal years are worked out when read; no closing entry is posted.
+- **ACC9.** An entry is in at most one export batch per basis.

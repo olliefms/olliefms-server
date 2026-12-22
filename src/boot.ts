@@ -1,3 +1,4 @@
+import { accountingTickHandler, queueAccountingTick } from "./accounting/job.js";
 import { buildApp } from "./app.js";
 import type { Config } from "./config.js";
 import type { BuiltinAccounts } from "./core/auth/builtin.js";
@@ -70,6 +71,7 @@ export function jobHandlers(
     emailPruneHandler(db, config),
     trackingTickHandler(db, { config, ...(opts.wake ? { wake: opts.wake } : {}) }),
     trackingWebhookHandler(db, { config }),
+    accountingTickHandler(db),
     trackingVerifyHandler(db, { config }),
     ...factoringHandlers(db, { modules: opts.modules, blobs: blobStoreFor(config.documents) }),
   );
@@ -171,6 +173,8 @@ export async function boot(
   await queueEmailPrune(db);
   // Every minute: broker tracking updates (the journal, webhooks, email).
   await queueTrackingTick(db);
+  // Every minute: money records that changed are posted to the ledger.
+  await queueAccountingTick(db);
   const jobs = createJobRunner({
     db,
     handlers: jobHandlers(db, config, version, {

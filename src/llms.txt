@@ -850,7 +850,8 @@ category, everyMiles?, everyEngineHours?, everyDays?}]}` (services replaced as a
 POST /v1/maintenance/programs/{id}/units `{units: [{unitId, startedOn?, startOdometer?, startEngineHours?,
 overrides?: {serviceId: {everyMiles?, ...}}}]}` (409 `maintenance-unit` if already in it or archived), PATCH|DELETE
 /v1/maintenance/programs/{id}/units/{unitId}. GET /v1/maintenance/due?unitKind&unit&programId&state=due|ok|due_soon|overdue
-lists each unit's services with `lastDone`, `dueOn`, `dueAtMiles`, `dueAtEngineHours`, what is left, `needsReading`,
+lists each unit's services with `lastDone`, `current: {odometer?, odometerReadOn?, engineHours?, engineHoursReadOn?}`
+(the readings what is left is counted from and the day each was read, which may be long ago), `dueOn`, `dueAtMiles`, `dueAtEngineHours`, what is left, `needsReading`,
 `state` and `openMaintenanceId` (due soon within MAINTENANCE_DUE_SOON_DAYS/_MILES/_ENGINE_HOURS). GET
 /v1/maintenance/costs?from&to&groupBy=unit|category&truckId&trailerId (also needs `expenses:read`): approved expenses
 naming records, with a truck's `miles` over the period and `costPerMile`. Dispatch warns of overdue services. Events

@@ -1,8 +1,16 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { events, job, notification, principal, truck as truckTable } from "../../src/db/schema/index.js";
+import {
+  events,
+  job,
+  notification,
+  position as positionTable,
+  principal,
+  terminal,
+  truck as truckTable,
+} from "../../src/db/schema/index.js";
 import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
-import { scanMaintenanceDue } from "../../src/maintenance/due.js";
+import { currentReadings, scanMaintenanceDue } from "../../src/maintenance/due.js";
 import { fanoutHandler } from "../../src/notifications/fanout.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { createUser } from "../helpers/fixtures.js";
@@ -436,6 +444,116 @@ describe("programs and what is due", () => {
     expect(due.items).toEqual([]);
     const listed = await ok(send(owner, "GET", "/v1/maintenance/programs?archived=true"));
     expect((listed.items as Rec[]).map((x) => x.id)).toContain(p.id);
+  });
+
+  it("says which readings it counted from and the day each was read", async () => {
+    const truck = await newTruck();
+    const p = await ok(
+      send(owner, "POST", "/v1/maintenance/programs", {
+        name: `PM-R ${n}`,
+        appliesTo: "truck",
+        services: [{ name: "Oil", category: "oil_change", everyMiles: 25_000, everyEngineHours: 500 }],
+      }),
+      201,
+    );
+    await ok(
+      send(owner, "POST", `/v1/maintenance/programs/${p.id}/units`, {
+        units: [
+          { unitId: truck.id, startedOn: daysAgo(90), startOdometer: 100_000, startEngineHours: 1_000 },
+        ],
+      }),
+    );
+    const read = async () => {
+      const [item] = (await ok(send(owner, "GET", `/v1/maintenance/due?unit=${truck.id}&state=ok`)))
+        .items as Rec[];
+      return item;
+    };
+    const fuel = (odometer: number, incurredOn: string) =>
+      ok(
+        send(owner, "POST", "/v1/expenses", {
+          category: "fuel",
+          amount: 100,
+          paidBy: "company",
+          truckId: truck.id,
+          odometer,
+          incurredOn,
+        }),
+        201,
+      );
+    const position = (odometerMiles: number, recordedAt: Date) =>
+      t.db.insert(positionTable).values({
+        truckId: truck.id as string,
+        reportedBy: reporter,
+        recordedAt,
+        lat: 40,
+        lng: -90,
+        odometerMiles: odometerMiles.toFixed(1),
+        source: "integration",
+      });
+
+    const reporter = (await t.db.select({ id: principal.id }).from(principal).limit(1))[0]?.id as string;
+
+    // The start in the program is not a reading.
+    expect(await read()).toMatchObject({
+      needsReading: true,
+      milesLeft: null,
+      current: { odometer: null, odometerReadOn: null, engineHours: null, engineHoursReadOn: null },
+    });
+
+    // A completed record: the day the work was done, for both.
+    const done = { completedOn: daysAgo(60), odometer: 104_000, engineHours: 1_100.5 };
+    await ok(open(owner, { truckId: truck.id, complete: done }), 201);
+    expect(await read()).toMatchObject({
+      milesLeft: 21_000,
+      engineHoursLeft: 399.5,
+      current: {
+        odometer: 104_000,
+        odometerReadOn: daysAgo(60),
+        engineHours: 1_100.5,
+        engineHoursReadOn: daysAgo(60),
+      },
+    });
+
+    // A higher odometer on an expense moves the odometer alone; a lower one
+    // typed later moves nothing.
+    await fuel(106_000, daysAgo(30));
+    await fuel(16_000, daysAgo(5));
+    expect((await read())?.current).toEqual({
+      odometer: 106_000,
+      odometerReadOn: daysAgo(30),
+      engineHours: 1_100.5,
+      engineHoursReadOn: daysAgo(60),
+    });
+
+    // The same reading again, later: the later day, whichever source is older.
+    await fuel(106_000, daysAgo(20));
+    await fuel(106_000, daysAgo(25));
+    expect((await read())?.current).toMatchObject({ odometer: 106_000, odometerReadOn: daysAgo(20) });
+    await position(106_000.7, new Date(Date.now() - 10 * 86_400_000));
+    expect((await read())?.current).toMatchObject({ odometer: 106_000, odometerReadOn: daysAgo(10) });
+
+    // The latest position, on the fleet's day: 03:00 UTC is the evening before in Chicago.
+    await position(107_250.9, new Date(`${daysAgo(3)}T03:00:00Z`));
+    expect(await read()).toMatchObject({
+      milesLeft: 17_750,
+      current: { odometer: 107_250, odometerReadOn: daysAgo(3) },
+    });
+    const undo = new Error("undo");
+    await expect(
+      t.db.transaction(async (tx) => {
+        await tx.update(terminal).set({ isDefault: false });
+        await tx
+          .insert(terminal)
+          .values({ name: `Home ${n}`, timezone: "America/Chicago", isDefault: true, createdBy: reporter });
+        const now = await currentReadings(tx, "truck", [truck.id]);
+        expect(now.get(truck.id)).toMatchObject({ odometer: 107_250, odometerReadOn: daysAgo(4) });
+        throw undo;
+      }),
+    ).rejects.toBe(undo);
+
+    // A record not completed yet: the day it was opened.
+    await ok(open(owner, { truckId: truck.id, odometer: 108_000 }), 201);
+    expect((await read())?.current).toMatchObject({ odometer: 108_000, odometerReadOn: daysAgo(0) });
   });
 
   it("renames and swaps services, keeping their ids", async () => {

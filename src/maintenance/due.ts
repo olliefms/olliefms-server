@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Db, Tx } from "../db/client.js";
 import {
   expense,
@@ -14,7 +15,7 @@ import {
   trailer,
   truck,
 } from "../db/schema/index.js";
-import { fleetToday } from "../fleet/common.js";
+import { fleetToday, fleetZone } from "../fleet/common.js";
 import { raiseFromJob } from "../notifications/raise.js";
 import { type Tunables, tenantTunables } from "../tenancy/settings.js";
 
@@ -45,6 +46,8 @@ export type DueItem = {
     // The record that did it; null: counted from the unit's start in the program.
     maintenanceId: string | null;
   };
+  // The unit's readings that what is left is counted from.
+  current: Readings;
   dueOn: string | null;
   dueAtMiles: number | null;
   dueAtEngineHours: number | null;
@@ -58,7 +61,13 @@ export type DueItem = {
   openMaintenanceId: string | null;
 };
 
-export type Readings = { odometer: number | null; engineHours: number | null };
+// The day each was read is the fleet's day; null exactly when the reading is.
+export type Readings = {
+  odometer: number | null;
+  odometerReadOn: string | null;
+  engineHours: number | null;
+  engineHoursReadOn: string | null;
+};
 
 const DAY_MS = 86_400_000;
 const addDays = (day: string, n: number) =>
@@ -66,15 +75,37 @@ const addDays = (day: string, n: number) =>
 const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 const num = (v: string | number | null | undefined) => (v === null || v === undefined ? null : Number(v));
-const maxOf = (...vs: Array<number | null>) => {
-  const xs = vs.filter((v): v is number => v !== null && Number.isFinite(v));
-  return xs.length ? Math.max(...xs) : null;
-};
+
+const unread = (): Readings => ({
+  odometer: null,
+  odometerReadOn: null,
+  engineHours: null,
+  engineHoursReadOn: null,
+});
+
+// Takes a reading when it is higher than the one held, or the same and later:
+// a truck that has not moved was still read today.
+function take(
+  cur: Readings,
+  value: "odometer" | "engineHours",
+  reading: string | number | null,
+  on: string | null,
+) {
+  const v = num(reading);
+  if (v === null || !Number.isFinite(v) || on === null) return;
+  const readOn = value === "odometer" ? "odometerReadOn" : "engineHoursReadOn";
+  const held = cur[value];
+  const heldOn = cur[readOn];
+  if (held === null || v > held || (v === held && (heldOn === null || on > heldOn))) {
+    cur[value] = v;
+    cur[readOn] = on;
+  }
+}
 
 // Each unit's current readings: the highest odometer any source reported
 // (a position from telematics, a maintenance record, an expense) and the
-// highest engine hours on a record. Odometers only go up, so the highest is
-// the latest that is not a typing error.
+// highest engine hours on a record, each with the day it was read. Odometers
+// only go up, so the highest is the latest that is not a typing error.
 export async function currentReadings(
   db: Pick<Tx, "select">,
   kind: MaintenanceUnitKind,
@@ -82,13 +113,30 @@ export async function currentReadings(
 ): Promise<Map<string, Readings>> {
   const out = new Map<string, Readings>();
   if (!ids.length) return out;
-  for (const id of ids) out.set(id, { odometer: null, engineHours: null });
+  for (const id of ids) out.set(id, unread());
+  const zone = await fleetZone(db);
   const unitCol = kind === "truck" ? maintenanceRecord.truckId : maintenanceRecord.trailerId;
+  // A record's readings are of the day the work was done; until it is done, of
+  // the day it was opened (older rather than newer, so an estimate from it
+  // errs early).
+  const recordDay = sql`coalesce(${maintenanceRecord.completedOn},
+    (${maintenanceRecord.createdAt} at time zone ${zone}::text)::date)`;
+  const highest = (col: AnyPgColumn, day: SQL) => ({
+    value: sql<string | null>`max(${col})`,
+    // The latest day among the rows with the highest reading.
+    on: sql<
+      string | null
+    >`((array_agg(${day} order by ${col} desc, ${day} desc) filter (where ${col} is not null))[1])::text`,
+  });
+  const odometers = highest(maintenanceRecord.odometer, recordDay);
+  const hours = highest(maintenanceRecord.engineHours, recordDay);
   const records = await db
     .select({
       id: unitCol,
-      odometer: sql<number | null>`max(${maintenanceRecord.odometer})`,
-      hours: sql<string | null>`max(${maintenanceRecord.engineHours})`,
+      odometer: odometers.value,
+      odometerOn: odometers.on,
+      hours: hours.value,
+      hoursOn: hours.on,
     })
     .from(maintenanceRecord)
     .where(inArray(unitCol, ids))
@@ -96,34 +144,37 @@ export async function currentReadings(
   for (const r of records) {
     const cur = out.get(r.id as string);
     if (cur) {
-      cur.odometer = maxOf(cur.odometer, num(r.odometer));
-      cur.engineHours = maxOf(cur.engineHours, num(r.hours));
+      take(cur, "odometer", r.odometer, r.odometerOn);
+      take(cur, "engineHours", r.hours, r.hoursOn);
     }
   }
   const expenseCol = kind === "truck" ? expense.truckId : expense.trailerId;
+  const spends = highest(expense.odometer, sql`${expense.incurredOn}`);
   const spent = await db
-    .select({ id: expenseCol, odometer: sql<number | null>`max(${expense.odometer})` })
+    .select({ id: expenseCol, odometer: spends.value, on: spends.on })
     .from(expense)
     .where(and(inArray(expenseCol, ids), isNotNull(expense.odometer)))
     .groupBy(expenseCol);
   for (const r of spent) {
     const cur = out.get(r.id as string);
-    if (cur) cur.odometer = maxOf(cur.odometer, num(r.odometer));
+    if (cur) take(cur, "odometer", r.odometer, r.on);
   }
   if (kind === "truck") {
     // The latest reading each truck's positions carry.
+    const latest = (what: SQL) => sql<string | null>`(select ${what} from position p
+      where p.truck_id = ${truck}.id and p.odometer_miles is not null
+      order by p.recorded_at desc limit 1)`;
     const read = await db
       .select({
         id: truck.id,
-        odometer: sql<string | null>`(select p.odometer_miles from position p
-          where p.truck_id = ${truck}.id and p.odometer_miles is not null
-          order by p.recorded_at desc limit 1)`,
+        odometer: latest(sql`floor(p.odometer_miles)`),
+        on: latest(sql`(p.recorded_at at time zone ${zone}::text)::date::text`),
       })
       .from(truck)
       .where(inArray(truck.id, ids));
     for (const r of read) {
       const cur = out.get(r.id);
-      if (cur && r.odometer !== null) cur.odometer = maxOf(cur.odometer, Math.floor(Number(r.odometer)));
+      if (cur) take(cur, "odometer", r.odometer, r.on);
     }
   }
   return out;
@@ -238,7 +289,7 @@ export async function dueItems(
   }
   const out: DueItem[] = [];
   for (const u of units) {
-    const now = readings.get(u.unitId) ?? { odometer: null, engineHours: null };
+    const now = readings.get(u.unitId) ?? unread();
     for (const s of services.filter((x) => x.programId === u.programId)) {
       const o = u.overrides[s.id] ?? {};
       const intervals = {
@@ -297,6 +348,7 @@ export async function dueItems(
         category: s.category,
         intervals,
         lastDone,
+        current: now,
         dueOn,
         dueAtMiles,
         dueAtEngineHours,

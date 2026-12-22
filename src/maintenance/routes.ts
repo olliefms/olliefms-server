@@ -248,6 +248,28 @@ export const Due = z
         description: "The record that did it; null: counted from the unit's start in the program",
       }),
     }),
+    current: z
+      .object({
+        odometer: z.number().nullable(),
+        odometerReadOn: z
+          .string()
+          .nullable()
+          .openapi({
+            description:
+              "The day it was read, in the fleet's time zone: the position's, the expense's, or for a maintenance " +
+              "record the day it was entered or the day the work was done, whichever is earlier. " +
+              "Null exactly when odometer is",
+          }),
+        engineHours: z.number().nullable(),
+        engineHoursReadOn: z.string().nullable().openapi({
+          description: "The day they were read, as for odometerReadOn. Null exactly when engineHours is",
+        }),
+      })
+      .openapi({
+        description:
+          "The unit's readings that milesLeft and engineHoursLeft are counted from: the highest known. " +
+          "Null: never read (the unit's start in the program is not a reading)",
+      }),
     dueOn: z.string().nullable(),
     dueAtMiles: z.number().nullable(),
     dueAtEngineHours: z.number().nullable(),

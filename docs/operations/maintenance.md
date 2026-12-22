@@ -16,6 +16,11 @@ Migration 0053 (`0053_me_and_defects`) adds driver defect reports: the
 and a `photo` document type. It adds no setting and one notification type,
 `maintenance.defect_reported`, and three scopes (below).
 
+Migration 0078 (`0078_maintenance_reading_days`) adds two empty columns to
+`maintenance_record`, the day each reading was taken. It rewrites no rows and
+takes a moment. A reading entered before it counts from the day its record was
+completed, else from when it was started or entered, whichever is earlier.
+
 ## What there is
 
 - **Records** (`/v1/maintenance`) are work orders on exactly one truck or one
@@ -61,7 +66,13 @@ and a `photo` document type. It adds no setting and one notification type,
 - **Readings.** A truck's odometer is the highest of its latest position
   (`odometerMiles` from telematics), its maintenance records and its
   expenses. Engine hours come from records only. Odometers only go up, so a
-  lower typed reading never moves a reminder back.
+  lower typed reading never moves a reminder back. Each due item shows the
+  readings it used in `current`, with the day each was read
+  (`odometerReadOn`, `engineHoursReadOn`, in the fleet's time zone): the
+  position's day, the expense's `incurredOn`, or for a record the day the
+  reading was entered or the day the work was done, whichever is earlier.
+  What is left is as of that day, so an old one means the truck has probably
+  gone further since.
 - **Costs over a period** (`GET /v1/maintenance/costs?from=&to=`): approved
   expenses naming a record, by unit (with a truck's miles over the period
   from its readings, and cost per mile) or by category. Needs `expenses:read`
@@ -154,7 +165,10 @@ one instance only: the scan is part of the existing `compliance.scan` job.
 
 - **"Why is this due?"** `GET /v1/maintenance/due?unit=<id>&state=ok` shows
   every service on the unit with its `lastDone` (the record, or the unit's
-  start in the program when `maintenanceId` is null), intervals and readings.
+  start in the program when `maintenanceId` is null), intervals and `current` readings.
+- **The miles left look too high.** Check `current.odometerReadOn`: an old day
+  means nothing has reported the odometer since. A position carrying
+  `odometerMiles`, or an odometer on a fuel expense, brings it up to date.
 - **A reminder did not come.** Check the person holds `maintenance:read` and
   `notifications:read` and has opened the app lately (the audience), that the
   program is not archived, and the tenant setting `maintenance_scan` (today's

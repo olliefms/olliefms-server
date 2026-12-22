@@ -4269,6 +4269,27 @@
             },
             "required": ["on", "odometer", "engineHours", "maintenanceId"]
           },
+          "current": {
+            "type": "object",
+            "properties": {
+              "odometer": {
+                "type": ["number", "null"]
+              },
+              "odometerReadOn": {
+                "type": ["string", "null"],
+                "description": "The day it was read, in the fleet's time zone: the position's, the expense's, or for a maintenance record the day it was entered or the day the work was done, whichever is earlier. Null exactly when odometer is"
+              },
+              "engineHours": {
+                "type": ["number", "null"]
+              },
+              "engineHoursReadOn": {
+                "type": ["string", "null"],
+                "description": "The day they were read, as for odometerReadOn. Null exactly when engineHours is"
+              }
+            },
+            "required": ["odometer", "odometerReadOn", "engineHours", "engineHoursReadOn"],
+            "description": "The unit's readings that milesLeft and engineHoursLeft are counted from: the highest known. Null: never read (the unit's start in the program is not a reading)"
+          },
           "dueOn": {
             "type": ["string", "null"]
           },
@@ -4311,6 +4332,7 @@
           "category",
           "intervals",
           "lastDone",
+          "current",
           "dueOn",
           "dueAtMiles",
           "dueAtEngineHours",

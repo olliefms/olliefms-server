@@ -285,7 +285,7 @@ The load's tracking shows each link's `signedUpFrom` and `confirmed`, and `webho
 Public, no credential: GET /v1/tracking/{token} answers `tracking.v1` `{version, state: active|paused, carrier:
 {name, logoUrl}, load: {number, customerRef}, status: booked|dispatched|in_transit|delivered|cancelled, stops:
 [{position, type, name, city, state, timezone, appointment: {kind, start, end}, eta, arrivedAt, departedAt}],
-position: {lat, lng, precise, recordedAt, timezone} | null, generatedAt}` (paused: carrier only; 404 unknown, 410
+position: {lat, lng, precise, near, recordedAt, timezone} | null, generatedAt}` (paused: carrier only; 404 unknown, 410
 `link-gone`). The position is shown only from dispatch until the final delivery is departed and only when under
 two hours old, rounded to 0.01 degree unless precise. GET /track/{token} is the same as an HTML page (no script).
 

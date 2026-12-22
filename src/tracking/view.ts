@@ -2,6 +2,7 @@ import { and, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { loadStop, position, trip, tripStop } from "../db/schema/index.js";
 import { type Brand, logoPath } from "../email/brand.js";
+import { placeNear } from "../geocoding/places.js";
 import { timeZoneAt } from "../geocoding/timezone.js";
 import { findLoad, type LoadRecord } from "../loads/store.js";
 import { formatInZone } from "../loads/time.js";
@@ -39,6 +40,9 @@ export type TrackingPosition = {
   lat: number;
   lng: number;
   precise: boolean;
+  // The town the point shown is near, "Jackson, TN" (bundled data). Worked out
+  // from the lat and lng above, so it says no more than they do.
+  near: string | null;
   recordedAt: string;
   // The IANA zone the point lies in (bundled data), for showing its time.
   timezone: string | null;
@@ -159,7 +163,16 @@ export async function positionFor(
   if (!p) return null;
   const lat = precise ? p.lat : fixed(round(p.lat));
   const lng = precise ? p.lng : fixed(round(p.lng));
-  return { lat, lng, precise, recordedAt: p.recordedAt.toISOString(), timezone: timeZoneAt(lat, lng) };
+  return {
+    lat,
+    lng,
+    precise,
+    // Never from p: a name off the exact point could tell which side of a
+    // town's edge a rounded one was on.
+    near: placeNear(lat, lng),
+    recordedAt: p.recordedAt.toISOString(),
+    timezone: timeZoneAt(lat, lng),
+  };
 }
 
 async function statusOf(db: Pick<Db, "select">, record: LoadRecord): Promise<TrackingStatus> {

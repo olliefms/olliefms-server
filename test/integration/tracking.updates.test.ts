@@ -488,7 +488,7 @@ describe("tracking positions", () => {
     const sent = await mail();
     expect(sent).toHaveLength(1);
     expect(sent[0]?.subject).toBe(`Load ${load.loadNumber} (ref ${load.customerRef}): position update`);
-    expect(sent[0]?.bodyText).toContain("Last known position (near): 35.70, -88.40.");
+    expect(sent[0]?.bodyText).toContain("Last known position: near Lexington, TN (about 35.70, -88.40).");
     // Not again until 120 minutes have passed.
     await tick(11);
     expect(await mail()).toHaveLength(1);

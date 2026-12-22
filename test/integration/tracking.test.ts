@@ -197,13 +197,14 @@ describe("tracking links", () => {
     const moving = await ok(send({}, "GET", json));
     expect(moving).toMatchObject({
       status: "dispatched",
-      position: { lat: 35.71, lng: -88.46, precise: false },
+      position: { lat: 35.71, lng: -88.46, precise: false, near: "Lexington, TN" },
     });
     await ok(send(dispatcher, "PATCH", `/v1/loads/${load.id}/tracking`, { precise: true }));
     expect((await ok(send({}, "GET", json))).position).toMatchObject({
       lat: 35.71234,
       lng: -88.45678,
       precise: true,
+      near: "Lexington, TN",
     });
 
     // Never the driver, the truck, the rate, notes or instructions.
@@ -215,6 +216,7 @@ describe("tracking links", () => {
         expect(body).not.toContain(secret);
     }
     expect(htmlBody).toContain("Memphis DC");
+    expect(htmlBody).toContain("Near Lexington, TN");
     expect(htmlBody).not.toMatch(/<script/i);
     expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(page.headers.get("cache-control")).toBe("no-store");

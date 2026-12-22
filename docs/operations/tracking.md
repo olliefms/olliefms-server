@@ -18,7 +18,9 @@ Decisions: issue #49; state machines: [STATE_MACHINES.md sections 37 and
   departure times.
 - Where the truck is, **only** from the trip's dispatch until the final
   delivery is departed, and only a point under two hours old. It is rounded to
-  0.01 degree (about 1 km) unless the load's **precise** switch is on. The
+  0.01 degree (about 1 km) unless the load's **precise** switch is on. Above
+  the coordinates it says the town they are near, "Near Jackson, TN" (see
+  "Place names"). The
   position's time, and the page's "Updated" line, are shown in the time zone
   where the truck is (from bundled data, no lookup); stop times use each
   stop's own zone.
@@ -29,6 +31,30 @@ never its notes, location or temperatures. The page has no script, refreshes its
 minute, and is sent with `Cache-Control: no-store`, `X-Robots-Tag: noindex`,
 `Referrer-Policy: no-referrer` and a Content-Security-Policy that allows only
 its own stylesheet and images from the same host.
+
+### Place names
+
+`position.near` in the JSON and in webhooks, the first line of the page's
+position, and the position line of an email name the town the truck is near.
+Null (and coordinates alone, as before) when no town is within 80 km.
+
+- The town is worked out from the coordinates **shown**, after rounding, so it
+  tells a customer nothing the coordinates don't. The precise switch changes
+  the coordinates, not how the town is chosen.
+- It is the town whose limits the point lies in, else the nearest one, larger
+  towns reaching farther. A point in the United States, or within 1 km of it
+  (rounding can carry a truck in Laredo over the river), never gets a Canadian
+  or Mexican name.
+- Towns ship with the server (about 15,900 places, 2 MB): in the United States
+  and its territories those of 1,000 people and up, in Canada and Mexico only
+  the larger ones, so a truck there more often shows coordinates alone. There
+  is no setting, no download and no outbound request, so nothing to allow in a
+  firewall and no outside service that learns where trucks are.
+- City limits are kept to about 400 m, so right at one the page can name the
+  neighbour. Townships that are not towns to the Census Bureau (Edison, NJ)
+  read as the nearest town that is. The coordinates are what counts.
+- To take newer data, follow the comment at the top of
+  `scripts/build-places.ts` and rebuild; new names come with a server release.
 
 ## Turning it on
 
@@ -228,6 +254,9 @@ the others (README, "Per-network limits"). Opens are counted on the link
   like the notification webhooks. A firewall that blocks outbound HTTPS blocks
   them (their log shows the error); `WEBHOOKS=off` turns them off. Email uses
   the email settings ([email-and-branding.md](email-and-branding.md)).
+- Place names need no migration and no setting. After the upgrade
+  `position.near` appears in `tracking.v1` and in webhook bodies; a receiver
+  that refuses unknown fields must be told.
 - No new environment variables: pushed updates use the webhook and email
   settings already there.
 - Multiple instances need nothing extra; use `RATE_LIMIT_STORE=postgres` to

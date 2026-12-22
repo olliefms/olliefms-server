@@ -36,9 +36,15 @@ for the return and IRP.
 ## How miles are worked out
 
 - Which state or province a point is in comes from boundaries bundled with
-  the server (Natural Earth's 1:10m states and provinces, public domain,
-  simplified to about 50 m). Nothing is sent outside. To rebuild them:
-  `npx tsx scripts/build-jurisdictions.ts <ne_10m_admin_1_states_provinces.geojson>`.
+  the server, all public domain: the Census Bureau's state lines (2025
+  TIGER/Line, simplified to about 50 m), which run to the international
+  border and out over the water, and Natural Earth's 1:10m lines for Canada
+  and Mexico. Nothing is sent outside. scripts/build-jurisdictions.ts says
+  how to rebuild them.
+- Lines between two Canadian provinces, or two Mexican states, are still
+  Natural Earth's and can be off by a kilometre or more: the Hull part of
+  Gatineau, Quebec reads as Ontario. Check the miles of trucks that run along one, and enter
+  a trip sheet where they are wrong.
 - A day is the fleet's local day (the default terminal's time zone, else
   UTC). A stretch between two fixes belongs to the day of the later fix.
 - Jitter under 0.1 mile is ignored.
@@ -152,11 +158,12 @@ same quarter freezes the next version (an amendment); earlier versions stay
 at `GET /v1/ifta/returns/{quarter}/filings/{version}`.
 
 A filing is refused (409 `ifta-state`) while a jurisdiction on the return
-has no rate loaded, and when it would repeat the latest version exactly
+has no rate loaded, while the return says `recomputing` (some of its miles
+are waiting to be worked out again; try later), and when it would repeat the latest version exactly
 (same day, same figures). `filedOn` must be after the quarter and not in the
 future, and a quarter older than the 52-month record period can't be filed
 (400). While a filing reads its figures, the `ifta.distance` job waits, so
-a filing never freezes half a recompute.
+with `recomputing` a filing never freezes half a recompute.
 
 A filing also sets how long its records are kept: until 4 years after the
 later of the due date and the filing date (`keepUntil`). A return filed late
@@ -244,6 +251,58 @@ The job works in slices of at most six transactions of 31 truck-days each,
 queueing the rest as a new job, so a long recompute or a first run over a
 fleet's history never holds the shared `default` job lane for long.
 
+## When the state lines change
+
+A release can ship better state lines. The first hourly run after such an
+upgrade starts working out again the GPS days of the current quarter and the
+four before it, except quarters with a filing recorded. It needs nothing
+from you, and it happens once. Last quarter goes first. Until a quarter is
+done its return says `recomputing` and can't be filed here.
+
+It runs in turns of about 20 seconds in the shared `default` job lane.
+Expect a few seconds a truck and quarter with a position a minute, more with
+denser ones, so hours for a fleet of a thousand trucks: upgrade in a quiet
+hour. A failed or lost run is taken up again where it stopped. A truck that
+fails five times is left as it was, with a line in the server log
+(`gave up redoing truck`): recompute that quarter for it by hand.
+
+Stop every old instance before starting the new release: an old one still
+running works out miles with the old lines. After going back to an older
+release and upgrading again, delete the `tenant_setting` rows
+`ifta.distance.boundaries` and `ifta.distance.redo`, so that the days worked
+out in between are done again.
+
+**The release of 2026-12-22 is one.** Before it, points within a few
+kilometres of the Mexican or Canadian border, on some river borders between
+states, and on some coasts could count for the wrong side or for no state:
+the west side of Laredo counted as Mexico. Some border crossings were also missing
+from the crossing log (their miles were right). Miles away from borders and coasts are not
+affected.
+
+A quarter already filed is left alone: its filing never changes, and the GPS
+days behind it stay as they were filed. To see whether it was affected:
+
+1. Pick the filed quarters of trucks that ran near those borders.
+2. Download the quarter's audit package first, if you want the old records.
+3. `POST /v1/ifta/distance/recompute` with the quarter's first and last day.
+4. Read `GET /v1/ifta/returns/{quarter}` until `recomputing` is false. Then
+   `filed` means no figure moved.
+   `changed_since_filed` shows the difference line by line: what an amended
+   return would say. Whether to amend is between the fleet and its base
+   state; if it does, record the amended filing as usual.
+
+A recompute can't be undone, but the filing keeps the figures as filed.
+Record a filing made in the state's portal before upgrading if it is not
+recorded yet: without one, the quarter counts as unfiled and is worked out
+again.
+
+The carrier check of a quarter follows the same rule: its trucks' days are
+worked out again unless the fleet's own return for that quarter is filed.
+
+A day whose positions are gone keeps the miles it had. Trucks with
+`iftaCoverage` `carrier` keep positions only for `POSITION_RETENTION_DAYS`
+(180 by default), so their older quarters stay on the old lines.
+
 ## Retention
 
 IFTA requires distance and fuel records for 4 years after the later of a
@@ -265,8 +324,16 @@ to build and block position writes meanwhile: run it in a quiet hour.
 ## Inspecting and fixing
 
 - `job` rows of kind `ifta.distance` show the hourly runs (empty payload),
-  recomputes (`from`, `to`) and slices of work still to do (`work`);
-  `tenant_setting` key `ifta.distance.cursor` is the last hourly run.
+  recomputes (`from`, `to`), slices of work still to do (`work`) and the
+  work after the state lines changed (`redo`). Each is tried five times; a
+  recompute or slice that still failed is tried again every hour for a day
+  (its quarters say `recomputing` meanwhile), then left `failed`: read its
+  `last_error`, then recompute those days;
+  `tenant_setting` key `ifta.distance.cursor` is the last hourly run, and
+  `ifta.distance.boundaries` the version of the state lines all is done with, and
+  `ifta.distance.redo` how far that work has got while it goes on (the
+  quarters left and the last truck done). Delete both to have the unfiled
+  quarters worked out again.
 - A day with more miles than expected: look at its crossings and gaps
   (`/v1/ifta/trucks/{id}/days`), and enter a trip sheet for it if GPS was
   wrong.

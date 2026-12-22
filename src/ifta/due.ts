@@ -20,7 +20,7 @@ const SCAN_KEY = "ifta.due.scan";
 const SENT_KEY = "ifta.due.sent";
 const DAY_MS = 86_400_000;
 
-const previous = (q: Quarter): Quarter =>
+export const previous = (q: Quarter): Quarter =>
   q.quarter === 1
     ? { year: q.year - 1, quarter: 4 }
     : { year: q.year, quarter: (q.quarter - 1) as 1 | 2 | 3 };

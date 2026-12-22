@@ -84,8 +84,17 @@ export function haversineMiles(aLat: number, aLng: number, bLat: number, bLng: n
   return 2 * EARTH_MILES * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-export const localDay = (at: Date, zone: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(at);
+// Kept per zone: making one costs far more than using it, and every fix asks.
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+export function localDay(at: Date, zone: string): string {
+  let format = formats.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+    formats.set(zone, format);
+  }
+  return format.format(at);
+}
 
 function emptyDay(day: string): DayMiles {
   return {
@@ -136,7 +145,8 @@ function split(
   end: string | null;
 } {
   const ja = jurisdictionAt(a.lat, a.lng) ?? last;
-  const jb = jurisdictionAt(b.lat, b.lng) ?? ja;
+  const there = jurisdictionAt(b.lat, b.lng);
+  const jb = there ?? ja;
   if (ja !== null && ja === jb && straight < 5) {
     return { shares: [[ja, 1]], changes: [], end: jb };
   }
@@ -154,6 +164,11 @@ function split(
       current = here;
     }
   }
+  // A line between the last point looked at and b: the next stretch starts
+  // past it, so it is logged here or never.
+  if (there !== null && current !== null && there !== current)
+    changes.push({ f: 1, from: current, to: there });
+  current = there ?? current;
   if (shares.size === 0) return { shares: [], changes: [], end: current };
   return { shares: [...shares], changes, end: current };
 }

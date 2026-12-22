@@ -907,14 +907,14 @@ truck's GPS days it covers and counts in the range holding its endOn; two live s
 (409 `ifta-state`). GET /v1/ifta/rates?quarter=YYYY-Qn (instance-wide, loaded by `olliefms ifta rates import`)
 `{items: [{quarter, jurisdiction, fuelType diesel|gasoline, rate, surcharge}]}`. GET /v1/ifta/returns/{quarter}
 `{quarter, status draft|filed|changed_since_filed, draft, filed?, changedSinceFiled? {lines: [{jurisdiction, fuelType,
-totalMiles, taxableMiles, taxPaidGallons, due}], totalDue}, versions}`, draft and filed.figures being `{quarter, from,
+totalMiles, taxableMiles, taxPaidGallons, due}], totalDue}, versions, recomputing (its miles may still move)}`, draft and filed.figures being `{quarter, from,
 to, dueOn, baseJurisdiction, trucks, fuel: [{fuelType, trucks, totalMiles, taxableMiles, gallons, mpg}], lines:
 [{jurisdiction, fuelType, member, totalMiles, taxableMiles, estimatedMiles, taxableGallons, taxPaidGallons,
 netTaxableGallons, rate?, surchargeRate?, tax, surcharge, due}], totalMiles, taxableMiles, gallons, tax, surcharge,
 totalDue, warnings: [{code, message, truckId?, expenseId?, jurisdiction?, fuelType?}]}`; fuel comes from `fuel` expenses
 (diesel or gasoline, not rejected or voided) on `own` trucks. POST /v1/ifta/returns/{quarter}/filings (`ifta:write`)
 `{filedOn, confirmation?, amountPaid?, notes?}` freezes the draft as the next version (2+ = amendments; 409 `ifta-state`
-while a rate is missing or when it repeats the latest version); GET
+while a rate is missing, while `recomputing`, or when it repeats the latest version); GET
 /v1/ifta/returns/{quarter}/filings/{version}. GET /v1/ifta/carrier-check/{quarter} `{items: [{truckId, unitNumber,
 expected, charged, difference, charges (need expenses:read), figures}]}` for `carrier` trucks, charged being their
 `fuel_tax` expenses. Events `ifta_profile.created|updated`, `ifta_trip_sheet.created|updated`, `ifta_return.filed`,

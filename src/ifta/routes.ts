@@ -35,6 +35,7 @@ import {
 import { requireTenantId, runInTenant } from "../tenancy/context.js";
 import { MAX_QUEUED_RECOMPUTES, MAX_RECOMPUTE_DAYS, queuedRecomputes, queueIftaDistance } from "./job.js";
 import { auditPackage, positionsCsv, returnCsv, returnPdf } from "./output.js";
+import { recomputing } from "./pending.js";
 import { listRates } from "./rates.js";
 import {
   carrierCheck,
@@ -512,6 +513,10 @@ const ReturnOut = z
         description: "The draft less the latest filing, line by line: what an amendment would change",
       }),
     versions: z.array(z.object({ version: z.number().int(), filedOn: z.string() })),
+    recomputing: z.boolean().openapi({
+      description:
+        "Some of the quarter's miles are waiting to be worked out again, so the draft may still move; a filing is refused meanwhile",
+    }),
   })
   .openapi("IftaReturn");
 const FilingInput = z
@@ -914,6 +919,7 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
         filed: latest ? presentFiling(caller(c), latest) : null,
         changedSinceFiled: moved ? changed : null,
         versions: all.map((f) => ({ version: f.version, filedOn: f.filedOn })).reverse(),
+        recomputing: await recomputing(tx, q),
       };
       // One snapshot: miles, fuel and filings read as of one moment.
     }, REPEATABLE);

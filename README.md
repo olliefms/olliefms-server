@@ -1050,7 +1050,9 @@ Once a fleet sets up IFTA (`PUT /v1/ifta/profile`: the base state and the
 IFTA licence record), the server works out every truck's miles in each state
 and province, every hour, from its positions: a truck device, the driver app
 or a telematics integration. State and province boundaries ship with the
-server (Natural Earth, public domain), so nothing is looked up outside.
+server (public domain: the U.S. Census Bureau's state lines as published by
+the U.S. Geological Survey, and Natural Earth for Canada and Mexico), so
+nothing is looked up outside.
 Odometer readings, when the positions carry them, give the totals; GPS gives
 the split. Gaps in the positions are counted and marked, border crossings are
 logged, and a trip sheet entered by hand replaces the GPS days it covers, with

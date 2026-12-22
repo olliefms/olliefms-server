@@ -119,9 +119,7 @@ export function placeNear(lat: number, lng: number): string | null {
   let bestScore = Number.POSITIVE_INFINITY;
   for (const p of places) {
     if (inUs !== (p.country === "US")) continue;
-    // Natural Earth's lines are rough: past the Census line, a point it still
-    // puts in the United States is in one of the neighbours.
-    if (abroad && abroad !== "US" && p.country !== abroad) continue;
+    if (abroad && p.country !== abroad) continue;
     const atLeast = kmToBox(p, lat, lng, perLng);
     if (atLeast > NEAR_KM || atLeast / p.weight >= bestScore) continue;
     const km = kmTo(p, lat, lng, perLng);

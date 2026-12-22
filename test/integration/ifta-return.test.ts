@@ -1,12 +1,32 @@
 import { inflateRawSync } from "node:zlib";
-import { eq, inArray } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { iftaReturn, notification, position, principal, truck } from "../../src/db/schema/index.js";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  getTenantSetting,
+  iftaCrossing,
+  iftaGpsDay,
+  iftaGpsMiles,
+  iftaReturn,
+  job,
+  notification,
+  position,
+  principal,
+  setTenantSetting,
+  truck,
+} from "../../src/db/schema/index.js";
+import { BOUNDARIES_VERSION } from "../../src/ifta/boundaries.data.js";
 import { haversineMiles } from "../../src/ifta/distance.js";
 import { scanIftaDue } from "../../src/ifta/due.js";
-import { runDistance } from "../../src/ifta/job.js";
+import { iftaDistanceHandler, runDistance } from "../../src/ifta/job.js";
+import {
+  BOUNDARIES_KEY,
+  currentRedo,
+  IFTA_DISTANCE_JOB,
+  REDO_KEY,
+  type Redo,
+} from "../../src/ifta/pending.js";
 import { importRates } from "../../src/ifta/rates.js";
-import { createJobRunner, type JobRunner } from "../../src/jobs/runner.js";
+import { createJobRunner, type JobRunner, RetryableJobError } from "../../src/jobs/runner.js";
 import { fanoutHandler } from "../../src/notifications/fanout.js";
 import { iftaKeepFromFilings } from "../../src/positions/store.js";
 import { asSystem } from "../../src/tenancy/context.js";
@@ -275,6 +295,181 @@ describe("the return", () => {
       403,
       "insufficient_scope",
     );
+  });
+
+  describe("when the state lines change (BL5)", () => {
+    const now = new Date("2026-12-10T12:00:00Z");
+    let id: string;
+    const run = () => runDistance(t.db, {}, now, true);
+    // A day as older lines might have left it, with no position since.
+    const spoil = () =>
+      t.db
+        .update(iftaGpsMiles)
+        .set({ jurisdiction: "MS" })
+        .where(and(eq(iftaGpsMiles.truckId, id), eq(iftaGpsMiles.jurisdiction, "TN")));
+    const states = async (day: string) =>
+      (
+        await t.db
+          .select({ code: iftaGpsMiles.jurisdiction })
+          .from(iftaGpsMiles)
+          .where(and(eq(iftaGpsMiles.truckId, id), eq(iftaGpsMiles.day, day)))
+      )
+        .map((r) => r.code)
+        .sort();
+    const [FILED, OPEN] = ["2026-08-20", "2026-11-20"];
+    const PLACE: Redo = { id: "test", version: BOUNDARIES_VERSION, quarters: ["2026-Q4"], after: null };
+    const queued = () => t.db.select().from(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
+
+    beforeAll(async () => {
+      id = (await newTruck()).id;
+      await drive(id, MEMPHIS, LITTLE_ROCK, new Date(`${FILED}T14:00:00Z`));
+      await drive(id, MEMPHIS, LITTLE_ROCK, new Date(`${OPEN}T15:00:00Z`));
+      await run();
+      await t.db
+        .update(position)
+        .set({ receivedAt: new Date("2026-08-20T20:00:00Z") })
+        .where(eq(position.truckId, id));
+    });
+    afterAll(async () => {
+      await t.db.delete(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
+      await t.db.delete(position).where(eq(position.truckId, id));
+      for (const table of [iftaGpsMiles, iftaGpsDay, iftaCrossing])
+        await t.db.delete(table).where(eq(table.truckId, id));
+    });
+
+    it("works out unfiled quarters again, once, and leaves filed ones", async () => {
+      const filing = await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3/filings/2"));
+      await spoil();
+      await run();
+      expect(await states(OPEN)).toEqual(["AR", "MS"]);
+      await setTenantSetting(t.db, BOUNDARIES_KEY, "older");
+      await run();
+      expect(await states(OPEN)).toEqual(["AR", "TN"]);
+      expect(await states(FILED)).toEqual(["AR", "MS"]);
+      expect(await getTenantSetting(t.db, BOUNDARIES_KEY)).toBe(BOUNDARIES_VERSION);
+      // A recompute redoes the filed quarter's days; the filing itself stays.
+      await runDistance(t.db, { from: FILED, to: FILED }, new Date(), true);
+      expect(await states(FILED)).toEqual(["AR", "TN"]);
+      expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3/filings/2"))).toEqual(filing);
+    });
+
+    it("goes on from where a lost run stopped, and refuses a filing meanwhile", async () => {
+      await spoil();
+      await setTenantSetting(t.db, BOUNDARIES_KEY, "older");
+      // The hourly plan queues the redo and says what it covers.
+      await runDistance(t.db, {}, now);
+      const jobs = await queued();
+      expect(jobs.filter((j) => j.payload.redo)).toHaveLength(1);
+      // The other trucks' positions are new to the plan, so their work waits too.
+      await t.db.delete(job).where(sql`${job.payload} ? 'work'`);
+      const redo = (await currentRedo(t.db)) as Redo;
+      expect(redo.quarters).toEqual(["2026-Q4", "2026-Q2", "2026-Q1", "2025-Q4"]);
+      expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q2"))).toMatchObject({ recomputing: true });
+      expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"))).toMatchObject({ recomputing: false });
+      await refused(
+        send(owner, "POST", "/v1/ifta/returns/2026-Q2/filings", { filedOn: "2026-07-20" }),
+        409,
+        "ifta-state",
+      );
+      // The job is lost: nothing is marked done, and the next plan queues it again.
+      await t.db.delete(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
+      expect(await getTenantSetting(t.db, BOUNDARIES_KEY)).toBe("older");
+      await runDistance(t.db, {}, now);
+      expect((await queued()).filter((j) => j.payload.redo)).toHaveLength(1);
+      // Trucks up to the last one done are not done again.
+      await setTenantSetting(t.db, REDO_KEY, { ...redo, after: id });
+      await runDistance(t.db, { redo: true }, now, true);
+      expect(await states(OPEN)).toEqual(["AR", "MS"]);
+      expect(await getTenantSetting(t.db, BOUNDARIES_KEY)).toBe(BOUNDARIES_VERSION);
+      await t.db.delete(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
+      expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q2"))).toMatchObject({ recomputing: false });
+    });
+
+    it("leaves a quarter filed after the redo was planned", async () => {
+      await spoil();
+      await setTenantSetting(t.db, BOUNDARIES_KEY, "older");
+      const quarters = ["2026-Q3", "2026-Q4"];
+      await setTenantSetting(t.db, REDO_KEY, { ...PLACE, quarters });
+      await runDistance(t.db, { redo: true }, now, true);
+      expect(await states(FILED)).toEqual(["AR", "MS"]);
+      expect(await states(OPEN)).toEqual(["AR", "TN"]);
+    });
+
+    it("skips a truck that keeps failing, and finishes", async () => {
+      await spoil();
+      await setTenantSetting(t.db, BOUNDARIES_KEY, "older");
+      await setTenantSetting(t.db, REDO_KEY, PLACE);
+      await t.db.execute(sql`create function ifta_test_fail() returns trigger language plpgsql as
+        $$ begin raise exception 'no room'; end $$`);
+      await t.db.execute(sql`create trigger ifta_test_fail before insert on ifta_gps_miles
+        for each row when (new.truck_id = ${sql.raw(`'${id}'`)}) execute function ifta_test_fail()`);
+      const redo = () => runDistance(t.db, { redo: true }, now, true);
+      try {
+        for (let times = 1; times <= 5; times++) {
+          await expect(redo()).rejects.toThrow();
+          expect((await currentRedo(t.db))?.failing).toEqual({ truckId: id, times });
+        }
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        await redo();
+        expect(log.mock.calls.flat().join()).toContain(id);
+        log.mockRestore();
+      } finally {
+        await t.db.execute(sql`drop trigger ifta_test_fail on ifta_gps_miles`);
+        await t.db.execute(sql`drop function ifta_test_fail`);
+      }
+      expect(await states(OPEN)).toEqual(["AR", "MS"]);
+      expect(await getTenantSetting(t.db, BOUNDARIES_KEY)).toBe(BOUNDARIES_VERSION);
+    });
+
+    it("does the work once when two instances run it, and leaves no place behind", async () => {
+      await spoil();
+      await setTenantSetting(t.db, BOUNDARIES_KEY, "older");
+      await setTenantSetting(t.db, REDO_KEY, PLACE);
+      await Promise.all([1, 2, 3].map(() => runDistance(t.db, { redo: true }, now, true)));
+      await runDistance(t.db, { redo: true }, now, true);
+      expect(await states(OPEN)).toEqual(["AR", "TN"]);
+      expect(await getTenantSetting(t.db, BOUNDARIES_KEY)).toBe(BOUNDARIES_VERSION);
+      expect(await getTenantSetting(t.db, REDO_KEY)).toBeNull();
+    });
+
+    it("tries a failed slice of work again, and waits for it", async () => {
+      await t.db.delete(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
+      const work = [{ truckId: id, from: "2026-05-01", to: "2026-05-02" }];
+      await t.db.insert(job).values({
+        kind: IFTA_DISTANCE_JOB,
+        payload: { work },
+        status: "failed",
+        attempts: 5,
+        maxAttempts: 5,
+      });
+      expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q2"))).toMatchObject({ recomputing: true });
+      await runDistance(t.db, {}, new Date());
+      const [again] = (await queued()).filter(
+        (j) => (j.payload.work as { from: string }[])?.[0]?.from === "2026-05-01",
+      );
+      expect(again).toMatchObject({ status: "queued", attempts: 0 });
+      await t.db.delete(job).where(eq(job.kind, IFTA_DISTANCE_JOB));
+    });
+
+    it("says a quarter is waiting for a recompute", async () => {
+      await ok(
+        send(owner, "POST", "/v1/ifta/distance/recompute", { from: "2026-07-01", to: "2026-09-30" }),
+        202,
+      );
+      expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"))).toMatchObject({ recomputing: true });
+      expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q2"))).toMatchObject({ recomputing: false });
+    });
+
+    it("tries again after any error", async () => {
+      const broken = {
+        select: () => {
+          throw new Error("connection lost");
+        },
+      } as unknown as typeof t.db;
+      await expect(iftaDistanceHandler(broken).run({}, {} as never)).rejects.toBeInstanceOf(
+        RetryableJobError,
+      );
+    });
   });
 
   it("keeps positions for a quarter filed late (IF14)", async () => {

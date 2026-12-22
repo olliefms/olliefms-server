@@ -19,6 +19,7 @@ import { writeEvent } from "../events/journal.js";
 import { iftaState } from "../http/problems.js";
 import { IFTA_KEEP_MONTHS, iftaKeepFrom } from "../positions/store.js";
 import { isIftaMember, knownJurisdiction } from "./jurisdictions.js";
+import { recomputing } from "./pending.js";
 import {
   badInput,
   daysFrom,
@@ -633,6 +634,10 @@ export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: Fil
   // figures are read, so a filing never freezes half a rewrite.
   await lockForTenant(tx, IFTA_RETURN_LOCK);
   await lockForTenantShared(tx, IFTA_DISTANCE_LOCK);
+  if (await recomputing(tx, q))
+    throw iftaState(
+      `The miles of ${quarter} are being worked out again: look at the return once that is done`,
+    );
   const [latest] = await filings(tx, quarter);
   const figures = await draftReturn(tx, q);
   const missing = figures.warnings.filter((w) => w.code === "missing_rate");

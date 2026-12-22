@@ -219,6 +219,11 @@ and the `trip_paid_hours` table. Nothing to do unless you pay by percent, by
 the hour or flat: then set `payMethod` and its rates on the terminal or the
 driver.
 
+Upgrade: migration 0076 adds indexes on the times of trip and load stops, for
+the lists' time window. It builds them in the migration (not concurrently), so
+trips and loads cannot be written while it runs: about a second for a few
+hundred thousand stops. It changes no row and adds no setting.
+
 Upgrade: migration 0037 adds `tonu_pay` and `late_grace_minutes` to
 terminals and drivers, empty. Set both on each terminal (for example a TONU
 flat and 15 minutes of grace), or TONU trips and trips with a late stop show
@@ -226,7 +231,20 @@ a null total.
 
 ## Inspecting
 
-- Trips by status: `GET /v1/trips?status=in_transit`.
+- Trips by status: `GET /v1/trips?status=in_transit`, or several:
+  `?status=assigned,dispatched,in_transit`.
+- One day's trips: `GET /v1/trips?from=2026-12-22T00:00:00-06:00&to=2026-12-23T00:00:00-06:00`
+  (write a `+` in an offset as `%2B`). Every trip whose time from first to last
+  stop meets the day is there, the ones between stops included. A late stop
+  counts on the day it was due and the day of its ETA, a trip dispatched and
+  not yet delivered is always on today's list, and a trip with no times is never found. The caller needs
+  `stops:read` (or `stops:read:self` with `trips:read:self`), as every built-in
+  role that reads trips has; a service account without it gets 403
+  `insufficient_scope`.
+- The latest trips first: `GET /v1/trips?order=newest` (by when they were made).
+- A trip by what you know of it: `GET /v1/trips?q=<text>`, over the trip, truck,
+  trailer and load numbers, driver names, and stop names and places
+  (`q=Dallas, TX`).
 - A driver's or truck's trips: `GET /v1/trips?driverId=<id>` or `?truckId=<id>`.
 - The trips carrying a load: `GET /v1/trips?loadId=<id>`.
 - A trip's history: `GET /v1/events?entityId=<trip id>` shows every create,

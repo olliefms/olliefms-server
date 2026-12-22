@@ -92,6 +92,9 @@ Migration 0040 changes existing rows, in one transaction:
 Payment terms start empty (due on receipt) and credit limits unset: set them
 per customer after upgrading.
 
+Migration 0076 adds indexes on stop times for the lists' time window; see
+`docs/operations/trips.md`.
+
 Migration 0038 adds trigram (GIN) indexes on `load.load_number` and
 `load.customer_ref` for the list's `q` search, like the facility and customer
 ones; it needs `pg_trgm`, which migration 0031 already installed. It builds
@@ -247,7 +250,16 @@ journal itself stores them, so anyone with database access sees them.
 
 ## Inspecting
 
-- Loads by status: `GET /v1/loads?status=cancelled`.
+- Loads by status: `GET /v1/loads?status=cancelled`, or several:
+  `?status=open,invoiced`.
+- One day's loads: `GET /v1/loads?from=2026-12-22T00:00:00-06:00&to=2026-12-23T00:00:00-06:00`:
+  every load whose time from first to last stop meets the day (see
+  `docs/operations/trips.md`; trips' ETAs count only for a caller with
+  `trips:read` and `stops:read`).
+- The latest loads first: `GET /v1/loads?order=newest` (by when they were made).
+- A load by what you know of it: `GET /v1/loads?q=<text>`, over the load number,
+  the customer's reference and name, the trip number, and stop references,
+  labels and places.
 - The trips carrying a load: `GET /v1/trips?loadId=<id>`.
 - A customer's loads: `GET /v1/loads?customerId=<id>`.
 - Loads stopping at a facility: `GET /v1/loads?facilityId=<id>`.

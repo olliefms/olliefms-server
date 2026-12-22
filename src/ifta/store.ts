@@ -626,6 +626,7 @@ const normalLines = (lines: SheetLine[]) =>
 
 export type JurisdictionMiles = {
   truckId: string;
+  unitNumber: string;
   jurisdiction: string;
   miles: number;
   exemptMiles: number;
@@ -639,6 +640,12 @@ export type JurisdictionMiles = {
   coverage: IftaCoverage;
 };
 
+// GPS rows on no day a live trip sheet covers: the sheet replaces those days
+// (IF6), their miles and what was wrong with their track alike.
+export const notOnSheet = (gps: typeof iftaGpsMiles | typeof iftaGpsDay) =>
+  sql`not exists (select 1 from ${iftaTripSheet} s where s.truck_id = ${gps.truckId}
+    and s.archived_at is null and ${gps.day} between s.start_on and s.end_on)`;
+
 // Miles per truck and jurisdiction from..to. A GPS day counts unless a live
 // trip sheet of the truck covers it; a live trip sheet counts in the range
 // that holds its endOn (a sheet never spans quarters).
@@ -649,8 +656,6 @@ export async function distanceFor(
   truckIds?: string[],
 ): Promise<JurisdictionMiles[]> {
   if (truckIds && !truckIds.length) return [];
-  const covered = sql`exists (select 1 from ${iftaTripSheet} s where s.truck_id = ${iftaGpsMiles.truckId}
-    and s.archived_at is null and ${iftaGpsMiles.day} between s.start_on and s.end_on)`;
   const gps = await tx
     .select({
       truckId: iftaGpsMiles.truckId,
@@ -662,7 +667,7 @@ export async function distanceFor(
     .where(
       and(
         between(iftaGpsMiles.day, from, to),
-        sql`not ${covered}`,
+        notOnSheet(iftaGpsMiles),
         truckIds ? inArray(iftaGpsMiles.truckId, truckIds) : undefined,
       ),
     )
@@ -691,6 +696,7 @@ export async function distanceFor(
     if (!r) {
       r = {
         truckId,
+        unitNumber: truckId,
         jurisdiction,
         miles: 0,
         exemptMiles: 0,
@@ -717,22 +723,24 @@ export async function distanceFor(
   }
   const round = (v: number) => Math.round(v * 10) / 10;
   const ids = [...new Set([...out.values()].map((r) => r.truckId))];
-  const coverage = new Map(
+  const trucks = new Map(
     ids.length
       ? (
           await tx
-            .select({ id: truck.id, coverage: truck.iftaCoverage })
+            .select({ id: truck.id, unitNumber: truck.unitNumber, coverage: truck.iftaCoverage })
             .from(truck)
             .where(inArray(truck.id, ids))
-        ).map((t) => [t.id, t.coverage as IftaCoverage])
+        ).map((t) => [t.id, t])
       : [],
   );
   return [...out.values()]
     .map((r) => {
       const miles = r.gpsMiles + r.tripSheetMiles;
+      const t = trucks.get(r.truckId);
       return {
         ...r,
-        coverage: coverage.get(r.truckId) ?? "own",
+        unitNumber: t?.unitNumber ?? r.truckId,
+        coverage: (t?.coverage as IftaCoverage | undefined) ?? "own",
         miles: round(miles),
         exemptMiles: round(r.exemptMiles),
         taxableMiles: round(miles - r.exemptMiles),

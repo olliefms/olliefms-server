@@ -909,7 +909,7 @@ in IFTA), licenseRecordId? (an ifta_license compliance record), notes?}`, answer
 `licenseExpiresOn?`; with a profile the hourly `ifta.distance` job turns truck positions into GPS days (miles per day
 per jurisdiction in the fleet's time zone, gaps over 10 minutes counted in a straight line or by odometer and marked
 estimated, border crossings) and own trucks' positions are kept 52 months whatever POSITION_RETENTION_DAYS says. GET
-/v1/ifta/distance?from=&to=&truckId= (at most 400 days) `{items: [{truckId, jurisdiction, member, miles, exemptMiles,
+/v1/ifta/distance?from=&to=&truckId= (at most 400 days) `{items: [{truckId, unitNumber, jurisdiction, member, miles, exemptMiles,
 taxableMiles, estimatedMiles, gpsMiles, tripSheetMiles, coverage}]}`; GET /v1/ifta/trucks/{id}/days?from=&to= `{items: [{day,
 source gps|trip_sheet, tripSheetId?, fixes, gaps, jumps, miles, estimatedMiles, odometerMiles, odometerStart?, odometerEnd?,
 firstFixAt?, lastFixAt?, jurisdictions: [{jurisdiction, miles, estimatedMiles}], crossings: [{at, from, to, odometer?,
@@ -929,9 +929,10 @@ totalDue, warnings: [{code, message, truckId?, expenseId?, jurisdiction?, fuelTy
 (diesel or gasoline, not rejected or voided) on `own` trucks. POST /v1/ifta/returns/{quarter}/filings (`ifta:write`)
 `{filedOn, confirmation?, amountPaid?, notes?}` freezes the draft as the next version (2+ = amendments; 409 `ifta-state`
 while a rate is missing, while `recomputing`, or when it repeats the latest version); GET
-/v1/ifta/returns/{quarter}/filings/{version}. GET /v1/ifta/carrier-check/{quarter} `{items: [{truckId, unitNumber,
+/v1/ifta/returns/{quarter}/filings/{version}; PATCH the same path (`ifta:write`) `{confirmation?, amountPaid?, notes?}`
+corrects those three alone (null clears one; the figures and filedOn never change). GET /v1/ifta/carrier-check/{quarter} `{items: [{truckId, unitNumber,
 expected, charged, difference, charges (need expenses:read), figures}]}` for `carrier` trucks, charged being their
-`fuel_tax` expenses. Events `ifta_profile.created|updated`, `ifta_trip_sheet.created|updated`, `ifta_return.filed`,
+`fuel_tax` expenses. Events `ifta_profile.created|updated`, `ifta_trip_sheet.created|updated`, `ifta_return.filed|updated`,
 shown to `ifta:read`. Exports: GET /v1/ifta/returns/{quarter}/csv|pdf|audit?version= (a filed version, else the
 draft; audit is a ZIP of return.csv, gps-days.csv, crossings.csv, trip-sheets.csv, fuel.csv (with expenses:read;
 in_return + warnings columns) and README.txt; a filed version's supporting files are current records); GET

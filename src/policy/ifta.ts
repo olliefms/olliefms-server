@@ -24,7 +24,7 @@ import type { FieldSet } from "./types.js";
 //   expense ids in a return's warnings, need expenses:read; totals are part
 //   of the return and the check.
 // - ifta:write sets the profile, keeps trip sheets, asks for a recompute and
-//   records filings.
+//   records and corrects filings.
 
 export const mayReadIfta = (p: SignedIn) => hasScope(p.scopes, SCOPE.iftaRead);
 
@@ -184,9 +184,10 @@ export const outputAccess = (p: SignedIn) => ({
   expenses: hasScope(p.scopes, SCOPE.expensesRead),
 });
 
-// A filing: to ifta:read, and to ifta:write (who just recorded it).
+// A filing: to ifta:read, and to the one who recorded it with ifta:write
+// alone. Correcting someone else's shows such a caller nothing of it.
 export const presentFiling = (p: SignedIn, row: FilingRow) =>
-  mayReadIfta(p) || hasScope(p.scopes, SCOPE.iftaWrite)
+  mayReadIfta(p) || (hasScope(p.scopes, SCOPE.iftaWrite) && row.filedBy === p.principalId)
     ? {
         id: row.id,
         quarter: row.quarter,
@@ -227,4 +228,12 @@ registerChangeView<ProfileView>(IFTA_PROFILE_KIND, {
 registerChangeView<SheetView>(IFTA_SHEET_KIND, {
   view: (row) => sheetViewOf(row) as unknown as Record<string, unknown>,
   mask: (p) => (visible(p) ? (SHEET_ALL as ReadonlySet<string>) : new Set()),
+});
+registerChangeView<FilingRow>(IFTA_RETURN_KIND, {
+  view: (row) => ({
+    confirmation: row.confirmation,
+    amountPaid: n(row.amountPaid),
+    notes: row.notes,
+  }),
+  mask: (p) => (visible(p) ? new Set(["confirmation", "amountPaid", "notes"]) : new Set()),
 });

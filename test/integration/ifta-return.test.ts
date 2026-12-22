@@ -1,7 +1,9 @@
 import { inflateRawSync } from "node:zlib";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { SCOPE } from "../../src/core/auth/scopes.js";
 import {
+  events,
   getTenantSetting,
   iftaCrossing,
   iftaGpsDay,
@@ -256,6 +258,20 @@ describe("the return", () => {
       409,
       "ifta-state",
     );
+    // Still the same filing when only a warning reads differently now.
+    const stored = and(eq(iftaReturn.quarter, "2026-Q3"), eq(iftaReturn.version, 1));
+    const [was] = await t.db.select().from(iftaReturn).where(stored);
+    const figures = was?.figures as Rec;
+    await t.db
+      .update(iftaReturn)
+      .set({ figures: { ...figures, warnings: [{ code: "jumps", message: "older words" }] } })
+      .where(stored);
+    await refused(
+      send(owner, "POST", "/v1/ifta/returns/2026-Q3/filings", { filedOn: "2026-10-20" }),
+      409,
+      "ifta-state",
+    );
+    await t.db.update(iftaReturn).set({ figures }).where(stored);
     // Too old to file, and a quarter with no rates loaded.
     await refused(
       send(owner, "POST", "/v1/ifta/returns/2020-Q1/filings", { filedOn: "2020-05-01" }),
@@ -295,6 +311,123 @@ describe("the return", () => {
       403,
       "insufficient_scope",
     );
+  });
+
+  it("lets a filing's confirmation, amount paid and notes be corrected, and nothing else", async () => {
+    const path = "/v1/ifta/returns/2026-Q3/filings/1";
+    const before = await ok(send(owner, "GET", path));
+    const second = await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3/filings/2"));
+    const fixed = await ok(
+      send(safety, "PATCH", path, { confirmation: "TN-778821", amountPaid: 112.5, notes: "Paid by ACH" }),
+    );
+    const { figures, ...rest } = before;
+    expect(fixed).toMatchObject({
+      ...rest,
+      confirmation: "TN-778821",
+      amountPaid: 112.5,
+      notes: "Paid by ACH",
+    });
+    expect(await ok(send(owner, "GET", path))).toMatchObject({ figures, confirmation: "TN-778821" });
+    // Fields left out stay; null clears; no change writes no event.
+    const cleared = await ok(send(owner, "PATCH", path, { notes: null, amountPaid: 112.5 }));
+    expect(cleared).toMatchObject({ confirmation: "TN-778821", amountPaid: 112.5, notes: null });
+    await ok(send(owner, "PATCH", path, { amountPaid: 112.5 }));
+    await ok(send(owner, "PATCH", path, {}));
+    const written = await t.db
+      .select()
+      .from(events)
+      .where(eq(events.type, "ifta_return.updated"))
+      .orderBy(events.id);
+    expect(written.map((e) => [e.entityId, e.payload])).toEqual([
+      [
+        before.id,
+        {
+          quarter: "2026-Q3",
+          version: 1,
+          changed: ["confirmation", "amountPaid", "notes"],
+          before: { confirmation: "TN-778812", amountPaid: 12.5, notes: null },
+          after: { confirmation: "TN-778821", amountPaid: 112.5, notes: "Paid by ACH" },
+        },
+      ],
+      [
+        before.id,
+        {
+          quarter: "2026-Q3",
+          version: 1,
+          changed: ["notes"],
+          before: { notes: "Paid by ACH" },
+          after: { notes: null },
+        },
+      ],
+    ]);
+    // The other version and the return's status did not move.
+    expect(await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3/filings/2"))).toEqual(second);
+    expect((await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q3"))).status).toBe("filed");
+    // ifta:write alone is shown nothing of a filing someone else recorded.
+    const writer = (await accessTokenFor(t, "ir-safety", [SCOPE.iftaWrite])).headers;
+    await refused(send(writer, "GET", path), 403, "insufficient_scope");
+    expect(await ok(send(writer, "PATCH", path, {}))).toEqual({});
+    await refused(send(owner, "PATCH", path, { filedOn: "2026-10-21" }), 400, "validation");
+    await refused(send(owner, "PATCH", path, { figures: {} }), 400, "validation");
+    await refused(
+      send(owner, "PATCH", "/v1/ifta/returns/2026-Q3/filings/3", { notes: "x" }),
+      404,
+      "not-found",
+    );
+    await refused(send(owner, "PATCH", "/v1/ifta/returns/2026-Q9/filings/1", {}), 400, "validation");
+    await refused(send(dispatcher, "PATCH", path, { notes: "x" }), 403, "insufficient_scope");
+  });
+
+  it("warns of jumps only on days no trip sheet covers", async () => {
+    // Parked in Memphis for an hour, then in Dallas a minute later.
+    const jump = async (truckId: string, day: string) => {
+      const start = Date.parse(`${day}T15:00:00Z`);
+      await t.db.insert(position).values(
+        Array.from({ length: 24 }, (_, i) => {
+          const [lat, lng] = i < 12 ? MEMPHIS : ([32.7767, -96.797] as const);
+          return {
+            truckId,
+            recordedAt: new Date(start + (i < 12 ? i * 5 : 56 + (i - 12) * 5) * 60_000),
+            lat,
+            lng,
+            odometerMiles: null,
+            source: "integration" as const,
+            reportedBy: ownerPrincipal,
+          };
+        }),
+      );
+    };
+    const [a, b] = [(await newTruck()).id, (await newTruck()).id];
+    await jump(a, "2026-02-03");
+    await jump(a, "2026-02-10");
+    await jump(b, "2026-02-03");
+    await runDistance(t.db, { from: "2026-02-01", to: "2026-02-28" }, new Date(), true);
+    const jumps = async () => {
+      const r = await ok(send(owner, "GET", "/v1/ifta/returns/2026-Q1"));
+      return Object.fromEntries(
+        ((r.draft as Rec).warnings as Rec[])
+          .filter((w) => w.code === "jumps")
+          .map((w) => [w.truckId, /jumped (\d+) time/.exec(w.message as string)?.[1]]),
+      );
+    };
+    const sheet = (day: string) =>
+      ok(
+        send(owner, "POST", "/v1/ifta/trip-sheets", {
+          truckId: a,
+          startOn: day,
+          endOn: day,
+          lines: [{ jurisdiction: "TN", miles: 5 }],
+        }),
+        201,
+      );
+    expect(await jumps()).toEqual({ [a]: "2", [b]: "1" });
+    await sheet("2026-02-03");
+    expect(await jumps()).toEqual({ [a]: "1", [b]: "1" });
+    const second = await sheet("2026-02-10");
+    expect(await jumps()).toEqual({ [b]: "1" });
+    // The sheet archived, its day's GPS counts again, jump and all.
+    await ok(send(owner, "PATCH", `/v1/ifta/trip-sheets/${second.id}`, { archived: true }));
+    expect(await jumps()).toEqual({ [a]: "1", [b]: "1" });
   });
 
   describe("when the state lines change (BL5)", () => {

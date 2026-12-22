@@ -44,6 +44,7 @@ import {
   fileReturn,
   filings,
   type ReturnFigures,
+  updateFiling,
 } from "./returns.js";
 import {
   badInput,
@@ -187,6 +188,7 @@ const DistanceQuery = Range.extend({ truckId: idField.optional() });
 const JurisdictionMiles_ = z
   .object({
     truckId: z.string(),
+    unitNumber: z.string(),
     jurisdiction: z.string(),
     member: z
       .boolean()
@@ -519,14 +521,13 @@ const ReturnOut = z
     }),
   })
   .openapi("IftaReturn");
-const FilingInput = z
-  .object({
-    filedOn: day("The day the return was filed"),
-    confirmation: optionalLine(200).optional(),
-    amountPaid: z.number().min(-10_000_000).max(10_000_000).nullable().optional(),
-    notes: multiLine(2000).nullable().optional(),
-  })
-  .strict();
+const filingNotes = {
+  confirmation: optionalLine(200).optional(),
+  amountPaid: z.number().min(-10_000_000).max(10_000_000).nullable().optional(),
+  notes: multiLine(2000).nullable().optional(),
+};
+const FilingInput = z.object({ filedOn: day("The day the return was filed"), ...filingNotes }).strict();
+const FilingPatch = z.object(filingNotes).strict().openapi("IftaFilingPatch");
 const Rate_ = z.object({
   quarter: z.string(),
   jurisdiction: z.string(),
@@ -595,21 +596,21 @@ const filingPost = route(
   },
   W,
 );
+const FilingParams = QuarterParam.extend({
+  version: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(2_147_483_647)
+    .openapi({ param: { name: "version", in: "path" } }),
+});
 const filingGet = route(
   {
     method: "get",
     path: "/v1/ifta/returns/{quarter}/filings/{version}",
     operationId: "ifta.returns.filing",
     summary: "One filed version of a quarter's return, as filed",
-    request: {
-      params: QuarterParam.extend({
-        version: z.coerce
-          .number()
-          .int()
-          .min(1)
-          .openapi({ param: { name: "version", in: "path" } }),
-      }),
-    },
+    request: { params: FilingParams },
     responses: {
       200: { description: "The filing", content: json(Filing) },
       400: quarterProblem,
@@ -617,6 +618,26 @@ const filingGet = route(
     },
   },
   R,
+);
+const filingPatch = route(
+  {
+    method: "patch",
+    path: "/v1/ifta/returns/{quarter}/filings/{version}",
+    operationId: "ifta.returns.updateFiling",
+    summary: "Correct a filing's confirmation number, amount paid or notes",
+    description:
+      "Only the fields given change; null clears one. The figures and the day filed never change: record a different " +
+      `return as the next filing. ${IDEMPOTENT}`,
+    request: { params: FilingParams, body: { content: json(FilingPatch), required: true } },
+    responses: {
+      200: { description: "The filing", content: json(Filing) },
+      400: problemResponse("validation"),
+      404: problemResponse("not-found"),
+      409: problemResponse("idempotency-in-progress"),
+      ...keyResponses,
+    },
+  },
+  W,
 );
 const carrierGet = route(
   {
@@ -946,6 +967,23 @@ export function mountIftaRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     const row = all.find((f) => f.version === p.version);
     if (!row) throw notFound("No such filing");
     return c.json(presentFiling(caller(c), row) as z.infer<typeof Filing>, 200);
+  });
+
+  app.openapi(filingPatch, async (c) => {
+    const p = c.req.valid("param");
+    const q = quarterParam(p.quarter);
+    const input = c.req.valid("json");
+    const body = await run(
+      c,
+      "PATCH",
+      200,
+      async (tx, current) => {
+        const row = await updateFiling(tx, current, q, p.version, input);
+        return row ? (presentFiling(current, row) ?? {}) : undefined;
+      },
+      () => notFound("No such filing"),
+    );
+    return c.json(body as z.infer<typeof Filing>, 200);
   });
 
   app.openapi(carrierGet, async (c) => {

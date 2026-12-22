@@ -15,6 +15,7 @@ import {
   iftaTripSheetLine,
   truck,
 } from "../db/schema/index.js";
+import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
 import { iftaState } from "../http/problems.js";
 import { IFTA_KEEP_MONTHS, iftaKeepFrom } from "../positions/store.js";
@@ -27,6 +28,7 @@ import {
   findProfile,
   IFTA_DISTANCE_LOCK,
   type JurisdictionMiles,
+  notOnSheet,
   type Quarter,
   quarterDays,
   quarterDue,
@@ -36,7 +38,8 @@ import {
 // The quarterly return (decisions IF8-IF13, docs/STATE_MACHINES.md section
 // 45). The live draft is worked out on every read from GPS days, trip sheets,
 // fuel expenses and the instance's rate table; filing freezes a copy
-// (ifta_return), and an amendment is the next version.
+// (ifta_return), and an amendment is the next version. Only a filing's
+// confirmation, amount paid and notes can be corrected afterwards.
 //
 // The computation follows the IFTA return:
 // - Fleet MPG per fuel type: all miles of the trucks that burn it (members
@@ -368,7 +371,7 @@ export function compute(i: Inputs, baseJurisdiction: string | null): ReturnFigur
   for (const [truckId, n] of i.jumps) {
     warnings.push({
       code: "jumps",
-      message: `${unit(truckId)}'s track jumped ${n} time${n === 1 ? "" : "s"} faster than a truck goes; those jumps count no miles`,
+      message: `${unit(truckId)}'s track jumped ${n} time${n === 1 ? "" : "s"} faster than a truck goes; those jumps count no miles: check them, or enter a trip sheet`,
       truckId,
     });
   }
@@ -520,7 +523,13 @@ async function inputsFor(
     ? await tx
         .select({ truckId: iftaGpsDay.truckId, n: sql<number>`sum(${iftaGpsDay.jumps})::int` })
         .from(iftaGpsDay)
-        .where(and(inArray(iftaGpsDay.truckId, truckIds), between(iftaGpsDay.day, from, to)))
+        .where(
+          and(
+            inArray(iftaGpsDay.truckId, truckIds),
+            between(iftaGpsDay.day, from, to),
+            notOnSheet(iftaGpsDay),
+          ),
+        )
         .groupBy(iftaGpsDay.truckId)
     : [];
   return {
@@ -617,7 +626,14 @@ export type FilingInput = {
   notes?: string | null | undefined;
 };
 
+const dollars = (v: number | null | undefined) =>
+  v === undefined || v === null ? null : v.toFixed(2).replace(/^-0\.00$/, "0.00");
+
 const addYears = (day: string, n: number) => `${Number(day.slice(0, 4)) + n}${day.slice(4)}`;
+
+// What makes two filings the same: the figures as stored, less the warnings,
+// whose words change with a release or a truck's unit number.
+const filedPart = ({ warnings: _, ...figures }: ReturnFigures) => JSON.parse(JSON.stringify(figures));
 
 // Files the live draft for a quarter: the next version, frozen.
 export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: FilingInput, now = new Date()) {
@@ -649,9 +665,11 @@ export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: Fil
   if (
     latest &&
     latest.filedOn === input.filedOn &&
-    isDeepStrictEqual(latest.figures, JSON.parse(JSON.stringify(figures)))
+    isDeepStrictEqual(filedPart(latest.figures as ReturnFigures), filedPart(figures))
   )
-    throw iftaState(`Version ${latest.version} already records this filing`);
+    throw iftaState(
+      `Version ${latest.version} already records this filing: change that version to correct its confirmation, amount paid or notes`,
+    );
   const due = quarterDue(q);
   const later = input.filedOn > due ? input.filedOn : due;
   const [row] = await tx
@@ -661,8 +679,7 @@ export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: Fil
       version: (latest?.version ?? 0) + 1,
       filedOn: input.filedOn,
       confirmation: input.confirmation ?? null,
-      amountPaid:
-        input.amountPaid === undefined || input.amountPaid === null ? null : input.amountPaid.toFixed(2),
+      amountPaid: dollars(input.amountPaid),
       notes: input.notes ?? null,
       figures,
       keepUntil: addYears(later, 4),
@@ -678,6 +695,47 @@ export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: Fil
     payload: { quarter, version: filed.version, amendment: filed.version > 1, filedOn: filed.filedOn },
   });
   return filed;
+}
+
+export type FilingPatch = Omit<FilingInput, "filedOn">;
+
+// Corrects what was noted about a filing: a mistyped confirmation, a payment
+// made later. What was filed, and when, never changes: a different return is
+// the next version.
+export async function updateFiling(
+  tx: Tx,
+  actor: SignedIn,
+  q: Quarter,
+  version: number,
+  patch: FilingPatch,
+): Promise<FilingRow | undefined> {
+  const [before] = await tx
+    .select()
+    .from(iftaReturn)
+    .where(and(eq(iftaReturn.quarter, quarterName(q)), eq(iftaReturn.version, version)))
+    .for("update");
+  if (!before) return undefined;
+  const next = {
+    confirmation: patch.confirmation === undefined ? before.confirmation : patch.confirmation,
+    amountPaid: patch.amountPaid === undefined ? before.amountPaid : dollars(patch.amountPaid),
+    notes: patch.notes === undefined ? before.notes : patch.notes,
+  };
+  const changed = (["confirmation", "amountPaid", "notes"] as const).filter((k) => before[k] !== next[k]);
+  if (!changed.length) return before;
+  const [row] = await tx.update(iftaReturn).set(next).where(eq(iftaReturn.id, before.id)).returning();
+  const after = row as FilingRow;
+  await writeEvent(tx, {
+    type: `${IFTA_RETURN_KIND}.updated`,
+    entityKind: IFTA_RETURN_KIND,
+    entityId: after.id,
+    actor,
+    payload: {
+      quarter: after.quarter,
+      version: after.version,
+      ...changePayload(IFTA_RETURN_KIND, before, after, changed),
+    },
+  });
+  return after;
 }
 
 // ---- the carrier check (IF13) ----

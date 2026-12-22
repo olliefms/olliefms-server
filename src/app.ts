@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
+import { mountPayableRoutes } from "./accounting/payableRoutes.js";
 import { mountAccountingRoutes } from "./accounting/routes.js";
 import { mountActions } from "./actions/registry.js";
 import { mountPermitBookRoutes } from "./compliance/bookRoutes.js";
@@ -426,6 +427,7 @@ export function buildApp(given: AppDeps) {
   mountHosRoutes(app, bound);
   mountScaleTicketRoutes(app, bound);
   mountAccountingRoutes(app, bound);
+  mountPayableRoutes(app, bound);
   mountTripRoutes(app, bound);
   mountCheckCallRoutes(app, bound);
   mountPositionRoutes(app, bound);

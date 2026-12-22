@@ -21,6 +21,8 @@ import {
   type AccountType,
   accountingBook,
   type BookBasis,
+  bill,
+  billPayment,
   customer,
   driver,
   escrowEntry,
@@ -44,6 +46,7 @@ import {
   trailer,
   trip,
   truck,
+  vendor,
 } from "../db/schema/index.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
@@ -137,6 +140,8 @@ const SOURCES: Array<[Exclude<SourceKind, "accounting_close">, (tx: Tx) => SQL]>
   ["pay_adjustment", () => sql`select id from ${payAdjustment} where kind = 'advance'`],
   ["escrow_entry", () => sql`select id from ${escrowEntry}`],
   ["factor_entry", () => sql`select id from ${factorEntry}`],
+  ["bill", () => sql`select id from ${bill}`],
+  ["bill_payment", () => sql`select id from ${billPayment}`],
 ];
 
 async function markEverything(tx: Tx): Promise<void> {
@@ -522,6 +527,7 @@ const DIMENSIONS = {
   tripId: trip,
   loadId: load,
   factorId: factor,
+  vendorId: vendor,
 } as const;
 export type Dimension = keyof typeof DIMENSIONS;
 export const DIMENSION_KEYS = Object.keys(DIMENSIONS) as Dimension[];
@@ -710,6 +716,7 @@ export async function exportRows(db: Read, batch: ExportRow): Promise<unknown[][
       truck: truck.unitNumber,
       trip: trip.tripNumber,
       load: load.loadNumber,
+      vendor: vendor.name,
     })
     .from(ledgerExportEntry)
     .innerJoin(ledgerEntry, eq(ledgerEntry.id, ledgerExportEntry.entryId))
@@ -720,6 +727,7 @@ export async function exportRows(db: Read, batch: ExportRow): Promise<unknown[][
     .leftJoin(truck, eq(truck.id, ledgerLine.truckId))
     .leftJoin(trip, eq(trip.id, ledgerLine.tripId))
     .leftJoin(load, eq(load.id, ledgerLine.loadId))
+    .leftJoin(vendor, eq(vendor.id, ledgerLine.vendorId))
     .where(
       and(
         eq(ledgerExportEntry.exportId, batch.id),
@@ -745,6 +753,7 @@ export async function exportRows(db: Read, batch: ExportRow): Promise<unknown[][
       "load",
       "belongs_to",
       "source",
+      "vendor",
     ],
     ...rows.map((r) => {
       const n = cents(r.l.amount);
@@ -756,7 +765,7 @@ export async function exportRows(db: Read, batch: ExportRow): Promise<unknown[][
         n > 0 ? money(n) : "",
         n < 0 ? money(-n) : "",
         r.l.description ?? r.e.memo,
-        r.customer ?? r.driver ?? "",
+        r.customer ?? r.vendor ?? r.driver ?? "",
         r.customer,
         r.driver,
         r.truck,
@@ -764,6 +773,7 @@ export async function exportRows(db: Read, batch: ExportRow): Promise<unknown[][
         r.load,
         r.e.belongsOn,
         r.e.sourceKind ?? "manual",
+        r.vendor,
       ];
     }),
   ];

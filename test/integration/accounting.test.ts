@@ -128,7 +128,7 @@ const balance = async (number: string, asOf: string, basis = "accrual") => {
 };
 async function agree(asOf: string) {
   const { items } = (await ok(send("GET", `${A}/checks?asOf=${asOf}`))) as unknown as { items: Check[] };
-  expect(items).toHaveLength(7);
+  expect(items).toHaveLength(8);
   for (const c of items) expect(c, `${c.rule} on ${asOf}`).toMatchObject({ difference: 0 });
   return new Map(items.map((c) => [c.rule, c]));
 }

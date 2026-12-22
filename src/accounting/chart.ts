@@ -81,6 +81,7 @@ export const RULES = {
   unbilled: control("Delivered, not billed", "1150", "asset", false),
   driver_clearing: control("Driver expenses to settle", "1200", "asset"),
   driver_advances: control("Driver advances", "1210", "asset"),
+  ap: control("Accounts payable", "2000", "liability"),
   customer_credit: control("Customer payments on account", "2100", "liability"),
   driver_payable: control("Driver pay payable", "2200", "liability"),
   accrued_pay: control("Driver pay earned, not on a statement", "2250", "liability", false),
@@ -146,6 +147,7 @@ export const STARTER_ACCOUNTS: readonly StarterAccount[] = [
   { number: "1510", name: "Trailers", type: "asset" },
   { number: "1520", name: "Other equipment", type: "asset" },
   { number: "1590", name: "Accumulated depreciation", type: "asset" },
+  { number: "2000", name: "Accounts payable", type: "liability", description: "Vendor bills not paid yet" },
   {
     number: "2050",
     name: "Cards and unpaid purchases",

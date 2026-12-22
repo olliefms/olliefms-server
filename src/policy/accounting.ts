@@ -70,6 +70,7 @@ const presentLine = (l: LineRow) => {
     tripId: l.tripId,
     loadId: l.loadId,
     factorId: l.factorId,
+    vendorId: l.vendorId,
   };
 };
 

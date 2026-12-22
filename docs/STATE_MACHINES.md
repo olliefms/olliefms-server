@@ -1816,7 +1816,7 @@ Invariants:
 
 Since migration 0068 (decisions AC1 to AC16; operations: docs/operations/accounting.md). One `accounting_book` row per tenant once the books are open. The code is `src/accounting/`.
 
-A money record (invoice, payment with its applications and refunds, invoice adjustment, expense, settlement, advance, escrow entry, factor entry):
+A money record (invoice, payment with its applications and refunds, invoice adjustment, expense, settlement, advance, escrow entry, factor entry, vendor bill, bill payment):
 
 | State of its posting | Event | Then |
 | --- | --- | --- |
@@ -1854,3 +1854,27 @@ Invariants:
 - **ACC7.** A close ends on a month's last day, before today, and refuses while a record is failed. It posts its accruals on that day and their reversal the day after, on the accrual basis, under its own row as the source. Only the latest close is reopened.
 - **ACC8.** Retained earnings of earlier fiscal years are worked out when read; no closing entry is posted.
 - **ACC9.** An entry is in at most one export batch per basis.
+
+## 49. Vendor bills and their payments
+
+Since migration 0069 (decisions AP1 to AP4; operations: docs/operations/accounting.md). The code is `src/accounting/payables.ts`. A vendor is live or archived; an archived one takes no new bill, and what is owed can still be paid.
+
+A bill (`status` is worked out from its payments, never stored):
+
+| From | Event | To |
+| --- | --- | --- |
+| (none) | `POST /v1/accounting/bills` | open |
+| open, partial | a payment of part of it | partial |
+| open, partial | a payment of the rest | paid |
+| partial, paid | a payment is voided | partial or open |
+| open | `POST /v1/accounting/bills/{id}/void` | void (*terminal*) |
+| open, partial, paid | `PATCH`; its lines only before any payment | the same |
+
+A payment (`bill_payment`): recorded, then void (*terminal*) by `POST /v1/accounting/bill-payments/{id}/void`. It is never changed.
+
+Invariants:
+
+- **AP-1.** A bill's `total` is the sum of its lines, above zero. A payment's `amount` is the sum of its applications, and the applications of live payments on a bill never come to more than its total (checked with the vendor and bill rows locked, in that order).
+- **AP-2.** A vendor has one live bill of a number, and an expense is on one live bill (unique indexes). Voiding a bill frees both. While it is live, the expense refuses changes and voiding (`assertNotBilled`, src/accounting/billed.ts).
+- **AP-3.** A line has an account, or follows an expense (`account_id` null) and then posts to `company_paid`, on the account the rule named on the expense's day, where that expense's cost was credited. No cost is counted twice. What a payment paid of each line (`shares`) is worked out once, when it is made.
+- **AP-4.** These stores never write the ledger. Accounts payable is a control account, and `checks` works it out from bills and payments.

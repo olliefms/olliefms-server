@@ -410,7 +410,7 @@ export async function accountLedger(
     with x as (
       select e.id as entry_id, e.number, e.entry_on, e.belongs_on, e.memo, e.kind, e.source_kind, e.source_id,
         l.position, l.amount, l.description, l.customer_id, l.driver_id, l.truck_id, l.trailer_id, l.trip_id,
-        l.load_id, l.factor_id,
+        l.load_id, l.factor_id, l.vendor_id,
         sum(l.amount) over (partition by ${year} order by e.entry_on, e.number, l.position) as balance
       from ledger_line l join ledger_entry e on e.id = l.entry_id
       where l.account_id = ${account.id}::uuid and ${onBasis(q.basis)} and e.entry_on <= ${q.to}::date
@@ -448,6 +448,7 @@ export async function accountLedger(
         tripId: (r.trip_id as string | null) ?? null,
         loadId: (r.load_id as string | null) ?? null,
         factorId: (r.factor_id as string | null) ?? null,
+        vendorId: (r.vendor_id as string | null) ?? null,
       };
     }),
   };
@@ -549,8 +550,16 @@ export async function checks(db: Db, asOf: string): Promise<Check[]> {
       return effect ? cents(effect.amount) * (effect.kind === "deduct" ? 1 : -1) * Number(r.times) : 0;
     }),
   );
+  const ap = await one(sql`
+    select (
+      coalesce((select sum(b.total) from bill b
+        where b.billed_on <= ${asOf}::date and ${standsThen(sql.raw("b.voided_at"))}), 0)
+      - coalesce((select sum(p.amount) from bill_payment p
+          where p.paid_on <= ${asOf}::date and ${standsThen(sql.raw("p.voided_at"))}), 0)
+    )::text as n`);
   const records: Array<[RuleKey, number]> = [
     ["ar", ar],
+    ["ap", ap],
     ["driver_clearing", clearing],
     ["driver_advances", advances],
     ["customer_credit", credit],

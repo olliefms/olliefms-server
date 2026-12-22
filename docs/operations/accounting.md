@@ -2,7 +2,7 @@
 
 The admin and deployer guide to the built-in books: a general ledger that
 follows what the server already records. The decisions are AC1 to AC16 in the
-accounting decisions record.
+accounting decisions record, AP1 to AP4 for vendors and bills.
 
 **What it does.** Once the books are open, every issued invoice, payment,
 short pay, write-off, refund, reviewed expense, driver statement, advance,
@@ -11,9 +11,9 @@ accounts made for trucking. Change or void the record and the books follow. A
 person writes entries only for what no record says: loans, depreciation,
 owner's draws, opening balances.
 
-**What it does not do yet.** Vendor bills, bank reconciliation, payroll taxes
-and tax returns. Costs the company paid sit in *Cards and unpaid purchases*
-(2050) until someone writes the card or bill payment. Have an accountant look
+**What it does not do yet.** Bank reconciliation, payroll taxes and tax
+returns. Costs the company paid sit in *Cards and unpaid purchases* (2050)
+until a bill takes them or someone writes the card payment. Have an accountant look
 at the chart and the first month before relying on it.
 
 ## Upgrading
@@ -24,6 +24,11 @@ adjustment, escrow and factor entry tables. Adding the triggers waits for
 writes under way on those tables. Nothing posts until the books are opened;
 until then a trigger only checks whether they are. There are no settings and
 no outside services. Turning the feature off is not opening the books.
+
+Migration 0069 (`0069_payables`) adds five tables for vendors, bills and their
+payments, and a vendor column on ledger lines. Books already open get the
+account *Accounts payable* (2000, or `2000-` and a few letters when the fleet
+has a 2000 of its own; renumber it freely). No settings.
 
 Two new scopes, `accounting:read` and `accounting:write`:
 
@@ -85,6 +90,53 @@ new entry. `POST /v1/accounting/entries` writes one by hand, and `POST
 …/{id}/reverse` takes a manual one back. An entry posted from a record has no
 reverse: change the record.
 
+## Vendors, bills and payments
+
+All under `/v1/accounting`, once the books are open. They record; no money is
+sent.
+
+- `vendors`: name, terms, the account their bills usually go to, and the Form
+  1099 box, if their payments are reported.
+- `bills`: the vendor's own number (one live bill each, so nothing is paid
+  twice), its date, and lines. A line is a cost of its own (`amount`,
+  `accountId`, a truck, trip or load), or names a reviewed expense already recorded
+  (`expenseId`): then the cost is not counted again, and the expense moves from
+  *Cards and unpaid purchases* to what is owed to the vendor. `GET
+  payables/expenses` lists the company's expenses on no bill yet. A fuel card's
+  statement is a bill to the card company made of the fuel expenses on it.
+- `bill-payments`: one payment over one or many bills of a vendor, from the
+  bank account or the one named. A credit memo is a payment with the method
+  `vendor_credit`: name the account it takes back. A credit larger than what is
+  owed waits until there is a bill for it.
+- To correct one, `PATCH` a bill (its lines only while nothing was paid on it)
+  or void the payment or bill. A void counts from the day it is made.
+- `GET bills?dueBy=` is what to pay next. `GET payables/aging?asOf=` is what
+  was owed on any day, by age.
+
+An expense on a live bill is fixed: changing or voiding it is refused
+(`accounting-state`) until the bill is void or no longer names it. Notes and
+receipts can still change. An expense from before the books start may be on a
+bill inside them; include it in the opening balance you enter for 2050, or
+2050 is left with the opposite balance.
+
+A payment is not dated before its bill. Once a payment was made on a bill,
+void or not, the bill's lines are fixed; void both and enter it again.
+
+On the cash basis a bill counts when it is paid, in the proportions of its
+lines. An expense on it counted when it was incurred, as before.
+
+`GET reports/1099?year=` totals what each vendor marked with a box was paid,
+and each owner-operator's gross pay on statements paid in the year (before
+deductions, without receipts paid back). Whether a driver was an
+owner-operator is taken as it was when the statement was posted. Card payments are shown apart, since
+the card company reports those. `notOnBills` is what was spent under the
+vendor's name with no bill: enter a bill for it if it was paid by check or
+transfer. The threshold is $600 through 2025 and $2,000 for 2026; from 2027 it
+follows inflation, and `thresholdFinal: false` means look the figure up. A
+taxpayer number is never stored, and the forms are filed elsewhere. Have an
+accountant decide who gets one: payments to a lawyer, for example, follow
+other rules.
+
 ## Closing a month
 
 1. `GET /v1/accounting/close` is the checklist for the next month: records
@@ -132,8 +184,8 @@ On the cash basis revenue counts when a payment is applied to an invoice,
 driver pay and reimbursed costs when the statement is paid, and costs the
 company paid when they were incurred.
 
-`GET /v1/accounting/checks?asOf=` works out receivables, customer credit,
-advances, expenses to settle, driver pay, escrow and factoring again from their
+`GET /v1/accounting/checks?asOf=` works out receivables, payables, customer
+credit, advances, expenses to settle, driver pay, escrow and factoring again from their
 own records and compares. `difference` is 0 when they agree. A closed month's
 balance differs from its records by `postedLater`, the changes made after it
 was closed.

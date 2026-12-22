@@ -879,13 +879,16 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       arrivedAt: s.trip?.actualArrival ?? null,
       departedAt: s.trip?.actualDeparture ?? null,
     }));
-    const current = row.status === "cancelled" ? null : currentLeg(legs, stops, null);
-    // The truck driving that leg, when one trip makes both of its stops.
-    const place = current ? row.stops.findIndex((s) => s.id === legs[current.at]?.stopId) : -1;
+    // Being driven only when one trip makes both ends of the leg: freight
+    // waiting for its next trip, or a stop the trip skips, is not.
+    const next = row.status === "cancelled" ? null : currentLeg(legs, stops, null);
+    const place = next ? row.stops.findIndex((s) => s.id === legs[next.at]?.stopId) : -1;
     const tripId = row.stops[place]?.trip?.tripId;
-    const same = tripId !== undefined && row.stops[place - 1]?.trip?.tripId === tripId;
+    const current = tripId !== undefined && row.stops[place - 1]?.trip?.tripId === tripId ? next : null;
     const truckId =
-      same && showsTruckOnRoute(p) ? ((await ownersOfTripId(deps.db, tripId))?.truckId ?? null) : null;
+      current && tripId && showsTruckOnRoute(p)
+        ? ((await ownersOfTripId(deps.db, tripId))?.truckId ?? null)
+        : null;
     return c.json(
       routeView({
         provider: deps.config.routing?.provider ?? null,

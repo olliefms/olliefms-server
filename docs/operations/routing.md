@@ -21,7 +21,7 @@ navigator, a permit's route or the signs on the road.
 
 ## Choosing one
 
-All three are free software on OpenStreetMap data. Set up one: naming two fails
+All three are free software on OpenStreetMap data. Set up one: two URLs fail
 boot.
 
 | | Valhalla | openrouteservice | OSRM |
@@ -46,7 +46,7 @@ Every service is asked about one truck: 13'6" high, 8'6" wide, 71' long,
 | --- | --- | --- |
 | `VALHALLA_URL` | unset | The base URL of a Valhalla server |
 | `OSRM_URL` | unset | The base URL of an OSRM server (`osrm-routed`) |
-| `ORS_API_KEY` | unset | A key for openrouteservice. By itself, the hosted one is asked |
+| `ORS_API_KEY` | unset | A key for openrouteservice. By itself, the hosted one is asked. Ignored beside `VALHALLA_URL` or `OSRM_URL` |
 | `ORS_URL` | `https://api.heigit.org/openrouteservice` | The base URL of your own openrouteservice, up to but not including `/v2`. No key is needed unless yours asks for one |
 
 URLs are `http` or `https`, with no credentials, query or fragment. A value that
@@ -64,7 +64,8 @@ Valhalla, OSRM and your own openrouteservice keep that on your machines. **With
 its terms and its plan's limits on requests before you rely on it: a free key
 allows a number a day. The server waits 1.6 seconds between requests to it, and
 a day's allowance used up is waited out like any outage. Each lane is asked for
-once and kept, so a fleet's day to day use is small, but the first day after
+once and kept (each instance waits by itself, so with several, only one should run
+jobs: `JOBS=off` on the rest), so a fleet's day to day use is small, but the first day after
 turning it on asks for every open trip and load.
 
 The public demonstration servers of Valhalla and OSRM are not for this: run your
@@ -183,7 +184,8 @@ Each leg has `kind`: `road`, or `straight` where the road is not known, with
 `issue` saying why. `driven` and `ahead` are GeoJSON lines.
 
 - A leg is **done** once its stop, or a later one, has an arrival; **current** from
-  the departure before it (for a trip's first leg, from dispatch).
+  the departure before it (for a trip's first leg, from dispatch). A load's leg is
+  current only while one trip makes both of its stops.
 - The current leg is split where the truck last was, for a caller with
   `positions:read`. A position from before the leg began does not count, nor one
   more than 5 miles off the line. `truck.onRoute` is false over 1 mile from it.
@@ -215,6 +217,11 @@ legs, once, in the background after the upgrade: until then their routes are
 straight lines with `status` `pending`, and suggested miles stay as they were.
 Trips and loads already closed keep straight lines. With no routing service
 nothing changes.
+
+**If `ORS_API_KEY` is still in the environment from olliefms v2**, it now has a
+meaning: with no other routing service named, the server starts asking the hosted
+openrouteservice. Take it out if you don't want that. At startup the log names the
+service and host that coordinates are sent to.
 
 ## A route without its road
 

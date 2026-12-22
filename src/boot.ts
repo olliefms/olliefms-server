@@ -194,7 +194,11 @@ export async function boot(
   // Every minute: money records that changed are posted to the ledger.
   await queueAccountingTick(db);
   // Every minute, with a routing service: miles still to ask for.
-  if (config.routing) await queueRouteTick(db);
+  if (config.routing) {
+    const { provider, url } = config.routing;
+    console.log(`routing: stops' coordinates are sent to ${provider} at ${new URL(url).host}`);
+    await queueRouteTick(db);
+  }
   const jobs = createJobRunner({
     db,
     handlers: jobHandlers(db, config, version, {

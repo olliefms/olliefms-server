@@ -49,8 +49,9 @@ export type RouterOptions = { baseUrl: string; userAgent: string; fetch?: Fetch 
 const TIMEOUT_MS = 20_000;
 
 // A five-axle tractor and 53-foot trailer at the federal limits, in metres and
-// metric tons: 13'6" high, 8'6" wide, 71' long, 80,000 lb.
-export const TRUCK = { height: 4.11, width: 2.6, length: 21.64, weight: 36.29, axleLoad: 9.07, axles: 5 };
+// metric tons: 13'6" high, 8'6" wide, 71' long, 80,000 lb. Rounded down, so a
+// road signed at just these is open to it.
+export const TRUCK = { height: 4.11, width: 2.59, length: 21.64, weight: 36.28, axleLoad: 9.07, axles: 5 };
 
 // How far from a road a place may be, in metres. The services' own limits
 // (Valhalla's is 35 km) would quietly route from the wrong town.
@@ -101,8 +102,13 @@ export const refused = (res: Response, name: string, code: unknown) =>
 
 export const unreadable = () => new RouterUnavailable("an unreadable answer");
 
+// No road is longer: an answer past it is garbled.
+const MAX_MILES = 20_000;
+
 // A length in the service's own unit, as miles.
 export function milesOf(length: unknown, perMile = 1): number {
-  if (typeof length !== "number" || !Number.isFinite(length) || length < 0) throw unreadable();
+  if (typeof length !== "number" || !Number.isFinite(length) || length < 0 || length / perMile > MAX_MILES) {
+    throw unreadable();
+  }
   return length / perMile;
 }

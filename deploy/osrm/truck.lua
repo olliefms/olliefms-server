@@ -16,9 +16,9 @@ local access = { 'hgv', 'motor_vehicle', 'vehicle', 'access' }
 function truck.setup()
   local profile = car.setup()
   profile.vehicle_height = 4.11      -- metres: 13'6"
-  profile.vehicle_width = 2.6        -- 8'6"
+  profile.vehicle_width = 2.59       -- 8'6", under a sign that says so
   profile.vehicle_length = 21.64     -- 71'
-  profile.vehicle_weight = 36290     -- kilograms: 80,000 lb
+  profile.vehicle_weight = 36280     -- kilograms: 80,000 lb, under a sign that says so
   profile.vehicle_axle_load = 9070   -- 20,000 lb
   profile.vehicle_max_speed = 105    -- km/h: 65 mph
   -- Signs for trucks (hgv=no, hgv=designated) win over those for every vehicle.
@@ -28,9 +28,16 @@ function truck.setup()
   profile.restricted_access_tag_list['local'] = true
   -- A tractor-trailer turns, and gets off a small road, more slowly than a car.
   profile.turn_penalty = 12
-  profile.u_turn_penalty = 600
+  profile.properties.u_turn_penalty = 600
   profile.side_road_multiplier = 0.6
   return profile
+end
+
+-- Newer versions of OSRM look only at nodes with one of these tags.
+if car.tag_filters then
+  truck.tag_filters = {}
+  for run, filter in pairs(car.tag_filters) do truck.tag_filters[run] = filter end
+  truck.tag_filters[car.process_node] = { any = { 'barrier', 'highway', table.unpack(access) } }
 end
 
 return truck

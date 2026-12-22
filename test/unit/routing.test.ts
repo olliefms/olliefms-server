@@ -187,7 +187,7 @@ describe("the Valhalla client", () => {
             { lat: B.lat, lon: B.lng, search_cutoff: 5000 },
           ],
           costing: "truck",
-          costing_options: { truck: expect.objectContaining({ hazmat: true, height: 4.11, weight: 36.29 }) },
+          costing_options: { truck: expect.objectContaining({ hazmat: true, height: 4.11, weight: 36.28 }) },
           units: "miles",
           directions_type: "none",
         },
@@ -282,9 +282,9 @@ describe("the openrouteservice client", () => {
             profile_params: {
               restrictions: {
                 height: 4.11,
-                width: 2.6,
+                width: 2.59,
                 length: 21.64,
-                weight: 36.29,
+                weight: 36.28,
                 axleload: 9.07,
                 hazmat: true,
               },
@@ -307,7 +307,9 @@ describe("the openrouteservice client", () => {
       [403, { error: "Quota exceeded" }],
       [429, { error: "Rate limit exceeded" }],
       [404, "<html>"],
+      [400, { error: null }],
       [200, { routes: [] }],
+      [200, { routes: [{ summary: { distance: 1e6 }, geometry: encodeLine([A, B]) }] }],
     ] as const) {
       await expect(router(service(status, body)).route(A, B, false)).rejects.toBeInstanceOf(
         RouterUnavailable,
@@ -526,6 +528,11 @@ describe("the routing service's settings", () => {
 
   it("name one service", () => {
     expect(() => loadConfig({ ...env, VALHALLA_URL: "http://v", OSRM_URL: "http://o" })).toThrow(/OSRM_URL/);
-    expect(() => loadConfig({ ...env, OSRM_URL: "http://o", ORS_API_KEY: "k" })).toThrow(/ORS_API_KEY/);
+    expect(() => loadConfig({ ...env, OSRM_URL: "http://o", ORS_URL: "http://r" })).toThrow(/ORS_URL/);
+    // A key left over from version 2 is no second service.
+    expect(loadConfig({ ...env, VALHALLA_URL: "http://v", ORS_API_KEY: "k" }).routing).toMatchObject({
+      provider: "valhalla",
+      apiKey: null,
+    });
   });
 });

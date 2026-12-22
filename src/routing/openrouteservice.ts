@@ -20,7 +20,7 @@ import {
 const NO_ROUTE = new Set([2004, 2009, 2010]);
 
 type Answer = {
-  error?: { code?: unknown } | string;
+  error?: { code?: unknown } | string | null;
   routes?: Array<{ summary?: { distance?: unknown }; geometry?: unknown }>;
 } | null;
 
@@ -62,7 +62,8 @@ export function openRouteServiceRouter(
       });
       const answer = body as Answer;
       if (!res.ok) {
-        const code = typeof answer?.error === "object" ? answer.error.code : undefined;
+        const error = answer?.error;
+        const code = typeof error === "object" ? error?.code : undefined;
         if ((res.status === 400 || res.status === 404) && NO_ROUTE.has(Number(code))) return null;
         throw refused(res, "openrouteservice", code);
       }

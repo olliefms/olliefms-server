@@ -388,8 +388,8 @@ export async function keepLeg(
   provider: RouteProvider,
 ): Promise<void> {
   const answer = {
-    miles: route && route.miles.toFixed(2),
-    line: route && encodeLine(route.line),
+    miles: route ? route.miles.toFixed(2) : null,
+    line: route ? encodeLine(route.line) : null,
     provider,
     answeredAt: new Date(),
   };

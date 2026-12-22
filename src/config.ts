@@ -595,10 +595,10 @@ export type RoutingConfig = { provider: RouteProvider; url: string; apiKey: stri
 // setting is there. Null with none, the default: no routing service is asked,
 // and no stop's location leaves the server for one.
 function routingConfig(env: NodeJS.ProcessEnv): RoutingConfig | null {
-  const ors = isSet(env.ORS_API_KEY) ? "ORS_API_KEY" : "ORS_URL";
-  const named = ["VALHALLA_URL", "OSRM_URL", ors].filter((name) => isSet(env[name]));
-  const [name, other] = named;
-  if (name === undefined) return null;
+  const [name, other] = ["VALHALLA_URL", "OSRM_URL", "ORS_URL"].filter((n) => isSet(env[n]));
+  // A key alone names the hosted openrouteservice, but only when no service is
+  // named by its address: one left over from version 2 must not stop a boot.
+  if (name === undefined && !isSet(env.ORS_API_KEY)) return null;
   if (other) return fail(other, `names a second routing service beside ${name}; set one`);
   if (name === "VALHALLA_URL" || name === "OSRM_URL") {
     return {

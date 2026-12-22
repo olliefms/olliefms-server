@@ -59,3 +59,4 @@ export {
   type Scope,
   scopeDef,
 } from "./scopes.js";
+export { endPushSubscriptions } from "./signedOut.js";

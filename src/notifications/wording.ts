@@ -6,6 +6,8 @@ import type { NotificationRow } from "./create.js";
 // messages all take them from here, so they agree.
 export type Wording = { title: string; body: string; path: string; urgency: "high" | "normal" };
 
+const failed = new Set<string>();
+
 export function wordingOf(
   row: Pick<NotificationRow, "type" | "entityKind" | "entityId" | "payload">,
 ): Wording {
@@ -25,7 +27,14 @@ export function wordingOf(
       urgency: def.urgency,
     };
   } catch (err) {
-    console.error(`notifications: wording a ${row.type} failed:`, err instanceof Error ? err.name : "error");
+    // Once per type: a list of old rows is read again and again.
+    if (!failed.has(row.type)) {
+      failed.add(row.type);
+      console.error(
+        `notifications: wording a ${row.type} failed:`,
+        err instanceof Error ? err.name : "error",
+      );
+    }
     return { ...plain, urgency: def.urgency };
   }
 }

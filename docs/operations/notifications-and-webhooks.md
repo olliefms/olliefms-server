@@ -79,12 +79,21 @@ also removes their push subscriptions: `olliefms user sessions revoke <user>`,
 disabling or re-enabling the account, a new password, a passkey reset, or the
 person themselves at `POST /v1/me/sign-out-everywhere`. An access token the
 phone still holds lasts until it expires (15 minutes by default) but cannot
-register a subscription again: `principal.signed_out_at` (migration 0081)
-records when the sign-out was. With an external identity provider, sign the
+register a subscription again, nor register or change a webhook:
+`principal.signed_out_at` (migration 0081) records when the sign-out was, and
+tokens from before it are refused there. An external provider's token must be
+a minute newer, in case its clock runs ahead, and one that carries no `iat`
+is refused for a day. With an external identity provider, sign the
 person out there, then disable and enable their principal here
 (`olliefms principal disable <id>`, `enable <id>`), which removes the
 subscriptions. Each browser asks for push again at the next sign-in.
-Webhooks belong to the person, not a device, and are left alone.
+Webhooks already registered belong to the person, not a device, and are left
+alone; check theirs if the phone was in someone else's hands. Relinking or
+unlinking a principal removes its subscriptions too.
+
+While an upgrade past migration 0081 is rolling out, an instance still on the
+old version signs people out without removing their subscriptions. Sign a
+person out again if you did so during the rollout.
 
 What one person has registered:
 

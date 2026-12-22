@@ -4,6 +4,7 @@ import type { Config } from "../config.js";
 import {
   BUILTIN_ISSUER,
   createServicePrincipal,
+  endPushSubscriptions,
   findPrincipalBySubject,
   inDefaultTenant,
   type PrincipalRecord,
@@ -175,6 +176,9 @@ export async function setServiceAccountStatus(
   const principalAfter =
     principalBefore.status === status ? principalBefore : await setStatus(tx, principalBefore.id, status);
   if (!principalAfter) throw principalMissing();
+  // On both, as setPrincipalStatus does.
+  if (principalAfter.status !== principalBefore.status)
+    await endPushSubscriptions(tx, { principalId: principalAfter.id });
   const client = await lockClient(tx, clientId);
   if (!client) throw notAServiceAccount();
   return {

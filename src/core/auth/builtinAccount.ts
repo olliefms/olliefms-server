@@ -8,7 +8,7 @@ import {
 } from "../../db/schema/auth.js";
 import { oauthAccessToken, oauthConsent, oauthRefreshToken } from "../../db/schema/idp.js";
 import { BUILTIN_ISSUER } from "./directory.js";
-import { endPushSubscriptions } from "./pushAccess.js";
+import { endPushSubscriptions } from "./signedOut.js";
 
 // What the core itself does to a built-in account's rows, in either mode. A
 // principal of the builtin issuer can outlive built-in mode (it is orphaned once

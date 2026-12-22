@@ -2,8 +2,8 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { type PrincipalEnv, requireScope, type SignedIn, signInRequired } from "../core/auth/principal.js";
-import { assertMayRegisterPush } from "../core/auth/pushAccess.js";
 import { SCOPE } from "../core/auth/scopes.js";
+import { assertSignedInSince } from "../core/auth/signedOut.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { pushSubscription } from "../db/schema/index.js";
 import { problemResponse } from "../http/fields.js";
@@ -90,16 +90,13 @@ const subscribeRoute = classifyRoute(
     description:
       `The endpoint must be https on a known push service. At most ${MAX_SUBSCRIPTIONS} per caller: the ` +
       "oldest goes when another is added. The same endpoint again replaces its keys. Signing out everywhere " +
-      "removes them all; a client that signs out of one browser removes that browser's itself. " +
+      "removes them all, and an access token from before it is refused here (401 invalid_token); a client that signs out of one browser removes that browser's itself. " +
       NO_KEY,
     middleware: [requireScope(SCOPE.notificationsWrite), refuseIdempotencyKey(NO_KEY)],
     request: { body: { content: { "application/json": { schema: SubscribeBody } }, required: true } },
     responses: {
       201: { description: "Registered", content: { "application/json": { schema: Subscription } } },
       400: problemResponse("Not a push service this server sends to (validation)"),
-      401: problemResponse(
-        "The caller was signed out everywhere after this token was issued (invalid_token)",
-      ),
       404: problemResponse("Web Push is not set up on this server (push-off)"),
     },
   }),
@@ -174,7 +171,7 @@ export function mountPushRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       );
     const userAgent = c.req.header("user-agent")?.slice(0, 300) ?? null;
     const row = await deps.db.transaction(async (tx) => {
-      await assertMayRegisterPush(tx, p);
+      await assertSignedInSince(tx, p);
       // An endpoint belongs to one browser profile: registering it again (for
       // this caller or another who signed in there) moves it.
       const [saved] = await tx

@@ -3,7 +3,7 @@ import { decodeJwt, decodeProtectedHeader } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BUILTIN_ISSUER, findPrincipalBySubject, setStatus } from "../../src/core/auth/directory.js";
 import { oauthClient, oauthClientResource } from "../../src/db/schema/idp.js";
-import { adminAudit, principal as principalTable } from "../../src/db/schema/index.js";
+import { adminAudit, principal as principalTable, pushSubscription } from "../../src/db/schema/index.js";
 import { entitlementOf } from "../../src/idp/authority.js";
 import { checkSigningKey } from "../../src/idp/keys.js";
 import { hashSecret } from "../../src/idp/secrets.js";
@@ -449,6 +449,16 @@ describe("rotate, disable, enable and delete", () => {
   it("enable brings back a principal disabled on its own", async () => {
     const made = await create(["--name", "Halves", "--scope", "trips:read"]);
     await setStatus(t.db, made.principalId, "disabled");
+    await t.db.insert(pushSubscription).values({
+      principalId: made.principalId,
+      endpoint: "https://fcm.googleapis.com/fcm/send/halves",
+      p256dh: "x",
+      auth: "x",
+      // Push from before does not come back with it.
+    expect(
+      await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, made.principalId)),
+    ).toEqual([]);
+  });
     const on = await auditDuring(t, () =>
       cli(t, ["idp", "service-account", "enable", made.clientId, "--json"]),
     );

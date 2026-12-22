@@ -12,9 +12,9 @@ import { deleteDeviceCredentials } from "./devices.js";
 import { BUILTIN_ISSUER, findPrincipal, type PrincipalRecord, setStatus } from "./directory.js";
 import { fromWire } from "./prefix.js";
 import { DEVICE_ISSUER } from "./provisioning.js";
-import { endPushSubscriptions } from "./pushAccess.js";
 import type { RevokedCounts } from "./revokeUser.js";
 import { type Scope, scopeDef } from "./scopes.js";
+import { endPushSubscriptions } from "./signedOut.js";
 
 // changed: the principal was relinked while this ran, so nothing was judged.
 // device-revoked: enabling the principal of a revoked device, which stays revoked.

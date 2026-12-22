@@ -27,7 +27,8 @@ signed it out from elsewhere.
 - **NB5. An old access token cannot undo that.** One already issued lasts up to
   15 minutes, and an app that restores a missing subscription by itself would
   put it straight back. The sign-out's time is kept on the principal, and
-  registering a subscription needs a token from after it.
+  registering a subscription needs a token from after it. So does registering
+  or changing a webhook, which also goes on delivering after its token expires.
 - **NB6. A push is judged again when it is sent.** One read in the app, or
   whose type was turned off, is dropped, on retries too. A type with in-app
   turned off arrives already read by design, and is still pushed.

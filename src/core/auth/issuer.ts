@@ -43,7 +43,7 @@ export type InvalidTokenReason =
   | "no scope claim"
   | "malformed scope claim"
   // Not the verifier's: a route that asks for a sign-in since the last sign-out
-  // everywhere (src/core/auth/pushAccess.ts).
+  // everywhere (src/core/auth/signedOut.ts).
   | "signed out since this token was issued"
   | "invalid token";
 

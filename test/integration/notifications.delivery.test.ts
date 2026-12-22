@@ -1,7 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { SignedIn } from "../../src/core/auth/principal.js";
-import { assertMayRegisterPush, endPushSubscriptions } from "../../src/core/auth/pushAccess.js";
+import { assertSignedInSince, endPushSubscriptions } from "../../src/core/auth/signedOut.js";
 import { user } from "../../src/db/schema/auth.js";
 import {
   driver as driverTable,
@@ -525,6 +525,7 @@ describe("web push", () => {
     // Its access token still has minutes to run.
     await ok(send(lost, "GET", "/v1/notifications"));
     await refused(register(lost, "lost"), 401, "invalid_token");
+    await refused(send(lost, "POST", "/v1/webhooks", { url: HOOK_URL }), 401, "invalid_token");
     // A new sign-in, a second later, registers again.
     await new Promise((r) => setTimeout(r, 1100));
     const back = (await accessTokenFor(t, "nd-lost")).headers;
@@ -534,29 +535,46 @@ describe("web push", () => {
     const run = await cli(t, ["user", "sessions", "revoke", "nd-lost", "--json"]);
     expect(run.code, run.stderr).toBe(0);
     expect(await of(lostId)).toEqual([]);
+    const plant = () =>
+      t.db
+        .insert(pushSubscription)
+        .values({ principalId: lostId, endpoint: `${PUSH_ENDPOINT}planted`, p256dh: "x", auth: "x" });
+    for (const command of [
+      ["principal", "disable", lostId],
+      ["principal", "enable", lostId],
+      ["principal", "unlink", lostId],
+      // Unlinked now, so no user behind it: as a principal of an external issuer.
+      ["principal", "disable", lostId],
+    ]) {
+      await plant();
+      const did = await cli(t, [...command, "--json"]);
+      expect(did.code, did.stderr).toBe(0);
+      expect(await of(lostId), command.join(" ")).toEqual([]);
+    }
     await t.db.delete(pushSubscription).where(eq(pushSubscription.principalId, kept?.id as string));
   });
 
   it("a subscription being registered while its owner is signed out does not outlive it", async () => {
-    const lostId = (
-      await t.db.select({ id: principal.id }).from(principal).where(eq(principal.username, "nd-lost"))
+    await createUser(t, { username: "nd-race", password: PASSWORD, roles: ["dispatcher"] });
+    const raceId = (
+      await t.db.select({ id: principal.id }).from(principal).where(eq(principal.username, "nd-race"))
     )[0]?.id as string;
     let ended: Promise<void> | undefined;
     await t.db.transaction(async (tx) => {
-      await assertMayRegisterPush(tx, {
+      await assertSignedInSince(tx, {
         kind: "token",
-        principalId: lostId,
+        principalId: raceId,
         issuedAt: new Date(Date.now() + 60_000),
       } as SignedIn);
       await tx
         .insert(pushSubscription)
-        .values({ principalId: lostId, endpoint: `${PUSH_ENDPOINT}race`, p256dh: "x", auth: "x" });
-      ended = t.db.transaction((other) => endPushSubscriptions(other, { principalId: lostId }));
+        .values({ principalId: raceId, endpoint: `${PUSH_ENDPOINT}race`, p256dh: "x", auth: "x" });
+      ended = t.db.transaction((other) => endPushSubscriptions(other, { principalId: raceId }));
       await new Promise((r) => setTimeout(r, 200));
     });
     await ended;
     expect(
-      await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, lostId)),
+      await t.db.select().from(pushSubscription).where(eq(pushSubscription.principalId, raceId)),
     ).toEqual([]);
   });
 

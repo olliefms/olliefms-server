@@ -27880,7 +27880,7 @@
         "tags": ["notifications"],
         "operationId": "push.subscribe",
         "summary": "Register a browser's push subscription for the caller",
-        "description": "The endpoint must be https on a known push service. At most 10 per caller: the oldest goes when another is added. The same endpoint again replaces its keys. Signing out everywhere removes them all; a client that signs out of one browser removes that browser's itself. An Idempotency-Key is refused with 400: registering the same endpoint again is safe as it is.",
+        "description": "The endpoint must be https on a known push service. At most 10 per caller: the oldest goes when another is added. The same endpoint again replaces its keys. Signing out everywhere removes them all, and an access token from before it is refused here (401 invalid_token); a client that signs out of one browser removes that browser's itself. An Idempotency-Key is refused with 400: registering the same endpoint again is safe as it is.",
         "requestBody": {
           "required": true,
           "content": {
@@ -27928,7 +27928,15 @@
             }
           },
           "401": {
-            "description": "The caller was signed out everywhere after this token was issued (invalid_token)",
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -45,6 +45,7 @@ it("a module that throws on an old row costs only that row its words", () => {
     path: "/",
     urgency: "high",
   });
+  wordingOf(row("wordy.ready"));
   expect(error).toHaveBeenCalledOnce();
   error.mockRestore();
 });

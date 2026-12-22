@@ -34,6 +34,7 @@ const entered = (over: Partial<Statement> = {}): Statement => ({
   breakIn: 8 * HOUR,
   restingSince: null,
   recap: [],
+  split: null,
   ...over,
 });
 const from = (over: Partial<Statement> = {}) => Clocks.from(entered(over), rule, days);

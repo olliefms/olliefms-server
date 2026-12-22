@@ -40,7 +40,7 @@ all of history.
 - **LF8. Nothing derived is stored.** A trip's span depends on its load's
   appointments, so a stored copy would need triggers and new lock order. The
   window is worked out from the stops, helped by indexes on their times
-  (migration 0074). For a window that starts within 45 days, the trips that
+  (migration 0075). For a window that starts within 45 days, the trips that
   could reach it are found from the indexes first; an older one reads every
   stop once. The answer is the same either way (a test compares both with a
   plain calculation over random stops).

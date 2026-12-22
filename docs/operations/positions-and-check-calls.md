@@ -19,7 +19,8 @@ For whoever sets up and administers an olliefms server. The rules are in
   reports on a dispatched or moving trip: en route, at a stop, delayed (with a
   reason: traffic, weather, breakdown, shipper or receiver, driver, hours of
   service, other), issue, or other; with a place (coordinates or words),
-  notes, a reefer's set-point and return temperature, and an ETA. An ETA is
+  notes, a reefer's set-point and return temperature, the driver's hours of
+  service left ([hours-of-service.md](hours-of-service.md#entering-hours)), and an ETA. An ETA is
   also written to the stop it is for (the trip's next stop unless one is
   named). Check calls are a log: they are never changed or deleted, and a
   mistake is put right by a later one. Each writes a `check_call.created`

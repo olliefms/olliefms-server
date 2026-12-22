@@ -40,6 +40,7 @@ export type TruckView = AssetCommon & {
   iftaCoverage: IftaCoverage;
   axles: number | null;
   registeredWeightLbs: number | null;
+  sleeperBerth: boolean | null;
   driverIds: string[];
   trailerIds: string[];
 };
@@ -85,6 +86,7 @@ const TRUCK_SHOWN = fields<TruckView>()(
   "iftaCoverage",
   "axles",
   "registeredWeightLbs",
+  "sleeperBerth",
   "driverIds",
   "trailerIds",
 );
@@ -140,6 +142,7 @@ const truckViewOf = (row: TruckWithCrew): TruckView => ({
   iftaCoverage: row.iftaCoverage as IftaCoverage,
   axles: row.axles,
   registeredWeightLbs: row.registeredWeightLbs,
+  sleeperBerth: row.sleeperBerth,
   driverIds: row.driverIds,
   trailerIds: row.trailerIds,
 });

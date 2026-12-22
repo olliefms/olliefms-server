@@ -11,7 +11,9 @@ For whoever sets up and administers an olliefms server. The rules are in
   a link to their user account.
 - **Trucks** and **trailers** (`/v1/trucks`, `/v1/trailers`): the equipment,
   each with a unit number, a home terminal, identification (VIN, plate) and an
-  out-of-service flag. A truck's unit number is unique among active trucks; a
+  out-of-service flag. A truck may say whether it has a sleeper berth
+  (`sleeperBerth`; null when not known), which hours of service plans use
+  ([hours-of-service.md](hours-of-service.md#split-sleeper-berth)). A truck's unit number is unique among active trucks; a
   trailer's among active trailers of the same owner (since migration 0054), so
   your trailer 1234 and a Landstar trailer 1234 can both be on record. Your own
   trailers (`ownership: fleet`) share one set of numbers whatever `ownerName`

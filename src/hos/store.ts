@@ -13,6 +13,7 @@ import {
   ACTIVITY_SLACK,
   type Activity,
   CYCLES,
+  DRIVE_LIMIT,
   HOUR,
   isResting,
   MINUTE,
@@ -20,6 +21,7 @@ import {
   ON_DUTY_USABLE,
   type Projection,
   project,
+  SPLIT_BERTH,
   type Statement,
 } from "./rules.js";
 
@@ -29,8 +31,10 @@ import {
 
 export const HOURS_KIND = "driver_hours" as const;
 const FUTURE_SLACK_MS = 15 * MINUTE;
-const OLDEST_MS = 30 * 24 * HOUR;
+export const OLDEST_MS = 30 * 24 * HOUR;
 const LONGEST_REST_MS = 60 * 24 * HOUR;
+// A first part this old is no use: the second would have to be under way.
+const SPLIT_OLDEST_MS = 48 * HOUR;
 
 export type HoursRow = typeof driverHours.$inferSelect;
 
@@ -43,13 +47,22 @@ export type HoursInput = {
   breakMinutes?: number | null | undefined;
   restingSince?: Date | null | undefined;
   recapMinutes?: number[] | undefined;
+  split?: SplitInput | null | undefined;
   notes?: string | null | undefined;
 };
 
-const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", detail);
+export type SplitInput = {
+  endedAt: Date;
+  minutes: number;
+  sleeper?: boolean | undefined;
+  drivenMinutes?: number | null | undefined;
+  countedInWindow?: boolean | undefined;
+};
 
 // What the shape alone can't say, for hours entered or given to a plan.
-export function checkHours(input: HoursInput, cycleLimit: number, now: Date) {
+// `at` goes before a field's name in what is refused, for hours within a body.
+export function checkHours(input: HoursInput, cycleLimit: number, now: Date, at = "") {
+  const badInput = (detail: string) => new Problem(400, "validation", "Bad Request", `${at}${detail}`);
   const asOf = input.asOf ?? now;
   if (asOf.getTime() > now.getTime() + FUTURE_SLACK_MS) throw badInput("asOf: must not be in the future");
   if (asOf.getTime() < now.getTime() - OLDEST_MS) throw badInput("asOf: must be within the last 30 days");
@@ -63,6 +76,7 @@ export function checkHours(input: HoursInput, cycleLimit: number, now: Date) {
       throw badInput("restingSince: at most 60 days before asOf");
     }
   }
+  if (input.split) checkSplit(input.split, input, asOf, badInput);
   // Hours come back only from those used: more would plan past the limit.
   const back = (input.recapMinutes ?? []).reduce((sum, m) => sum + m, 0);
   if (back * MINUTE > cycleLimit - input.cycleMinutes * MINUTE) {
@@ -70,6 +84,45 @@ export function checkHours(input: HoursInput, cycleLimit: number, now: Date) {
   }
   return asOf;
 }
+
+function checkSplit(split: SplitInput, input: HoursInput, asOf: Date, badInput: (detail: string) => Problem) {
+  const { endedAt, minutes, sleeper, drivenMinutes } = split;
+  const until = input.restingSince ?? asOf;
+  if (endedAt > until || (input.restingSince && endedAt >= until)) {
+    throw badInput("split.endedAt: must be before asOf, and before the rest under way began");
+  }
+  if (endedAt.getTime() < asOf.getTime() - SPLIT_OLDEST_MS) {
+    throw badInput("split.endedAt: at most 48 hours before asOf");
+  }
+  if (sleeper && minutes < SPLIT_BERTH / MINUTE) {
+    throw badInput("split.sleeper: only for a rest with 420 minutes or more in the berth");
+  }
+  if (drivenMinutes != null) {
+    if (drivenMinutes > DRIVE_LIMIT / MINUTE - input.driveMinutes) {
+      throw badInput("split.drivenMinutes: more than the driving time used of the 11 hours");
+    }
+    if (drivenMinutes * MINUTE > until.getTime() - endedAt.getTime()) {
+      throw badInput("split.drivenMinutes: longer than the time since endedAt");
+    }
+  }
+}
+
+// The columns hours are stored in, from what was given.
+export const hoursColumns = (input: HoursInput, asOf: Date) => ({
+  asOf,
+  status: input.status,
+  driveMinutes: input.driveMinutes,
+  windowMinutes: input.windowMinutes,
+  cycleMinutes: input.cycleMinutes,
+  breakMinutes: input.breakMinutes ?? null,
+  restingSince: input.restingSince ?? null,
+  recapMinutes: input.recapMinutes ?? [],
+  splitEndedAt: input.split?.endedAt ?? null,
+  splitMinutes: input.split?.minutes ?? null,
+  splitSleeper: input.split ? (input.split.sleeper ?? false) : null,
+  splitDrivenMinutes: input.split?.drivenMinutes ?? null,
+  splitCounted: input.split ? (input.split.countedInWindow ?? false) : null,
+});
 
 export const statementOf = (
   row: Pick<
@@ -82,6 +135,11 @@ export const statementOf = (
     | "breakMinutes"
     | "restingSince"
     | "recapMinutes"
+    | "splitEndedAt"
+    | "splitMinutes"
+    | "splitSleeper"
+    | "splitDrivenMinutes"
+    | "splitCounted"
   >,
 ): Statement => ({
   asOf: row.asOf.getTime(),
@@ -92,6 +150,16 @@ export const statementOf = (
   breakIn: row.breakMinutes === null ? null : row.breakMinutes * MINUTE,
   restingSince: row.restingSince?.getTime() ?? null,
   recap: row.recapMinutes.map((m) => m * MINUTE),
+  split:
+    row.splitEndedAt === null || row.splitMinutes === null
+      ? null
+      : {
+          endedAt: row.splitEndedAt.getTime(),
+          length: row.splitMinutes * MINUTE,
+          berth: row.splitSleeper === true,
+          driven: row.splitDrivenMinutes === null ? null : row.splitDrivenMinutes * MINUTE,
+          counted: row.splitCounted === true,
+        },
 });
 
 // The drivers a :self caller speaks for: a driver, themselves; a truck
@@ -107,9 +175,10 @@ export async function recordHours(
   driverId: string,
   input: HoursInput,
   now = new Date(),
+  at = "",
 ): Promise<HoursRow> {
   const { hosCycle } = await tenantTunables(tx);
-  const asOf = checkHours(input, CYCLES[hosCycle].limit, now);
+  const asOf = checkHours(input, CYCLES[hosCycle].limit, now, at);
   const [who] = await tx
     .select({ archivedAt: driver.archivedAt, name: driver.name })
     .from(driver)
@@ -121,14 +190,7 @@ export async function recordHours(
     .insert(driverHours)
     .values({
       driverId,
-      asOf,
-      status: input.status,
-      driveMinutes: input.driveMinutes,
-      windowMinutes: input.windowMinutes,
-      cycleMinutes: input.cycleMinutes,
-      breakMinutes: input.breakMinutes ?? null,
-      restingSince: input.restingSince ?? null,
-      recapMinutes: input.recapMinutes ?? [],
+      ...hoursColumns(input, asOf),
       source:
         actor.kind === "device" ? "device" : actor.driverProfileId === driverId ? DRIVER_KIND : "office",
       notes: input.notes ?? null,

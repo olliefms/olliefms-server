@@ -79,6 +79,9 @@ const IFTA_COVERAGE =
   "Who reports its fuel tax: own, in this fleet's IFTA return; carrier, a carrier it is leased onto files; " +
   "none, not a qualified motor vehicle (2 axles and 26,000 lb or less).";
 
+const SLEEPER_BERTH =
+  "Whether it has a sleeper berth; null when not known. Hours of service plans split no rest in a truck without one.";
+
 const Truck = z
   .object({
     ...assetOut,
@@ -95,6 +98,7 @@ const Truck = z
       .int()
       .nullable()
       .openapi({ description: "Registered gross (combined) weight in pounds" }),
+    sleeperBerth: z.boolean().nullable().openapi({ description: SLEEPER_BERTH }),
     driverIds: z.array(z.string()).openapi({
       description: `The drivers seated in it now, none, one, or a team of ${MAX_SEATED}: in the order they were seated, and drivers seated together in id order`,
     }),
@@ -176,6 +180,7 @@ const TruckCreate = z
       .openapi({ description: `${IFTA_COVERAGE} own when left out.` }),
     axles: z.number().int().min(1).max(20).nullable().optional(),
     registeredWeightLbs: z.number().int().min(1).max(200_000).nullable().optional(),
+    sleeperBerth: z.boolean().nullable().optional().openapi({ description: SLEEPER_BERTH }),
     terminalId: assetIn.terminalId.optional(),
     year: assetIn.year.optional(),
     make: assetIn.make.optional(),

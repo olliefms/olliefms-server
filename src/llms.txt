@@ -362,7 +362,7 @@ before it; `archived`; trucks also `ownership`; trailers also `type` and `droppe
 /v1/trailers/{id} need `assets:read`. POST and PATCH need `assets:write` (owner, fleet manager, dispatcher, safety):
 a truck is `{unitNumber, terminalId?, year?, make?, model?, ownership?, ownerName?, vin?, plate?, plateState?,
 inspectionDueOn?, registrationExpiresOn?, notes?, outOfService?, outOfServiceReason?, iftaCoverage?, axles?,
-registeredWeightLbs?}`, `ownership` being `fleet` (default), `leased` or `owner_operator`, and `iftaCoverage` who
+registeredWeightLbs?, sleeperBerth? (null: not known)}`, `ownership` being `fleet` (default), `leased` or `owner_operator`, and `iftaCoverage` who
 reports its fuel tax: `own` (default; this fleet's IFTA return), `carrier` (leased onto a carrier that files) or
 `none` (not a qualified vehicle); a trailer has the same compliance dates and `type` (dry_van, reefer, flatbed, step_deck, double_drop, conestoga,
 tanker, hopper, dump, container_chassis, car_hauler, other), `lengthFeet?`, `ownership?` (fleet by default,
@@ -591,12 +591,12 @@ arrivals only, off neither.
 ## Check calls
 
 POST /v1/trips/{id}/check-calls `{status, delayReason?, recordedAt?, driverId?, tripStopId?, lat?, lng?, location?,
-notes?, eta?, temperature?}` (201) needs `check-calls:write`, or `check-calls:write:self` on an own trip (else 404), on
+notes?, eta?, temperature?, hours?}` (201) needs `check-calls:write`, or `check-calls:write:self` on an own trip (else 404), on
 a dispatched or moving trip (409 `trip-state`). `status` is en_route, at_stop, delayed, issue or other; `delayReason`
 (traffic, weather, breakdown, shipper_receiver, driver, hours_of_service, other) only with delayed. `driverId` must be
 one of the trip's drivers (a driver's own call is theirs when left out). `tripStopId` defaults to the first stop not
 departed or skipped; an `eta` (stop-local or with an offset) is written to that stop too. `temperature` is `{unit F|C,
-setpoint, return}`. A device's call carries `onBehalfOf`, the drivers seated at `recordedAt`. Check calls never change. One caller makes at most 10 on a trip in 10 minutes, then 429
+setpoint, return}`. A device's call carries `onBehalfOf`, the drivers seated at `recordedAt`. `hours` is the driver's hours left at `recordedAt` (the fields of POST /v1/hos/hours without driverId and asOf; `hos:write`, or `hos:write:self` for one's own), kept with their other hours; for `driverId`, else the calling driver, else the only driver, else 400; read back as `hours` by whoever may read them. Check calls never change. One caller makes at most 10 on a trip in 10 minutes, then 429
 `too-many-requests`.
 GET /v1/check-calls `{tripId?, since?, cursor?, limit?}` (oldest first) and GET /v1/check-calls/{id} need
 `check-calls:read`, or `check-calls:read:self` for the caller's own trips. Each writes `check_call.created` with
@@ -922,21 +922,23 @@ in_return + warnings columns) and README.txt; a filed version's supporting files
 /v1/ifta/trucks/{id}/positions.csv?quarter= (needs positions:read too; fleet-local days, streamed: UTC time, lat/lng
 to 4 places, odometer).
 
-Hours of service planning (decisions HS1-HS13): a planning aid, never a record of duty status; US property-carrier
-rules, no split sleeper. POST /v1/hos/hours (`hos:write`, or `hos:write:self` for oneself, or for a driver seated in the
+Hours of service planning (decisions HS1-HS13, SP1-SP12): a planning aid, never a record of duty status; US
+property-carrier rules. POST /v1/hos/hours (`hos:write`, or `hos:write:self` for oneself, or for a driver seated in the
 device's truck; Idempotency-Key) `{driverId? (needed unless the caller is one driver), asOf? (now), status
 off_duty|sleeper|driving|on_duty, driveMinutes 0-660, windowMinutes 0-840, cycleMinutes 0-4200 (at most the tenant's
-cycle), breakMinutes?, restingSince? (at rest only), recapMinutes? (hours back at each coming midnight), notes?}`: entries
+cycle), breakMinutes?, restingSince? (at rest only), recapMinutes? (hours back at each coming midnight), split? (for a
+driver splitting their rest, the last rest of 2 h or more before the one under way) {endedAt, minutes 120-2880, sleeper? (7 h
+in a row in the berth), drivenMinutes? (since), countedInWindow? (true: windowMinutes still runs through it)}, notes?}`: entries
 are a log, never changed. GET /v1/hos/hours?driverId= (newest first) and GET /v1/hos/available (`hos:read`; `:self` sees
 its own) `{items: [{driver, entered?, now? {driveMinutes, windowMinutes, cycleMinutes, breakMinutes, drivableMinutes},
 unusable? none|too_old|moved_since}]}`: on duty counts as driving ever since (usable 14 h), at rest as resting ever since
-(usable 7 days, until a trip stop says otherwise). GET /v1/trips/{id}/hours-plan?startAt=&averageSpeedMph= (hos, trips and
-stops read) and POST /v1/hos/plan `{driverId? | hours? (not kept), startAt?, averageSpeedMph?, stops: [{name?, facilityId? (`facilities:read`),
+(usable 7 days, until a trip stop says otherwise). GET /v1/trips/{id}/hours-plan?startAt=&averageSpeedMph=&splitSleeper= (hos, trips and
+stops read) and POST /v1/hos/plan `{driverId? | hours? (not kept), startAt?, averageSpeedMph?, splitSleeper?, stops: [{name?, facilityId? (`facilities:read`),
 type? pickup|delivery, miles, serviceMinutes?, appointmentStart?, appointmentEnd?}]}` answer `{verdict on_time|late|unknown, notice, drivers, after
-(trips finished first), startAt, finishAt, miles, drivingMinutes, cycleStrategy? recap|restart, leaveBy?, stops: [{arriveAt,
+(trips finished first), startAt, finishAt, miles, drivingMinutes, cycleStrategy? recap|restart, leaveBy?, splitSleeper, splitSuggestion? {verdict, finishAt, rests: [{from, to, sleeper}], owes: [{driver, minutes, sleeper}] (rest that must still follow)}, stops: [{arriveAt,
 departAt, lateMinutes, miles, hoursOnArrival (one per driver)}], events: [{type
-drive|pre_trip|service|wait|break|rest|recap|restart, from, to, driver?, stop?, miles, milesToStop}], warnings: [{code,
-message}]}`; 409 `hours-plan` when it can't be planned. A plan waits where a facility's hours have it closed (warnings `closed_on_arrival`, `outside_hours`, `closes_before_done`, `rebook`). Never `on_time` with hours or miles missing or guessed; `after` ids and warning details are blank for a trip the caller can't read. Nothing is stored.
+drive|pre_trip|service|wait|break|rest|split_rest|recap|restart, from, to, driver?, stop?, miles, milesToStop}], warnings: [{code,
+message}]}`; 409 `hours-plan` when it can't be planned. A plan waits where a facility's hours have it closed (warnings `closed_on_arrival`, `outside_hours`, `closes_before_done`, `rebook`). `splitSleeper` true takes rests in the berth and splits one (7/3, 8/2) where that is less late or sooner; false, full rests only; left out, split only for a driver whose hours carry `split`, else `splitSuggestion` when full rests are late and a split makes every appointment (warnings `no_sleeper_berth`, `split_unfinished`). Never `on_time` with hours or miles missing or guessed; `after` ids and warning details are blank for a trip the caller can't read. Nothing is stored.
 Dispatch `warnings` say when the hours entered would miss an appointment. Event `driver_hours.created`.
 
 Scale tickets (decisions SC1-SC14; federal Interstate limits only, `weights.notice` says what is left out). POST

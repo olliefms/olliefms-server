@@ -65,6 +65,7 @@ quarter shows as a line-by-line difference from what was filed.
   and can be off by a kilometre or more: Hull, in Gatineau, reads as
   Ontario. That
   matters for IFTA between provinces. Statistics Canada publishes exact ones
-  under a licence that asks for attribution, so using them is a licensing
-  choice for the project's owner.
+  under a licence that asks for attribution. The open core stays on public
+  domain data only; the exact lines may come as a premium module (decided by
+  Jim, 2026-12-22).
 - Within about 50 m of a line a point can fall on the other side.

@@ -6262,6 +6262,146 @@
         },
         "required": ["id", "category", "amount", "billed"]
       },
+      "Route": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": ["string", "null"],
+            "enum": ["valhalla", "osrm", "openrouteservice", null],
+            "description": "The server's routing service; null when it has none, and every line is straight"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ready", "pending", "incomplete", "off"],
+            "description": "ready: every leg follows the road. pending: the routing service has yet to answer for a leg; read it again shortly. incomplete: a leg has no road (issue). off: the server has no routing service"
+          },
+          "attribution": {
+            "type": ["string", "null"],
+            "description": "The credit to show with the lines by road; null when there are none"
+          },
+          "truck": {
+            "type": ["object", "null"],
+            "properties": {
+              "recordedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "onRoute": {
+                "type": "boolean",
+                "description": "Within a mile of the current leg's line"
+              },
+              "milesFromRoute": {
+                "type": "number",
+                "description": "In a straight line"
+              },
+              "milesToNextStop": {
+                "type": ["number", "null"],
+                "description": "By road along the line; null when the truck is over 5 miles off it, and on a trip without trips:read"
+              }
+            },
+            "required": ["recordedAt", "onRoute", "milesFromRoute", "milesToNextStop"],
+            "description": "Where the truck last was along the current leg. Null with no current leg by road, with no position since it began, and without positions:read"
+          },
+          "legs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RouteLeg"
+            },
+            "description": "In driving order"
+          }
+        },
+        "required": ["provider", "status", "attribution", "truck", "legs"],
+        "description": "For drawing on a map, and no substitute for a truck navigator or the signs on the road. It has no drive times."
+      },
+      "RouteLeg": {
+        "type": "object",
+        "properties": {
+          "fromStopId": {
+            "type": ["string", "null"],
+            "description": "Null for a trip's first leg, which starts where the trip before ended"
+          },
+          "stopId": {
+            "type": "string",
+            "description": "The stop this leg ends at"
+          },
+          "loaded": {
+            "type": "boolean",
+            "description": "Freight is aboard"
+          },
+          "kind": {
+            "type": ["string", "null"],
+            "enum": ["road", "straight", null],
+            "description": "road: the way a truck drives. straight: a straight line between the two, where the road is not known (draw it differently). Null when one end is not known: no line"
+          },
+          "progress": {
+            "type": "string",
+            "enum": ["done", "current", "ahead"],
+            "description": "done: its stop, or a later one, was reached. current: being driven. ahead: not begun"
+          },
+          "miles": {
+            "type": ["number", "null"],
+            "description": "By road; null when not known, and on a trip without trips:read"
+          },
+          "hazmat": {
+            "type": "string",
+            "enum": ["none", "routed", "not_checked"],
+            "description": "none: no hazardous freight aboard. routed: the road was chosen for hazardous freight. not_checked: there is some aboard, and the line does not take it into account"
+          },
+          "issue": {
+            "type": ["string", "null"],
+            "enum": ["waiting", "no_previous_trip", "no_coordinates", "no_route", "not_known", null],
+            "description": "Why there is no road. waiting: the routing service has yet to answer. no_previous_trip: where the truck comes from is not known, or not the caller's to see. no_coordinates: a facility has none. no_route: no truck route joins the two. not_known: the trip or load was closed before the road was known"
+          },
+          "driven": {
+            "$ref": "#/components/schemas/RouteLine"
+          },
+          "ahead": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RouteLine"
+              },
+              {
+                "description": "The part still to drive. A current leg is split where the truck is with positions:read and a position near the road since it left the stop before; otherwise all of it is ahead"
+              }
+            ]
+          }
+        },
+        "required": [
+          "fromStopId",
+          "stopId",
+          "loaded",
+          "kind",
+          "progress",
+          "miles",
+          "hazmat",
+          "issue",
+          "driven",
+          "ahead"
+        ]
+      },
+      "RouteLine": {
+        "type": ["object", "null"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["LineString"]
+          },
+          "coordinates": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "[longitude, latitude], two or more"
+          }
+        },
+        "required": ["type", "coordinates"],
+        "description": "The part behind the truck: all of a leg that is done"
+      },
       "LoadCreate": {
         "type": "object",
         "properties": {
@@ -47540,6 +47680,145 @@
         ],
         "x-required-scopes": ["olliefms:loads:delete"],
         "x-idempotent": true
+      }
+    },
+    "/v1/loads/{id}/route": {
+      "get": {
+        "tags": ["loads"],
+        "operationId": "loads.route",
+        "summary": "Read a load's route, to draw on a map",
+        "description": "The way a truck drives between the load's planned stops, leg by leg, whether or not a trip carries it. Which part is driven comes from the trips that do. A trip's own route goes by its own stops (/v1/trips/{id}/route).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such load (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:loads:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:loads:read"]
       }
     },
     "/v1/loads/{id}/stops/{stopId}": {
@@ -93988,6 +94267,148 @@
                     }
                   },
                   "required": ["items"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such trip (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:stops:read"]
+          },
+          {
+            "oidc": ["olliefms:stops:read:self"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:stops:read", "olliefms:stops:read:self"]
+      }
+    },
+    "/v1/trips/{id}/route": {
+      "get": {
+        "tags": ["trips"],
+        "operationId": "trips.route",
+        "summary": "Read a trip's route, to draw on a map",
+        "description": "The way a truck drives between the trip's stops, leg by leg, with what is driven apart from what is ahead, and a straight line where the road is not known. With stops:read for any trip, or stops:read:self for the caller's own. Stops skipped are left out.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
                 }
               }
             }

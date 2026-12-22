@@ -16,6 +16,7 @@ import {
 import { isScope, SCOPE, scopeDef } from "./core/auth/scopes.js";
 import { parseCidr } from "./core/http/clientAddress.js";
 import { mcpResource } from "./http/mcpResource.js";
+import type { RouteProvider } from "./routing/router.js";
 
 const bool = z.enum(["true", "false"]).transform((v) => v === "true");
 const int = (def: number) => z.coerce.number().int().positive().default(def);
@@ -597,12 +598,30 @@ function geocodingConfig(env: NodeJS.ProcessEnv) {
   };
 }
 
-// Suggested trip miles (src/routing/). Null with VALHALLA_URL unset, the
-// default: no routing service is asked, and no stop's location leaves the
-// server for one.
-function routingConfig(env: NodeJS.ProcessEnv) {
-  if (!isSet(env.VALHALLA_URL)) return null;
-  return { valhallaUrl: serviceUrl("VALHALLA_URL", env.VALHALLA_URL, "") };
+export const DEFAULT_ORS_URL = "https://api.heigit.org/openrouteservice";
+
+export type RoutingConfig = { provider: RouteProvider; url: string; apiKey: string | null };
+
+// Truck routes and suggested miles (src/routing/): one service, chosen by whose
+// setting is there. Null with none, the default: no routing service is asked,
+// and no stop's location leaves the server for one.
+function routingConfig(env: NodeJS.ProcessEnv): RoutingConfig | null {
+  const [name, other] = ["VALHALLA_URL", "OSRM_URL", "ORS_URL"].filter((n) => isSet(env[n]));
+  // A key alone names the hosted openrouteservice, but only when no service is
+  // named by its address: one left over from version 2 must not stop a boot.
+  if (name === undefined && !isSet(env.ORS_API_KEY)) return null;
+  if (other) return fail(other, `names a second routing service beside ${name}; set one`);
+  if (name === "VALHALLA_URL" || name === "OSRM_URL") {
+    return {
+      provider: name === "OSRM_URL" ? "osrm" : "valhalla",
+      url: serviceUrl(name, env[name], ""),
+      apiKey: null,
+    };
+  }
+  const apiKey = isSet(env.ORS_API_KEY) ? (env.ORS_API_KEY as string).trim() : null;
+  // It goes in a header, where anything else would only fail later.
+  if (apiKey !== null && !/^[\x21-\x7e]+$/.test(apiKey)) fail("ORS_API_KEY", "is not an API key");
+  return { provider: "openrouteservice", url: serviceUrl("ORS_URL", env.ORS_URL, DEFAULT_ORS_URL), apiKey };
 }
 
 // A whole number in a range, or the default when unset.

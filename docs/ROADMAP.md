@@ -44,7 +44,7 @@ that swap the backend behind a route, never the route.
 | What needs attention | Decisions NA1 to NA12 (2026-12-22), for the main app. One list of the work that needs a person now, for trips, loads, billing, maintenance and compliance, and its counts for a menu: worked out from the records at each call, shown by what the person's scopes let them put right, each item with the operations that do. Dismissing and snoozing an item, and items on loads for drivers, can come later. Record: https://claude.ai/artifact/RkSx6cBbCTmqLdaZKpmz7M | #116 |
 | Computed miles | Decisions CM1 to CM12 (2026-12-22). Suggested loaded and deadhead miles by truck route from a Valhalla server the deployer runs (`VALHALLA_URL`, off unless set), split leg by leg by whether freight is aboard and routed as hazmat while it is, shown beside the miles people enter and never written over or paid until entered; hours of service plans use them. Suggested miles on loads (CM13 to CM17) followed, over the planned stops before any trip carries them. Per-trailer dimensions can come later; a commercial mileage service is the owner's decision. Record: docs/design/computed-miles.md | #118, #121 |
 | Place names on the tracking page | Decisions PN1 to PN8 (2026-12-22, #81), in [design/place-names.md](design/place-names.md). The tracking page, its JSON, webhooks and emails say the town a truck is near, from public domain data shipped with the server and worked out from the coordinates shown, so it reveals no more than they do | #117 |
-| State lines for IFTA miles | Decisions BL1 to BL8 (2026-12-22), in [design/ifta-border-lines.md](design/ifta-border-lines.md). IFTA miles are split by the Census Bureau's state lines instead of Natural Earth's, which put part of Laredo in Mexico. Unfiled quarters are worked out again after the upgrade, filed ones only on request; crossings that were missing from the log are found. Exact lines between Canadian provinces are later work (a licensing choice) | #120 |
+| State lines for IFTA miles | Decisions BL1 to BL8 (2026-12-22), in [design/ifta-border-lines.md](design/ifta-border-lines.md). IFTA miles are split by the Census Bureau's state lines instead of Natural Earth's, which put part of Laredo in Mexico. Unfiled quarters are worked out again after the upgrade, filed ones only on request; crossings that were missing from the log are found. Exact lines between Canadian provinces may come as a premium module (below) | #120 |
 | Pay corrections | Decisions PC1 to PC9 (2026-12-22, `docs/design/pay-corrections.md`). A completed or cancelled trip's miles, rates and hours corrected in one call without reopening it, each checked against the value the caller read; rates for one driver of a team; statements approved at the totals reviewed; escrow deposits stop at the account's target and withdrawals keep its minimum | #125 |
 | Resubmitting expenses | Decisions RS1 to RS8 (2026-12-22, `docs/design/expense-resubmission.md`). A rejected expense goes back for review as it stands once its receipt is added, with a note; the reviewer sees the answer beside why it was rejected | #126 |
 | Notifications in the app | Decisions NB1 to NB6 (2026-12-22, `docs/design/notifications-in-the-app.md`). The list newest first, every notification carrying the words its push has, all marked read up to one id, push ended by every sign-out everywhere, and a push dropped when it was read or turned off meanwhile. Migration 0081 | #130 |
@@ -89,6 +89,12 @@ issues. Slotted with them, and later:
   updates and the invoice delivery method are built so EDI can be one more
   channel. Custom partner mapping may be offered as a service.
 - **Computed miles.** Built (Done, above).
+- **Exact Canadian provincial lines (premium module, not open core).** IFTA
+  miles between provinces by Statistics Canada's boundaries, which need a
+  credit. The open core keeps to public domain map data (decided 2026-12-22,
+  [design/ifta-border-lines.md](design/ifta-border-lines.md)). It needs a
+  contract in the module interface for supplying boundaries, which comes with
+  the module.
 
 ## Review follow-ups on built features
 

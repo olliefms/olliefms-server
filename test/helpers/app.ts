@@ -5,6 +5,7 @@ import type { RateLimiter } from "../../src/core/http/limiter.js";
 import { runMigrations } from "../../src/db/migrate.js";
 import { driverProfileIdFor } from "../../src/drivers/store.js";
 import { createEventBus } from "../../src/events/bus.js";
+import type { DocumentFetcher } from "../../src/http/publicDocument.js";
 import { type AuthServer, createAuthServer } from "../../src/idp/authServer.js";
 import { createBuiltinAccounts } from "../../src/idp/index.js";
 import { createModuleHost, type ModuleHost } from "../../src/modules/host.js";
@@ -35,6 +36,8 @@ export async function testApp(
     driverProfileIdFor?: (userId: string) => Promise<string | null>;
     issuerVerifier?: IssuerVerifier;
     limiter?: RateLimiter;
+    // How client metadata documents are fetched (IDP_CIMD).
+    fetchDocument?: DocumentFetcher;
     // Loaded modules: their migrations run and the app gets a module host.
     modules?: readonly LoadedModule[];
   } = {},
@@ -67,7 +70,14 @@ export async function testApp(
     await modules.prepare();
   }
   // Built-in mode has the built-in identity provider; external mode never does.
-  const builtin = authServer ? createBuiltinAccounts({ db: t.db, config, authServer }) : undefined;
+  const builtin = authServer
+    ? createBuiltinAccounts({
+        db: t.db,
+        config,
+        authServer,
+        ...(options.fetchDocument ? { fetchDocument: options.fetchDocument } : {}),
+      })
+    : undefined;
   const app = buildApp({
     db: t.db,
     ...(builtin ? { builtin } : {}),

@@ -1335,6 +1335,9 @@ page.
 | `IDP_INSTANCE_NAME`, `IDP_LOGO_FILE` | | The pages' branding (above) |
 | `IDP_DCR` | `off` | `on` lets a public client register itself ([Dynamic registration](#dynamic-registration)) |
 | `IDP_DCR_SCOPES` | unset | Required with `IDP_DCR=on`, refused without it: the API scopes such a client may ask for, comma- or space-separated |
+| `IDP_CIMD` | `off` | `on` lets a program sign people in with an https address as its client id, as Claude does ([Programs known by an address](#programs-known-by-an-address)) |
+| `IDP_CIMD_HOSTS` | any | The hosts such an address may be on (`claude.ai`), comma- or space-separated; `*` for any |
+| `IDP_CIMD_SCOPES` | any | The most such a program may be given; unset or `*` is what its person holds |
 
 Boot fails on any other `IDP_*` name. `API_RESOURCE` must be an origin in both
 modes.
@@ -1494,6 +1497,18 @@ registration until an admin removes clients. Narrowing `IDP_DCR_SCOPES` narrows 
 clients at the next boot (one `idp dcr narrow` audit row). Turning `IDP_DCR`
 off stops new registrations only: existing dynamic clients keep working until
 an admin disables or removes them.
+
+### Programs known by an address
+
+With `IDP_CIMD=on`, a client id may be an `https` address of a document that
+describes the program (OAuth Client ID Metadata Documents), which is how Claude
+and other agents connect without being registered. Such a client is public, uses
+PKCE, is asked about on the consent page every time, and is listed, disabled
+and removed as any other (kind `metadata`; its id is percent-encoded in a
+path). `IDP_CIMD_HOSTS` limits whose programs may connect and `IDP_CIMD_SCOPES`
+what they may be given. Settings, egress, limits, and what to do when an agent
+cannot connect: [docs/operations/agents.md](docs/operations/agents.md). Why it
+works this way: [docs/design/agent-sign-in.md](docs/design/agent-sign-in.md).
 
 ### Admin API
 

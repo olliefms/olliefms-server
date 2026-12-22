@@ -12,17 +12,19 @@ import {
 import { AuthorizationCodeValue, OIDC_SCOPES } from "./grant.js";
 import { hashSecret, newClientId, newClientSecret } from "./secrets.js";
 
-// The authorization server's clients, of three kinds (oauth_client.kind):
+// The authorization server's clients, of four kinds (oauth_client.kind):
 // - interactive, registered by an admin: `olliefms idp client …`, the admin
 //   API and IDP_CLIENTS_FILE (src/idp/clientsFile.ts);
 // - service, a service account: `olliefms idp service-account …` and the admin
 //   API (src/idp/serviceAccounts.ts), each with a principal of its own;
-// - dynamic, a public client that registered itself (IDP_DCR, src/idp/dcr.ts).
+// - dynamic, a public client that registered itself (IDP_DCR, src/idp/dcr.ts);
+// - metadata, a public client whose id is the address of a document describing
+//   it (IDP_CIMD, src/idp/clientMetadata.ts).
 // The plugin's own client endpoints are disabled; every row is written here.
 //
-// An interactive or dynamic client uses the authorization code grant with
+// Every kind but a service account uses the authorization code grant with
 // PKCE (S256), may refresh with offline_access, and may end its sessions
-// (RP-initiated logout). A service account uses the client credentials grant
+// (RP-initiated logout; not a metadata client, which has no address to return to). A service account uses the client credentials grant
 // only, and is confidential. Every client is linked to the API resource and to
 // nothing else. A confidential client's secret is stored hashed
 // (src/idp/secrets.ts) and shown once.
@@ -40,8 +42,8 @@ export type ClientSpec = {
   scopes: string[] | null;
   // Consent is not asked for: a client of the operator's own.
   firstParty: boolean;
-  // Absent: interactive. A dynamic client is public and never first-party.
-  kind?: "interactive" | "dynamic";
+  // Absent: interactive. A dynamic or metadata client is public and never first-party.
+  kind?: "interactive" | "dynamic" | "metadata";
 };
 
 // A service account's client: the client credentials grant, for exactly the
@@ -53,6 +55,12 @@ export type ServiceSpec = {
   scopes: string[];
   description: string | null;
 };
+
+// Whether no administrator registered the client: its name and addresses are
+// its publisher's word, its user is always told so, and nothing is sent to its
+// addresses before its user has allowed it (src/idp/oauthRoutes.ts).
+export const isStranger = (client: { kind: string }): boolean =>
+  client.kind === "dynamic" || client.kind === "metadata";
 
 const kindOf = (spec: ClientSpec | ServiceSpec): OauthClientKind => spec.kind ?? "interactive";
 
@@ -83,12 +91,12 @@ export function checkRedirectUri(value: string): { loopback: boolean } {
 function columns(spec: ClientSpec | ServiceSpec) {
   if (spec.kind === "service") return serviceColumns(spec);
   const kind = kindOf(spec);
-  if (kind === "dynamic" && (spec.authMethod !== "none" || spec.firstParty)) {
-    throw new ClientSpecProblem("a self-registered client is public and asks for consent");
+  if (isStranger({ kind }) && (spec.authMethod !== "none" || spec.firstParty)) {
+    throw new ClientSpecProblem("a client no administrator registered is public and asks for consent");
   }
   const loopback = spec.redirectUris.map((uri) => checkRedirectUri(uri).loopback);
-  // A self-registered client may have no name: its client id is shown instead.
-  const name = kind === "dynamic" && spec.name === "" ? null : spec.name;
+  // Such a client may have no name: its client id is shown instead.
+  const name = isStranger({ kind }) && spec.name === "" ? null : spec.name;
   for (const uri of spec.postLogoutRedirectUris) checkRedirectUri(uri);
   if (!spec.redirectUris.length) throw new ClientSpecProblem("a client needs at least one redirect URI");
   return {
@@ -100,7 +108,7 @@ function columns(spec: ClientSpec | ServiceSpec) {
     applicationType: loopback.some(Boolean) ? "native" : "web",
     scopes: spec.scopes === null ? null : [...new Set([...OIDC_SCOPES, ...spec.scopes])],
     skipConsent: spec.firstParty,
-    enableEndSession: true,
+    enableEndSession: kind !== "metadata",
     grantTypes: ["authorization_code", "refresh_token"],
     responseTypes: ["code"],
     requirePKCE: true,
@@ -144,7 +152,7 @@ export async function registerClient(
   tx: Tx,
   apiResource: string,
   spec: ClientSpec | ServiceSpec,
-  given: { clientId?: string; clientSecret?: string } = {},
+  given: { clientId?: string; clientSecret?: string; metadataExpiresAt?: Date } = {},
 ): Promise<Registered> {
   const clientId = given.clientId ?? newClientId();
   const clientSecret = spec.authMethod === "none" ? null : (given.clientSecret ?? newClientSecret());
@@ -154,6 +162,7 @@ export async function registerClient(
     clientSecret: clientSecret === null ? null : hashSecret(clientSecret),
     disabled: false,
     ...columns(spec),
+    metadataExpiresAt: given.metadataExpiresAt ?? null,
     createdAt: now,
     updatedAt: now,
   });

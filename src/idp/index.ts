@@ -1,6 +1,7 @@
 import type { Config } from "../config.js";
 import { type BuiltinAccounts, tenantConfig, trustedProxySet } from "../core/auth/public.js";
 import type { Db } from "../db/client.js";
+import type { DocumentFetcher } from "../http/publicDocument.js";
 import { mountIdpClients } from "./admin/clients.js";
 import { mountIdpUsers } from "./admin/users.js";
 import { entitlementOf } from "./authority.js";
@@ -8,6 +9,7 @@ import { type AuthServer, perTenantAuthServer } from "./authServer.js";
 import { bootstrapOwner } from "./bootstrap.js";
 import { loadLogo } from "./branding.js";
 import { builtinUserCommands } from "./cli/builtin.js";
+import { metadataClients, syncMetadataScopes } from "./clientMetadata.js";
 import { applyClientsFile, readClientsFile } from "./clientsFile.js";
 import { mountUserCredentials } from "./credentials.js";
 import { mountRegistration, narrowDynamicClients } from "./dcr.js";
@@ -26,11 +28,13 @@ import { mountIdpPages } from "./pages.js";
 // session is a /v1 credential.
 
 // authServer defaults to the authorization server (better-auth at /idp) on db.
-// Tests and the OpenAPI script pass their own.
+// Tests and the OpenAPI script pass their own. fetchDocument: how a client
+// metadata document is fetched (IDP_CIMD); tests give their own.
 export function createBuiltinAccounts(options: {
   db: Db;
   config: Config;
   authServer?: AuthServer;
+  fetchDocument?: DocumentFetcher;
 }): BuiltinAccounts {
   const { db } = options;
   // Each tenant's addresses and issuer (src/tenancy/urls.ts).
@@ -45,6 +49,20 @@ export function createBuiltinAccounts(options: {
   // Read now, so a bad logo fails boot.
   const logo = loadLogo(idp);
   const branding = { instanceName: idp.instanceName, hasLogo: logo !== null };
+  const documents = metadataClients({
+    db,
+    config,
+    ensureResource: () => authServer.$context,
+    ...(options.fetchDocument ? { fetcher: options.fetchDocument } : {}),
+  });
+  // Clients nobody registered, brought in line with what the settings now let
+  // such a client ask for.
+  const syncStrangers = async () => {
+    const narrowed = await narrowDynamicClients(db, config);
+    if (narrowed > 0) console.log(`IDP_DCR_SCOPES: ${narrowed} dynamic client(s) narrowed`);
+    const synced = await syncMetadataScopes(db, config);
+    if (synced > 0) console.log(`IDP_CIMD_SCOPES: ${synced} metadata client(s) changed`);
+  };
   return {
     owners: ownerGuard,
     entitlement: (tx, principalId) => entitlementOf(tx, principalId, config.scopePrefix),
@@ -58,6 +76,7 @@ export function createBuiltinAccounts(options: {
     },
     prepareTenant: async () => {
       await checkSigningKey(authServer, config);
+      await syncStrangers();
     },
     // At boot, after the migrations: the signing key (made on first boot), the
     // first owner IDP_BOOTSTRAP_OWNER_* names while there are no users, then
@@ -81,10 +100,7 @@ export function createBuiltinAccounts(options: {
           `IDP_CLIENTS_FILE: ${seeded.created.length} client(s) created, ${seeded.changed.length} updated`,
         );
       }
-      if (idp.dcr) {
-        const narrowed = await narrowDynamicClients(db, config);
-        if (narrowed > 0) console.log(`IDP_DCR_SCOPES: ${narrowed} dynamic client(s) narrowed`);
-      }
+      await syncStrangers();
     },
     mountAccountRoutes: (app) => {
       mountUserCredentials(app, deps);
@@ -92,7 +108,7 @@ export function createBuiltinAccounts(options: {
       mountIdpClients(app, deps, () => authServer.$context);
     },
     mountAuthorizationServer: (app) => {
-      mountAuthorizationServer(app, { db, config, authServer, branding });
+      mountAuthorizationServer(app, { db, config, authServer, branding, documents });
       mountRegistration(app, { db, config, ensureResource: () => authServer.$context });
       mountIdpPages(app, { db, config, authServer, proxies, branding, logo });
       mountLinkPages(app, { db, config, branding });

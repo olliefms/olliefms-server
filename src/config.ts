@@ -250,6 +250,9 @@ const IDP_SETTINGS = [
   "IDP_BOOTSTRAP_OWNER_PASSWORD_FILE",
   "IDP_DCR",
   "IDP_DCR_SCOPES",
+  "IDP_CIMD",
+  "IDP_CIMD_HOSTS",
+  "IDP_CIMD_SCOPES",
 ] as const;
 export const IDP_SIGNING_ALGORITHMS = ["RS256", "ES256"] as const;
 export type IdpSigningAlgorithm = (typeof IDP_SIGNING_ALGORITHMS)[number];
@@ -279,6 +282,12 @@ export type IdpConfig = {
   // that registers itself may ask for (IDP_DCR_SCOPES), prefixed; OpenID
   // Connect scopes are allowed besides. Null: off.
   dcr: { scopes: string[] } | null;
+  // Client ID Metadata Documents (IDP_CIMD=on): a program whose client id is
+  // the https address of a document describing it (src/idp/clientMetadata.ts).
+  // hosts: the hosts such an address may be on (IDP_CIMD_HOSTS), null for any.
+  // scopes: the API scopes it may ask for (IDP_CIMD_SCOPES), prefixed, null
+  // for whatever its person may do. Null: off.
+  cimd: { hosts: string[] | null; scopes: string[] | null } | null;
 };
 
 export const DEFAULT_IDP_INSTANCE_NAME = "olliefms";
@@ -327,22 +336,67 @@ function dcrConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["dcr"] {
     : [];
   if (!names.length)
     fail("IDP_DCR_SCOPES", "is required with IDP_DCR=on: the API scopes such a client may ask for");
+  // Account administration, and devices and webhooks: credentials or
+  // outbound effects that outlive the OAuth grant.
+  return { scopes: grantableScopes("IDP_DCR_SCOPES", names, prefix, DCR_NEVER) };
+}
+
+// A setting's scope names, prefixed or not, as wire names: each one a person
+// can hold and grant, and none of those refused.
+function grantableScopes(
+  setting: string,
+  names: readonly string[],
+  prefix: string,
+  refused: ReadonlySet<string> = new Set(),
+): string[] {
   const scopes = names.map((value) => {
     const name = value.startsWith(prefix) ? value.slice(prefix.length) : value;
-    if (!isScope(name))
-      return fail("IDP_DCR_SCOPES", "names a scope that is not in the catalog (docs/scopes.md)");
+    if (!isScope(name)) return fail(setting, "names a scope that is not in the catalog (docs/scopes.md)");
     const def = scopeDef(name);
-    // Account administration, and devices and webhooks: credentials or
-    // outbound effects that outlive the OAuth grant.
-    if (DCR_NEVER.has(name)) {
-      return fail("IDP_DCR_SCOPES", `${name} is never offered to a client that registered itself`);
+    if (refused.has(name)) {
+      return fail(setting, `${name} is never offered to a client that registered itself`);
     }
     if (def.backlog || def.retired || def.serviceAccountsOnly || def.operatorOnly) {
-      return fail("IDP_DCR_SCOPES", `${name} is not a scope a person can grant`);
+      return fail(setting, `${name} is not a scope a person can grant`);
     }
     return `${prefix}${name}`;
   });
-  return { scopes: [...new Set(scopes)] };
+  return [...new Set(scopes)];
+}
+
+const HOST_NAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+// IDP_CIMD, IDP_CIMD_HOSTS and IDP_CIMD_SCOPES. Unlike a client that
+// registered itself, one of these is known by an address its publisher
+// controls, and people use it to have an agent do what they do themselves: so
+// by default it may ask for all its person holds, and the person decides.
+function cimdConfig(env: NodeJS.ProcessEnv, prefix: string): IdpConfig["cimd"] {
+  if (isSet(env.IDP_CIMD) && env.IDP_CIMD !== "on" && env.IDP_CIMD !== "off") {
+    fail("IDP_CIMD", "must be on or off");
+  }
+  if (env.IDP_CIMD !== "on") {
+    for (const name of ["IDP_CIMD_HOSTS", "IDP_CIMD_SCOPES"]) {
+      if (isSet(env[name])) fail(name, "is set but IDP_CIMD is not on");
+    }
+    return null;
+  }
+  // The entries, or null for * (and for unset).
+  const listOf = (setting: string): string[] | null => {
+    if (!isSet(env[setting])) return null;
+    const entries = (env[setting] as string).split(/[\s,]+/).filter(Boolean);
+    if (!entries.length) fail(setting, "names nothing");
+    if (!entries.includes("*")) return entries;
+    return entries.length === 1 ? null : fail(setting, "* stands alone");
+  };
+  const hosts = listOf("IDP_CIMD_HOSTS")?.map((host) => host.toLowerCase()) ?? null;
+  if (hosts?.some((host) => !HOST_NAME.test(host))) {
+    fail("IDP_CIMD_HOSTS", "must list host names, such as claude.ai: no scheme, port, path or wildcard");
+  }
+  const names = listOf("IDP_CIMD_SCOPES");
+  return {
+    hosts: hosts && [...new Set(hosts)],
+    scopes: names && grantableScopes("IDP_CIMD_SCOPES", names, prefix),
+  };
 }
 
 function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, prefix: string): IdpConfig {
@@ -442,6 +496,7 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, 
     fail("IDP_ISSUER", "its host must be RP_ID or a subdomain of RP_ID, or passkey sign-in cannot work");
   }
   const dcr = dcrConfig(env, prefix);
+  const cimd = cimdConfig(env, prefix);
   return {
     issuer,
     signingAlg,
@@ -451,6 +506,7 @@ function idpConfig(env: NodeJS.ProcessEnv, publicBaseUrl: string, rpId: string, 
     logoFile,
     bootstrapOwner,
     dcr,
+    cimd,
   };
 }
 

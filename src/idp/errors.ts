@@ -10,6 +10,10 @@ export const IDP_ERRORS = {
   invalid_request:
     "The sign-in request is not valid or has expired. Go back to the application and try again.",
   invalid_client: "The application that sent you here is not known to this server.",
+  // A program known by the address of its document (src/idp/clientMetadata.ts).
+  client_unchecked:
+    "This server could not check the application that sent you here, or does not allow it. Try again in a " +
+    "few minutes. If it keeps happening, give your administrator the reference below.",
   client_disabled: "The application that sent you here has been disabled.",
   unauthorized_client: "The application that sent you here may not sign in this way.",
   invalid_redirect: "The application's return address is not registered with this server.",

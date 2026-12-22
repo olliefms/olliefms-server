@@ -22,6 +22,7 @@ import { OAUTH_CLIENT_KINDS } from "../../db/schema/idp.js";
 import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
 import { notFound, Problem } from "../../http/problems.js";
+import { isClientId } from "../clientMetadata.js";
 import {
   AUTH_METHODS,
   type ClientRecord,
@@ -37,7 +38,7 @@ import {
   setClientDisabled,
   specColumns,
 } from "../clients.js";
-import { CLIENT_ID_RE, clientScope } from "../clientsFile.js";
+import { clientScope } from "../clientsFile.js";
 import type { IdpDeps } from "../deps.js";
 import {
   assertServiceScopes,
@@ -57,7 +58,7 @@ import { adminCaller, adminChange, judgedRead, problemResponse, refuseIdempotenc
 // authorization code grant with PKCE (src/idp/clients.ts); a service account
 // (kind "service") uses client_credentials and has a principal of its own,
 // changed with it (src/idp/serviceAccounts.ts), and the caller must cover
-// every scope it has (assertCanManageServiceAccount). A dynamic client is
+// every scope it has (assertCanManageServiceAccount). A dynamic or metadata client is
 // listed, disabled, enabled and removed here, never created. There is no
 // update: remove and add. IDP_CLIENTS_FILE wins at the next boot for a client
 // it names, except the disabled flag. A secret is shown once, so the routes
@@ -68,10 +69,11 @@ import { adminCaller, adminChange, judgedRead, problemResponse, refuseIdempotenc
 const Client = z
   .object({
     clientId: z.string(),
-    kind: z.enum(["interactive", "service", "dynamic"]).openapi({
+    kind: z.enum(OAUTH_CLIENT_KINDS).openapi({
       description:
         "interactive: registered by an admin for the code flow; service: a service account " +
-        "(client_credentials); dynamic: a public client that registered itself (IDP_DCR)",
+        "(client_credentials); dynamic: a public client that registered itself (IDP_DCR); metadata: a public client whose id is the " +
+        "https address of a document describing it (IDP_CIMD)",
     }),
     name: z.string().nullable(),
     type: z.enum(["public", "confidential"]),
@@ -104,7 +106,11 @@ const Client = z
   })
   .openapi("IdpClient");
 
-const ClientId = z.object({ clientId: z.string() });
+const ClientId = z.object({
+  clientId: z
+    .string()
+    .openapi({ description: "Percent-encoded: a metadata client's id is an https address" }),
+});
 
 const uris = z.array(z.string().max(2000)).max(20);
 const name = z
@@ -393,12 +399,12 @@ export function mountIdpClients(
 
   // The client a path names. Anything that is not a client id matches none
   // and is not recorded: it may be a secret pasted in the wrong place.
-  const idOf = (given: string) => (CLIENT_ID_RE.test(given) ? given : null);
+  const idOf = (given: string) => (isClientId(given) ? given : null);
   // A client's kind never changes, so it is read before the change, to choose
   // the command the change is audited as. Undefined: no such client.
   const kindOf = async (clientId: string | null) =>
     clientId === null ? undefined : (await readClient(deps.db, clientId))?.kind;
-  // An interactive or dynamic client. A service account never reaches this:
+  // Any client but a service account. A service account never reaches this:
   // kindOf chose the service-account route, and no client id ever changes
   // kind (a service account's id is generated, the seed file makes only
   // interactive clients and refuses another kind's id).

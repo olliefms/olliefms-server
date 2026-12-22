@@ -46,7 +46,7 @@ once. POST /v1/idp/clients with `kind: "service"` registers a service account (a
 principal) for an explicit scope list, every one of which the caller must hold (a service-account-only scope
 excepted); `allowPrivileged` is needed for system:admin and users:write; the operator's `instance:*` scopes are 422
 `operator-scope` (only the server's CLI gives them, and never to a person). The list filters by `kind` (interactive,
-service, dynamic) and pages with `cursor`. Nothing here writes an event; each change writes an `admin_audit` row. An access token acts here with its
+service, dynamic, metadata) and pages with `cursor`; a `metadata` client's id is an https address, percent-encoded in a path. Nothing here writes an event; each change writes an `admin_audit` row. An access token acts here with its
 account's authority now: its scopes cut down to what the account holds at the time of the change, the account
 active (else 403 `principal_disabled`), so a token minted before a demotion cannot use what was taken away; the
 same holds for principal disable and enable, the credential delete, and device enrol, rotate and revoke. A user's

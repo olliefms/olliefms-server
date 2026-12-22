@@ -9,10 +9,12 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 import { uuidv7 } from "../../ids.js";
 import { session, user } from "./auth.js";
+import { TENANT_COLUMN } from "./tenant.js";
 
 // The built-in identity provider's authorization server: the tables of
 // @better-auth/oauth-provider and of better-auth's jwt plugin, read and written
@@ -23,11 +25,12 @@ import { session, user } from "./auth.js";
 
 // An OAuth client: an interactive one an admin registers (CLI, admin API or
 // seed file), a service account (client_credentials, with a principal of its
-// own), or a public client that registered itself (IDP_DCR). The secret is
-// stored hashed, never shown again. kind, description and last_used_at are
-// this server's own columns, which the plugin ignores: `npx auth generate`
+// own), a public client that registered itself (IDP_DCR), or one known
+// by the address of its metadata document (IDP_CIMD). The secret is
+// stored hashed, never shown again. kind, description, last_used_at
+// and metadata_expires_at are this server's own columns, which the plugin ignores: `npx auth generate`
 // shows them as drift.
-export const OAUTH_CLIENT_KINDS = ["interactive", "service", "dynamic"] as const;
+export const OAUTH_CLIENT_KINDS = ["interactive", "service", "dynamic", "metadata"] as const;
 export type OauthClientKind = (typeof OAUTH_CLIENT_KINDS)[number];
 
 export const oauthClient = pgTable(
@@ -36,7 +39,7 @@ export const oauthClient = pgTable(
     id: uuid("id")
       .primaryKey()
       .$defaultFn(() => uuidv7()),
-    clientId: text("client_id").notNull().unique(),
+    clientId: text("client_id").notNull(),
     clientSecret: text("client_secret"),
     clientDiscoveryId: text("client_discovery_id"),
     disabled: boolean("disabled").default(false),
@@ -76,20 +79,32 @@ export const oauthClient = pgTable(
     description: text("description"),
     // The last token issued to it, at most once a minute (src/idp/oauthRoutes.ts).
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    // A metadata client's: until when what its document said is taken as
+    // current (src/idp/clientMetadata.ts).
+    metadataExpiresAt: timestamp("metadata_expires_at", { withTimezone: true }),
   },
   (table) => [
+    // Per tenant: the same document may be a client of every one. The tables
+    // that name a client refer to (tenant_id, client_id), with their rows
+    // deleted when it is, by foreign keys written in migration 0082 and not
+    // here, because drizzle leaves tenant_id undeclared (schema/tenant.ts).
+    uniqueIndex("oauth_client_tenant_client_id").on(TENANT_COLUMN, table.clientId),
     index("oauth_client_user_id_idx").on(table.userId),
     index("oauth_client_kind_created_idx").on(table.kind, table.createdAt),
-    check("oauth_client_kind", sql`${table.kind} in ('interactive', 'service', 'dynamic')`),
+    check("oauth_client_kind", sql`${table.kind} in ('interactive', 'service', 'dynamic', 'metadata')`),
     // Exactly a service account may use client_credentials.
     check(
       "oauth_client_service_grant",
       sql`(${table.kind} = 'service') = coalesce('client_credentials' = any(${table.grantTypes}), false)`,
     ),
-    // A self-registered client is public and is always asked for consent.
+    // A client no administrator registered is public and is always asked for consent.
     check(
       "oauth_client_dynamic_public",
-      sql`${table.kind} <> 'dynamic' or (${table.tokenEndpointAuthMethod} = 'none' and coalesce(${table.skipConsent}, false) = false)`,
+      sql`${table.kind} not in ('dynamic', 'metadata') or (${table.tokenEndpointAuthMethod} = 'none' and coalesce(${table.skipConsent}, false) = false)`,
+    ),
+    check(
+      "oauth_client_metadata_expiry",
+      sql`(${table.kind} = 'metadata') = (${table.metadataExpiresAt} is not null)`,
     ),
     check(
       "oauth_client_service_confidential",
@@ -126,9 +141,7 @@ export const oauthClientResource = pgTable(
     id: uuid("id")
       .primaryKey()
       .$defaultFn(() => uuidv7()),
-    clientId: text("client_id")
-      .notNull()
-      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull(),
     resourceId: text("resource_id")
       .notNull()
       .references(() => oauthResource.identifier, { onDelete: "cascade" }),
@@ -152,9 +165,7 @@ export const oauthRefreshToken = pgTable(
       .primaryKey()
       .$defaultFn(() => uuidv7()),
     token: text("token").notNull().unique(),
-    clientId: text("client_id")
-      .notNull()
-      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull(),
     sessionId: uuid("session_id").references(() => session.id, { onDelete: "set null" }),
     userId: uuid("user_id")
       .notNull()
@@ -190,9 +201,7 @@ export const oauthAccessToken = pgTable(
       .primaryKey()
       .$defaultFn(() => uuidv7()),
     token: text("token").unique(),
-    clientId: text("client_id")
-      .notNull()
-      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull(),
     sessionId: uuid("session_id").references(() => session.id, { onDelete: "set null" }),
     userId: uuid("user_id").references(() => user.id),
     referenceId: text("reference_id"),
@@ -222,9 +231,7 @@ export const oauthConsent = pgTable(
     id: uuid("id")
       .primaryKey()
       .$defaultFn(() => uuidv7()),
-    clientId: text("client_id")
-      .notNull()
-      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull(),
     userId: uuid("user_id").references(() => user.id),
     referenceId: text("reference_id"),
     resources: text("resources").array(),

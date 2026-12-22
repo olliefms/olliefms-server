@@ -433,6 +433,7 @@ const PUBLIC_UNDOCUMENTED = [
   // The authorization server's routes: OAuth endpoints, documents and pages.
   ...AUTHORIZATION_SERVER_ROUTES.map((r) => `${r.method} ${r.path}`),
   "GET /.well-known/oauth-protected-resource",
+  "GET /.well-known/oauth-protected-resource/mcp",
   "GET /llms.txt",
   // A tenant's logo, for its tracking page and email (src/email/routes.ts).
   "GET /brand/logo/:file",

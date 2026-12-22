@@ -86,7 +86,8 @@ The server runs in one of two modes, which /v1/system/version shows through its 
   an unexpired id_token_hint naming it, else after the user confirms). The user signs in on the server's own
   /idp/sign-in page (password or passkey) and consents there for a client that is not first party. There is no
   other sign-in: /v1/auth answers 404, and no session or cookie is a credential for /v1. Request every token
-  with `resource` set to this server's origin and the prefixed scopes you need, and send it as `Authorization: Bearer <token>`. A token holds only the
+  with `resource` set to this server's origin and the prefixed scopes you need, and send it as `Authorization: Bearer <token>`. This server's
+  origin followed by `/mcp` (the address of its MCP server) is accepted as the same resource. A token holds only the
   scopes the account and the client may have. There are no API keys. An integration uses a service account: a
   client the operator registered, which gets its token from POST /idp/oauth2/token with grant_type
   client_credentials, `resource` and its client secret; its token holds the scopes it was registered with. When

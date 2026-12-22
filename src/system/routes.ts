@@ -4,6 +4,7 @@ import { mcpDescriptors } from "../actions/registry.js";
 import { type PrincipalEnv, requireCaller } from "../core/auth/principal.js";
 import type { AppDeps } from "../core/http/deps.js";
 import { RESOURCE_METADATA_PATH } from "../http/challenges.js";
+import { MCP_PATH, mcpResource } from "../http/mcpResource.js";
 import { classifyRoute, declareRoute } from "../policy/credentials.js";
 import { collectCapabilities } from "./capabilities.js";
 import { checkHealth } from "./health.js";
@@ -135,18 +136,26 @@ export function mountSystemRoutes(
 // The protected-resource metadata of RFC 9728: where to get a token for this
 // API (the external issuer, or the built-in one), and what to ask for. Like
 // /openapi.json it is not in the OpenAPI document. API_RESOURCE is an origin, so
-// there is no path-suffixed form.
+// its document has no path suffix. The one suffixed form is the MCP address's
+// (src/http/mcpResource.ts), whose client requires resource to be exactly the
+// address its user typed.
 function mountResourceMetadata(app: OpenAPIHono<PrincipalEnv>, { config }: AppDeps) {
   if (!(config.oidc?.issuer ?? config.idp?.issuer))
     throw new Error("no issuer to name in the protected-resource metadata");
   // Built per request: the resource and the built-in issuer are the tenant's
   // (src/tenancy/urls.ts).
-  const metadata = () => ({
-    resource: config.apiResource,
+  const metadata = (resource: string) => ({
+    resource,
     authorization_servers: [(config.oidc?.issuer ?? config.idp?.issuer) as string],
     scopes_supported: advertisedScopeNames(config.scopePrefix),
     bearer_methods_supported: ["header"],
   });
-  declareRoute("GET", RESOURCE_METADATA_PATH, { kind: "public" });
-  app.get(RESOURCE_METADATA_PATH, (c) => c.json(metadata(), 200, { "cache-control": "public, max-age=300" }));
+  const documents = [
+    { path: RESOURCE_METADATA_PATH, resource: () => config.apiResource },
+    { path: `${RESOURCE_METADATA_PATH}${MCP_PATH}`, resource: () => mcpResource(config.apiResource) },
+  ];
+  for (const { path, resource } of documents) {
+    declareRoute("GET", path, { kind: "public" });
+    app.get(path, (c) => c.json(metadata(resource()), 200, { "cache-control": "public, max-age=300" }));
+  }
 }

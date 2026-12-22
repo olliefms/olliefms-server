@@ -75,7 +75,7 @@ describe("external mode", () => {
     const { oidc, apiResource } = loadConfig(external);
     expect(oidc).toEqual({
       issuer: ISSUER,
-      audiences: [apiResource],
+      audiences: [apiResource, `${apiResource}/mcp`],
       clientIds: [],
       algorithms: ["RS256", "ES256", "PS256", "EdDSA"],
       jwksUri: null,
@@ -173,9 +173,16 @@ describe("external mode", () => {
       OIDC_CLIENT_IDS: "a,b , c",
       OIDC_ALGORITHMS: "ES384,PS512",
     });
-    expect(oidc?.audiences).toEqual(["https://fleet.example.com", "fleet-web"]);
+    expect(oidc?.audiences).toEqual([
+      "https://fleet.example.com",
+      "fleet-web",
+      "https://fleet.example.com/mcp",
+    ]);
     expect(oidc?.clientIds).toEqual(["a", "b", "c"]);
     expect(oidc?.algorithms).toEqual(["ES384", "PS512"]);
+  });
+  it("adds the MCP address only beside API_RESOURCE", () => {
+    expect(loadConfig({ ...external, OIDC_AUDIENCE: "fleet-web" }).oidc?.audiences).toEqual(["fleet-web"]);
   });
   it("reads * as any client", () => {
     expect(loadConfig({ ...external, OIDC_CLIENT_IDS: "*" }).oidc?.clientIds).toEqual([]);
@@ -183,6 +190,12 @@ describe("external mode", () => {
       loadConfig({ ...external, OIDC_CLIENT_IDS: "*", OIDC_AUDIENCE: "https://fleet.example.com" }).oidc
         ?.clientIds,
     ).toEqual([]);
+  });
+  it("reads * with both names of the API as the audience", () => {
+    const both = "https://fleet.example.com,https://fleet.example.com/mcp";
+    expect(loadConfig({ ...external, OIDC_CLIENT_IDS: "*", OIDC_AUDIENCE: both }).oidc?.clientIds).toEqual(
+      [],
+    );
   });
   it("refuses * when the audience is set to something other than API_RESOURCE", () => {
     fails({ ...external, OIDC_CLIENT_IDS: "*", OIDC_AUDIENCE: "fleet-web" }, /OIDC_CLIENT_IDS/);

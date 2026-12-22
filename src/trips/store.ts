@@ -31,6 +31,7 @@ import {
   type PayRateField,
   type RateItemType,
   type StopType,
+  scaleTicket,
   type TripStatus,
   type TripStopKind,
   terminal,
@@ -1110,12 +1111,25 @@ async function writeStops(
       p.values.loadStopId !== null && (p.id === null || byId.get(p.id)?.loadStopId !== p.values.loadStopId),
   );
   const loads = await loadsOfStops(tx, row.id);
+  const ids = fresh.map((p) => p.values.loadStopId as string);
+  const found = ids.length
+    ? await tx
+        .select({ id: loadStop.id, loadId: loadStop.loadId })
+        .from(loadStop)
+        .where(inArray(loadStop.id, ids))
+    : [];
+  // A stop removed or pointed elsewhere takes its papers along, and papers on
+  // the whole trip count for no load once it carries two.
+  const gone = before.filter((s) => !seen.has(s.id)).map((s) => s.id);
+  const repointed = planned.some((p) => p.id && byId.get(p.id)?.loadStopId !== p.values.loadStopId);
+  const evidenceHeld =
+    gone.length || repointed || fresh.length
+      ? await holdInvoiceEvidence(tx, await papersOfTrip(tx, row.id), {
+          loadIds: [...found.map((f) => f.loadId), ...loads],
+          requiredOnly: !gone.length && !repointed,
+        })
+      : undefined;
   if (fresh.length) {
-    const ids = fresh.map((p) => p.values.loadStopId as string);
-    const found = await tx
-      .select({ id: loadStop.id, loadId: loadStop.loadId })
-      .from(loadStop)
-      .where(inArray(loadStop.id, ids));
     for (const id of ids) {
       if (!found.some((f) => f.id === id)) throw badInput(`stops: no load stop has the id ${id}`);
     }
@@ -1131,11 +1145,6 @@ async function writeStops(
     await lockLoads(tx, loads);
   }
   let changed = false;
-  const gone = before.filter((s) => !seen.has(s.id)).map((s) => s.id);
-  // A stop removed or pointed elsewhere takes its papers along.
-  const repointed = planned.some((p) => p.id && byId.get(p.id)?.loadStopId !== p.values.loadStopId);
-  const evidenceHeld =
-    gone.length || repointed ? await holdInvoiceEvidence(tx, await papersOfTrip(tx, row.id)) : undefined;
   if (gone.length) {
     await tx.delete(tripStop).where(inArray(tripStop.id, gone));
     changed = true;
@@ -1955,6 +1964,15 @@ export async function reopenTrip(tx: Tx, actor: SignedIn, id: string) {
 // A trip that was never dispatched has no history and may be deleted; one that
 // another trip follows is kept. False when there is no such trip.
 export async function deleteTrip(tx: Tx, actor: SignedIn, id: string): Promise<boolean> {
+  // Its scale tickets lose their trip: locked before it, as a ticket's own
+  // writes lock the ticket and then the trip.
+  await lockFleet(tx);
+  await tx
+    .select({ id: scaleTicket.id })
+    .from(scaleTicket)
+    .where(eq(scaleTicket.tripId, id))
+    .orderBy(asc(scaleTicket.id))
+    .for("update");
   const before = await lockTrip(tx, id);
   if (!before) return false;
   if (before.dispatchedAt !== null)

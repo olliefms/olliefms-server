@@ -22,9 +22,9 @@ import type { LinkRef } from "./store.js";
 // load with a live invoice is neither archived nor purged, and no change of its
 // links, its scale ticket or its trip takes it off that load: it goes on
 // reaching it, and counting if it did. (A paper on a cancelled trip or a voided
-// ticket reaches a load it no longer counts for.) Nor does a change of type
-// leave the load without a document its customer requires. Voiding the invoice
-// frees it.
+// ticket reaches a load it no longer counts for.) Nor does a change of type, a
+// ticket voided or a load added to the trip leave the load without a document
+// its customer requires. Voiding the invoice frees it.
 
 // The document types a load has: documents not archived linked to the load,
 // one of its stops, a trip stop on one of its stops, a trip that carries it, or
@@ -231,7 +231,15 @@ async function standing(tx: Tx, loadId: string) {
 export async function holdInvoiceEvidence(
   tx: Tx,
   documentIds: string[],
-  next: { links?: LinkRef[]; tripId?: string | null | undefined } = {},
+  next: {
+    links?: LinkRef[];
+    tripId?: string | null | undefined;
+    // Loads the caller locks next: taken here with the papers', in one order.
+    loadIds?: Iterable<string>;
+    // The papers keep their links (a ticket voided, a load added to the trip):
+    // only one the customer requires must go on counting.
+    requiredOnly?: boolean;
+  } = {},
 ): Promise<() => Promise<void>> {
   const links = next.links ?? [];
   const ticketIds = idsOf(links, "scaleTicket");
@@ -272,6 +280,7 @@ export async function holdInvoiceEvidence(
   const invoiced = await lockInvoiced(tx, [
     ...[...reached.values()].flatMap((ids) => [...ids]),
     ...(await loadsReached(tx, links)),
+    ...(next.loadIds ?? []),
   ]);
   const before = new Map<string, Awaited<ReturnType<typeof standing>>>();
   for (const id of invoiced) before.set(id, await standing(tx, id));
@@ -283,10 +292,11 @@ export async function holdInvoiceEvidence(
     }
     for (const [loadId, was] of before) {
       const now = await standing(tx, loadId);
-      if (live.some(({ id }) => was.counted.has(id) && !now.counted.has(id))) throw inUse(TAKEN_OFF);
+      if (!next.requiredOnly && live.some(({ id }) => was.counted.has(id) && !now.counted.has(id)))
+        throw inUse(TAKEN_OFF);
       if (now.missing.some((t) => !was.missing.includes(t))) {
         throw inUse(
-          "The customer requires this type of document for a load with a live invoice; void the invoice first",
+          "The customer requires this document for a load with a live invoice; link it to the load itself, or void the invoice first",
         );
       }
     }

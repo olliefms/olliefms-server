@@ -442,7 +442,7 @@ const writeConflicts =
   "facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled " +
   "(trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, " +
   "load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another " +
-  "moving trip (on-another-trip), a stop removed with papers that back a live invoice (document-in-use), or idempotency-in-progress";
+  "moving trip (on-another-trip), stops changed so that papers behind a live invoice no longer count (document-in-use), or idempotency-in-progress";
 
 const listRoute = classifyRoute(
   createRoute({

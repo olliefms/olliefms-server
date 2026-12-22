@@ -41,6 +41,9 @@ live, and how to look into one.
   `document-in-use`); void the invoice first, or link it to the load as well.
   The same goes for removing a trip or trip stop that holds such papers, and
   for changing the type of the only document of a type the customer requires.
+  Voiding a scale ticket, or adding a second load to a trip, is refused only
+  when a document the customer requires would stop counting for the invoiced
+  load: link that document to the load first.
   Linking it to more records, or to another stop or trip that carried the same
   load, is fine. Old archived
   documents can be deleted for good from the command line (see "Purging").

@@ -74867,7 +74867,7 @@
             }
           },
           "409": {
-            "description": "A later ticket weighed it again (scale-ticket-state), or idempotency-in-progress",
+            "description": "A later ticket weighed it again (scale-ticket-state), a photo an invoiced load's customer requires (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -87482,7 +87482,7 @@
             }
           },
           "409": {
-            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), a stop removed with papers that back a live invoice (document-in-use), or idempotency-in-progress",
+            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), stops changed so that papers behind a live invoice no longer count (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -87855,7 +87855,7 @@
             }
           },
           "409": {
-            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), a stop removed with papers that back a live invoice (document-in-use), or idempotency-in-progress",
+            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), stops changed so that papers behind a live invoice no longer count (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

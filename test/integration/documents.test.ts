@@ -914,6 +914,73 @@ describe("documents required before an invoice", () => {
       await ok(retype());
     });
 
+    it("keeps a required paper counting when its ticket is voided or a load joins the trip", async () => {
+      const made = await dispatchedTrip();
+      const strict = await ok(
+        send(owner, "POST", "/v1/customers", {
+          name: `Both ${n}`,
+          requiredDocuments: ["pod", "scale_ticket"],
+        }),
+        201,
+      );
+      await ok(send(owner, "PATCH", `/v1/loads/${made.load.id}`, { customerId: strict.id }));
+      const stops = made.trip.stops as Rec[];
+      const withFuel = await ok(
+        send(dispatcher, "PATCH", `/v1/trips/${made.trip.id}`, {
+          stops: [...stops.map((s) => ({ id: s.id })), { kind: "fuel", facilityId: pickup }],
+        }),
+      );
+      await deliver({ ...made.trip, stops: (withFuel.stops as Rec[]).slice(0, 2) });
+      const pod = await ok(
+        upload(dispatcher, { type: "pod", links: [{ kind: "trip", id: made.trip.id }] }, [PNG]),
+        201,
+      );
+      const photo = await ok(upload(owner, { type: "scale_ticket" }, [PNG]), 201);
+      const ticket = await ok(
+        send(owner, "POST", "/v1/scale-tickets", {
+          truckId: made.truck.id,
+          tripId: made.trip.id,
+          weighedAt: new Date().toISOString(),
+          grossLbs: 70_000,
+          documentIds: [photo.id],
+        }),
+        201,
+      );
+      await ok(send(owner, "POST", "/v1/invoices", { loadId: made.load.id }), 201);
+      const voidIt = () => send(owner, "POST", `/v1/scale-tickets/${ticket.id}/void`, { reason: "Twice" });
+      await refused(voidIt(), 409, "document-in-use");
+      const second = await ok(
+        send(owner, "POST", "/v1/loads", {
+          customerId,
+          stops: [
+            { type: "pickup", facilityId: pickup, appointmentStart: "2026-12-03T08:00" },
+            { type: "delivery", facilityId: delivery, appointmentStart: "2026-12-04T09:00" },
+          ],
+          rateItems: [{ type: "linehaul", amount: 500 }],
+        }),
+        201,
+      );
+      const join = () =>
+        send(dispatcher, "PATCH", `/v1/trips/${made.trip.id}`, {
+          stops: [
+            ...(withFuel.stops as Rec[]).map((s) => ({ id: s.id })),
+            ...(second.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+          ],
+        });
+      await refused(join(), 409, "document-in-use");
+      for (const d of [pod, photo])
+        await ok(
+          relink(owner, d.id, [
+            ...(d === photo
+              ? [{ kind: "scaleTicket", id: ticket.id }]
+              : [{ kind: "trip", id: made.trip.id }]),
+            { kind: "load", id: made.load.id },
+          ]),
+        );
+      await ok(join());
+      await ok(voidIt());
+    });
+
     it("a relink and a trip's stop writes take their locks in one order", async () => {
       const { bol, load, trip } = await invoiced();
       const stop = (trip.stops as Rec[])[1] as Rec;

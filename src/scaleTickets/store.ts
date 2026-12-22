@@ -726,10 +726,21 @@ export async function voidScaleTicket(
   if (was.reweighedById) {
     throw scaleTicketState("A later ticket weighed this one again; void or change that one first");
   }
+  // Its papers stay on it, but stop counting for the trip's load.
+  const papers = await tx
+    .select({ id: documentLink.documentId })
+    .from(documentLink)
+    .where(eq(documentLink.scaleTicketId, id));
+  const evidenceHeld = await holdInvoiceEvidence(
+    tx,
+    papers.map((d) => d.id),
+    { requiredOnly: true },
+  );
   await tx
     .update(scaleTicket)
     .set({ voidedAt: now, voidedBy: actor.principalId, voidReason: reason, updatedAt: now })
     .where(eq(scaleTicket.id, id));
+  await evidenceHeld();
   const record = (await findScaleTicket(tx, id)) as ScaleTicketRecord;
   writeEvent(tx, {
     type: `${SCALE_TICKET_KIND}.voided`,

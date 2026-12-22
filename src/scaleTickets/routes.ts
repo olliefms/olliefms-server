@@ -433,7 +433,7 @@ const voidRoute = classifyRoute(
       403: problemResponse("Not the caller's to void, or no longer (forbidden)"),
       404: missing,
       409: problemResponse(
-        "A later ticket weighed it again (scale-ticket-state), or idempotency-in-progress",
+        "A later ticket weighed it again (scale-ticket-state), a photo an invoiced load's customer requires (document-in-use), or idempotency-in-progress",
       ),
       ...keyResponses,
     },

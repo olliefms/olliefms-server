@@ -114,7 +114,7 @@ export type ReturnFigures = {
   to: string;
   dueOn: string;
   baseJurisdiction: string | null;
-  trucks: string[];
+  trucks: Array<{ truckId: string; unitNumber: string }>;
   fuel: FuelSummary[];
   lines: ReturnLine[];
   totalMiles: number;
@@ -478,7 +478,7 @@ export function compute(i: Inputs, baseJurisdiction: string | null): ReturnFigur
     to: i.to,
     dueOn: quarterDue(i.q),
     baseJurisdiction,
-    trucks: [...active].sort(),
+    trucks: [...active].sort().map((truckId) => ({ truckId, unitNumber: unit(truckId) })),
     fuel,
     lines,
     totalMiles: fuel.reduce((s, f) => s + f.totalMiles, 0),
@@ -573,14 +573,42 @@ export async function draftReturn(tx: Tx, q: Quarter): Promise<ReturnFigures> {
 
 // ---- filing (IF12) ----
 
-export type FilingRow = typeof iftaReturn.$inferSelect;
+type StoredFiling = typeof iftaReturn.$inferSelect;
+export type FilingRow = Omit<StoredFiling, "figures"> & { figures: ReturnFigures };
+
+// Filings as read. Those made before 2026-12-22 froze their trucks as bare
+// ids: they are shown with the trucks' unit numbers now, and the stored copy
+// is left as it was. Every read of ifta_return.figures goes through here.
+async function readFilings(tx: Pick<Tx, "select">, rows: StoredFiling[]): Promise<FilingRow[]> {
+  type Frozen = Omit<ReturnFigures, "trucks"> & { trucks: Array<string | ReturnFigures["trucks"][number]> };
+  const frozen = rows.map((r) => r.figures as Frozen);
+  const ids = [...new Set(frozen.flatMap((f) => f.trucks.filter((t): t is string => typeof t === "string")))];
+  const units = new Map(
+    ids.length
+      ? (
+          await tx
+            .select({ id: truck.id, unitNumber: truck.unitNumber })
+            .from(truck)
+            .where(inArray(truck.id, ids))
+        ).map((t) => [t.id, t.unitNumber])
+      : [],
+  );
+  return rows.map((r) => {
+    const f = r.figures as Frozen;
+    const trucks = f.trucks.map((t) =>
+      typeof t === "string" ? { truckId: t, unitNumber: units.get(t) ?? t } : t,
+    );
+    return { ...r, figures: { ...f, trucks } };
+  });
+}
 
 export async function filings(tx: Pick<Tx, "select">, quarter: string): Promise<FilingRow[]> {
-  return tx
+  const rows = await tx
     .select()
     .from(iftaReturn)
     .where(eq(iftaReturn.quarter, quarter))
     .orderBy(desc(iftaReturn.version));
+  return readFilings(tx, rows);
 }
 
 export type Change = {
@@ -632,8 +660,9 @@ const dollars = (v: number | null | undefined) =>
 const addYears = (day: string, n: number) => `${Number(day.slice(0, 4)) + n}${day.slice(4)}`;
 
 // What makes two filings the same: the figures as stored, less the warnings,
-// whose words change with a release or a truck's unit number.
-const filedPart = ({ warnings: _, ...figures }: ReturnFigures) => JSON.parse(JSON.stringify(figures));
+// whose words change with a release, and the trucks' unit numbers.
+const filedPart = ({ warnings: _, trucks, ...figures }: ReturnFigures) =>
+  JSON.parse(JSON.stringify({ ...figures, trucks: trucks.map((t) => t.truckId) }));
 
 // Files the live draft for a quarter: the next version, frozen.
 export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: FilingInput, now = new Date()) {
@@ -665,7 +694,7 @@ export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: Fil
   if (
     latest &&
     latest.filedOn === input.filedOn &&
-    isDeepStrictEqual(filedPart(latest.figures as ReturnFigures), filedPart(figures))
+    isDeepStrictEqual(filedPart(latest.figures), filedPart(figures))
   )
     throw iftaState(
       `Version ${latest.version} already records this filing: change that version to correct its confirmation, amount paid or notes`,
@@ -686,7 +715,7 @@ export async function fileReturn(tx: Tx, actor: SignedIn, q: Quarter, input: Fil
       filedBy: actor.principalId,
     })
     .returning();
-  const filed = row as FilingRow;
+  const [filed] = (await readFilings(tx, [row as StoredFiling])) as [FilingRow];
   await writeEvent(tx, {
     type: `${IFTA_RETURN_KIND}.filed`,
     entityKind: IFTA_RETURN_KIND,
@@ -709,12 +738,13 @@ export async function updateFiling(
   version: number,
   patch: FilingPatch,
 ): Promise<FilingRow | undefined> {
-  const [before] = await tx
+  const [found] = await tx
     .select()
     .from(iftaReturn)
     .where(and(eq(iftaReturn.quarter, quarterName(q)), eq(iftaReturn.version, version)))
     .for("update");
-  if (!before) return undefined;
+  if (!found) return undefined;
+  const [before] = (await readFilings(tx, [found])) as [FilingRow];
   const next = {
     confirmation: patch.confirmation === undefined ? before.confirmation : patch.confirmation,
     amountPaid: patch.amountPaid === undefined ? before.amountPaid : dollars(patch.amountPaid),
@@ -723,7 +753,7 @@ export async function updateFiling(
   const changed = (["confirmation", "amountPaid", "notes"] as const).filter((k) => before[k] !== next[k]);
   if (!changed.length) return before;
   const [row] = await tx.update(iftaReturn).set(next).where(eq(iftaReturn.id, before.id)).returning();
-  const after = row as FilingRow;
+  const after: FilingRow = { ...(row as StoredFiling), figures: before.figures };
   await writeEvent(tx, {
     type: `${IFTA_RETURN_KIND}.updated`,
     entityKind: IFTA_RETURN_KIND,

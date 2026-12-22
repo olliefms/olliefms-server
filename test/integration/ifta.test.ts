@@ -237,7 +237,13 @@ describe("miles from positions", () => {
       }),
       201,
     );
-    expect(sheet).toMatchObject({ miles: 140, exemptMiles: 3, odometerMiles: 140, archived: false });
+    expect(sheet).toMatchObject({
+      unitNumber,
+      miles: 140,
+      exemptMiles: 3,
+      odometerMiles: 140,
+      archived: false,
+    });
     const out = await ok(
       send(owner, "GET", `/v1/ifta/distance?from=2026-10-01&to=2026-12-31&truckId=${truckId}`),
     );
@@ -298,6 +304,9 @@ describe("miles from positions", () => {
     expect((back.items as Array<{ tripSheetMiles: number }>).every((i) => i.tripSheetMiles === 0)).toBe(true);
     const list = await ok(send(owner, "GET", `/v1/ifta/trip-sheets?truckId=${truckId}&archived=any`));
     expect((list.items as Rec[]).map((s) => s.id)).toEqual([sheet.id]);
+    const seen = await ok(send(billing, "GET", `/v1/ifta/trip-sheets/${sheet.id}`));
+    const listed = await ok(send(billing, "GET", `/v1/ifta/trip-sheets?truckId=${truckId}&archived=any`));
+    expect([seen, ...(listed.items as Rec[])].map((s) => s.unitNumber)).toEqual([unitNumber, unitNumber]);
     const [evt] = await t.db.select().from(events).where(eq(events.type, "ifta_trip_sheet.updated"));
     expect(evt?.payload).toMatchObject({ changed: ["archived"] });
   });

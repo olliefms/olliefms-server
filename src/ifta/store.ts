@@ -347,7 +347,12 @@ export type SheetLine = {
   exemptReason: string | null;
 };
 export type SheetRow = typeof iftaTripSheet.$inferSelect;
-export type SheetView = SheetRow & { lines: SheetLine[]; miles: number; exemptMiles: number };
+export type SheetView = SheetRow & {
+  unitNumber: string;
+  lines: SheetLine[];
+  miles: number;
+  exemptMiles: number;
+};
 
 export type SheetFields = {
   driverId?: string | null | undefined;
@@ -390,17 +395,22 @@ async function linesOf(tx: Pick<Tx, "select">, ids: string[]) {
   return out;
 }
 
-const viewOfSheet = (row: SheetRow, lines: SheetLine[]): SheetView => ({
+const viewOfSheet = (row: SheetRow, unitNumber: string, lines: SheetLine[]): SheetView => ({
   ...row,
+  unitNumber,
   lines,
   miles: Math.round(lines.reduce((s, l) => s + l.miles, 0) * 10) / 10,
   exemptMiles: Math.round(lines.reduce((s, l) => s + l.exemptMiles, 0) * 10) / 10,
 });
 
 export async function findSheet(tx: Pick<Tx, "select">, id: string): Promise<SheetView | undefined> {
-  const [row] = await tx.select().from(iftaTripSheet).where(eq(iftaTripSheet.id, id));
+  const [row] = await tx
+    .select({ sheet: iftaTripSheet, unitNumber: truck.unitNumber })
+    .from(iftaTripSheet)
+    .innerJoin(truck, eq(truck.id, iftaTripSheet.truckId))
+    .where(eq(iftaTripSheet.id, id));
   if (!row) return undefined;
-  return viewOfSheet(row, (await linesOf(tx, [id])).get(id) ?? []);
+  return viewOfSheet(row.sheet, row.unitNumber, (await linesOf(tx, [id])).get(id) ?? []);
 }
 
 export type SheetQuery = {
@@ -425,16 +435,17 @@ export async function listSheets(tx: Pick<Tx, "select">, q: SheetQuery): Promise
         : undefined,
   ];
   const rows = await tx
-    .select()
+    .select({ sheet: iftaTripSheet, unitNumber: truck.unitNumber })
     .from(iftaTripSheet)
+    .innerJoin(truck, eq(truck.id, iftaTripSheet.truckId))
     .where(and(...where))
     .orderBy(asc(iftaTripSheet.id))
     .limit(q.limit + 1);
   const lines = await linesOf(
     tx,
-    rows.map((r) => r.id),
+    rows.map((r) => r.sheet.id),
   );
-  return rows.map((r) => viewOfSheet(r, lines.get(r.id) ?? []));
+  return rows.map((r) => viewOfSheet(r.sheet, r.unitNumber, lines.get(r.sheet.id) ?? []));
 }
 
 function checkLines(lines: SheetLine[]) {

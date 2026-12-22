@@ -156,7 +156,9 @@ return shows `status` `filed`, or `changed_since_filed` with the difference
 line by line once late positions, a trip sheet, a fuel expense or a rate
 changes it: what an amended return needs. Recording another filing of the
 same quarter freezes the next version (an amendment); earlier versions stay
-at `GET /v1/ifta/returns/{quarter}/filings/{version}`.
+at `GET /v1/ifta/returns/{quarter}/filings/{version}`. A filing keeps its
+trucks' unit numbers as they were that day; one recorded before the server
+kept them shows today's.
 
 A mistyped confirmation number, amount paid or note, or a payment made later,
 is corrected on the filing itself: `PATCH

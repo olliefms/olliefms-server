@@ -215,7 +215,7 @@ export async function auditPackage(
   at: Date,
 ): Promise<Uint8Array> {
   const { from, to } = f;
-  const trucks = f.trucks;
+  const trucks = f.trucks.map((t) => t.truckId);
   const units = await unitNumbers(tx, trucks);
   const unit = (id: string) => units.get(id) ?? id;
   const entries: ZipEntry[] = [{ name: "return.csv", data: returnCsv(f, version) }];

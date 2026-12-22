@@ -509,7 +509,9 @@ needs `stops:write` too and `payRates` needs `pay:write`. PATCH also takes `paid
 0 to 744, two decimals; null clears; only the trip's drivers, else 400; `pay:write`), the hours paid under hourly pay. Without `tripNumber` the next `TR-<year>-<n>` is used
 (409 `trip-number-taken`, ignoring case). A truck newly named on a trip with no driver (or no trailers) brings the
 drivers seated in it (and the trailers hooked to it). `trailerIds` is front to back, at most three. Miles are kept as
-entered. `notes` are for the driver, `internalNotes` for the office (answered only with `trips:read`).
+entered and only those are paid; with `trips:read`, `suggestedMiles` `{loaded, deadhead, status ready|pending|incomplete, issues
+no_previous_trip|no_coordinates|no_route, legs: [{stopId, miles, loaded}]}` (null: no routing service, or fewer than two
+stops) is what a truck route takes, worked out in the background: to accept it, PATCH `loadedMiles` and `deadheadMiles`. `notes` are for the driver, `internalNotes` for the office (answered only with `trips:read`).
 
 `stops` is the whole list in order, as for loads: an entry with `id` edits that stop, one without is new, a stop left
 out is removed. A new stop is `{loadStopId}` (a load's planned stop: facility, time and pickup or delivery from the

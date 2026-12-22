@@ -86,6 +86,9 @@ set its times.
   A load stop rides on one trip at a time (409 `load-stop-on-trip`), and a
   cancelled or invoiced load's stops cannot be added (409 `load-cancelled`,
   `load-invoiced`).
+- **Miles**: `loadedMiles` and `deadheadMiles` are what people enter. With a
+  routing service set up, `suggestedMiles` shows what a truck route takes, to
+  accept or not: [computed-miles.md](computed-miles.md).
 - **Labels**: a stop's `label` is shown to the driver in place of the
   facility's name ("Dock 4, north gate"). Set it on the trip stop, or on the
   load's stop for every trip that carries it; the trip stop's wins.

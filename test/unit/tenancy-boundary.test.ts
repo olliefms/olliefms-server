@@ -17,6 +17,7 @@ const SYSTEM_CALLERS = [
   "src/jobs/runner.ts", // runs a job that has no tenant
   "src/notifications/jobs.ts", // queues the compliance scan and prune jobs
   "src/positions/prune.ts", // queues the instance prune job
+  "src/routing/job.ts", // queues the instance miles.tick job
   "src/tenancy/cli.ts", // olliefms tenant ...
   "src/tenancy/context.ts", // defines it
   "src/tracking/updates.ts", // queues the instance tracking.tick job

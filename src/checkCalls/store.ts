@@ -12,7 +12,7 @@ import {
 } from "../db/schema/index.js";
 import { writeEvent } from "../events/journal.js";
 import { lockFleet } from "../fleet/common.js";
-import { type HoursInput, type HoursRow, ownDriverIds, recordHours } from "../hos/store.js";
+import { type HoursInput, type HoursRow, OLDEST_MS, ownDriverIds, recordHours } from "../hos/store.js";
 import { driverUnavailable, Problem, tripState } from "../http/problems.js";
 import { limitRecent } from "../http/recentLimit.js";
 import { raiseNotification } from "../notifications/raise.js";
@@ -181,6 +181,9 @@ async function tellHours(
   crew: string[],
   now: Date,
 ): Promise<HoursRow> {
+  if (recordedAt.getTime() < now.getTime() - OLDEST_MS) {
+    throw badInput("recordedAt: must be within the last 30 days for a call with hours");
+  }
   const own = await ownDriverIds(tx, actor, recordedAt);
   const mine = crew.filter((d) => own.includes(d));
   const driverId =

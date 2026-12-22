@@ -112,6 +112,8 @@ export type SplitSuggestion = {
   verdict: PlanVerdict;
   finishAt: number;
   rests: Array<{ from: number; to: number; berth: boolean }>;
+  // What must still follow it for its driving to stand, by place in the crew.
+  owes: Array<{ driver: number; length: number; berth: boolean }>;
 };
 
 export type Planned = {
@@ -377,6 +379,19 @@ function noteHours(spoken: Spoken[], result: PlanResult, prefix: string, warn: (
       });
     }
   });
+}
+
+const restOwed = (o: { length: number; berth: boolean }) =>
+  `at least ${Math.ceil((o.length / HOUR) * 10) / 10} h ${o.berth ? "in the sleeper berth" : "off duty or in the sleeper berth"}`;
+
+// The same plan with a split, or null when none is found in the days given.
+function splitPlan(input: PlanInput, horizon: number): PlanResult | null {
+  try {
+    return plan({ ...input, split: true }, horizon);
+  } catch (err) {
+    if (err instanceof PlanTooLong) return null;
+    throw err;
+  }
 }
 
 // The rests of 2 hours and more that are not a full one, waits included.
@@ -742,7 +757,7 @@ export async function planTrip(
   };
   // Whether these drivers' rests are split in this truck.
   const splits = (who: Member[], berth: boolean | null, about?: TripRecord) => {
-    const wanted = options.split ?? who.some((m) => m.clocks.split);
+    const wanted = options.split ?? who.some((m) => m.clocks.midSplit);
     if (!wanted || berth !== false) return wanted;
     warn({
       code: "no_sleeper_berth",
@@ -901,12 +916,11 @@ export async function planTrip(
   crew.forEach((m, i) => {
     const owes = result.crew[i]?.owes;
     if (!owes) return;
-    const hours = Math.ceil((owes.length / HOUR) * 10) / 10;
     warn({
       code: "split_unfinished",
       message:
-        `${m.driver?.name ?? "The driver"}: this counts on a split rest whose second part is still to come: ` +
-        `at least ${hours} h ${owes.berth ? "in the sleeper berth" : "off duty or in the sleeper berth"}`,
+        `${m.driver?.name ?? "The driver"}: this counts on a split rest. Unless its other part is already ` +
+        `taken, ${restOwed(owes)} must follow`,
     });
   });
   const verdictOf = (r: PlanResult): PlanVerdict =>
@@ -927,9 +941,14 @@ export async function planTrip(
     berth !== false &&
     !crew.some((m) => m.assumed)
   ) {
-    const found = plan({ ...input, split: true }, horizon);
-    if (verdictOf(found) !== "late") {
-      suggestion = { verdict: verdictOf(found), finishAt: found.finishAt, rests: shortRests(found) };
+    const found = splitPlan(input, horizon);
+    if (found && verdictOf(found) !== "late") {
+      suggestion = {
+        verdict: verdictOf(found),
+        finishAt: found.finishAt,
+        rests: shortRests(found),
+        owes: found.crew.flatMap((c, driver) => (c.owes ? [{ driver, ...c.owes }] : [])),
+      };
     }
   }
   const free = !started && !after.length && !warnings.some((w) => w.code === "miles_unknown");
@@ -942,7 +961,10 @@ export async function planTrip(
     result,
     leave:
       options.leave !== false && free && verdict !== "late"
-        ? leaveBy({ ...input, ...(result.choices ? { choices: result.choices } : {}) }, horizon)
+        ? leaveBy(
+            result.choices ? { ...input, choices: result.choices } : { ...input, split: false },
+            horizon,
+          )
         : null,
     verdict,
     split,
@@ -976,7 +998,10 @@ export async function hoursWarnings(
     const lateBy = Math.ceil((own[first]?.lateBy ?? 0) / MINUTE);
     if (!stop) return [];
     const by = lateBy < 60 ? `${lateBy} min` : `${Math.floor(lateBy / 60)} h ${lateBy % 60} min`;
-    const but = planned.suggestion ? "; splitting the rest in a sleeper berth would make it" : "";
+    const owed = planned.suggestion?.owes[0];
+    const but = planned.suggestion
+      ? `; splitting the rest in a sleeper berth would make it${owed ? `, with ${restOwed(owed)} after` : ""}`
+      : "";
     return [
       `Hours of service: with the hours entered, stop ${stop.position} (${stop.place.name}) would be reached about ${by} late${but}`,
     ];

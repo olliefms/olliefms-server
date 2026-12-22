@@ -25,7 +25,7 @@ const Split = z
       .openapi({
         description:
           "true when windowMinutes still runs through this rest, as a log shows it until the second part is " +
-          "taken: a plan then gives it back. false, or left out: windowMinutes already leaves it out",
+          "taken: a plan then gives it back, unless windowMinutes is 0 (how long ago it ran out is not known). false, or left out: windowMinutes already leaves it out",
       }),
   })
   .strict()

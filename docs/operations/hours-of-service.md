@@ -61,7 +61,9 @@ the driving since (`drivenMinutes`, taken at its most when left out). Set
 `countedInWindow: true` when `windowMinutes` still runs through that rest. Many
 logs show it that way until the second part is taken, or until the driver
 switches on the split clocks (a setting per driver in Motive and Samsara). Left
-out, the window is taken as already leaving the rest out, the safe reading.
+out, the window is taken as already leaving the rest out, the safe reading. A
+window of 0 gets nothing back either way until the second part is taken: a log
+does not show how long ago it ran out.
 
 **In a check call.** `POST /v1/trips/{id}/check-calls` takes the same fields as
 `hours` (without `asOf`: the call's `recordedAt` counts). They are kept with all
@@ -124,16 +126,18 @@ hours are not changed by a split.
   gives is within the rule, but now and then a better one exists.
 - **Suggested:** left out, a plan rests 10 hours at a time. When that is late and
   a split would make every appointment, `splitSuggestion` gives the rests it
-  takes and when it ends. Never on hours nobody entered.
+  takes, when it ends and what rest must still follow (`owes`). Never on hours nobody entered.
 - **Under way:** a driver whose hours were entered with a `split` is planned with
-  one, unless `splitSleeper=false` asks for full rests from here.
+  one until a full 10 hours off, unless `splitSleeper=false` asks for full rests
+  from here; the first part then gives nothing more back.
 - **Not wanted:** `splitSleeper=false` for one plan, `HOS_SPLIT_SLEEPER=off` for
   the suggestions, `sleeperBerth: false` for a truck without a berth
   (`no_sleeper_berth` when a split was asked for).
 
 A `split_rest` event is one part of a split. `split_unfinished` warns that the
-driving in a plan counts on a second part after the plan ends: without it that
-driving would be over the limit. FMCSA's pilot of 6/4 and 5/5 splits is for its
+driving in a plan counts on a rest that must still follow (or that a full rest
+off duty was not, its part in the berth missing): without it that driving would
+be over the limit. FMCSA's pilot of 6/4 and 5/5 splits is for its
 own participants and not planned.
 
 ### Facility hours

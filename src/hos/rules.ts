@@ -68,6 +68,8 @@ type Rest = {
   mark: number;
   // What leaving it out gives back to the window.
   credit: number;
+  // The window entered already leaves it out: all driving counts on it.
+  paused?: boolean;
 };
 const pairs = (a: Rest, b: Rest) => a.length + b.length >= DAILY_REST && (a.berth || b.berth);
 
@@ -78,6 +80,7 @@ type Daily = {
   rests: readonly Rest[];
   claim: Rest | null;
   owed: Rest | null;
+  unpaired: Rest | null;
   excluded: boolean;
   slept: boolean;
 };
@@ -120,6 +123,8 @@ export class Clocks {
   // and the same once the driver has driven on the strength of it.
   private claim: Rest | null = null;
   private owed: Rest | null = null;
+  // One owed its other part when a full rest came that could not be it.
+  private unpaired: Rest | null = null;
   // The window leaves out a rest already paired: it leaves out no other.
   private excluded = false;
   // The last full rest had 7 hours in the berth.
@@ -162,6 +167,7 @@ export class Clocks {
     c.rests = this.rests;
     c.claim = this.claim;
     c.owed = this.owed;
+    c.unpaired = this.unpaired;
     c.excluded = this.excluded;
     c.slept = this.slept;
     c.driven = this.driven;
@@ -177,11 +183,22 @@ export class Clocks {
     return this.windowEnds === null ? WINDOW_LIMIT : this.windowEnds + (this.claim?.credit ?? 0) - at;
   }
 
-  // Counts split rests from now on, the one under way included.
-  splitting(): this {
-    this.split = true;
+  // Whether split rests count from now on, the one under way included. When
+  // not, a first part not driven on yet gives nothing back.
+  splitting(on = true): this {
+    this.split = on;
+    if (!on) {
+      const drop = (claim: Rest | null) => (claim?.paused ? claim : null);
+      this.claim = drop(this.claim);
+      if (this.before) this.before = { ...this.before, claim: drop(this.before.claim) };
+    }
     if (this.current) this.settle(this.current.end);
     return this;
+  }
+
+  // In the middle of a day a split has a part in.
+  get midSplit() {
+    return this.split && this.windowEnds !== null;
   }
 
   get inBerth() {
@@ -191,11 +208,10 @@ export class Clocks {
   // The rest a split still needs, for driving already done on the strength of
   // its first part: how long, and whether in the berth.
   get owes(): { length: number; berth: boolean } | null {
-    if (!this.owed) return null;
-    const rest = Math.max(SPLIT_PART, DAILY_REST - this.owed.length);
-    return this.owed.berth
-      ? { length: rest, berth: false }
-      : { length: Math.max(rest, SPLIT_BERTH), berth: true };
+    const owed = this.owed ?? this.unpaired;
+    if (!owed) return null;
+    const rest = Math.max(SPLIT_PART, DAILY_REST - owed.length);
+    return owed.berth ? { length: rest, berth: false } : { length: Math.max(rest, SPLIT_BERTH), berth: true };
   }
 
   // When the rest under way, or one begun at `at` and spent in the berth,
@@ -280,6 +296,7 @@ export class Clocks {
       rests: this.rests,
       claim: this.claim,
       owed: this.owed,
+      unpaired: this.unpaired,
       excluded: this.excluded,
       slept: this.slept,
     };
@@ -305,6 +322,7 @@ export class Clocks {
       this.breakIn = DRIVE_BEFORE_BREAK;
       this.rests = [];
       this.claim = null;
+      this.unpaired = was.owed && !pairs(was.owed, rest) ? was.owed : was.unpaired;
       this.owed = null;
       this.excluded = false;
       this.slept = this.berth;
@@ -344,7 +362,7 @@ export class Clocks {
       this.drive -= to - from;
       this.driven += to - from;
       this.breakIn -= to - from;
-      if (this.claim && to > this.windowEnds) this.owed = this.claim;
+      if (this.claim && (this.claim.paused || to > this.windowEnds)) this.owed = this.claim;
     } else this.idle(from, to);
     let at = from;
     while (at < to) {
@@ -372,7 +390,7 @@ export class Clocks {
     });
     const resting = isResting(s.status);
     c.windowEnds = resting && s.window >= WINDOW_LIMIT ? null : s.asOf + s.window;
-    if (s.split) c.fromSplit(s.split, s.asOf);
+    if (s.split) c.fromSplit(s.split, s.asOf, s.window);
     if (resting) {
       c.restSince = s.restingSince ?? s.asOf;
       c.idleSince = c.restSince;
@@ -388,26 +406,21 @@ export class Clocks {
     return c;
   }
 
-  private fromSplit(s: SplitRest, asOf: number) {
+  private fromSplit(s: SplitRest, asOf: number, window: number) {
     this.split = true;
     const most = Math.min(DRIVE_LIMIT - this.drive, Math.max(0, asOf - s.endedAt));
     this.driven = Math.min(s.driven ?? most, most);
-    const rest: Rest = {
-      end: s.endedAt,
-      length: s.length,
-      berth: s.berth,
-      mark: 0,
-      credit: s.counted ? s.length : 0,
-    };
+    const rest: Rest = { end: s.endedAt, length: s.length, berth: s.berth, mark: 0, credit: 0 };
     this.rests = [rest];
     // After a full rest the window opened when it ended: there is nothing to
     // leave out.
     if (s.length >= DAILY_REST) return;
-    if (s.counted) this.claim = rest;
-    else {
-      this.owed = rest;
+    if (!s.counted) {
+      this.claim = { ...rest, paused: true };
       this.excluded = true;
-    }
+      // A log shows no less than 0: how long ago the window shut is not known,
+      // nor so what leaving the rest out would give.
+    } else if (window > 0) this.claim = { ...rest, credit: s.length };
   }
 }
 
@@ -456,11 +469,14 @@ export function project(
     if (!activity.departed) return { usable: false, reason: "moved_since" };
     if (now - activity.at > ON_DUTY_USABLE) return { usable: false, reason: "too_old" };
     clocks.rest(from, activity.at, inBerth);
+    // A full rest ends a split entered before it.
+    if (!clocks.midSplit) clocks.splitting(false);
     drivenSince(clocks, activity.at, now);
     return { usable: true, clocks, assumedWorkedSince: activity.at };
   }
   if (now - from > RESTING_USABLE) return { usable: false, reason: "too_old" };
   clocks.rest(from, now, inBerth);
+  if (!clocks.midSplit) clocks.splitting(false);
   return { usable: true, clocks, assumedWorkedSince: null };
 }
 

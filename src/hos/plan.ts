@@ -41,7 +41,8 @@ export type PlanInput = {
   // The truck is already on the road: no pre-trip before the first stretch.
   rolling?: boolean;
   // The drivers rest in a sleeper berth, and may split their rest. plan then
-  // looks for where to; `choices` are the ones found, to plan with again.
+  // looks for where to; `choices` are the ones found, to plan with again. A plan
+  // found with none is one of full rests: plan again without `split`.
   split?: boolean;
   choices?: Choices;
 };
@@ -127,7 +128,7 @@ function run(input: PlanInput, mode: Mode, horizon: number): PlanResult {
   const split = input.split === true;
   const choices = input.choices ?? FULL_ONLY;
   const points: PlanResult["points"] = [];
-  const crew = input.crew.map((c) => (split ? c.copy().splitting() : c.copy()));
+  const crew = input.crew.map((c) => c.copy().splitting(split));
   const events: PlanEvent[] = [];
   const results: StopResult[] = [];
   let t = input.startAt;
@@ -310,12 +311,13 @@ const MAX_POINTS = 24;
 // The plan. With a split allowed, the best found by going through the points
 // where one could be taken in turn, first to last, keeping each change that
 // makes it less late or done sooner; full rests win a tie. Not every
-// combination is tried, so a better one may exist: the one given works.
+// combination is tried, so a better one may exist: the one given works, and is
+// never worse than resting 10 hours each time.
 export function plan(input: PlanInput, horizon: number): PlanResult {
   if (!input.split || input.choices) return planWith(input, horizon);
-  const attempt = (choices: Choices) => {
+  const attempt = (choices: Choices | null) => {
     try {
-      return planWith({ ...input, choices }, horizon);
+      return planWith(choices ? { ...input, choices } : { ...input, split: false }, horizon);
     } catch (err) {
       if (err instanceof PlanTooLong) return null;
       throw err;
@@ -336,6 +338,8 @@ export function plan(input: PlanInput, horizon: number): PlanResult {
     }
     if (!best || compare(found, best) < 0) best = found;
   }
+  const whole = attempt(null);
+  if (whole && (!best || compare(whole, best) < 0)) best = whole;
   if (!best) throw new PlanTooLong();
   return best;
 }
@@ -363,6 +367,8 @@ function planWith(input: PlanInput, horizon: number): PlanResult {
   return compare(restart, recap) < 0 ? restart : recap;
 }
 
+const owes = (r: PlanResult) => r.crew.some((c) => c.owes);
+
 const COARSE = HOUR;
 const FINE = 15 * MINUTE;
 const LOOK_AHEAD = 14 * 24 * HOUR;
@@ -371,8 +377,10 @@ const LOOK_AHEAD = 14 * 24 * HOUR;
 // the crew resting until then. Looked for an hour at a time from the latest
 // down, so a window shorter than that can be missed: it may be early, never
 // too late. Null when leaving at startAt is
-// late already, or nothing is due.
+// late already, or nothing is due. Nor does it count on the rest of a split
+// that leaving at startAt does not.
 export function leaveBy(input: PlanInput, horizon: number): PlanResult | null {
+  let owing = true;
   const startingAt = (at: number) => {
     const crew = input.crew.map((c) => {
       const rested = c.copy();
@@ -381,7 +389,7 @@ export function leaveBy(input: PlanInput, horizon: number): PlanResult | null {
     });
     try {
       const result = plan({ ...input, startAt: at, crew }, horizon);
-      return lateness(result) === 0 ? result : null;
+      return lateness(result) === 0 && (owing || !owes(result)) ? result : null;
     } catch (err) {
       if (err instanceof PlanTooLong) return null;
       throw err;
@@ -399,6 +407,7 @@ export function leaveBy(input: PlanInput, horizon: number): PlanResult | null {
   latest = Math.min(latest, input.startAt + LOOK_AHEAD);
   const now = startingAt(input.startAt);
   if (!now) return null;
+  owing = owes(now);
   const top = input.startAt + Math.floor((latest - input.startAt) / FINE) * FINE;
   for (let at = top; at > input.startAt; at -= COARSE) {
     if (!startingAt(at)) continue;

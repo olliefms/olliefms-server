@@ -13783,7 +13783,7 @@
               },
               "countedInWindow": {
                 "type": "boolean",
-                "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back. false, or left out: windowMinutes already leaves it out"
+                "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back, unless windowMinutes is 0 (how long ago it ran out is not known). false, or left out: windowMinutes already leaves it out"
               }
             },
             "required": ["endedAt", "minutes"],
@@ -13977,9 +13977,28 @@
                   "required": ["from", "to", "sleeper"]
                 },
                 "description": "The rests shorter than 10 hours it takes; sleeper: in the berth"
+              },
+              "owes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "driver": {
+                      "type": "integer"
+                    },
+                    "minutes": {
+                      "type": "integer"
+                    },
+                    "sleeper": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": ["driver", "minutes", "sleeper"]
+                },
+                "description": "The rest that must still follow for its driving to be within the limits, by place in `drivers`; sleeper: in the berth"
               }
             },
-            "required": ["verdict", "finishAt", "rests"],
+            "required": ["verdict", "finishAt", "rests", "owes"],
             "description": "For a plan that is late with full rests: a split sleeper berth makes every appointment. Ask again with splitSleeper true for the whole plan. Null otherwise, with HOS_SPLIT_SLEEPER off, without usable hours, or in a truck recorded without a berth"
           },
           "stops": {
@@ -14165,7 +14184,7 @@
           },
           "splitSleeper": {
             "type": "boolean",
-            "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only, and no suggestion. Left out: split only for a driver whose hours say they are doing it"
+            "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only and no suggestion, and the first part of a split entered gives nothing more back. Left out: split only for a driver whose hours say they are doing it"
           },
           "stops": {
             "type": "array",
@@ -14295,7 +14314,7 @@
               },
               "countedInWindow": {
                 "type": "boolean",
-                "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back. false, or left out: windowMinutes already leaves it out"
+                "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back, unless windowMinutes is 0 (how long ago it ran out is not known). false, or left out: windowMinutes already leaves it out"
               }
             },
             "required": ["endedAt", "minutes"],
@@ -19698,7 +19717,7 @@
                   },
                   "countedInWindow": {
                     "type": "boolean",
-                    "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back. false, or left out: windowMinutes already leaves it out"
+                    "description": "true when windowMinutes still runs through this rest, as a log shows it until the second part is taken: a plan then gives it back, unless windowMinutes is 0 (how long ago it ran out is not known). false, or left out: windowMinutes already leaves it out"
                   }
                 },
                 "required": ["endedAt", "minutes"],
@@ -77276,10 +77295,10 @@
             "schema": {
               "type": "string",
               "enum": ["true", "false"],
-              "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only, and no suggestion. Left out: split only for a driver whose hours say they are doing it"
+              "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only and no suggestion, and the first part of a split entered gives nothing more back. Left out: split only for a driver whose hours say they are doing it"
             },
             "required": false,
-            "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only, and no suggestion. Left out: split only for a driver whose hours say they are doing it",
+            "description": "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full rests only and no suggestion, and the first part of a split entered gives nothing more back. Left out: split only for a driver whose hours say they are doing it",
             "name": "splitSleeper",
             "in": "query"
           }

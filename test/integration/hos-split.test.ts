@@ -287,6 +287,22 @@ describe("planning with a split", () => {
     expect((await planned({})).splitSuggestion).toBeNull();
   });
 
+  it("says what rest must still follow a suggestion", async () => {
+    const p = await planned({
+      hours,
+      stops: [
+        { miles: 250, serviceMinutes: 180, appointmentStart: ahead(8) },
+        { miles: 250, serviceMinutes: 0, appointmentStart: ahead(16.6) },
+      ],
+    });
+    // The wait at the dock is one part; the other comes after.
+    expect(p.splitSuggestion).toMatchObject({
+      verdict: "on_time",
+      rests: [{ sleeper: false }],
+      owes: [{ driver: 0, sleeper: true }],
+    });
+  });
+
   it("suggests none when the fleet turns it off", async () => {
     await setting("set", "HOS_SPLIT_SLEEPER", "off");
     try {
@@ -396,6 +412,7 @@ describe("hours told in a check call", () => {
     const res = await call(dispatcher, trip.id, { hours: { ...told, recapMinutes: [1440, 1440] } });
     expect(res.status).toBe(400);
     expect(((await res.json()) as { detail: string }).detail).toMatch(/^hours\.recapMinutes/);
+    await refused(call(dispatcher, trip.id, { recordedAt: ago(24 * 31), hours: told }), 400, "validation");
     const list = () => ok<{ items: Rec[] }>(send(dispatcher, "GET", `/v1/check-calls?tripId=${trip.id}`));
     expect((await list()).items).toEqual([]);
     const key = { "idempotency-key": `told-${who.id}` };

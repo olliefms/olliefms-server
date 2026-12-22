@@ -31,7 +31,7 @@ import {
 
 export const HOURS_KIND = "driver_hours" as const;
 const FUTURE_SLACK_MS = 15 * MINUTE;
-const OLDEST_MS = 30 * 24 * HOUR;
+export const OLDEST_MS = 30 * 24 * HOUR;
 const LONGEST_REST_MS = 60 * 24 * HOUR;
 // A first part this old is no use: the second would have to be under way.
 const SPLIT_OLDEST_MS = 48 * HOUR;

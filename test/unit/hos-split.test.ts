@@ -212,6 +212,47 @@ describe("a split entered with the hours", () => {
   });
 });
 
+// Found in review: each of these once planned driving past a limit.
+describe("a split entered, then not taken", () => {
+  const clocks = (over: Partial<Statement>) => {
+    const p = project(entered({ drive: 7 * HOUR, ...over }), null, T0, rule, days);
+    if (!p.usable) throw new Error(p.reason);
+    return p.clocks;
+  };
+  const counted = part({ endedAt: h(-5), driven: null, counted: true });
+
+  it("gives nothing back in a plan of full rests", () => {
+    const stops = [stop(250), stop(300)];
+    const of = (split: SplitRest | null) =>
+      shape(plan(input({ crew: [clocks({ window: 2 * HOUR, split })], stops, split: false }), HORIZON));
+    expect(of(counted)).toEqual(of(null));
+    // Nor does a wait, the day after.
+    const rested = clocks({
+      status: "off_duty",
+      restingSince: h(-10),
+      split: { ...counted, endedAt: h(-12) },
+    });
+    const day = [stop(250, { opens: h(8.5), service: 3 * HOUR }), stop(500)];
+    const r = plan(input({ crew: [rested], stops: day, split: false }), HORIZON);
+    expect(shape(r).slice(0, 5)).toEqual(["drive 5", "wait 3.5", "service 3", "drive 2.5", "rest 10"]);
+    expect(rested.midSplit).toBe(false);
+  });
+
+  it("gives nothing back to a window shown as 0, which may have shut long ago", () => {
+    const r = plan(input({ crew: [clocks({ window: 0, split: counted })], stops: [stop(150)] }), HORIZON);
+    expect(shape(r)[0]).toBe("split_rest 7");
+  });
+
+  it("still owes the berth when the full rest is off duty", () => {
+    const crew = [clocks({ window: 3 * HOUR, split: part({ endedAt: h(-5) }) })];
+    const stops = [stop(50), stop(400)];
+    expect(plan(input({ crew, stops, split: false }), HORIZON).crew[0]?.owes).toEqual({
+      length: 7 * HOUR,
+      berth: true,
+    });
+  });
+});
+
 const stop = (miles: number, over: Partial<PlanInput["stops"][number]> = {}) => ({
   miles,
   service: 0,
@@ -259,6 +300,28 @@ describe("planning with a split", () => {
 
   it("keeps to full rests when a split gains nothing", () => {
     expect(shape(plan(input({ stops: [stop(100)] }), HORIZON))).toEqual(["drive 2"]);
+  });
+
+  it("is never later than full rests, even where pausing the window would be", () => {
+    const crew = [Clocks.from(entered({ drive: 11 * HOUR, window: 11 * HOUR }), rule, days)];
+    const stops = [
+      stop(206, { opens: h(13.95), due: h(13.95) }),
+      stop(517, { service: 2 * HOUR, due: h(15.23) }),
+    ];
+    const of = (split: boolean) => late(plan(input({ crew, stops, split, preTrip: 15 * MINUTE }), HORIZON));
+    expect(of(true)).toBeLessThanOrEqual(of(false));
+  });
+
+  it("does not find a late start that owes a rest the plan does not", () => {
+    const crew = [Clocks.from(entered({ status: "sleeper", drive: 8 * HOUR, window: 8 * HOUR }), rule, days)];
+    const given = { crew, stops: [stop(300, { due: h(9) })] };
+    const now = plan(input(given), HORIZON);
+    expect(now.crew[0]?.owes).toBeNull();
+    const r = leaveBy(
+      input({ ...given, ...(now.choices ? { choices: now.choices } : { split: false }) }),
+      HORIZON,
+    );
+    expect(r?.crew[0]?.owes).toBeNull();
   });
 
   it("finds a late start with the split it found", () => {

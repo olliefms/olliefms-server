@@ -184,6 +184,13 @@ const Plan = z
         rests: z
           .array(z.object({ from: z.string(), to: z.string(), sleeper: z.boolean() }))
           .openapi({ description: "The rests shorter than 10 hours it takes; sleeper: in the berth" }),
+        owes: z
+          .array(z.object({ driver: z.number().int(), minutes: z.number().int(), sleeper: z.boolean() }))
+          .openapi({
+            description:
+              "The rest that must still follow for its driving to be within the limits, by place in `drivers`; " +
+              "sleeper: in the berth",
+          }),
       })
       .nullable()
       .openapi({
@@ -200,7 +207,7 @@ const Plan = z
 
 const SPLIT_ASKED =
   "true: rests are taken in the sleeper berth and split where that is less late or done sooner. false: full " +
-  "rests only, and no suggestion. Left out: split only for a driver whose hours say they are doing it";
+  "rests only and no suggestion, and the first part of a split entered gives nothing more back. Left out: split only for a driver whose hours say they are doing it";
 
 const speed = z.number().min(20).max(75);
 const PlanBody = z
@@ -426,6 +433,11 @@ function planView(caller: SignedIn, p: Planned, labels: StopLabel[]): z.infer<ty
       verdict: p.suggestion.verdict,
       finishAt: at(p.suggestion.finishAt),
       rests: p.suggestion.rests.map((r) => ({ from: at(r.from), to: at(r.to), sleeper: r.berth })),
+      owes: p.suggestion.owes.map((o) => ({
+        driver: o.driver,
+        minutes: Math.ceil(o.length / MINUTE),
+        sleeper: o.berth,
+      })),
     },
     stops: stops.map((s, i) => {
       const label = labels[i] as StopLabel;

@@ -119,27 +119,33 @@ const Load = z
   .object({
     id: z.string(),
     loadNumber: z.string(),
-    status: z.enum(LOAD_STATUSES).openapi({
+    status: z.enum(LOAD_STATUSES).optional().openapi({
       description:
         "open, cancelled or invoiced. Whether it is on a trip or delivered is the trips' to say: see deliveredAt and each stop's trip.",
     }),
-    kind: z.enum(LOAD_KINDS).openapi({
+    kind: z.enum(LOAD_KINDS).optional().openapi({
       description:
         "freight moves between stops; administrative is billing with nothing to move, and has no stops",
     }),
     customer: z
       .object({ id: z.string(), name: z.string() })
+      .optional()
       .openapi({ description: "Who the load is billed to" }),
-    customerRef: z.string().nullable().openapi({ description: "The customer's reference for the load" }),
-    commodity: z.string().nullable(),
-    weightLbs: z.number().int().nullable(),
-    pieceCount: z.number().int().nullable(),
+    customerRef: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({ description: "The customer's reference for the load" }),
+    commodity: z.string().nullable().optional(),
+    weightLbs: z.number().int().nullable().optional(),
+    pieceCount: z.number().int().nullable().optional(),
     equipmentType: z
       .enum(TRAILER_TYPES)
       .nullable()
+      .optional()
       .openapi({ description: "The trailer type the load needs" }),
-    miles: z.number().nullable().openapi({ description: "As entered; nothing recomputes it" }),
-    cargoValue: z.number().nullable().openapi({
+    miles: z.number().nullable().optional().openapi({ description: "As entered; nothing recomputes it" }),
+    cargoValue: z.number().nullable().optional().openapi({
       description: "What the freight is worth; dispatch warns when it is more than the cargo cover",
     }),
     hazmat: z.boolean().openapi({
@@ -147,13 +153,13 @@ const Load = z
         "Placarded hazardous materials; dispatch warns without a hazmat registration or a driver with the H or X endorsement",
     }),
     specialInstructions: z.string().nullable().openapi({ description: "For the driver" }),
-    notes: z.string().nullable().openapi({ description: "For the office only" }),
-    tags: z.array(z.string()),
-    deliveredAt: z.string().datetime().nullable().openapi({
+    notes: z.string().nullable().optional().openapi({ description: "For the office only" }),
+    tags: z.array(z.string()).optional(),
+    deliveredAt: z.string().datetime().nullable().optional().openapi({
       description:
         "The last delivery's departure, once every delivery stop is departed on a trip not cancelled; a freight load is invoiced from then",
     }),
-    stops: z.array(Stop).openapi({ description: "The planned pickups and deliveries, in order" }),
+    stops: z.array(Stop).optional().openapi({ description: "The planned pickups and deliveries, in order" }),
     rateItems: z
       .array(RateItem)
       .optional()
@@ -170,7 +176,8 @@ const Load = z
         cancelledAt: z.string().datetime(),
         cancelledBy: z.string(),
       })
-      .nullable(),
+      .nullable()
+      .optional(),
     invoice: z
       .object({
         id: z.string().openapi({ description: "Read it whole at /v1/invoices/{id}" }),
@@ -179,10 +186,11 @@ const Load = z
         dueOn: z.string().openapi({ description: "YYYY-MM-DD" }),
         status: z.enum(["issued", "partial", "paid"]),
       })
-      .nullable(),
-    createdBy: z.string().openapi({ description: "The principal that created it" }),
-    createdAt: z.string().datetime(),
-    updatedAt: z.string().datetime(),
+      .nullable()
+      .optional(),
+    createdBy: z.string().optional().openapi({ description: "The principal that created it" }),
+    createdAt: z.string().datetime().optional(),
+    updatedAt: z.string().datetime().optional(),
     expenses: ExpenseSummary.optional(),
     billableExpenses: z.array(BillableExpense).optional().openapi({
       description: "Approved expenses marked billable. Shown on a single read, with expenses:read",
@@ -190,7 +198,8 @@ const Load = z
   })
   .openapi("Load", {
     description:
-      "A caller with only loads:read:self sees id, loadNumber and specialInstructions and no other field.",
+      "A caller with only loads:read:self (a driver, a truck device) sees id, loadNumber, hazmat and " +
+      "specialInstructions and no other field. Every other caller sees them all, but for those that name a scope.",
   });
 
 const appointmentIn = z

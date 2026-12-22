@@ -83,6 +83,21 @@ describe("the served document", () => {
     expect(Object.keys(upload?.requestBody?.content ?? {})).toEqual(["multipart/form-data"]);
   });
 
+  // A client sends no key where none is declared, and a refund repeated without
+  // one is paid twice.
+  it("says so wherever a key is honoured", async () => {
+    const doc = (await (await stubApp().request("/openapi.json")).json()) as {
+      paths: Record<string, Record<string, Op & { responses?: Record<string, { description?: string }> }>>;
+    };
+    const silent = Object.values(doc.paths)
+      .flatMap((item) => Object.values(item))
+      .filter((op) => op.responses?.[422]?.description?.includes("idempotency-mismatch"))
+      .filter((op) => !op["x-idempotent"])
+      .map((op) => op.operationId);
+    // Repeats of a position are ignored by its recordedAt: a key adds nothing.
+    expect(silent).toEqual(["positions.send"]);
+  });
+
   it("names no operation after a group of operations", async () => {
     const doc = (await (await stubApp().request("/openapi.json")).json()) as {
       paths: Record<string, Record<string, Op>>;

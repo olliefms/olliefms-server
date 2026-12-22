@@ -5740,32 +5740,8 @@
             "description": "Approved expenses marked billable. Shown on a single read, with expenses:read"
           }
         },
-        "required": [
-          "id",
-          "loadNumber",
-          "status",
-          "kind",
-          "customer",
-          "customerRef",
-          "commodity",
-          "weightLbs",
-          "pieceCount",
-          "equipmentType",
-          "miles",
-          "cargoValue",
-          "hazmat",
-          "specialInstructions",
-          "notes",
-          "tags",
-          "deliveredAt",
-          "stops",
-          "cancellation",
-          "invoice",
-          "createdBy",
-          "createdAt",
-          "updatedAt"
-        ],
-        "description": "A caller with only loads:read:self sees id, loadNumber and specialInstructions and no other field."
+        "required": ["id", "loadNumber", "hazmat", "specialInstructions"],
+        "description": "A caller with only loads:read:self (a driver, a truck device) sees id, loadNumber, hazmat and specialInstructions and no other field. Every other caller sees them all, but for those that name a scope."
       },
       "LoadStop": {
         "type": "object",
@@ -49077,6 +49053,7 @@
       "post": {
         "operationId": "payments.refund",
         "summary": "Pay credit on account back",
+        "description": "Accepts Idempotency-Key.",
         "tags": ["receivables"],
         "parameters": [
           {
@@ -49086,6 +49063,16 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "requestBody": {
@@ -49295,13 +49282,15 @@
             "oidc": ["olliefms:revenue-settlements:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:write"]
+        "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-idempotent": true
       }
     },
     "/v1/payments/{id}/refunds/{refundId}/reverse": {
       "post": {
         "operationId": "payments.reverseRefund",
         "summary": "Reverse a refund entered by mistake",
+        "description": "Accepts Idempotency-Key.",
         "tags": ["receivables"],
         "parameters": [
           {
@@ -49319,6 +49308,16 @@
             "required": true,
             "name": "refundId",
             "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "description": "Any unique string. A repeat with the same key within 24 hours, by the same principal, gets the first response instead of running again. 409 idempotency-in-progress while the first is still running; 422 idempotency-mismatch when the caller may not see the recorded response.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -49493,7 +49492,8 @@
             "oidc": ["olliefms:revenue-settlements:write"]
           }
         ],
-        "x-required-scopes": ["olliefms:revenue-settlements:write"]
+        "x-required-scopes": ["olliefms:revenue-settlements:write"],
+        "x-idempotent": true
       }
     },
     "/v1/payments/match": {

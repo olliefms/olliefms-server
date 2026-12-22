@@ -29,6 +29,8 @@ scope as an alternative.
 ## Built-in accounts (built-in mode only)
 
 /v1/idp/users lists (cursor pages; filters `status`, `role`, `username`) and reads built-in users with `users:read`.
+`lastSeenAt` there and on /v1/principals is when the account last made an API request, to within five minutes; null:
+not since the server began recording it.
 POST /v1/idp/users, POST /v1/idp/users/{id}/disable and /enable, PUT /v1/idp/users/{id}/roles and /scopes, POST
 /v1/idp/users/{id}/password and POST /v1/idp/users/{id}/links need `users:write`, and the caller's scopes must cover
 every scope the user holds before and after the change (403 `insufficient_scope` naming the first missing): an

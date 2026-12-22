@@ -51,6 +51,8 @@ export type UserRecord = {
   // Of the user's builtin principal. Null only after a change made in the database.
   principalId: string | null;
   principalStatus: string | null;
+  // Of the same principal: when it was last used (noteSeen).
+  lastSeenAt: Date | null;
 };
 
 // Active only when the user and its principal both are. Otherwise the user's own
@@ -77,6 +79,7 @@ export function presentUser(user: UserRecord) {
       : { userStatus: user.status, principalStatus: user.principalStatus }),
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
+    lastSeenAt: user.lastSeenAt,
   };
 }
 

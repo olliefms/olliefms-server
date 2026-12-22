@@ -97,6 +97,15 @@ const Account = z
     principalStatus: z.string().nullable(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
+    lastSeenAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({
+        description:
+          "When the account's credential was last accepted on an API request, to within five minutes. Null: not " +
+          "since the server began recording it, so for a new account never",
+      }),
     hasPassword: z.boolean().optional(),
     passkeys: z.number().int().optional(),
     sessions: z.number().int().optional(),
@@ -408,6 +417,7 @@ function viewOf(user: UserRecord, prefix: string): AccountView {
     principalStatus: user.principalStatus,
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
+    lastSeenAt: user.lastSeenAt?.toISOString() ?? null,
   };
 }
 
@@ -500,7 +510,12 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
     const p = adminCaller(c, "user accounts");
     const { limit, cursor, status, role, username } = c.req.valid("query");
     const rows = await deps.db
-      .select({ ...USER_COLUMNS, principalId: principalTable.id, principalStatus: principalTable.status })
+      .select({
+        ...USER_COLUMNS,
+        principalId: principalTable.id,
+        principalStatus: principalTable.status,
+        lastSeenAt: principalTable.lastSeenAt,
+      })
       .from(userTable)
       .leftJoin(principalTable, builtinPrincipalOf(userTable.id))
       .where(

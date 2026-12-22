@@ -296,9 +296,10 @@ describe("reading principals", () => {
       emailVerified: false,
       orphaned: false,
       createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
-      lastSeenAt: null,
+      // Its own request, just now.
+      lastSeenAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
     });
-    expect(byId.get(bob.id)).toMatchObject({ email: null, emailVerified: false });
+    expect(byId.get(bob.id)).toMatchObject({ email: null, emailVerified: false, lastSeenAt: null });
     expect(byId.get(orphan.id)).toMatchObject({
       issuer: OTHER,
       subject: "ext-1",

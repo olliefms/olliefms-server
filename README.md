@@ -1893,13 +1893,25 @@ API. The old example hop count of 1 was wrong for those runs, because it
 trusted a header the client can write. A hop count set higher than the number
 of proxies used to put every client on one shared key. That setting is gone.
 
+### Suggested trip miles
+
+Name a Valhalla routing server in `VALHALLA_URL` and every trip shows the
+loaded and deadhead miles a truck route takes (`suggestedMiles`), for the
+office to accept or not. They are never entered by themselves: pay and reports
+count only miles a person entered, and entered miles are never changed. Hours
+of service plans use them where no miles are entered. Off unless set; the
+server is sent coordinates of trips' stops and whether the freight is
+hazardous, and nothing else. Running Valhalla, egress, upgrade notes and how to
+look into a trip without miles:
+[docs/operations/computed-miles.md](docs/operations/computed-miles.md).
+
 ### Background jobs and geocoding
 
 Work that must survive a restart or wait on another service runs as a job: a
 row in the `job` table, claimed by a runner with a lease and `SKIP LOCKED`, so
 every instance can run one side by side. `JOBS=off` stops an instance's runner;
-the jobs wait for one that runs. Each runner has three lanes (geocoding,
-delivery, everything else), so a slow geocode never holds up the rest;
+the jobs wait for one that runs. Each runner has four lanes (geocoding,
+routing, delivery, everything else), so a slow geocode never holds up the rest;
 `JOBS_DELIVERY_CONCURRENCY` (default 8) sets how many delivery jobs it runs at
 once. A job a service refused (down, busy) is
 retried with exponential backoff; one given up on stays in the table as

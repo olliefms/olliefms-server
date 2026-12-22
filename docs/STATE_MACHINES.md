@@ -987,7 +987,7 @@ Migration `0032` marks existing coordinates and time zones `manual`, and queues 
 
 ## 21. Job
 
-Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), in lanes: `geocode` and `default` one job at a time, `delivery` up to `JOBS_DELIVERY_CONCURRENCY` at once. States: queued, running, failed; done is no row (*terminal*). Since migration 0046 a job carries the tenant that queued it (or none for the server's own), is claimed only while that tenant is active, fairly across tenants, and runs as that tenant (section 35, T3 and T4); the queued-dedupe key is per tenant.
+Since migration 0032. Explicit: `job.status` (CHECK `job_status`). Written only by `src/jobs/queue.ts`; run by `src/jobs/runner.ts`, one runner per instance (`JOBS=off` stops this instance's), in lanes: `geocode`, `routing` and `default` one job at a time, `delivery` up to `JOBS_DELIVERY_CONCURRENCY` at once. States: queued, running, failed; done is no row (*terminal*). Since migration 0046 a job carries the tenant that queued it (or none for the server's own), is claimed only while that tenant is active, fairly across tenants, and runs as that tenant (section 35, T3 and T4); the queued-dedupe key is per tenant.
 
 | From | Event | To |
 | --- | --- | --- |
@@ -1933,3 +1933,23 @@ Invariants:
 - **AT-4.** Order is urgency, `dueAt` (null last), key, and the cursor is a place in that order, so a page after a change skips nothing that stayed put.
 - **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
 - **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.
+
+## 52. Suggested trip miles
+
+`suggestedMiles` on a trip (operations: docs/operations/computed-miles.md; decisions CM1 to CM12: docs/design/computed-miles.md). Worked out at each read and never stored, so it has no states of its own; `route_leg` (since migration 0077) is a cache of what the routing service answered for two places, and deleting its rows only has them asked for again. The code is `src/routing/`.
+
+A leg between two places, as `legsToAsk` sees it:
+
+| From | Event | To |
+| --- | --- | --- |
+| no row | the service answers miles, or that no truck route joins them | row, with miles or null |
+| no row | the service is down or busy | no row (`miles.route` retried with backoff, or the one leg held back on that instance) |
+| row older than 180 days, or 7 with null miles | `miles.route` | asked again; the old answer is used until then |
+
+Invariants:
+
+- **CM-1.** `trip.loaded_miles` and `trip.deadhead_miles` are written only from what a caller sends. Nothing copies a suggestion into them, and pay, settlements, percent shares, reports and IFTA never read one.
+- **CM-2.** A total is null while any leg that counts toward it is unknown: never a part passed off as the whole. `pending` is said only of a trip still asked about (`stillAsked`): not completed or cancelled, nor delivered over 30 days ago.
+- **CM-3.** A leg is known by its two places (coordinates rounded to five decimals) and whether hazardous freight is aboard, never by facility or trip, so a facility that moves is a new leg by itself.
+- **CM-4.** The routing service is called only by the `miles.route` job, outside any transaction, one call at a time per instance. Only coordinates and the hazmat flag are sent.
+- **CM-5.** Its drive times are not read: routed drive times are a premium module's (ADR 0002).

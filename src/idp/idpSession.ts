@@ -1,6 +1,7 @@
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, arrayContains, count, eq, exists, gt, isNull, lt, notExists, or } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { session as sessionTable } from "../db/schema/auth.js";
+import { oauthRefreshToken } from "../db/schema/idp.js";
 import { findActiveAccount } from "./account.js";
 
 // The IdP session: the browser's sign-in at the authorization server, made only
@@ -94,6 +95,55 @@ export type IdpSessionState =
   // An IdP session whose account (user or principal) is not active.
   | { state: "inactive"; session: IdpSessionRow }
   | { state: "ok"; session: IdpSessionRow };
+
+// better-auth's rule: a refresh token without offline_access renews only while
+// the session it came from is there and not idle too long.
+const OUTLIVES_SESSION = "offline_access";
+
+// How a user is signed in now. sessions: browsers with a session that still
+// stands (resolveIdpSession's rule). signIns: those, and each app
+// sign-in (grant) that can still renew its access with a refresh token though
+// the session it was made in is over. An app whose session still stands is that session's sign-in,
+// not one more. An access token already issued is not seen: it runs out.
+export async function liveSignIns(
+  db: Db,
+  userId: string,
+  now = idpNow(),
+): Promise<{ sessions: number; signIns: number }> {
+  const standing = and(
+    gt(sessionTable.expiresAt, now),
+    gt(sessionTable.createdAt, new Date(now.getTime() - IDP_SESSION_ABSOLUTE_SECONDS * 1000)),
+  );
+  const sessions = await db.$count(sessionTable, and(eq(sessionTable.userId, userId), standing));
+  const [apps] = await db
+    .select({ n: count() })
+    .from(oauthRefreshToken)
+    .where(
+      and(
+        eq(oauthRefreshToken.userId, userId),
+        // A used token is marked revoked and its successor takes its place.
+        isNull(oauthRefreshToken.revoked),
+        gt(oauthRefreshToken.expiresAt, now),
+        or(
+          arrayContains(oauthRefreshToken.scopes, [OUTLIVES_SESSION]),
+          // Past the absolute limit only: refused as a session, not yet deleted.
+          exists(
+            db
+              .select({ id: sessionTable.id })
+              .from(sessionTable)
+              .where(and(eq(sessionTable.id, oauthRefreshToken.sessionId), gt(sessionTable.expiresAt, now))),
+          ),
+        ),
+        notExists(
+          db
+            .select({ id: sessionTable.id })
+            .from(sessionTable)
+            .where(and(eq(sessionTable.id, oauthRefreshToken.sessionId), standing)),
+        ),
+      ),
+    );
+  return { sessions, signIns: sessions + (apps?.n ?? 0) };
+}
 
 type SessionLookup = (headers: Headers) => Promise<{ session: { id: string } } | null>;
 

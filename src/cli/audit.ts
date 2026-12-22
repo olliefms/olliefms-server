@@ -40,7 +40,7 @@ const DETAIL_FIELDS = {
     "linkId",
     "expiresAt",
   ],
-  "user sessions revoke": ["username", "userId", "revoked"],
+  "user sessions revoke": ["username", "userId", "revoked", "credentialKind"],
   "user unlock": ["username", "userId", "rowsCleared"],
   "user password reset-link": ["username", "userId", "purpose", "linkId", "expiresAt", "credentialKind"],
   "user passkey enrol-link": [

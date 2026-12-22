@@ -21,12 +21,7 @@ import {
   toWire,
 } from "../../core/auth/public.js";
 import type { Tx } from "../../db/client.js";
-import {
-  account as accountTable,
-  passkey as passkeyTable,
-  session as sessionTable,
-  user as userTable,
-} from "../../db/schema/auth.js";
+import { account as accountTable, passkey as passkeyTable, user as userTable } from "../../db/schema/auth.js";
 import { principal as principalTable } from "../../db/schema/index.js";
 import { decodeIdCursor, listParamsSchema, page } from "../../http/pagination.js";
 import { payloadTooLargeResponse } from "../../http/problemResponses.js";
@@ -44,9 +39,11 @@ import {
   hashPassword,
   issueAccountLink,
   setAccountPassword,
+  signOutAccount,
 } from "../accountOps.js";
 import { findUser, lockUser, passwordLimits, revocation, USER_COLUMNS } from "../cli/accounts.js";
 import type { IdpDeps } from "../deps.js";
+import { liveSignIns } from "../idpSession.js";
 import {
   LINK_PURPOSES,
   LINK_TTL_DEFAULT_SECONDS,
@@ -108,7 +105,19 @@ const Account = z
       }),
     hasPassword: z.boolean().optional(),
     passkeys: z.number().int().optional(),
-    sessions: z.number().int().optional(),
+    sessions: z.number().int().optional().openapi({
+      description: "Browsers signed in now: sessions that have not run out. idp.users.get only",
+    }),
+    signIns: z
+      .number()
+      .int()
+      .optional()
+      .openapi({
+        description:
+          "Live sign-ins: sessions, and each app sign-in that can still renew its access though the session it " +
+          "was made in is over. 0: signed in nowhere, except that an access token already issued works until it " +
+          "expires (15 minutes by default). idp.users.get only",
+      }),
   })
   .openapi("IdpUser");
 
@@ -304,6 +313,32 @@ const enableRoute = statusRoute(
   "Enable a user",
   "Sets the user and its principal active, signing a disabled user out everywhere first. " +
     "/v1/principals/{id}/enable does not re-enable a disabled user.",
+);
+
+const signOutRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/idp/users/{id}/sign-out",
+    tags: ["idp"],
+    operationId: "idp.users.signOut",
+    summary: "Sign a user out everywhere",
+    description:
+      "For a lost phone. Ends every session and refresh token of the user, and deletes the one-time links " +
+      "issued to them. The account stays active, and its password, passkeys and consents stay, so the user " +
+      "can sign in again: if somebody else may be able to, first set a new password and remove the lost " +
+      "device's passkey, then sign out. An access token already " +
+      "issued works until it expires (15 minutes by default); to cut the user off at once, disable the " +
+      `account. Truck devices are not affected. ${RULE}${KEYED}`,
+    middleware: [requireScope(SCOPE.usersWrite)],
+    request: { params: UserId },
+    responses: {
+      200: ok("The user, and what was signed out", WithRevoked),
+      ...refusals,
+      409: problemResponse("idempotency-in-progress"),
+      422: problemResponse("idempotency-mismatch"),
+    },
+  }),
+  write,
 );
 
 const rolesRoute = classifyRoute(
@@ -557,7 +592,7 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       ...viewOf(user, prefix),
       hasPassword: password !== undefined,
       passkeys: await deps.db.$count(passkeyTable, eq(passkeyTable.userId, user.id)),
-      sessions: await deps.db.$count(sessionTable, eq(sessionTable.userId, user.id)),
+      ...(await liveSignIns(deps.db, user.id)),
     };
     return respond(c, { status: 200, body: presentAccount(p, view) });
   });
@@ -675,6 +710,25 @@ export function mountIdpUsers(app: OpenAPIHono<PrincipalEnv>, deps: IdpDeps) {
       {},
       async (tx, id, draft, current) => {
         const done = await enableAccount(tx, id, draft, guardFor(current));
+        return {
+          status: 200,
+          body: { user: presentAccount(current, viewOf(done.user, prefix)), ...done.removed },
+        };
+      },
+    );
+    return respond(c, result);
+  });
+
+  app.openapi(signOutRoute, async (c) => {
+    const p = adminCaller(c, "user accounts");
+    const result = await onUser(
+      c,
+      p,
+      c.req.valid("param").id,
+      { command: "user sessions revoke", suffix: "/sign-out" },
+      {},
+      async (tx, id, draft, current) => {
+        const done = await signOutAccount(tx, id, draft, guardFor(current));
         return {
           status: 200,
           body: { user: presentAccount(current, viewOf(done.user, prefix)), ...done.removed },

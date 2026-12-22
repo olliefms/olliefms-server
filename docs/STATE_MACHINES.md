@@ -98,7 +98,7 @@ Implicit. A `session` row plus its `kind`, `expires_at`, and the owner's account
 
 | From | Event | Guard | To |
 | --- | --- | --- | --- |
-| any | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke` | | Deleted (every session of the user, and every refresh token the authorization server issued them, section 14) |
+| any | CLI `user disable`, `user enable`, `user password set`, `user passkey reset`, `user sessions revoke`, or the API's equivalents (`POST /v1/idp/users/{id}/sign-out` for the last) | | Deleted (every session of the user, and every refresh token the authorization server issued them, section 14) |
 | any | principal disable (CLI or API), or enable of a disabled one | a built-in principal | Deleted (every session of its user) |
 | any | migration `0014` (roles columns replaced by scopes) | `roles IS NOT NULL`, or bound to a device session the migration revoked | Deleted |
 | any | migration `0021` (device sessions removed) | bound to a device session (`device_session_id` set), revoked or not | Deleted, before the column is dropped |
@@ -109,6 +109,7 @@ Invariants:
 - **S1–S5.** Retired with the legacy session bearer (#18): no session resolves to a principal, is narrowed, or manages credentials. A person's `/v1` credential is an access token (section 13).
 - **S6.** No session other than an IdP session stands behind an authorization at the built-in authorization server (section 14, G2, I1): the database admits no other kind, and the readers still check `kind = 'idp'`.
 - **S7.** No session is a `/v1` credential, in either mode. Sent as a bearer, a session token is a malformed token (401 `invalid_token`); `/v1` never reads a cookie; every `/v1/auth` path is 404 before anything is read (section 13).
+- **S8.** What `idp.users.get` and `user show` count (`liveSignIns`, `src/idp/idpSession.ts`): `sessions`, those inside both limits of section 14; `signIns`, those plus each refresh token that is unused, unrevoked, unexpired and able to renew (it holds `offline_access`, or its session is not idle past its limit) and whose session is gone or past a limit. A grant whose session still stands is not counted twice.
 
 Known gap: a revocation does not stop a request already past its checks. A sign-in that verified the old password while `user password set` ran can insert its session after that commits, and that session is live. `user sessions revoke` run later, `user enable` of a disabled user, or enabling a disabled principal, removes the sessions. A request still running when either enable commits is not covered. The same holds for an admin request already past authentication when its caller is disabled: it completes, and that includes a device enrolment. Revoking sessions does not revoke access tokens already issued: they last until they expire (section 13).
 
@@ -435,7 +436,7 @@ Per row: Uncommitted → Committed (*terminal* in ordinary use, A1), or Uncommit
 | API disable or enable refused after `users:write` was checked: not found, a revoked device's principal, self, owner without `system:admin`, last owner, relinked meanwhile, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction after any change rolled back |
 | API device enrol, rotate or revoke done | `ok`, in the transaction of the change |
 | API device call refused after `devices:write` was checked: the caller is a device, an enroller missing a bundle scope, not found, revoked (rotate), or an `Idempotency-Key` mismatch or still in progress (revoke) | `refused`, `detail.refusal` the problem type, in its own transaction |
-| Admin API user change (`/v1/idp/users`) done | `ok`, command as the CLI's (`user add`, `user disable`, `user enable`, `user role set`, `user password set`, `user password reset-link`) or the API's own (`user scope set`, `user passkey enrol-link`), `os_user` `(api)`, the caller's principal, `credentialKind`, in the transaction of the change |
+| Admin API user change (`/v1/idp/users`) done | `ok`, command as the CLI's (`user add`, `user disable`, `user enable`, `user role set`, `user password set`, `user sessions revoke`, `user password reset-link`) or the API's own (`user scope set`, `user passkey enrol-link`), `os_user` `(api)`, the caller's principal, `credentialKind`, in the transaction of the change |
 | Admin API client change (`/v1/idp/clients`) done | `ok`, the CLI's `idp client …` command, `os_user` `(api)`, the caller's principal, `credentialKind` |
 | Admin API user or client change refused after its scope was checked: not found, dominance (`insufficient_scope`), self, last owner, taken, reserved or ungrantable, local sign-in off, account inactive, public client, or an `Idempotency-Key` mismatch or still in progress | `refused`, `detail.refusal` the problem type, in its own transaction |
 | A one-time link redeemed (section 16) | `ok`, command `user link redeem`, `os_user` `(server)`, `actor_principal_id` the user's own principal, `detail` the user, purpose, link id and what was signed out or the passkey id |
@@ -749,7 +750,7 @@ Implicit: `oauth_refresh_token` rows of one (client, user) grant. A refresh toke
 | Live | RFC 7009 revocation by its client | Revoked |
 | any | the client's authentication method or redirect URIs changed by `IDP_CLIENTS_FILE` | Deleted, with the client's consents and unspent codes, in the seed's transaction |
 | Live | time | Expired |
-| any | the user's sign-out everywhere (`user disable`, `enable`, `password set`, `passkey reset`, `sessions revoke`, principal disable), client disable or remove | Deleted, in the transaction of the change |
+| any | the user's sign-out everywhere (`user disable`, `enable`, `password set`, `passkey reset`, `sessions revoke`, principal disable, and the API's equivalents), client disable or remove | Deleted, in the transaction of the change |
 
 A refused client authentication (`invalid_client`) consumes nothing. Two concurrent uses of one Live token: the plugin rotates it with a compare-and-set on `revoked`, so one wins and the other gets `invalid_grant`. After a replay the family is deleted in two statements, not atomically (the plugin's own note); a token rotated in between still meets the scope rule at its next use. Consents (`oauth_consent`) are deleted on a disable of the user or principal, with their client, and by a seed change of its method or redirect URIs; a client's disable and enable keep them.
 

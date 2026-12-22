@@ -417,6 +417,7 @@ const SCOPED_OPERATIONS: Record<string, Published> = {
   "PUT /v1/idp/users/{id}/scopes": any(SCOPE.usersWrite),
   "POST /v1/idp/users/{id}/password": any(SCOPE.usersWrite),
   "POST /v1/idp/users/{id}/links": any(SCOPE.usersWrite),
+  "POST /v1/idp/users/{id}/sign-out": any(SCOPE.usersWrite),
   "GET /v1/devices": any(SCOPE.devicesRead),
   "GET /v1/devices/{id}": any(SCOPE.devicesRead),
   "POST /v1/devices": any(SCOPE.devicesWrite),

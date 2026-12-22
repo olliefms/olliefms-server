@@ -55,7 +55,7 @@ describe("the admin API in external mode", () => {
   it("answers 404 on every /v1/idp/* route, without asking for a caller", async () => {
     const app = externalStub();
     const routes = BUILTIN_ROUTES.filter((r) => r.path.startsWith("/v1/idp/"));
-    expect(routes.length).toBe(16);
+    expect(routes.length).toBe(17);
     for (const route of routes) {
       const path = route.path
         .replace("{id}", "0190a6b4-0000-7000-8000-000000000000")

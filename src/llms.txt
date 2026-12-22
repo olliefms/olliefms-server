@@ -29,14 +29,17 @@ scope as an alternative.
 ## Built-in accounts (built-in mode only)
 
 /v1/idp/users lists (cursor pages; filters `status`, `role`, `username`) and reads built-in users with `users:read`.
+Reading one adds `sessions` (browsers signed in now) and `signIns` (those, and app sign-ins still able to renew their
+access after their session ended; 0: signed in nowhere).
 `lastSeenAt` there and on /v1/principals is when the account last made an API request, to within five minutes; null:
 not since the server began recording it.
-POST /v1/idp/users, POST /v1/idp/users/{id}/disable and /enable, PUT /v1/idp/users/{id}/roles and /scopes, POST
+POST /v1/idp/users, POST /v1/idp/users/{id}/disable, /enable and /sign-out, PUT /v1/idp/users/{id}/roles and /scopes, POST
 /v1/idp/users/{id}/password and POST /v1/idp/users/{id}/links need `users:write`, and the caller's scopes must cover
 every scope the user holds before and after the change (403 `insufficient_scope` naming the first missing): an
 owner's account and an owner-role change need `system:admin`. A caller may change its own account that way but not
 disable it (409 `cannot_disable_self`); the last active owner is never disabled or demoted (409 `last_owner`).
-Disable writes the user's and the principal's status and signs out with consents. A link (`purpose`
+Disable writes the user's and the principal's status and signs out with consents. Sign-out ends every session and
+refresh token and leaves the account active; an access token already issued lasts until it expires. A link (`purpose`
 `password-reset` or `passkey-enrol`) is answered once with `no-store`; its route refuses `Idempotency-Key`; the
 token is in the URL's fragment. /v1/idp/clients needs `system:admin` on every route; a client secret is answered
 once. POST /v1/idp/clients with `kind: "service"` registers a service account (a client_credentials client and its

@@ -853,8 +853,8 @@ must pass a signed check first); revoking the link ends those sign-ups.
 
 The town names are public domain data: the U.S. Census Bureau's places (2025
 TIGER/Line® shapefiles and the 2020 census) as published by the U.S. Geological
-Survey, the USGS Geographic Names Information System, and Natural Earth for
-Canada and Mexico. None of them endorses OllieFMS.
+Survey, a few island towns from the USGS Geographic Names Information System,
+and Natural Earth for Canada and Mexico. None of them endorses OllieFMS.
 
 | | Owner, dispatcher | Others |
 |---|---|---|

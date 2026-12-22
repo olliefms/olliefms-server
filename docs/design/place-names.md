@@ -9,10 +9,9 @@ a broker without a map.
 - **PN1. The data is the Census Bureau's own places, taken from the USGS.** The
   U.S. Geological Survey republishes them (2025 TIGER/Line, with 2020 census
   populations) in its National Boundary Dataset. It is better than the
-  Gazetteer file first planned, which has no populations. The USGS names file
-  (GNIS) gives each town's middle, because the centre of a city limit can lie
-  in a bay (San Francisco's does). Natural Earth, which the server already uses
-  for state lines, covers Canada and Mexico.
+  Gazetteer file first planned, which has a middle point for each town and no
+  population or limits. Natural Earth, which the server already uses for state
+  lines, covers Canada and Mexico.
 - **PN2. Only public domain data.** The USGS files say "Use constraints: None"
   and ask for a credit; Natural Earth asks for nothing. The README credits
   them. GeoNames is fuller for Canada and Mexico but is CC BY, a duty every
@@ -21,14 +20,21 @@ a broker without a map.
   rounding, never from the truck's real point, so a customer who sees both
   learns nothing new. A name from the real point could tell which side of a
   town's edge the truck was on.
-- **PN4. A town people know.** Places of 1,000 people and up, without campuses
-  and base housing. The town the point lies in wins; on the open road the
-  nearest does, with a larger town reaching farther (a city of a million four
-  times as far as a town of a thousand).
+- **PN4. A town people know, by its real limits.** Places of 1,000 people and
+  up, without campuses and base housing. The town the point lies in wins; on
+  the open road the nearest does, with a larger town reaching farther (a city
+  of a million four times as far as a town of a thousand). A first version
+  took each town as a circle, and most of Jersey City read as New York; with
+  the limits themselves about 1% of 60,000 points sampled inside US towns were
+  named for another place, and none for one abroad.
 - **PN5. Everyday names.** "Nashville", not "Nashville-Davidson metropolitan
   government (balance)".
-- **PN6. Never across a border.** A truck in El Paso is not "near Ciudad
-  Juárez": a broker would read that as a load that left the country.
+- **PN6. A truck in the United States never reads as abroad.** A truck in
+  El Paso is not "near Ciudad Juárez": a broker would read that as a load that
+  left the country. The Census Bureau's own state lines decide, because Natural
+  Earth's are off by kilometres in places, and a point within 1 km of the line
+  counts as in the United States, because rounding can carry it over. So a
+  truck in Mexico within 1 km of the line gets a US name.
 - **PN7. Nothing rather than a stretch.** With no town within 80 km the page
   shows the coordinates alone, as before.
 - **PN8. The same words everywhere.** `position.near` is added to `tracking.v1`,
@@ -46,8 +52,13 @@ leaves the server, so no map company learns where the fleet is.
 
 ## Limits
 
-- A town is a circle of its area, so near a city limit the page can name the
+- Limits are simplified to about 400 m, so right at one the page can name the
   neighbour.
-- Canada and Mexico have only their larger towns.
-- 40 places formed since the 2020 census have no population in the data. They
-  are kept when they cover 10 square km or more, counted as 1,000 people.
+- Canada and Mexico have only their larger towns, as circles.
+- Townships and New England towns the Census Bureau does not count as places
+  are missing, some of them large (Edison NJ, Bensalem PA, Salem NH). A truck
+  there reads as near the closest town that is one. The same USGS files have
+  them as minor civil divisions, for later.
+- 513 places have no population in the data, most of them new or redrawn since
+  2020. The 38 that cover 10 square km or more are kept, counted as 1,000
+  people; the rest are left out.

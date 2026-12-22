@@ -41,15 +41,18 @@ Null (and coordinates alone, as before) when no town is within 80 km.
 - The town is worked out from the coordinates **shown**, after rounding, so it
   tells a customer nothing the coordinates don't. The precise switch changes
   the coordinates, not how the town is chosen.
-- It is the town whose area the point lies in, else the nearest one, larger
-  towns reaching farther, and never one across the Canadian or Mexican border.
-- Towns ship with the server (about 15,900 places, 0.4 MB): in the United States
+- It is the town whose limits the point lies in, else the nearest one, larger
+  towns reaching farther. A point in the United States, or within 1 km of it
+  (rounding can carry a truck in Laredo over the river), never gets a Canadian
+  or Mexican name.
+- Towns ship with the server (about 15,900 places, 2 MB): in the United States
   and its territories those of 1,000 people and up, in Canada and Mexico only
   the larger ones, so a truck there more often shows coordinates alone. There
   is no setting, no download and no outbound request, so nothing to allow in a
   firewall and no outside service that learns where trucks are.
-- A town's area is taken as a circle, so near a city limit the page can name
-  the neighbour. The coordinates are what counts.
+- City limits are kept to about 400 m, so right at one the page can name the
+  neighbour. Townships that are not towns to the Census Bureau (Edison, NJ)
+  read as the nearest town that is. The coordinates are what counts.
 - To take newer data, follow the comment at the top of
   `scripts/build-places.ts` and rebuild; new names come with a server release.
 

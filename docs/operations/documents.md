@@ -37,9 +37,12 @@ live, and how to look into one.
   id or in any list. One that backs a live invoice (linked to an invoiced
   load, one of its stops, a trip stop serving one of them, a trip carrying
   one, or a scale ticket of such a trip) can't be archived, and its links
-  can't be changed so that it leaves that load (409 `document-in-use`); void
-  the invoice first. Linking it to more records, or to another stop or trip of
-  the same load, is fine. Old archived
+  can't be changed so that it leaves that load or no longer counts for it (409
+  `document-in-use`); void the invoice first, or link it to the load as well.
+  The same goes for removing a trip or trip stop that holds such papers, and
+  for changing the type of the only document of a type the customer requires.
+  Linking it to more records, or to another stop or trip that carried the same
+  load, is fine. Old archived
   documents can be deleted for good from the command line (see "Purging").
 
 ## Who may do what

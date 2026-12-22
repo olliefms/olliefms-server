@@ -364,8 +364,9 @@ async function checkExpense(tx: Tx, w: TicketWriter, id: string) {
 async function setDocuments(tx: Tx, w: TicketWriter, id: string, ids: string[]) {
   const wanted = [...new Set(ids)];
   const current = await tx
-    .select({ id: documentLink.id, documentId: documentLink.documentId })
+    .select({ id: documentLink.id, documentId: documentLink.documentId, archivedAt: document.archivedAt })
     .from(documentLink)
+    .innerJoin(document, eq(document.id, documentLink.documentId))
     .where(eq(documentLink.scaleTicketId, id));
   const have = new Set(current.map((l) => l.documentId));
   const added = wanted.filter((d) => !have.has(d));
@@ -378,7 +379,10 @@ async function setDocuments(tx: Tx, w: TicketWriter, id: string, ids: string[]) 
       throw unavailable("documentIds", `No document ${docId}`);
     }
   }
-  const gone = current.filter((l) => !wanted.includes(l.documentId)).map((l) => l.id);
+  // An archived paper is not listed on the ticket, so leaving it out unlinks nothing.
+  const gone = current
+    .filter((l) => l.archivedAt === null && !wanted.includes(l.documentId))
+    .map((l) => l.id);
   if (gone.length) await tx.delete(documentLink).where(inArray(documentLink.id, gone));
   if (added.length) {
     await tx.insert(documentLink).values(added.map((documentId) => ({ documentId, scaleTicketId: id })));
@@ -677,6 +681,7 @@ export async function updateScaleTicket(
   const evidenceHeld = await holdInvoiceEvidence(
     tx,
     papers.map((d) => d.id),
+    { tripId: patch.tripId },
   );
   try {
     await tx

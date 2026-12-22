@@ -22,7 +22,7 @@ import {
   RESERVED_DELIVERY_METHODS,
 } from "../db/schema/index.js";
 import type { BlobStore } from "../documents/blobStore.js";
-import { documentsOfLoad, missingDocuments } from "../documents/store.js";
+import { documentsOfLoad, missingDocuments } from "../documents/evidence.js";
 import { getBrand, logoBytes } from "../email/brand.js";
 import { renderEmail } from "../email/render.js";
 import { queueEmail } from "../email/store.js";

@@ -87482,7 +87482,7 @@
             }
           },
           "409": {
-            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), or idempotency-in-progress",
+            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), a stop removed with papers that back a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -87855,7 +87855,7 @@
             }
           },
           "409": {
-            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), or idempotency-in-progress",
+            "description": "A truck, driver, trailer or facility missing or archived (asset-unavailable, driver-unavailable, facility-unavailable), the number taken (trip-number-taken), a previous trip that loops or is cancelled (trip-chain), a load stop on a cancelled or invoiced load or on another trip (load-cancelled, load-invoiced, load-stop-on-trip), a reached stop moved (stop-order), a closed trip (trip-state), equipment on another moving trip (on-another-trip), a stop removed with papers that back a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -88062,7 +88062,7 @@
             }
           },
           "409": {
-            "description": "trip-in-use, or idempotency-in-progress",
+            "description": "trip-in-use, papers on it that back a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -91821,7 +91821,7 @@
             }
           },
           "409": {
-            "description": "An archived document (document-archived), links that take it off a load with a live invoice (document-in-use), or idempotency-in-progress",
+            "description": "An archived document (document-archived), links or a type that take it off a load with a live invoice (document-in-use), or idempotency-in-progress",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -822,6 +822,113 @@ describe("documents required before an invoice", () => {
       await ok(patch({ grossLbs: 71_000 }));
     });
 
+    // A trip never dispatched that planned these stops, then was cancelled.
+    async function plannedAndCancelled(stops: Rec[]) {
+      n += 1;
+      const planned = await ok(
+        send(dispatcher, "POST", "/v1/trips", { stops: stops.map((s) => ({ loadStopId: s.id })) }),
+        201,
+      );
+      await ok(
+        send(dispatcher, "PUT", `/v1/trips/${planned.id}/cancellation`, { reason: "no_driver_available" }),
+      );
+      return planned;
+    }
+
+    it("can't move to a cancelled trip of the load, or go with a trip or stop removed", async () => {
+      const made = await dispatchedTrip();
+      const old = made.trip;
+      await ok(
+        send(dispatcher, "PUT", `/v1/trips/${old.id}/cancellation`, { reason: "no_driver_available" }),
+      );
+      const planned = await plannedAndCancelled(made.load.stops as Rec[]);
+      const note = await ok(
+        upload(dispatcher, { type: "other", links: [{ kind: "trip", id: planned.id }] }, [PDF]),
+        201,
+      );
+      const bol = await ok(
+        upload(dispatcher, { type: "bol", links: [{ kind: "load", id: made.load.id }] }, [PDF]),
+        201,
+      );
+      const run = await ok(
+        send(dispatcher, "POST", "/v1/trips", {
+          truckId: made.truck.id,
+          driverId: made.driverId,
+          stops: (made.load.stops as Rec[]).map((s) => ({ loadStopId: s.id })),
+        }),
+        201,
+      );
+      await deliver(await ok(send(dispatcher, "PUT", `/v1/trips/${run.id}/dispatch`)));
+      await ok(send(owner, "POST", "/v1/invoices", { loadId: made.load.id }), 201);
+      await refused(relink(owner, bol.id, [{ kind: "trip", id: planned.id }]), 409, "document-in-use");
+      await refused(send(owner, "DELETE", `/v1/trips/${planned.id}`), 409, "document-in-use");
+      // On the load as well, it stays when the trip goes.
+      await ok(
+        relink(owner, note.id, [
+          { kind: "trip", id: planned.id },
+          { kind: "load", id: made.load.id },
+        ]),
+      );
+      expect((await send(owner, "DELETE", `/v1/trips/${planned.id}`)).status).toBe(204);
+      expect((await ok(send(owner, "GET", `/v1/documents/${note.id}`))).links).toHaveLength(1);
+    });
+
+    it("can't move to a voided scale ticket, and an archived photo holds no ticket back", async () => {
+      const { trip, truck, bol } = await invoiced();
+      const ticketOn = (body: Record<string, unknown>) =>
+        ok(
+          send(owner, "POST", "/v1/scale-tickets", {
+            truckId: truck.id,
+            weighedAt: new Date().toISOString(),
+            grossLbs: 70_000,
+            ...body,
+          }),
+          201,
+        );
+      const voided = await ticketOn({ tripId: trip.id });
+      await ok(send(owner, "POST", `/v1/scale-tickets/${voided.id}/void`, { reason: "Wrong truck" }));
+      await refused(relink(owner, bol.id, [{ kind: "scaleTicket", id: voided.id }]), 409, "document-in-use");
+      const photo = await ok(upload(owner, { type: "scale_ticket" }, [PNG]), 201);
+      const ticket = await ticketOn({ tripId: null, documentIds: [photo.id] });
+      expect((await send(owner, "DELETE", `/v1/documents/${photo.id}`)).status).toBe(204);
+      const patch = (body: unknown) => send(owner, "PATCH", `/v1/scale-tickets/${ticket.id}`, body);
+      await ok(patch({ tripId: trip.id }));
+      await ok(patch({ tripId: null }));
+    });
+
+    it("keeps the type of the only document a customer requires", async () => {
+      const made = await dispatchedTrip();
+      const strict = await ok(
+        send(owner, "POST", "/v1/customers", { name: `Strict ${n}`, requiredDocuments: ["pod"] }),
+        201,
+      );
+      await ok(send(owner, "PATCH", `/v1/loads/${made.load.id}`, { customerId: strict.id }));
+      await deliver(made.trip);
+      const pod = () =>
+        ok(upload(dispatcher, { type: "pod", links: [{ kind: "load", id: made.load.id }] }, [PNG]), 201);
+      const first = await pod();
+      await ok(send(owner, "POST", "/v1/invoices", { loadId: made.load.id }), 201);
+      const retype = () => send(owner, "PATCH", `/v1/documents/${first.id}`, { type: "other" });
+      await refused(retype(), 409, "document-in-use");
+      await pod();
+      await ok(retype());
+    });
+
+    it("a relink and a trip's stop writes take their locks in one order", async () => {
+      const { bol, load, trip } = await invoiced();
+      const stop = (trip.stops as Rec[])[1] as Rec;
+      for (let i = 0; i < 8; i++) {
+        const [a, b] = await Promise.all([
+          relink(owner, bol.id, [
+            { kind: "load", id: load.id },
+            ...(i % 2 ? [{ kind: "trip", id: trip.id }] : []),
+          ]),
+          send(dispatcher, "PATCH", `/v1/trips/${trip.id}/stops/${stop.id}`, { notes: `Dock ${i}` }),
+        ]);
+        expect([a.status, b.status]).toEqual([200, 200]);
+      }
+    });
+
     it("a relink waits for an invoice being issued, and is then refused", async () => {
       const made = await dispatchedTrip();
       const bol = await ok(

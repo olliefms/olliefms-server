@@ -50,7 +50,7 @@ import {
 import { writeEvent } from "../events/journal.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { Problem } from "../http/problems.js";
-import { ownTickets, ticketsOfTrips } from "../scaleTickets/reach.js";
+import { ownTickets } from "../scaleTickets/reach.js";
 import { carriedBy } from "../trips/coverage.js";
 import { assertBacksNoInvoice, backsInvoice, holdInvoiceEvidence } from "./evidence.js";
 
@@ -423,17 +423,20 @@ export async function updateDocument(
     JSON.stringify(audience.map(audienceKey).sort()) !==
       JSON.stringify(before.audience.map(audienceKey).sort());
   if (changed.length === 0 && !linksChanged && !audienceChanged) return before;
+  const evidenceHeld =
+    linksChanged || changed.includes("type")
+      ? await holdInvoiceEvidence(tx, [id], { links: linksChanged ? links : [] })
+      : async () => {};
   if (changed.length) await tx.update(document).set(set).where(eq(document.id, id));
   else await tx.update(document).set({ updatedAt: new Date() }).where(eq(document.id, id));
   if (linksChanged) {
-    const evidenceHeld = await holdInvoiceEvidence(tx, [id]);
     await tx.delete(documentLink).where(eq(documentLink.documentId, id));
     await insertLinks(tx, id, links);
-    await evidenceHeld();
     changed.push("links");
     old.links = before.links;
     now.links = links;
   }
+  await evidenceHeld();
   if (audienceChanged) {
     await tx.delete(documentAudience).where(eq(documentAudience.documentId, id));
     await insertAudience(tx, id, audience);
@@ -688,78 +691,6 @@ export async function isOwnDocument(db: Pick<Tx, "select">, id: string, own: SQL
     .from(document)
     .where(and(eq(document.id, id), own));
   return rows.length > 0;
-}
-
-// The document types a load has: documents not archived linked to the load,
-// one of its stops, a trip stop on one of its stops, a trip that carries it, or
-// a scale ticket (not voided) of such a trip.
-export async function documentTypesOfLoad(
-  db: Pick<Tx, "select">,
-  loadId: string,
-): Promise<Set<DocumentType>> {
-  return new Set((await documentsOfLoad(db, loadId)).map((r) => r.type));
-}
-
-// The documents themselves, oldest first, by the same links.
-export async function documentsOfLoad(
-  db: Pick<Tx, "select">,
-  loadId: string,
-): Promise<Array<{ id: string; type: DocumentType }>> {
-  const stops = db.select({ id: loadStop.id }).from(loadStop).where(eq(loadStop.loadId, loadId));
-  // Trip stops serving this load's stops, not skipped, on trips not cancelled.
-  const tripStops = db
-    .select({ id: tripStop.id })
-    .from(tripStop)
-    .innerJoin(trip, eq(trip.id, tripStop.tripId))
-    .where(and(inArray(tripStop.loadStopId, stops), isNull(tripStop.skippedAt), isNull(trip.cancelledAt)));
-  // A document linked to a whole trip counts only when that trip carries no
-  // other load: on a two-load trip a POD must name its stop or load.
-  const trips = db
-    .select({ id: tripStop.tripId })
-    .from(tripStop)
-    .innerJoin(trip, eq(trip.id, tripStop.tripId))
-    .leftJoin(loadStop, eq(loadStop.id, tripStop.loadStopId))
-    .where(isNull(trip.cancelledAt))
-    .groupBy(tripStop.tripId)
-    .having(
-      and(
-        sql`bool_or(${loadStop.loadId} = ${loadId} and ${tripStop.skippedAt} is null)`,
-        sql`count(distinct ${loadStop.loadId}) = 1`,
-      ),
-    );
-  return db
-    .select({ id: document.id, type: document.type, createdAt: document.createdAt })
-    .from(document)
-    .innerJoin(documentLink, eq(documentLink.documentId, document.id))
-    .where(
-      and(
-        isNull(document.archivedAt),
-        or(
-          eq(documentLink.loadId, loadId),
-          inArray(documentLink.loadStopId, stops),
-          inArray(documentLink.tripStopId, tripStops),
-          inArray(documentLink.tripId, trips),
-          inArray(documentLink.scaleTicketId, ticketsOfTrips(db, trips)),
-        ),
-      ),
-    )
-    .groupBy(document.id)
-    .orderBy(asc(document.createdAt), asc(document.id));
-}
-
-// The required types a load lacks. podFromBol: a BOL counts as the POD when
-// there is no POD.
-export async function missingDocuments(
-  db: Pick<Tx, "select">,
-  loadId: string,
-  required: readonly string[],
-  podFromBol: boolean,
-): Promise<string[]> {
-  if (required.length === 0) return [];
-  const have = await documentTypesOfLoad(db, loadId);
-  return required.filter(
-    (t) => !(have.has(t as DocumentType) || (t === "pod" && podFromBol && have.has("bol"))),
-  );
 }
 
 // Deletes archived documents archived before `before`, except any that backs

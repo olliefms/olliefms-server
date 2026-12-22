@@ -43,6 +43,7 @@ import {
   tripTrailer,
   truck,
 } from "../db/schema/index.js";
+import { holdInvoiceEvidence, papersOfTrip } from "../documents/evidence.js";
 import { isTerminated } from "../drivers/store.js";
 import { changePayload } from "../events/changes.js";
 import { writeEvent } from "../events/journal.js";
@@ -1131,6 +1132,10 @@ async function writeStops(
   }
   let changed = false;
   const gone = before.filter((s) => !seen.has(s.id)).map((s) => s.id);
+  // A stop removed or pointed elsewhere takes its papers along.
+  const repointed = planned.some((p) => p.id && byId.get(p.id)?.loadStopId !== p.values.loadStopId);
+  const evidenceHeld =
+    gone.length || repointed ? await holdInvoiceEvidence(tx, await papersOfTrip(tx, row.id)) : undefined;
   if (gone.length) {
     await tx.delete(tripStop).where(inArray(tripStop.id, gone));
     changed = true;
@@ -1166,6 +1171,7 @@ async function writeStops(
       if (Object.keys(diff).some((k) => k !== "position") || prior.position !== position) changed = true;
     }
   }
+  await evidenceHeld?.();
   return { changed, loads };
 }
 
@@ -1953,6 +1959,8 @@ export async function deleteTrip(tx: Tx, actor: SignedIn, id: string): Promise<b
   if (!before) return false;
   if (before.dispatchedAt !== null)
     throw tripInUse("The trip was dispatched, so it has history; cancel it instead");
+  // Its papers' links go with it, so none may back a live invoice.
+  const evidenceHeld = await holdInvoiceEvidence(tx, await papersOfTrip(tx, id));
   try {
     await tx.delete(trip).where(eq(trip.id, id));
   } catch (err) {
@@ -1961,6 +1969,7 @@ export async function deleteTrip(tx: Tx, actor: SignedIn, id: string): Promise<b
     }
     throw err;
   }
+  await evidenceHeld();
   tripEvent(tx, actor, "deleted", before, { tripNumber: before.tripNumber });
   return true;
 }

@@ -9,6 +9,7 @@ import {
   notificationAudience,
   principal,
   pushSubscription,
+  trip as tripTable,
   webhookDelivery,
   webhook as webhookTable,
 } from "../../src/db/schema/index.js";
@@ -613,6 +614,22 @@ describe("compliance", () => {
     const all = await t.db.select().from(notification).where(eq(notification.type, "compliance.expiring"));
     expect(all.length).toBeGreaterThanOrEqual(2);
   });
+});
+
+it("a queued dispatch goes to the crew the trip has when it is sent", async () => {
+  await drain();
+  const hook = await ok(send(driverUser, "POST", "/v1/webhooks", { url: `${HOOK_URL}/crew` }), 201);
+  hooked.length = 0;
+  const dispatched = await trip();
+  while (await runner.runOnce("default")) {}
+  const other = await ok(send(owner, "POST", "/v1/drivers", { name: "Relief driver" }), 201);
+  await t.db.update(tripTable).set({ driverId: other.id }).where(eq(tripTable.id, dispatched.id));
+  await drain();
+  const sent = hooked.map((s) => JSON.parse(s.body) as { type: string });
+  expect(sent.filter((x) => x.type === "trip.dispatched")).toEqual([]);
+  await ok(send(driverUser, "PATCH", `/v1/webhooks/${hook.id}`, { enabled: false }));
+  await cancel(dispatched.id);
+  await drain();
 });
 
 describe("a role taken away after a notification was queued", () => {

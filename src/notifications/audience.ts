@@ -10,6 +10,7 @@ import {
   type notification,
   notificationAudience,
   principal,
+  trip,
 } from "../db/schema/index.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import {
@@ -111,9 +112,19 @@ export async function candidates(
 
 export type Entitlement = (tx: Tx, principalId: string) => Promise<readonly string[] | null>;
 
-// Who a stored notification was about, as far as delivering it needs. The
-// office and crew of a trip are told apart by the type's scope alone.
+// Who a stored notification is for now, as far as delivering it needs. A new
+// trip is for the crew it has now; what changed on a trip stays for the crew
+// it was raised for, who may have been taken off it. The office is told apart
+// by the type's scope alone.
 async function targetOf(tx: Tx, n: typeof notification.$inferSelect): Promise<Target> {
+  if (n.type === "trip.dispatched" && n.entityId) {
+    const [t] = await tx
+      .select({ driverId: trip.driverId, coDriverId: trip.coDriverId, truckId: trip.truckId })
+      .from(trip)
+      .where(eq(trip.id, n.entityId));
+    const driverProfileIds = [t?.driverId, t?.coDriverId].filter((d): d is string => !!d);
+    return { kind: "trip", owners: { driverProfileIds, truckId: t?.truckId ?? null }, who: "crew" };
+  }
   if (n.type !== "compliance.expiring") return { kind: "holders" };
   if (n.entityKind === DRIVER_KIND) return { kind: "compliance", driverId: n.entityId };
   if (n.entityKind !== COMPLIANCE_KIND || !n.entityId) return { kind: "compliance", driverId: null };

@@ -265,7 +265,7 @@ const patchRoute = classifyRoute(
       400: problemResponse("A bad field (validation)"),
       404: missing,
       409: problemResponse(
-        "An archived document (document-archived), links that take it off a load with a live invoice (document-in-use), or idempotency-in-progress",
+        "An archived document (document-archived), links or a type that take it off a load with a live invoice (document-in-use), or idempotency-in-progress",
       ),
       422: problemResponse("A linked record that does not exist (link-unavailable), or idempotency-mismatch"),
     },

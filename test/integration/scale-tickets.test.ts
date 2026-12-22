@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { events, principal, scaleTicket } from "../../src/db/schema/index.js";
-import { documentsOfLoad } from "../../src/documents/store.js";
+import { documentsOfLoad } from "../../src/documents/evidence.js";
 import { type TestApp, testApp } from "../helpers/app.js";
 import { enrol, unlock } from "../helpers/devices.js";
 import { createUser } from "../helpers/fixtures.js";

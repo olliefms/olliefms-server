@@ -29,10 +29,21 @@ import {
 } from "../fleet/http.js";
 import { multiLine, problemResponse, singleLine, timeZone } from "../http/fields.js";
 import { replayOrRun } from "../http/idempotency.js";
-import { decodeIdCursor, listParamsSchema, page } from "../http/pagination.js";
+import {
+  decodeOrderedCursor,
+  orderedCursor,
+  orderParam,
+  statusesParam,
+  WINDOW_ORDER,
+  windowInOrder,
+  windowOf,
+  windowParams,
+} from "../http/listFilters.js";
+import { listParamsSchema, page } from "../http/pagination.js";
 import { insufficientScope, notFound } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import { canReadLoad, loadReach, presentLoad } from "../policy/loads.js";
+import { showsListedStops, tripReach } from "../policy/trips.js";
 import { loadOwners } from "../trips/coverage.js";
 import {
   cancelLoad,
@@ -432,16 +443,22 @@ const CancelBody = z
 
 const ListQuery = listParamsSchema
   .extend({
-    status: z.enum(LOAD_STATUSES).optional(),
+    status: statusesParam(LOAD_STATUSES),
     customerId: idField.optional(),
     facilityId: idField.optional().openapi({ description: "Only loads with a stop at this facility" }),
     tag: singleLine(64)
       .transform((t) => t.toLowerCase())
       .optional()
       .openapi({ description: "Only loads with this tag" }),
-    q: singleLine(200).optional().openapi({
-      description: "Text found anywhere in the load number or the customer's reference, ignoring case",
-    }),
+    q: singleLine(200)
+      .optional()
+      .openapi({
+        description:
+          "Text found anywhere, ignoring case, in the load number, the customer's reference or name, the number of " +
+          "a trip working one of its stops, or a stop's reference, label, facility, or city and state (such as " +
+          "Dallas, TX)",
+      }),
+    ...windowParams("loads"),
     pickupFrom: z
       .string()
       .date()
@@ -455,7 +472,9 @@ const ListQuery = listParamsSchema
       description:
         "Only loads whose first pickup's appointment falls on or before this date (YYYY-MM-DD), as pickupFrom",
     }),
+    order: orderParam,
   })
+  .refine(windowInOrder, WINDOW_ORDER)
   .refine((q) => !q.pickupFrom || !q.pickupTo || q.pickupFrom <= q.pickupTo, {
     message: "pickupTo is before pickupFrom",
     path: ["pickupTo"],
@@ -481,10 +500,15 @@ const listRoute = classifyRoute(
     path: "/v1/loads",
     tags: ["loads"],
     operationId: "loads.list",
-    summary: "List loads, oldest first",
+    summary: "List loads, oldest first unless asked",
     description:
       "With loads:read:self, only the loads with a stop on one of the caller's trips (not cancelled), each " +
-      "showing its id, load number and special instructions only.",
+      "showing its id, load number and special instructions only. from and to keep the loads whose span meets " +
+      "that window. The span runs from the earliest to the latest time of the load's stops: a stop reached on a " +
+      "trip counts from its arrival to its departure, one not reached yet from its appointment's start to its " +
+      "end, widened to the trip's ETA for a caller who reads every trip's stops (trips:read with stops:read). A " +
+      "load reached at a stop and not yet departed from all of them lasts at least until now, and a load with no " +
+      "times never matches.",
     middleware: [requireScope(SCOPE.loadsRead, SCOPE.loadsReadSelf)],
     request: { query: ListQuery },
     responses: {
@@ -494,7 +518,7 @@ const listRoute = classifyRoute(
       },
       400: problemResponse("A bad filter (validation) or cursor (invalid-cursor)"),
       403: problemResponse(
-        "A filter other than paging with loads:read:self only (insufficient_scope naming loads:read): which " +
+        "A filter other than paging and order with loads:read:self only (insufficient_scope naming loads:read): which " +
           "loads match would show fields the caller does not see",
       ),
     },
@@ -707,7 +731,7 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
 
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
-    const { limit, cursor, status, customerId, facilityId, tag, q, pickupFrom, pickupTo } =
+    const { limit, cursor, status, customerId, facilityId, tag, q, pickupFrom, pickupTo, from, to, order } =
       c.req.valid("query");
     const carrier = reachFilter<{ driverId: string } | { truckId: string } | "none" | undefined>(
       loadReach(p),
@@ -722,13 +746,16 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
     // filter on anything else would tell it the rest by what matches.
     if (
       carrier !== undefined &&
-      [status, customerId, facilityId, tag, q, pickupFrom, pickupTo].some((f) => f !== undefined)
+      [status, customerId, facilityId, tag, q, pickupFrom, pickupTo, from, to].some((f) => f !== undefined)
     ) {
       throw insufficientScope(SCOPE.loadsRead, c.get("scopePrefix"));
     }
+    const window = windowOf({ from, to });
     const rows = await listLoads(deps.db, {
       limit,
-      status,
+      order,
+      statuses: status,
+      window: window && { ...window, etas: tripReach(p).kind === "all" && showsListedStops(p) },
       customerId,
       facilityId,
       tag,
@@ -736,9 +763,9 @@ export function mountLoadRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppDeps) {
       pickupFrom,
       pickupTo,
       carrier,
-      ...(cursor ? { after: decodeIdCursor(cursor).id } : {}),
+      ...(cursor ? { after: decodeOrderedCursor(cursor, order) } : {}),
     });
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
     return c.json({ items: items.map((row) => presentLoad(p, row) as LoadBody), nextCursor }, 200);
   });
 

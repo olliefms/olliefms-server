@@ -187,6 +187,14 @@ export function tripFieldMask(p: SignedIn, row: TripRecord, stopsOnly = false): 
   return mask;
 }
 
+// Whether every trip the caller may list shows it its stops: what a list may
+// be filtered by.
+export function showsListedStops(p: SignedIn): boolean {
+  if (hasScope(p.scopes, SCOPE.stopsWrite)) return true;
+  const stops = reachOf(p, SCOPE.stopsRead).kind;
+  return stops === "all" || (stops === "own" && tripReach(p).kind === "own");
+}
+
 const minutesBetween = (from: Date | null, to: Date | null) =>
   from && to ? Math.round((to.getTime() - from.getTime()) / 60_000) : null;
 

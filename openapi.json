@@ -44933,8 +44933,8 @@
       "get": {
         "tags": ["loads"],
         "operationId": "loads.list",
-        "summary": "List loads, oldest first",
-        "description": "With loads:read:self, only the loads with a stop on one of the caller's trips (not cancelled), each showing its id, load number and special instructions only.",
+        "summary": "List loads, oldest first unless asked",
+        "description": "With loads:read:self, only the loads with a stop on one of the caller's trips (not cancelled), each showing its id, load number and special instructions only. from and to keep the loads whose span meets that window. The span runs from the earliest to the latest time of the load's stops: a stop reached on a trip counts from its arrival to its departure, one not reached yet from its appointment's start to its end, widened to the trip's ETA for a caller who reads every trip's stops (trips:read with stops:read). A load reached at a stop and not yet departed from all of them lasts at least until now, and a load with no times never matches.",
         "parameters": [
           {
             "schema": {
@@ -44957,10 +44957,17 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": ["open", "cancelled", "invoiced"]
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["open", "cancelled", "invoiced"]
+              },
+              "description": "Only these statuses: one, or several separated by commas (or the parameter repeated)"
             },
             "required": false,
+            "description": "Only these statuses: one, or several separated by commas (or the parameter repeated)",
+            "style": "form",
+            "explode": false,
             "name": "status",
             "in": "query"
           },
@@ -45001,11 +45008,35 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Text found anywhere in the load number or the customer's reference, ignoring case"
+              "description": "Text found anywhere, ignoring case, in the load number, the customer's reference or name, the number of a trip working one of its stops, or a stop's reference, label, facility, or city and state (such as Dallas, TX)"
             },
             "required": false,
-            "description": "Text found anywhere in the load number or the customer's reference, ignoring case",
+            "description": "Text found anywhere, ignoring case, in the load number, the customer's reference or name, the number of a trip working one of its stops, or a stop's reference, label, facility, or city and state (such as Dallas, TX)",
             "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Only loads whose time span reaches this instant or later (RFC 3339, such as 2026-12-22T00:00:00-06:00)",
+              "example": "2026-12-22T00:00:00-06:00"
+            },
+            "required": false,
+            "description": "Only loads whose time span reaches this instant or later (RFC 3339, such as 2026-12-22T00:00:00-06:00)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Only loads whose time span starts before this instant, itself not included: for one day, the next midnight",
+              "example": "2026-12-23T00:00:00-06:00"
+            },
+            "required": false,
+            "description": "Only loads whose time span starts before this instant, itself not included: for one day, the next midnight",
+            "name": "to",
             "in": "query"
           },
           {
@@ -45028,6 +45059,18 @@
             "required": false,
             "description": "Only loads whose first pickup's appointment falls on or before this date (YYYY-MM-DD), as pickupFrom",
             "name": "pickupTo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["oldest", "newest"],
+              "default": "oldest",
+              "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from.",
+            "name": "order",
             "in": "query"
           }
         ],
@@ -45113,7 +45156,7 @@
             }
           },
           "403": {
-            "description": "A filter other than paging with loads:read:self only (insufficient_scope naming loads:read): which loads match would show fields the caller does not see",
+            "description": "A filter other than paging and order with loads:read:self only (insufficient_scope naming loads:read): which loads match would show fields the caller does not see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -90739,8 +90782,8 @@
       "get": {
         "tags": ["trips"],
         "operationId": "trips.list",
-        "summary": "List trips, oldest first",
-        "description": "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck).",
+        "summary": "List trips, oldest first unless asked",
+        "description": "With trips:read:self, only the caller's own trips (as a driver, or a truck device's truck). from and to keep the trips whose span meets that window. The span runs from the earliest to the latest time of the stops not skipped: a stop reached counts from its arrival to its departure, one not reached yet from the earlier to the later of its ETA and appointment. A trip dispatched and not yet delivered lasts at least until now, and a trip with no times never matches.",
         "parameters": [
           {
             "schema": {
@@ -90763,18 +90806,25 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "planned",
-                "assigned",
-                "dispatched",
-                "in_transit",
-                "delivered",
-                "completed",
-                "cancelled"
-              ]
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "planned",
+                  "assigned",
+                  "dispatched",
+                  "in_transit",
+                  "delivered",
+                  "completed",
+                  "cancelled"
+                ]
+              },
+              "description": "Only these statuses: one, or several separated by commas (or the parameter repeated)"
             },
             "required": false,
+            "description": "Only these statuses: one, or several separated by commas (or the parameter repeated)",
+            "style": "form",
+            "explode": false,
             "name": "status",
             "in": "query"
           },
@@ -90805,6 +90855,54 @@
             "required": false,
             "description": "Only trips with a stop on this load",
             "name": "loadId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Only trips whose time span reaches this instant or later (RFC 3339, such as 2026-12-22T00:00:00-06:00)",
+              "example": "2026-12-22T00:00:00-06:00"
+            },
+            "required": false,
+            "description": "Only trips whose time span reaches this instant or later (RFC 3339, such as 2026-12-22T00:00:00-06:00)",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Only trips whose time span starts before this instant, itself not included: for one day, the next midnight",
+              "example": "2026-12-23T00:00:00-06:00"
+            },
+            "required": false,
+            "description": "Only trips whose time span starts before this instant, itself not included: for one day, the next midnight",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Text found anywhere, ignoring case, in the trip number, the truck's or a trailer's unit number or a driver's name and, for a caller shown the trips' stops, a load's number or a stop's name, facility, or city and state (such as Dallas, TX)"
+            },
+            "required": false,
+            "description": "Text found anywhere, ignoring case, in the trip number, the truck's or a trailer's unit number or a driver's name and, for a caller shown the trips' stops, a load's number or a stop's name, facility, or city and state (such as Dallas, TX)",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["oldest", "newest"],
+              "default": "oldest",
+              "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from."
+            },
+            "required": false,
+            "description": "By when each was created: oldest first (the default) or newest first. A cursor goes on in the order it came from.",
+            "name": "order",
             "in": "query"
           }
         ],
@@ -90890,15 +90988,7 @@
             }
           },
           "403": {
-            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
-            "headers": {
-              "WWW-Authenticate": {
-                "description": "A Bearer challenge, sent with insufficient_scope only",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+            "description": "from or to without being shown the stops of the trips listed (insufficient_scope naming stops:read): which trips match would tell the stops' times",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -90915,15 +91005,6 @@
                     },
                     "detail": {
                       "type": "string"
-                    },
-                    "requiredScope": {
-                      "type": "string"
-                    },
-                    "alsoAccepted": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": ["type", "title", "status"]

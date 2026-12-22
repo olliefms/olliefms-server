@@ -763,6 +763,149 @@ describe("a fleet's books", () => {
     await agree(today);
   });
 
+  it("follows records whose day moved while months were closed", async () => {
+    const cost = async (amount: number, incurredOn: string, category: string, extra = {}) => {
+      const e = await ok(
+        send("POST", "/v1/expenses", {
+          category,
+          amount,
+          incurredOn,
+          paidBy: "company",
+          truckId: truck.id,
+          ...extra,
+        }),
+        201,
+      );
+      return approve(e);
+    };
+    const move = async (e: Rec, incurredOn: string) =>
+      approve(await ok(send("PATCH", `/v1/expenses/${e.id}`, { incurredOn })));
+    const at = async (day: string) => [await balance("1100", day), await balance("5130", day)] as const;
+    const was = { first: await at(firstEnd), second: await at(secondEnd), now: await at(today) };
+    const plus = (b: readonly [number, number], ar: number, parking: number) => [b[0] + ar, b[1] + parking];
+    const yearTurned = today.slice(0, 4) !== second(1).slice(0, 4);
+
+    // Out of a closed month into an open day: once, after reopening too.
+    const inv = await invoiceFor(1000, second(10));
+    const parked = await cost(100, second(10), "parking");
+    await ok(send("POST", `${A}/close`, {}), 201);
+    await ok(send("PATCH", `/v1/invoices/${inv.id}`, { invoicedOn: today, dueOn: monthsAgo(-2, 1) }));
+    await move(parked, today);
+    expect((await at(today))[0]).toBe(was.now[0] + 1000);
+    await ok(send("POST", `${A}/reopen`, { reason: "Moved" }));
+    expect(await at(secondEnd)).toEqual(was.second);
+    expect(await at(today)).toEqual(plus(was.now, 1000, 100));
+    await agree(today);
+    await ok(send("POST", `/v1/invoices/${inv.id}/void`, { reason: "Test" }));
+    await ok(send("POST", `/v1/expenses/${parked.id}/void`, { reason: "Test" }));
+
+    // Between two closed days, neither of them open.
+    const toll = await cost(11, second(12), "parking");
+    await ok(send("POST", `${A}/close`, {}), 201);
+    await move(toll, first(12));
+    await ok(send("POST", `${A}/reopen`, { reason: "One" }));
+    await ok(send("POST", `${A}/reopen`, { reason: "Both" }));
+    expect((await at(firstEnd))[1]).toBe(was.first[1] + 11);
+    if (first(1).slice(0, 4) === second(1).slice(0, 4)) {
+      expect((await at(secondEnd))[1]).toBe(was.second[1] + 11);
+    }
+    await ok(send("POST", `/v1/expenses/${toll.id}/void`, { reason: "Test" }));
+    expect(await at(firstEnd)).toEqual(was.first);
+    if (!yearTurned) expect(await at(today)).toEqual(was.now);
+    const twice = await t.db.execute(sql`
+      select source_id, movement from ledger_entry e where kind = 'posted'
+        and not exists (select 1 from ledger_entry r where r.reverses_id = e.id
+          and not exists (select 1 from ledger_entry rr where rr.reverses_id = r.id))
+      group by source_id, movement having count(*) > 1`);
+    expect(twice.rows).toEqual([]);
+  });
+
+  it("agrees when money is applied before the day of what it pays", async () => {
+    const pay = await ok(
+      send("POST", "/v1/payments", {
+        customerId,
+        amount: 70,
+        receivedOn: second(4),
+        method: "check",
+        reference: "early",
+        applications: [],
+      }),
+      201,
+    );
+    const inv = await invoiceFor(70, second(3));
+    const apply = (invoiceId: string) =>
+      ok(
+        send("POST", `/v1/payments/${pay.id}/applications`, {
+          applications: [{ invoiceId, amount: 70, appliedOn: second(4) }],
+        }),
+      );
+    const [application] = (await apply(inv.id)).applications as Rec[];
+    // Taken off it today and put against another as of then: as of a day
+    // between, the payment paid both.
+    await ok(
+      send("POST", `/v1/payments/${pay.id}/applications/${application?.id}/reverse`, { reason: "Wrong one" }),
+    );
+    const right = await invoiceFor(70, second(3));
+    await apply(right.id);
+    expect((await agree(second(20))).get("customer_credit")?.records).toBeLessThan(
+      (await agree(today)).get("customer_credit")?.records as number,
+    );
+    await ok(send("PATCH", `/v1/invoices/${right.id}`, { invoicedOn: today, dueOn: monthsAgo(-2, 1) }));
+    await agree(second(20));
+    // An advance dated after the statement that counts it.
+    const d = await newDriver();
+    const own = await newTruck();
+    await deliveredTrip(d.id, own.id, second(4), 400, 900);
+    const draft = await ok(
+      send("POST", "/v1/settlements", {
+        driverId: d.id,
+        periodStart: second(1),
+        periodEnd: second(7),
+        payDate: second(12),
+      }),
+      201,
+    );
+    await ok(
+      send("POST", "/v1/pay-adjustments", {
+        driverId: d.id,
+        kind: "advance",
+        amount: 50,
+        note: "Cash",
+        occurredOn: second(9),
+        settlementId: draft.id,
+      }),
+      201,
+    );
+    await ok(send("POST", `/v1/settlements/${draft.id}/approve`));
+    await agree(second(8));
+    await agree(second(9));
+    // Paid by a driver nobody named: owed, but on no statement to come.
+    const nobody = await ok(
+      send("POST", "/v1/expenses", {
+        category: "scale",
+        amount: 33,
+        incurredOn: second(5),
+        paidBy: "driver",
+        chargeTo: "fleet",
+      }),
+      201,
+    );
+    const owed = await balance("2050", second(20));
+    await ok(
+      send("POST", `/v1/expenses/${nobody.id}/review`, {
+        decision: "approve",
+        waiveDocuments: { reason: "None" },
+      }),
+    );
+    expect(await balance("2050", second(20))).toBe(owed - 33);
+    await agree(second(20));
+  });
+
+  it("refuses a cursor out of range", async () => {
+    const forged = Buffer.from(JSON.stringify({ n: 3e9 })).toString("base64url");
+    expect((await send("GET", `${A}/entries?cursor=${forged}`)).status).toBe(400);
+  });
+
   it("sets a record it cannot post aside, posts the rest, and refuses to close on it", async () => {
     await t.db.execute(sql`delete from posting_rule where key = 'expense.wash'`);
     const make = async (category: string) => {

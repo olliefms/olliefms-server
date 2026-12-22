@@ -61,6 +61,7 @@ import {
   type EntryRow,
   findBook,
   type LineRow,
+  linesOf,
   loadRules,
   lockLedger,
   type NewEntry,
@@ -444,22 +445,6 @@ async function moveReleases(tx: Tx, book: BookRow, key: RuleKey): Promise<void> 
 // ---- entries ----
 
 export type EntryRecord = EntryRow & { lines: LineRow[]; reversedById: string | null };
-
-export async function linesOf(db: Read, entryIds: string[]): Promise<Map<string, LineRow[]>> {
-  const out = new Map<string, LineRow[]>();
-  if (!entryIds.length) return out;
-  const rows = await db
-    .select()
-    .from(ledgerLine)
-    .where(inArray(ledgerLine.entryId, entryIds))
-    .orderBy(asc(ledgerLine.entryId), asc(ledgerLine.position));
-  for (const l of rows) {
-    const mine = out.get(l.entryId);
-    if (mine) mine.push(l);
-    else out.set(l.entryId, [l]);
-  }
-  return out;
-}
 
 async function whole(db: Read, rows: EntryRow[]): Promise<EntryRecord[]> {
   const ids = rows.map((r) => r.id);

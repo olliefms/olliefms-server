@@ -62,6 +62,24 @@ export async function loadRules(db: Pick<Tx, "select">): Promise<RuleSet> {
   };
 }
 
+// Every line of these entries, in order. The ids go as one parameter, so there
+// may be any number of them.
+export async function linesOf(db: Pick<Tx, "select">, entryIds: string[]): Promise<Map<string, LineRow[]>> {
+  const out = new Map<string, LineRow[]>();
+  if (!entryIds.length) return out;
+  const rows = await db
+    .select()
+    .from(ledgerLine)
+    .where(sql`${ledgerLine.entryId} = any(${sql.param(entryIds)}::uuid[])`)
+    .orderBy(asc(ledgerLine.entryId), asc(ledgerLine.position));
+  for (const l of rows) {
+    const mine = out.get(l.entryId);
+    if (mine) mine.push(l);
+    else out.set(l.entryId, [l]);
+  }
+  return out;
+}
+
 // ---- writing entries ----
 
 export type NewLine = Omit<MovementLine, "rule"> & {
@@ -85,15 +103,20 @@ export async function appendEntries(tx: Tx, entries: NewEntry[]): Promise<EntryR
     .returning({ last: accountingBook.lastEntryNumber });
   if (!book) throw booksNotOpen();
   let number = book.last - entries.length;
-  const rows = await tx
-    .insert(ledgerEntry)
-    .values(
-      entries.map(({ lines: _, ...e }) => {
-        number += 1;
-        return { ...e, number };
-      }),
-    )
-    .returning();
+  const values = entries.map(({ lines: _, ...e }) => {
+    number += 1;
+    return { ...e, number };
+  });
+  // Postgres takes at most 65,535 parameters a statement.
+  const rows: EntryRow[] = [];
+  for (let i = 0; i < values.length; i += 1000) {
+    rows.push(
+      ...(await tx
+        .insert(ledgerEntry)
+        .values(values.slice(i, i + 1000))
+        .returning()),
+    );
+  }
   const lines = entries.flatMap((e, i) =>
     e.lines
       .filter((l) => l.cents !== 0)
@@ -104,7 +127,6 @@ export async function appendEntries(tx: Tx, entries: NewEntry[]): Promise<EntryR
         amount: (cents / 100).toFixed(2),
       })),
   );
-  // Postgres takes at most 65,535 parameters a statement.
   for (let i = 0; i < lines.length; i += 2000) await tx.insert(ledgerLine).values(lines.slice(i, i + 2000));
   return rows;
 }
@@ -197,45 +219,41 @@ async function reconcile(
       ),
     )
     .orderBy(asc(ledgerEntry.number));
-  const lines = live.length
-    ? await tx
-        .select()
-        .from(ledgerLine)
-        .where(
-          inArray(
-            ledgerLine.entryId,
-            live.map((e) => e.id),
-          ),
-        )
-        .orderBy(asc(ledgerLine.entryId), asc(ledgerLine.position))
-    : [];
-  const linesOf = new Map<string, LineRow[]>();
-  for (const l of lines) linesOf.set(l.entryId, [...(linesOf.get(l.entryId) ?? []), l]);
+  const lines = await linesOf(
+    tx,
+    live.map((e) => e.id),
+  );
   const closed = (day: string) => book.closedThrough !== null && day <= book.closedThrough;
   const open = (day: string) => (closed(day) ? dayAfter(book.closedThrough as string) : day);
+  const liveOf = new Map<string, EntryRow[]>();
+  for (const e of live) {
+    const key = `${e.sourceKind}:${e.sourceId}`;
+    liveOf.set(key, [...(liveOf.get(key) ?? []), e]);
+  }
   const out: NewEntry[] = [];
   for (const { ref, movements } of sources) {
-    const posted = new Map(
-      live.filter((e) => e.sourceId === ref.id && e.sourceKind === ref.kind).map((e) => [e.movement, e]),
-    );
+    // Two entries can stand for one movement for a moment, when a reopened
+    // month gives back one whose record has moved since: one stays at most.
+    const standingNow = new Set(liveOf.get(`${ref.kind}:${ref.id}`) ?? []);
     for (const m of movements) {
       const mine = m.lines.filter((l) => l.cents !== 0);
       if (!mine.length) continue;
       if (imbalance(mine)) throw new Error(`${ref.kind} ${ref.id}: ${m.key} does not balance`);
       const signature = signatureOf(mine);
-      const was = posted.get(m.key);
-      if (was) {
-        const sameDay = was.belongsOn === m.on || (closed(was.belongsOn) && closed(m.on));
-        // Rules may have moved since; a closed day keeps the account it had.
-        const sameAccounts =
-          closed(was.belongsOn) ||
-          (linesOf.get(was.id) ?? []).every(
-            (l) => !l.ruleKey || !isRuleKey(l.ruleKey) || rules.accountFor(l.ruleKey, m.on) === l.accountId,
-          );
-        if (was.signature === signature && sameDay && sameAccounts) {
-          posted.delete(m.key);
-          continue;
-        }
+      const kept = [...standingNow].find(
+        (e) =>
+          e.movement === m.key &&
+          e.signature === signature &&
+          e.belongsOn === m.on &&
+          // Rules may have moved since; a closed day keeps the account it had.
+          (closed(e.belongsOn) ||
+            (lines.get(e.id) ?? []).every(
+              (l) => !l.ruleKey || !isRuleKey(l.ruleKey) || rules.accountFor(l.ruleKey, m.on) === l.accountId,
+            )),
+      );
+      if (kept) {
+        standingNow.delete(kept);
+        continue;
       }
       out.push({
         kind: "posted",
@@ -254,7 +272,7 @@ async function reconcile(
       });
     }
     // What is left no longer holds, or was replaced above. Reversals come first.
-    const undo = [...posted.values()].map((e) => reversalOf(e, linesOf.get(e.id) ?? [], open(e.entryOn)));
+    const undo = [...standingNow].map((e) => reversalOf(e, lines.get(e.id) ?? [], open(e.entryOn)));
     if (undo.length) out.unshift(...undo);
   }
   await appendEntries(tx, out);
@@ -270,16 +288,6 @@ export async function postMovements(tx: Tx, book: BookRow, ref: SourceRef, movem
 // back to their own days. What was posted late is undone where it stands, and
 // its records are posted again (AC9).
 export async function redateLate(tx: Tx, book: BookRow): Promise<void> {
-  const lines = async (ids: string[]) => {
-    const rows = await tx
-      .select()
-      .from(ledgerLine)
-      .where(inArray(ledgerLine.entryId, ids))
-      .orderBy(asc(ledgerLine.entryId), asc(ledgerLine.position));
-    const out = new Map<string, LineRow[]>();
-    for (const l of rows) out.set(l.entryId, [...(out.get(l.entryId) ?? []), l]);
-    return out;
-  };
   const firstOpen = book.closedThrough ? dayAfter(book.closedThrough) : FIRST_DAY;
   const refs = new Map<string, SourceRef>();
   // Reversals first: what they undid counts again, and may itself be late.
@@ -305,7 +313,10 @@ export async function redateLate(tx: Tx, book: BookRow): Promise<void> {
       )
       .orderBy(asc(ledgerEntry.number));
     if (!late.length) continue;
-    const own = await lines(late.map((e) => e.id));
+    const own = await linesOf(
+      tx,
+      late.map((e) => e.id),
+    );
     await appendEntries(
       tx,
       late.map((e) => reversalOf(e, own.get(e.id) ?? [], e.entryOn)),
@@ -317,9 +328,12 @@ export async function redateLate(tx: Tx, book: BookRow): Promise<void> {
       });
     }
   }
-  await syncSources(tx, book, [...refs.values()]);
+  const all = [...refs.values()];
+  for (let i = 0; i < all.length; i += BATCH) await syncSources(tx, book, all.slice(i, i + BATCH));
 }
 const FIRST_DAY = "0001-01-01";
+// Records read and posted at a time.
+const BATCH = 200;
 
 // Reads these records and brings the ledger level with them.
 export async function syncSources(tx: Tx, book: BookRow, refs: SourceRef[]): Promise<number> {
@@ -341,7 +355,6 @@ export async function syncSources(tx: Tx, book: BookRow, refs: SourceRef[]): Pro
 
 // ---- the queue ----
 
-const BATCH = 200;
 const RETRY_FAILED_MS = 60 * 60_000;
 
 type Taken = { id: number; sourceKind: string; sourceId: string };
@@ -374,11 +387,12 @@ const refsOf = (rows: Taken[]): SourceRef[] =>
   rows.map((r) => ({ kind: r.sourceKind as SourceKind, id: r.sourceId }));
 
 // Posts every changed record in the caller's transaction, which holds the
-// ledger lock. A record that cannot be posted fails the transaction.
-export async function drainWithin(tx: Tx, book: BookRow): Promise<void> {
-  for (;;) {
+// ledger lock, and says how many. One that cannot be posted fails the transaction.
+export async function drainWithin(tx: Tx, book: BookRow): Promise<number> {
+  for (let done = 0; ; ) {
     const rows = await take(tx, undefined, true);
-    if (!rows.length) return;
+    if (!rows.length) return done;
+    done += rows.length;
     await syncSources(tx, book, refsOf(rows));
   }
 }

@@ -1,6 +1,7 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import type { Tx } from "../db/client.js";
+import { lockForTenant } from "../db/locks.js";
 import {
   accountingBook,
   accountingClose,
@@ -8,10 +9,12 @@ import {
   invoiceLine,
   load,
   loadRateItem,
+  loadStop,
   type RateItemType,
   settlement,
   settlementLine,
   trip,
+  tripStop,
 } from "../db/schema/index.js";
 import { fleetZone } from "../fleet/common.js";
 import { accountingState } from "../http/problems.js";
@@ -31,7 +34,7 @@ import {
   redateLate,
 } from "./post.js";
 import { type Check, checks } from "./reports.js";
-import { bookEvent, lockedBook } from "./store.js";
+import { ACCOUNTING_OPEN_LOCK, bookEvent, lockedBook } from "./store.js";
 
 // Closing a month (AC8, AC9): what was earned and not billed, and what drivers
 // earned and no statement counts yet, is accrued on its last day and taken
@@ -66,6 +69,8 @@ export type UnbilledLine = {
 // `through`, on no invoice dated by then.
 export async function unbilledRevenue(db: Read, book: BookRow, through: string): Promise<UnbilledLine[]> {
   const zone = await fleetZone(db);
+  const from = sql`${dayAfter(book.startsOn, -2)}::timestamptz`;
+  const to = sql`${dayAfter(through, 2)}::timestamptz`;
   const rows = await db
     .select({
       loadId: load.id,
@@ -82,6 +87,11 @@ export async function unbilledRevenue(db: Read, book: BookRow, through: string):
     .where(
       and(
         sql`(${load.cancelledAt} is null or ${load.cancelReason} = 'tonu')`,
+        // Only loads left for delivery in those days are worth a closer look:
+        // the exact day is worked out below.
+        sql`(${load.cancelledAt} between ${from} and ${to} or exists (
+          select 1 from ${loadStop} ls join ${tripStop} ts on ts.load_stop_id = ls.id
+          where ls.load_id = ${load}.id and ls.type = 'delivery' and ts.actual_departure between ${from} and ${to}))`,
         sql`not exists (
           select 1 from ${invoiceLine} il join ${invoice} i on i.id = il.invoice_id
           where il.rate_item_id = ${loadRateItem}.id and i.invoiced_on <= ${through}::date
@@ -90,7 +100,11 @@ export async function unbilledRevenue(db: Read, book: BookRow, through: string):
     )
     .orderBy(load.loadNumber, load.id, loadRateItem.position);
   const live = rows.filter((r) => r.cancelledAt === null && r.kind === "freight");
-  const delivered = await deliveredAtOf(db, [...new Set(live.map((r) => r.loadId))]);
+  const ids = [...new Set(live.map((r) => r.loadId))];
+  const delivered = new Map<string, Date | null>();
+  for (let i = 0; i < ids.length; i += 5000) {
+    for (const [id, at] of await deliveredAtOf(db, ids.slice(i, i + 5000))) delivered.set(id, at);
+  }
   const out: UnbilledLine[] = [];
   for (const r of rows) {
     const at = r.cancelledAt ? (r.type === "tonu" ? r.cancelledAt : null) : (delivered.get(r.loadId) ?? null);
@@ -120,8 +134,8 @@ export type UnsettledTrip = {
   cents: number | null;
 };
 
-// Pay of trips that ended in the books' days up to `through`, on no approved
-// statement whose period ended by then.
+// Pay of trips that ended (delivered counts, completed or not) in the books'
+// days up to `through`, on no approved statement whose period ended by then.
 export async function unsettledPay(db: Read, book: BookRow, through: string): Promise<UnsettledTrip[]> {
   const zone = await fleetZone(db);
   const ended = sql`(coalesce(${trip.cancelledAt}, ${trip.deliveredAt}, ${trip.completedAt}) at time zone ${zone})::date`;
@@ -130,7 +144,7 @@ export async function unsettledPay(db: Read, book: BookRow, through: string): Pr
     .from(trip)
     .where(
       and(
-        sql`(${trip.completedAt} is not null or (${trip.cancelledAt} is not null and ${trip.dispatchedAt} is not null))`,
+        sql`(${trip.completedAt} is not null or ${trip.deliveredAt} is not null or (${trip.cancelledAt} is not null and ${trip.dispatchedAt} is not null))`,
         sql`${ended} between ${book.startsOn}::date and ${through}::date`,
         sql`exists (select 1 from (values (${trip}.driver_id), (${trip}.co_driver_id)) as d(id)
           where d.id is not null and not exists (
@@ -143,7 +157,7 @@ export async function unsettledPay(db: Read, book: BookRow, through: string): Pr
   const ids = rows.map((r) => r.id);
   const settled = await db.execute(sql`
     select l.trip_id, l.driver_id from ${settlementLine} l join ${settlement} s on s.id = l.settlement_id
-    where l.trip_id is not null and s.approved_at is not null and s.period_end <= ${through}::date`);
+    where l.trip_id = any(${sql.param(ids)}::uuid[]) and s.approved_at is not null and s.period_end <= ${through}::date`);
   const done = new Set(
     (settled.rows as Array<Record<string, string>>).map((r) => `${r.trip_id}:${r.driver_id}`),
   );
@@ -152,6 +166,7 @@ export async function unsettledPay(db: Read, book: BookRow, through: string): Pr
       (await db.execute(sql`select id, classification from driver`)).rows as Array<Record<string, string>>
     ).map((r) => [r.id as string, r.classification as string]),
   );
+  const endedOn = new Map(rows.map((r) => [r.id, r.on]));
   const out: UnsettledTrip[] = [];
   for (let i = 0; i < ids.length; i += 500) {
     for (const record of await findTrips(db, ids.slice(i, i + 500))) {
@@ -165,7 +180,7 @@ export async function unsettledPay(db: Read, book: BookRow, through: string): Pr
           driverId: crew.id,
           classification: classes.get(crew.id) ?? "company",
           truckId: record.truckId,
-          endedOn: rows.find((r) => r.id === record.id)?.on ?? through,
+          endedOn: endedOn.get(record.id) ?? through,
           cents: total === null ? null : cents(total),
         });
       }
@@ -173,6 +188,15 @@ export async function unsettledPay(db: Read, book: BookRow, through: string): Pr
   }
   return out.sort((a, b) => a.endedOn.localeCompare(b.endedOn) || a.tripNumber.localeCompare(b.tripNumber));
 }
+
+// What the books' settings accrue; a fleet that bills or settles elsewhere
+// turns that part off, and nothing is worked out for it.
+const earned = async (db: Read, book: BookRow, through: string) => ({
+  unbilled: book.accrueRevenue ? await unbilledRevenue(db, book, through) : [],
+  unpaid: book.accrueDriverPay ? await unsettledPay(db, book, through) : [],
+});
+
+const LINES_AN_ENTRY = 1000;
 
 function accruals(
   book: BookRow,
@@ -212,16 +236,21 @@ function accruals(
     ["revenue", "Delivered and not billed", revenue],
     ["pay", "Driver pay not on a statement", pay],
   ] as const) {
-    if (!lines.length) continue;
-    out.push(
-      { key: `accrue:${key}`, on: through, memo: `${name} at ${through}`, lines },
-      {
-        key: `release:${key}`,
-        on: dayAfter(through),
-        memo: `${name} at ${through}, taken back out`,
-        lines: negated(lines),
-      },
-    );
+    // Two lines a load or trip; an entry holds at most so many.
+    for (let i = 0; i < lines.length; i += LINES_AN_ENTRY) {
+      const part = lines.slice(i, i + LINES_AN_ENTRY);
+      const n = i / LINES_AN_ENTRY + 1;
+      const memo = `${name} at ${through}`;
+      out.push(
+        { key: `accrue:${key}:${n}`, on: through, memo, lines: part },
+        {
+          key: `release:${key}:${n}`,
+          on: dayAfter(through),
+          memo: `${memo}, taken back out`,
+          lines: negated(part),
+        },
+      );
+    }
   }
   return out;
 }
@@ -255,8 +284,8 @@ export function refusal(book: BookRow, through: string, today: string): string |
 
 export async function checklist(db: Read, book: BookRow, through: string, today: string): Promise<Checklist> {
   const posting = await pendingCounts(db);
-  const unbilled = await unbilledRevenue(db, book, through);
-  const unpaid = await unsettledPay(db, book, through);
+  const { unbilled, unpaid } = await earned(db, book, through);
+  const unknown = new Map(unpaid.filter((u) => u.cents === null).map((u) => [u.tripId, u.tripNumber]));
   const count = async (q: ReturnType<typeof sql>) =>
     Number(((await db.execute(q)).rows[0] as { n: string | number } | undefined)?.n ?? 0);
   const no = refusal(book, through, today);
@@ -279,9 +308,7 @@ export async function checklist(db: Read, book: BookRow, through: string, today:
     unsettled: {
       trips: new Set(unpaid.map((u) => u.tripId)).size,
       amount: sum(unpaid),
-      unknown: unpaid
-        .filter((u, i) => u.cents === null && unpaid.findIndex((x) => x.tripId === u.tripId) === i)
-        .map((u) => ({ tripId: u.tripId, tripNumber: u.tripNumber })),
+      unknown: [...unknown].map(([tripId, tripNumber]) => ({ tripId, tripNumber })),
     },
     checks: await checks(db, through),
   };
@@ -309,12 +336,17 @@ export async function closeThrough(
     .values({ through, note: input.note ?? null, closedBy: actor.principalId })
     .returning();
   if (!row) throw new Error("accounting_close insert returned no row");
-  const movements = accruals(
-    book,
-    through,
-    await unbilledRevenue(tx, book, through),
-    await unsettledPay(tx, book, through),
-  );
+  // A record changed while this reads would count as billed here and not be
+  // posted. Its mark comes with it: when one has come, the money records wait
+  // while this reads again (their trigger takes the same lock shared).
+  let movements: Movement[] = [];
+  for (let settled = false; ; settled = true) {
+    const { unbilled, unpaid } = await earned(tx, book, through);
+    movements = accruals(book, through, unbilled, unpaid);
+    if ((await drainWithin(tx, book)) === 0 || settled) break;
+    await lockForTenant(tx, ACCOUNTING_OPEN_LOCK);
+    await drainWithin(tx, book);
+  }
   await postMovements(tx, book, { kind: "accounting_close", id: row.id }, movements);
   await tx.update(accountingBook).set({ closedThrough: through }).where(eq(accountingBook.id, book.id));
   await bookEvent(tx, actor, "closed", book.id, { through, closeId: row.id });

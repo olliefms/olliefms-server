@@ -191,6 +191,8 @@ CREATE TRIGGER ledger_entry_append_only BEFORE UPDATE OR DELETE ON ledger_entry 
 CREATE TRIGGER ledger_entry_no_truncate BEFORE TRUNCATE ON ledger_entry FOR EACH STATEMENT EXECUTE FUNCTION ledger_reject_mutation()--> statement-breakpoint
 CREATE TRIGGER ledger_line_append_only BEFORE UPDATE OR DELETE ON ledger_line FOR EACH ROW EXECUTE FUNCTION ledger_reject_mutation()--> statement-breakpoint
 CREATE TRIGGER ledger_line_no_truncate BEFORE TRUNCATE ON ledger_line FOR EACH STATEMENT EXECUTE FUNCTION ledger_reject_mutation()--> statement-breakpoint
+-- Both checks below run once a row and look one key up: a plan kept from when
+-- the table was small must not read all of it.
 -- Debits equal credits on each basis, checked at commit, when the entry is whole.
 CREATE FUNCTION ledger_entry_balanced() RETURNS trigger AS $$
 DECLARE
@@ -204,7 +206,7 @@ BEGIN
     RAISE EXCEPTION 'ledger entry % does not balance (% lines, accrual %, cash %)', NEW.number, lines, accrual, cash;
   END IF;
   RETURN NULL;
-END $$ LANGUAGE plpgsql--> statement-breakpoint
+END $$ LANGUAGE plpgsql SET enable_seqscan = off--> statement-breakpoint
 CREATE CONSTRAINT TRIGGER ledger_entry_balances AFTER INSERT ON ledger_entry DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ledger_entry_balanced()--> statement-breakpoint
 -- A line belongs to an entry made in the same transaction, so none is added to
 -- an entry already balanced and committed.
@@ -216,7 +218,7 @@ BEGIN
     RAISE EXCEPTION 'ledger lines are added only with their entry';
   END IF;
   RETURN NEW;
-END $$ LANGUAGE plpgsql--> statement-breakpoint
+END $$ LANGUAGE plpgsql SET enable_seqscan = off--> statement-breakpoint
 CREATE TRIGGER ledger_line_with_entry BEFORE INSERT ON ledger_line FOR EACH ROW EXECUTE FUNCTION ledger_line_with_entry()--> statement-breakpoint
 -- Marks a money record for posting, in the transaction that changed it (AC3).
 -- Arguments: the source kind, and the column naming the source. The shared lock

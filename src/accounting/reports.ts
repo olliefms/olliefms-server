@@ -17,7 +17,6 @@ import { payEffectOf } from "../expenses/store.js";
 import { fleetZone } from "../fleet/common.js";
 import { DRIVER_KIND } from "../fleet/kinds.js";
 import { cents } from "../loads/store.js";
-import { creditAsOf, openInvoicesAsOf } from "../receivables/reports.js";
 import type { RuleKey } from "./chart.js";
 import { prorate } from "./movements.js";
 import type { BookRow } from "./post.js";
@@ -178,9 +177,10 @@ async function carriersOf(db: Db, loadIds: string[]): Promise<Map<string, TripSh
         and ((t.cancelled_at is null and ts.skipped_at is null) or t.cancel_reason = 'tonu')
       order by ls.load_id, t.id`);
     const rows = res.rows as Array<Record<string, string | null> & { cancelled: boolean }>;
+    const moved = new Set(rows.filter((r) => !r.cancelled).map((r) => r.load_id));
     for (const r of rows) {
       const id = r.load_id as string;
-      if (r.cancelled && rows.some((x) => x.load_id === id && !x.cancelled)) continue;
+      if (r.cancelled && moved.has(id)) continue;
       out.set(id, [
         ...(out.get(id) ?? []),
         {
@@ -477,8 +477,26 @@ export async function checks(db: Db, asOf: string): Promise<Check[]> {
     cents(((await db.execute(q)).rows[0] as { n: string | null } | undefined)?.n ?? 0);
   const standsThen = (col: SQL) => sql`(${col} is null or ${day(col)} > ${asOf}::date)`;
 
-  const ar = total((await openInvoicesAsOf(db, asOf, "due")).map((i) => cents(i.balance)));
-  const credit = total([...(await creditAsOf(db, asOf)).values()].map((n) => cents(n)));
+  // Money taken off is counted by its own day, even before its invoice's or
+  // payment's, so these can go below zero where aging shows none.
+  const applied = sql`coalesce((select sum(a.amount) from payment_application a
+    where a.applied_on <= ${asOf}::date and ${standsThen(sql.raw("a.reversed_at"))}), 0)`;
+  const ar = await one(sql`
+    select (
+      coalesce((select sum(i.total) from invoice i
+        where i.invoiced_on <= ${asOf}::date and ${standsThen(sql.raw("i.voided_at"))}), 0)
+      - ${applied}
+      - coalesce((select sum(d.amount) from invoice_adjustment d
+          where d.adjusted_on <= ${asOf}::date and ${standsThen(sql.raw("d.reversed_at"))}), 0)
+    )::text as n`);
+  const credit = await one(sql`
+    select (
+      coalesce((select sum(p.amount) from ${payment} p
+        where p.received_on <= ${asOf}::date and ${standsThen(sql.raw("p.voided_at"))}), 0)
+      - ${applied}
+      - coalesce((select sum(r.amount) from payment_refund r
+          where r.refunded_on <= ${asOf}::date and ${standsThen(sql.raw("r.reversed_at"))}), 0)
+    )::text as n`);
   const escrow = await one(
     sql`select sum(amount)::text as n from escrow_entry where occurred_on <= ${asOf}::date`,
   );
@@ -506,14 +524,19 @@ export async function checks(db: Db, asOf: string): Promise<Check[]> {
   const settledBy = (col: string, id: string) => sql`exists (
     select 1 from ${settlementLine} l join ${settlement} s on s.id = l.settlement_id
     where ${sql.raw(`l.${col} = ${id}`)} and s.approved_at is not null and s.period_end <= ${asOf}::date)`;
+  // Made by the day, less counted by a statement by the day; a statement can
+  // count one dated after it.
   const advances = await one(sql`
-    select sum(a.amount)::text as n from ${payAdjustment} a
-    where a.kind = 'advance' and a.voided_at is null and a.occurred_on <= ${asOf}::date
-      and not ${settledBy("adjustment_id", "a.id")}`);
+    select (
+      coalesce(sum(a.amount) filter (where a.occurred_on <= ${asOf}::date), 0)
+      - coalesce(sum(a.amount) filter (where ${settledBy("adjustment_id", "a.id")}), 0)
+    )::text as n from ${payAdjustment} a where a.kind = 'advance' and a.voided_at is null`);
   const open = await db.execute(sql`
-    select x.status, x.paid_by, x.charge_to, x.amount::text as amount, x.approved_amount::text as approved_amount
-    from ${expense} x where x.driver_id is not null and x.status in ('approved', 'rejected')
-      and x.incurred_on <= ${asOf}::date and not ${settledBy("expense_id", "x.id")}`);
+    select * from (
+      select x.status, x.paid_by, x.charge_to, x.amount::text as amount, x.approved_amount::text as approved_amount,
+        (x.incurred_on <= ${asOf}::date)::int - (${settledBy("expense_id", "x.id")})::int as times
+      from ${expense} x where x.driver_id is not null and x.status in ('approved', 'rejected')) y
+    where y.times <> 0`);
   const clearing = total(
     (open.rows as Array<Record<string, string | null>>).map((r) => {
       const effect = payEffectOf({
@@ -523,7 +546,7 @@ export async function checks(db: Db, asOf: string): Promise<Check[]> {
         amount: r.amount,
         approvedAmount: r.approved_amount,
       } as Parameters<typeof payEffectOf>[0]);
-      return effect ? cents(effect.amount) * (effect.kind === "deduct" ? 1 : -1) : 0;
+      return effect ? cents(effect.amount) * (effect.kind === "deduct" ? 1 : -1) * Number(r.times) : 0;
     }),
   );
   const records: Array<[RuleKey, number]> = [

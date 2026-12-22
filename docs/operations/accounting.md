@@ -37,7 +37,9 @@ included.
 
 The `accounting.tick` job (default lane, one job for the instance) runs every
 minute and posts what changed for each tenant. Reports post what is waiting
-before they answer, so they never miss a change just made. With `JOBS=off` on
+before they answer. Each says in `notPosted` how many changed records it leaves
+out: 0, except for a while after a large import or opening, and while a record
+can't be posted. With `JOBS=off` on
 every instance, posting happens only then.
 
 ## Opening the books
@@ -87,14 +89,18 @@ reverse: change the record.
 
 1. `GET /v1/accounting/close` is the checklist for the next month: records
    that could not be posted (these stop the close), expenses to review, draft
-   statements, loads delivered and not billed, trips on no statement, trips
+   statements, loads delivered and not billed, trips delivered and on no
+   statement, trips
    whose pay can't be worked out, and the checks below.
 2. `POST /v1/accounting/close {through?, note?}` closes through the last day of
    a month. It books revenue delivered and not billed (to *Delivered, not
    billed*, 1150) and driver pay earned and on no statement (*Accrued driver
    pay*, 2250) on that day, and takes both back out the next day, when the
    real invoice and statement replace them. This happens on the accrual basis
-   only; the two settings turn it off.
+   only; the two settings turn it off. A fleet that bills or settles outside
+   OllieFMS should turn that one off, or every load ever delivered counts as
+   unbilled. Other changes wait while a close or reopening runs: usually well
+   under a second, longer with thousands of unbilled loads.
 3. From then on nothing is dated in the month. When a record of that month
    changes, the difference is dated the first open day and keeps the day it
    is about (`belongsOn`); `GET /v1/accounting/entries?late=true` lists these.
@@ -105,7 +111,9 @@ record (`GET /v1/accounting/closes`).
 
 Escrow interest, short pays and expenses count on the day given on the record;
 a void counts on the day it was made, in the default terminal's time zone.
-Moving that terminal to another zone does not move what is posted.
+Moving that terminal to another zone moves nothing by itself, but a void near
+midnight may move by a day when its record next changes, and `checks` counts
+it in the new zone at once.
 
 ## Reports
 

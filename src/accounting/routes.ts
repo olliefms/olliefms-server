@@ -188,8 +188,17 @@ const CheckRow = z
   })
   .openapi("AccountingCheck");
 
+const notPosted = z
+  .number()
+  .int()
+  .openapi({
+    description:
+      "Changed records this answer leaves out: waiting after a large import, or not possible to post. " +
+      "GET /v1/accounting/books says which",
+  });
 const Checklist = z
   .object({
+    notPosted,
     through: z.string(),
     blockers: z
       .array(z.string())
@@ -218,6 +227,7 @@ const Amounts = z.array(
 );
 const TrialBalance = z
   .object({
+    notPosted,
     asOf: z.string(),
     basis: z.enum(BOOK_BASES),
     accounts: z.array(
@@ -235,6 +245,7 @@ const TrialBalance = z
   .openapi("TrialBalance");
 const BalanceSheet = z
   .object({
+    notPosted,
     asOf: z.string(),
     basis: z.enum(BOOK_BASES),
     assets: z.object({ accounts: Amounts, total: money }),
@@ -269,6 +280,7 @@ const PlAccounts = z.array(
 );
 const ProfitAndLoss = z
   .object({
+    notPosted,
     from: z.string(),
     to: z.string(),
     basis: z.enum(BOOK_BASES),
@@ -282,6 +294,7 @@ const ProfitAndLoss = z
 
 const AccountLedger = z
   .object({
+    notPosted,
     account: Account,
     from: z.string(),
     to: z.string(),
@@ -845,7 +858,7 @@ const checksRoute = route(
         "each worked out again from its own records on the accrual basis.",
     },
     z.object({ asOf: asOfQuery.shape.asOf }),
-    z.object({ asOf: z.string(), items: z.array(CheckRow) }),
+    z.object({ notPosted, asOf: z.string(), items: z.array(CheckRow) }),
   ),
   READ,
 );
@@ -899,11 +912,12 @@ const exportCsvRoute = route(
   READ,
 );
 
-const numberCursor = z.object({ n: z.number().int().nonnegative() });
+const INT_MAX = 2_147_483_647;
+const numberCursor = z.object({ n: z.number().int().min(0).max(INT_MAX) });
 const ledgerCursor = z.object({
-  on: z.iso.date(),
-  number: z.number().int(),
-  position: z.number().int(),
+  on: day,
+  number: z.number().int().min(0).max(INT_MAX),
+  position: z.number().int().min(0).max(INT_MAX),
 });
 function decoded<T>(schema: z.ZodType<T>, cursor: string | undefined): T | undefined {
   if (cursor === undefined) return undefined;
@@ -949,6 +963,15 @@ export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     await drain(db, 10);
     return (await findBook(db)) ?? book;
   };
+  // A report reads the books at one moment, however many queries it takes.
+  const reading = <T extends object>(fn: (tx: Tx) => Promise<T>): Promise<T & { notPosted: number }> =>
+    db.transaction(
+      async (tx) => {
+        const { waiting, failed } = await pendingCounts(tx);
+        return { notPosted: waiting + failed, ...(await fn(tx)) };
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
   const today = () => fleetToday(db, new Date());
   const booksView = async (tx: Pick<Tx, "select">, book: BookRow) => ({
     ...presentBook(book),
@@ -1008,18 +1031,21 @@ export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     if (from > to) throw outOfOrder();
     const basis = q.basis ?? book.basis;
     const after: LedgerCursor | undefined = decoded(ledgerCursor, q.cursor);
-    const { openingBalance, rows } = await accountLedger(db, book, account, {
-      from,
-      to,
-      basis,
-      limit: q.limit,
-      after,
-    });
+    const { openingBalance, rows, notPosted } = await reading((tx) =>
+      accountLedger(tx, book, account, {
+        from,
+        to,
+        basis,
+        limit: q.limit,
+        after,
+      }),
+    );
     const more = rows.length > q.limit;
     const shown = rows.slice(0, q.limit);
     const last = shown.at(-1);
     return c.json(
       {
+        notPosted,
         account: presentAccount(account),
         from,
         to,
@@ -1091,7 +1117,8 @@ export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
   app.openapi(checklistRoute, async (c) => {
     const book = await current();
     const through = c.req.valid("query").through ?? nextClose(book);
-    return c.json(await checklist(db, book, through, await today()), 200);
+    const now = await today();
+    return c.json(await reading((tx) => checklist(tx, book, through, now)), 200);
   });
   app.openapi(closeRoute, async (c) => {
     // What is waiting posts first, outside the close, so a long queue does not
@@ -1115,12 +1142,14 @@ export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
   app.openapi(trialBalanceRoute, async (c) => {
     const book = await current();
     const q = c.req.valid("query");
-    return c.json(await trialBalance(db, book, q.asOf ?? (await today()), q.basis ?? book.basis), 200);
+    const asOf = q.asOf ?? (await today());
+    return c.json(await reading((tx) => trialBalance(tx, book, asOf, q.basis ?? book.basis)), 200);
   });
   app.openapi(balanceSheetRoute, async (c) => {
     const book = await current();
     const q = c.req.valid("query");
-    return c.json(await balanceSheet(db, book, q.asOf ?? (await today()), q.basis ?? book.basis), 200);
+    const asOf = q.asOf ?? (await today());
+    return c.json(await reading((tx) => balanceSheet(tx, book, asOf, q.basis ?? book.basis)), 200);
   });
   app.openapi(plRoute, async (c) => {
     const book = await current();
@@ -1128,7 +1157,9 @@ export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
     const to = q.to ?? (await today());
     const from = q.from ?? fiscalYearStart(to, book.fiscalYearStartMonth);
     if (from > to) throw outOfOrder();
-    const body = await profitAndLoss(db, { from, to, basis: q.basis ?? book.basis, groupBy: q.groupBy });
+    const body = await reading((tx) =>
+      profitAndLoss(tx, { from, to, basis: q.basis ?? book.basis, groupBy: q.groupBy }),
+    );
     return c.json(body, 200);
   });
   app.openapi(checksRoute, async (c) => {
@@ -1139,7 +1170,7 @@ export function mountAccountingRoutes(app: OpenAPIHono<PrincipalEnv>, deps: AppD
         errors: [{ path: "asOf", message: `the books start on ${book.startsOn}` }],
       });
     }
-    return c.json({ asOf, items: await checks(db, asOf) }, 200);
+    return c.json(await reading(async (tx) => ({ asOf, items: await checks(tx, asOf) })), 200);
   });
 
   app.openapi(exportRoute, async (c) => {

@@ -14410,6 +14410,10 @@
       "AccountLedger": {
         "type": "object",
         "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
           "account": {
             "$ref": "#/components/schemas/LedgerAccount"
           },
@@ -14523,7 +14527,7 @@
             "type": ["string", "null"]
           }
         },
-        "required": ["account", "from", "to", "basis", "openingBalance", "items", "nextCursor"]
+        "required": ["notPosted", "account", "from", "to", "basis", "openingBalance", "items", "nextCursor"]
       },
       "PostingRule": {
         "type": "object",
@@ -14795,6 +14799,10 @@
       "AccountingCloseChecklist": {
         "type": "object",
         "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
           "through": {
             "type": "string"
           },
@@ -14873,6 +14881,7 @@
           }
         },
         "required": [
+          "notPosted",
           "through",
           "blockers",
           "posting",
@@ -14984,6 +14993,10 @@
       "TrialBalance": {
         "type": "object",
         "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
           "asOf": {
             "type": "string"
           },
@@ -15032,11 +15045,15 @@
             "required": ["debit", "credit"]
           }
         },
-        "required": ["asOf", "basis", "accounts", "totals"]
+        "required": ["notPosted", "asOf", "basis", "accounts", "totals"]
       },
       "BalanceSheet": {
         "type": "object",
         "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
           "asOf": {
             "type": "string"
           },
@@ -15142,11 +15159,15 @@
             "type": "number"
           }
         },
-        "required": ["asOf", "basis", "assets", "liabilities", "equity", "liabilitiesAndEquity"]
+        "required": ["notPosted", "asOf", "basis", "assets", "liabilities", "equity", "liabilitiesAndEquity"]
       },
       "ProfitAndLoss": {
         "type": "object",
         "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
           "from": {
             "type": "string"
           },
@@ -15327,7 +15348,7 @@
             ]
           }
         },
-        "required": ["from", "to", "basis", "groupBy", "income", "expenses", "groups", "total"]
+        "required": ["notPosted", "from", "to", "basis", "groupBy", "income", "expenses", "groups", "total"]
       },
       "LedgerExport": {
         "type": "object",
@@ -77064,6 +77085,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "notPosted": {
+                      "type": "integer",
+                      "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+                    },
                     "asOf": {
                       "type": "string"
                     },
@@ -77074,7 +77099,7 @@
                       }
                     }
                   },
-                  "required": ["asOf", "items"]
+                  "required": ["notPosted", "asOf", "items"]
                 }
               }
             }

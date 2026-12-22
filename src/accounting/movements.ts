@@ -199,6 +199,18 @@ const payments: Loader = async (db, ids, dayOf) => {
         .where(inArray(invoiceLine.invoiceId, invoiceIds))
         .orderBy(invoiceLine.invoiceId, invoiceLine.position)
     : [];
+  // Each invoice's applications before one of these, whoever paid: its lines
+  // are paid off together, to the cent, over all of them.
+  const everApplied = invoiceIds.length
+    ? await db
+        .select({
+          id: paymentApplication.id,
+          invoiceId: paymentApplication.invoiceId,
+          amount: paymentApplication.amount,
+        })
+        .from(paymentApplication)
+        .where(inArray(paymentApplication.invoiceId, invoiceIds))
+    : [];
   const factors = await factorsOf(
     db,
     apps
@@ -235,10 +247,12 @@ const payments: Loader = async (db, ids, dayOf) => {
     for (const a of mine) {
       const n = cents(a.amount);
       const billed = lines.filter((l) => l.invoiceId === a.invoiceId);
-      const shares = prorate(
-        n,
-        billed.map((l) => cents(l.amount)),
-      );
+      const weights = billed.map((l) => cents(l.amount));
+      const earlier = everApplied
+        .filter((x) => x.invoiceId === a.invoiceId && x.id < a.id)
+        .reduce((sum, x) => sum + cents(x.amount), 0);
+      const paidBefore = prorate(earlier, weights);
+      const shares = prorate(earlier + n, weights).map((x, i) => x - (paidBefore[i] as number));
       const applied: MovementLine[] = [
         { rule: "customer_credit", cents: n, basis: "both", customerId },
         { rule: "ar", cents: -n, basis: "accrual", customerId },
@@ -370,6 +384,13 @@ const expenses: Loader = async (db, ids) => {
         { rule: category, cents: fleet, basis: "both", ...dims },
         { rule: "driver_clearing", cents: total - fleet, basis: "both", ...dims },
         { rule: "company_paid", cents: -total, basis: "both", ...dims },
+      );
+    } else if (e.chargeTo === "fleet" && e.driverId === null) {
+      // Whoever paid it, no statement will pay them back: it is owed like a
+      // purchase on account.
+      lines.push(
+        { rule: category, cents: approved, basis: "both", ...dims },
+        { rule: "company_paid", cents: -approved, basis: "both", ...dims },
       );
     } else if (e.chargeTo === "fleet") {
       lines.push(

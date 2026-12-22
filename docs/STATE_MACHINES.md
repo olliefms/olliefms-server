@@ -725,7 +725,7 @@ A principal status change on a service principal judges its caller against the c
 | any | boot with `IDP_DCR=on` | same | `scopes` narrowed to what is allowed now; one `idp dcr narrow` audit row when any changed |
 | any | `idp client disable`, `enable`, `remove` (CLI or HTTP) | as for any client | the admin's cleanup |
 
-Every redirect and post-logout URI of a dynamic client is on one host and port (the loopback names, any port, are one); the sign-in page's continuation is gated like authorize; authorize refuses, with a page, a dynamic row that is not. Until the signed-in user has a consent row for a dynamic client, authorize, the consent page's Deny, the denied page and end-session never send the browser to its addresses: errors (`prompt=none` included) are our error page, and end-session goes to its post-logout address only with its ID token as the hint. A dynamic client's URIs are never updated. Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket; `RATE_LIMIT=off` removes it and leaves the database caps.
+Every redirect and post-logout URI of a dynamic client is on one host and port (the loopback names, any port, are one); the sign-in page's continuation is gated like authorize; authorize refuses, with a page, a dynamic row that is not. Until the signed-in user has a consent row for a dynamic client, authorize, the consent page's Deny, the denied page and end-session never send the browser to its addresses: errors (`prompt=none` included) are our error page, and end-session goes to its post-logout address only with its ID token as the hint and the session that token names. A dynamic client's URIs are never updated. Turning `IDP_DCR` off stops registration only. The register bucket is per process, 5 an hour with a burst of 2, keyed by client network; every request with no usable network shares one bucket; `RATE_LIMIT=off` removes it and leaves the database caps.
 
 ### Refresh family
 
@@ -798,7 +798,8 @@ RP-initiated logout (`src/idp/pages.ts`). Nothing is ended without the browser's
 | An `id_token_hint` that is not this issuer's ID token by signature, issuer and a single audience (an access token, tampered, another issuer), or a `client_id` that is not its audience | 400 page, nothing ended |
 | A valid hint, unexpired, naming (`sid`, `sub`) the session the browser's own cookie carries | forwarded to the plugin, which ends that session; 303 to a registered `post_logout_redirect_uri` (with `state`), else a signed-out page |
 | A valid hint that has expired, naming the browser's own session | the confirmation page (OpenID RP-Initiated Logout §4 accepts an expired hint) |
-| A valid hint, expired or not, with no IdP cookie, or naming another session than the cookie's | 400 page, nothing ended |
+| A valid hint, expired or not, naming another session than the cookie's, or a session that still lives with no IdP cookie | 400 page, nothing ended |
+| A valid hint, expired or not, whose session has ended, with no IdP session in the browser | 303 to a registered `post_logout_redirect_uri` (with `state`), else a signed-out page; a dynamic client's address never, since nothing ties the hint to this browser |
 | No hint, with an IdP session | the confirmation page |
 | No hint, no IdP session | 303 to a registered `post_logout_redirect_uri` of an enabled client allowed to end sessions, else a signed-out page; nothing to end |
 | A session that is not an IdP session under the IdP cookie (none exists since migration `0029`) | 400 page, cookie cleared, nothing ended |

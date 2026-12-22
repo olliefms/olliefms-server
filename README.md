@@ -1255,9 +1255,12 @@ token, and `/v1` never reads a cookie. Signing a user out everywhere
 RP-initiated logout ends only the session of the browser asking. With an
 unexpired `id_token_hint` naming that browser's own IdP session it signs out at
 once. Otherwise (no hint, or an expired one for that same session) the server
-asks on a confirmation page first. A hint for another session, or a hint with
-no session cookie, is refused and ends nothing. Afterwards the browser goes to
-the `post_logout_redirect_uri` if the client registered it.
+asks on a confirmation page first. A hint for another session, or for a
+live session whose cookie the browser did not send, is refused and ends nothing.
+A hint whose session has already ended (an app that renews its tokens can
+outlive the 30 days) has nothing left to end. Afterwards the browser goes to
+the `post_logout_redirect_uri` if the client registered it; a client that registered
+itself gets that only when a session was ended.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

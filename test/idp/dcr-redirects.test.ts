@@ -264,6 +264,10 @@ describe("D2: no redirect to a dynamic client before consent", () => {
     const query = new URLSearchParams({ id_token_hint: hint, post_logout_redirect_uri: BYE, state: "s" });
     const out = await get(`/idp/oauth2/end-session?${query}`, cookie);
     expect(sendsTo(out, "one.example.com")).toBe(true);
+    // The same link in a browser with no session: anyone could have sent it.
+    const later = await get(`/idp/oauth2/end-session?${query}`);
+    expect(later.status).toBe(200);
+    expect(sendsTo(later, "one.example.com")).toBe(false);
   });
 });
 

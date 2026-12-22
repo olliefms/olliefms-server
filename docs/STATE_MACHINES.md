@@ -1480,7 +1480,7 @@ Invariants:
 
 - **E1.** No message is sent inside a request or a transaction: only the `email.send` job sends, after the queueing transaction commits.
 - **E2.** A message's body lives only while it is `queued`; every finished state has `body_text` and `body_html` null.
-- **E3.** A tenant's own SMTP host is resolved and refused when any address is private or reserved, and the connection goes to the address checked (as webhooks, section 32); its port is 25, 465, 587 or 2525 with TLS. Its password is AES-256-GCM ciphertext bound to the tenant (`src/email/settings.ts`), never returned, logged or audited.
+- **E3.** A tenant's own SMTP host is resolved and refused when any address is private or reserved, and the connection goes to the address checked (as webhooks, section 32); its port is 25, 465, 587 or 2525 with TLS. Its password is AES-256-GCM ciphertext bound to the tenant (`src/email/settings.ts`), never returned, logged or audited, and kept only for the host and user it was given for: a change of either without a password is refused (409 `smtp-password-required`).
 - **E4.** An address on the tenant's suppression list (`email_suppression`, lowercase, unique per tenant) gets no message until someone removes it.
 - **E5.** Only a tenant's own `system:admin` changes its SMTP server, brand or suppressions over the API, each audited; the operator's CLI works in one tenant (`--tenant`).
 

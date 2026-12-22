@@ -14161,6 +14161,1239 @@
         "required": ["reason"],
         "additionalProperties": false
       },
+      "AccountingBooks": {
+        "type": "object",
+        "properties": {
+          "startsOn": {
+            "type": "string",
+            "description": "The first day the books cover"
+          },
+          "fiscalYearStartMonth": {
+            "type": "integer"
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"],
+            "description": "What reports use when not asked for one"
+          },
+          "accrueRevenue": {
+            "type": "boolean"
+          },
+          "accrueDriverPay": {
+            "type": "boolean"
+          },
+          "closedThrough": {
+            "type": ["string", "null"]
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "posting": {
+            "type": "object",
+            "properties": {
+              "waiting": {
+                "type": "integer",
+                "description": "Changed records not posted yet"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "failures": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["kind", "id"]
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": ["source", "error", "at"]
+                }
+              }
+            },
+            "required": ["waiting", "failed", "failures"],
+            "description": "Failed ones are tried again every hour, and whenever their record changes"
+          }
+        },
+        "required": [
+          "startsOn",
+          "fiscalYearStartMonth",
+          "basis",
+          "accrueRevenue",
+          "accrueDriverPay",
+          "closedThrough",
+          "createdBy",
+          "createdAt",
+          "updatedAt",
+          "posting"
+        ]
+      },
+      "AccountingBooksOpen": {
+        "type": "object",
+        "properties": {
+          "startsOn": {
+            "type": "string",
+            "format": "date",
+            "description": "What happened before it only makes opening balances, dated the day before. Usually the first day of a fiscal year or month"
+          },
+          "fiscalYearStartMonth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"]
+          },
+          "accrueRevenue": {
+            "type": "boolean",
+            "description": "Closing accrues revenue not billed yet"
+          },
+          "accrueDriverPay": {
+            "type": "boolean",
+            "description": "Closing accrues driver pay not settled yet"
+          }
+        },
+        "required": ["startsOn"],
+        "additionalProperties": false
+      },
+      "AccountingBooksPatch": {
+        "type": "object",
+        "properties": {
+          "startsOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "fiscalYearStartMonth": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"]
+          },
+          "accrueRevenue": {
+            "type": "boolean",
+            "description": "Closing accrues revenue not billed yet"
+          },
+          "accrueDriverPay": {
+            "type": "boolean",
+            "description": "Closing accrues driver pay not settled yet"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LedgerAccount": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["asset", "liability", "equity", "income", "expense"]
+          },
+          "description": {
+            "type": ["string", "null"]
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "controlledBy": {
+            "type": ["string", "null"],
+            "description": "The records this account follows; only the server posts to it. Null: an ordinary account"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "name",
+          "type",
+          "description",
+          "archived",
+          "controlledBy",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "LedgerAccountCreate": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,19}$",
+            "example": "5200"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "type": {
+            "type": "string",
+            "enum": ["asset", "liability", "equity", "income", "expense"]
+          },
+          "description": {
+            "type": ["string", "null"],
+            "maxLength": 500
+          }
+        },
+        "required": ["number", "name", "type"],
+        "additionalProperties": false
+      },
+      "LedgerAccountPatch": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,19}$",
+            "example": "5200"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "type": {
+            "type": "string",
+            "enum": ["asset", "liability", "equity", "income", "expense"]
+          },
+          "description": {
+            "type": ["string", "null"],
+            "maxLength": 500
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AccountLedger": {
+        "type": "object",
+        "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
+          "account": {
+            "$ref": "#/components/schemas/LedgerAccount"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"]
+          },
+          "openingBalance": {
+            "type": "number",
+            "description": "Before from"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "entryId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "integer"
+                },
+                "entryOn": {
+                  "type": "string"
+                },
+                "belongsOn": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "memo": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": ["string", "null"]
+                },
+                "source": {
+                  "type": ["object", "null"],
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["kind", "id"]
+                },
+                "debit": {
+                  "type": "number"
+                },
+                "credit": {
+                  "type": "number"
+                },
+                "balance": {
+                  "type": "number",
+                  "description": "After this line"
+                },
+                "customerId": {
+                  "type": ["string", "null"]
+                },
+                "driverId": {
+                  "type": ["string", "null"]
+                },
+                "truckId": {
+                  "type": ["string", "null"]
+                },
+                "trailerId": {
+                  "type": ["string", "null"]
+                },
+                "tripId": {
+                  "type": ["string", "null"]
+                },
+                "loadId": {
+                  "type": ["string", "null"]
+                },
+                "factorId": {
+                  "type": ["string", "null"]
+                }
+              },
+              "required": [
+                "entryId",
+                "number",
+                "entryOn",
+                "belongsOn",
+                "kind",
+                "memo",
+                "description",
+                "source",
+                "debit",
+                "credit",
+                "balance",
+                "customerId",
+                "driverId",
+                "truckId",
+                "trailerId",
+                "tripId",
+                "loadId",
+                "factorId"
+              ]
+            }
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["notPosted", "account", "from", "to", "basis", "openingBalance", "items", "nextCursor"]
+      },
+      "PostingRule": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "fixed": {
+            "type": "boolean",
+            "description": "Can't be pointed at another account"
+          },
+          "from": {
+            "type": ["string", "null"],
+            "description": "Null: from the beginning"
+          },
+          "accountId": {
+            "type": "string"
+          }
+        },
+        "required": ["key", "label", "fixed", "from", "accountId"]
+      },
+      "PostingRuleSet": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "Left out: from the beginning, or from the first open day once a month is closed"
+          }
+        },
+        "required": ["accountId"],
+        "additionalProperties": false
+      },
+      "LedgerEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["posted", "manual", "reversal"],
+            "description": "posted: from a record. manual: written by a person. reversal: undoes reversesId"
+          },
+          "entryOn": {
+            "type": "string",
+            "description": "The day it counts in the books"
+          },
+          "belongsOn": {
+            "type": "string",
+            "description": "The day it is about; earlier when that month was closed"
+          },
+          "memo": {
+            "type": "string"
+          },
+          "source": {
+            "type": ["object", "null"],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "description": "The record it was posted from; null when written by hand"
+          },
+          "reversesId": {
+            "type": ["string", "null"]
+          },
+          "reversedById": {
+            "type": ["string", "null"]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "accountId": {
+                  "type": "string"
+                },
+                "debit": {
+                  "type": "number"
+                },
+                "credit": {
+                  "type": "number"
+                },
+                "basis": {
+                  "type": "string",
+                  "enum": ["both", "accrual", "cash"],
+                  "description": "The basis it counts on, or both"
+                },
+                "rule": {
+                  "type": ["string", "null"]
+                },
+                "description": {
+                  "type": ["string", "null"]
+                },
+                "customerId": {
+                  "type": ["string", "null"]
+                },
+                "driverId": {
+                  "type": ["string", "null"]
+                },
+                "truckId": {
+                  "type": ["string", "null"]
+                },
+                "trailerId": {
+                  "type": ["string", "null"]
+                },
+                "tripId": {
+                  "type": ["string", "null"]
+                },
+                "loadId": {
+                  "type": ["string", "null"]
+                },
+                "factorId": {
+                  "type": ["string", "null"]
+                }
+              },
+              "required": [
+                "accountId",
+                "debit",
+                "credit",
+                "basis",
+                "rule",
+                "description",
+                "customerId",
+                "driverId",
+                "truckId",
+                "trailerId",
+                "tripId",
+                "loadId",
+                "factorId"
+              ]
+            }
+          },
+          "createdBy": {
+            "type": ["string", "null"],
+            "description": "Null: posted by the server"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "kind",
+          "entryOn",
+          "belongsOn",
+          "memo",
+          "source",
+          "reversesId",
+          "reversedById",
+          "lines",
+          "createdBy",
+          "createdAt"
+        ]
+      },
+      "LedgerEntryCreate": {
+        "type": "object",
+        "properties": {
+          "entryOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "memo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["both", "accrual", "cash"],
+            "default": "both",
+            "description": "accrual or cash for an entry that belongs to only one of them"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "accountId": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                },
+                "debit": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 999999999
+                },
+                "credit": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 999999999
+                },
+                "description": {
+                  "type": ["string", "null"],
+                  "maxLength": 500
+                },
+                "customerId": {
+                  "type": ["string", "null"],
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                },
+                "driverId": {
+                  "type": ["string", "null"],
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                },
+                "truckId": {
+                  "type": ["string", "null"],
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                },
+                "trailerId": {
+                  "type": ["string", "null"],
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                },
+                "tripId": {
+                  "type": ["string", "null"],
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                },
+                "loadId": {
+                  "type": ["string", "null"],
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                },
+                "factorId": {
+                  "type": ["string", "null"],
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+                }
+              },
+              "required": ["accountId"],
+              "additionalProperties": false
+            },
+            "minItems": 2,
+            "maxItems": 500
+          }
+        },
+        "required": ["entryOn", "memo", "lines"],
+        "additionalProperties": false
+      },
+      "LedgerEntryReverse": {
+        "type": "object",
+        "properties": {
+          "entryOn": {
+            "type": "string",
+            "format": "date",
+            "description": "Left out: the entry's own day, or the first open day"
+          },
+          "memo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "AccountingCloseChecklist": {
+        "type": "object",
+        "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
+          "through": {
+            "type": "string"
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What stops the close; empty when it can go ahead"
+          },
+          "posting": {
+            "type": "object",
+            "properties": {
+              "waiting": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              }
+            },
+            "required": ["waiting", "failed"]
+          },
+          "expensesToReview": {
+            "type": "integer"
+          },
+          "draftStatements": {
+            "type": "integer"
+          },
+          "unbilled": {
+            "type": "object",
+            "properties": {
+              "loads": {
+                "type": "integer"
+              },
+              "amount": {
+                "type": "number"
+              }
+            },
+            "required": ["loads", "amount"],
+            "description": "Delivered and on no invoice by then: accrued by the close"
+          },
+          "unsettled": {
+            "type": "object",
+            "properties": {
+              "trips": {
+                "type": "integer"
+              },
+              "amount": {
+                "type": "number"
+              },
+              "unknown": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tripId": {
+                      "type": "string"
+                    },
+                    "tripNumber": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["tripId", "tripNumber"]
+                },
+                "description": "Trips whose pay can't be worked out, which are not accrued"
+              }
+            },
+            "required": ["trips", "amount", "unknown"],
+            "description": "Driver pay earned and on no statement by then: accrued by the close"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountingCheck"
+            }
+          }
+        },
+        "required": [
+          "notPosted",
+          "through",
+          "blockers",
+          "posting",
+          "expensesToReview",
+          "draftStatements",
+          "unbilled",
+          "unsettled",
+          "checks"
+        ]
+      },
+      "AccountingCheck": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string"
+          },
+          "accountId": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "records": {
+            "type": "number",
+            "description": "What the records themselves add up to on that day"
+          },
+          "ledger": {
+            "type": "number"
+          },
+          "difference": {
+            "type": "number",
+            "description": "0 when they agree"
+          },
+          "postedLater": {
+            "type": "number",
+            "description": "The part of ledger dated after asOf, because the month was closed when it changed"
+          }
+        },
+        "required": ["rule", "accountId", "number", "name", "records", "ledger", "difference", "postedLater"]
+      },
+      "AccountingClose": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "through": {
+            "type": "string"
+          },
+          "note": {
+            "type": ["string", "null"]
+          },
+          "closedBy": {
+            "type": "string"
+          },
+          "closedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reopened": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string"
+              }
+            },
+            "required": ["reason", "at", "by"]
+          }
+        },
+        "required": ["id", "through", "note", "closedBy", "closedAt", "reopened"]
+      },
+      "AccountingCloseCreate": {
+        "type": "object",
+        "properties": {
+          "through": {
+            "type": "string",
+            "format": "date",
+            "description": "The last day of a month; left out: the next one to close"
+          },
+          "note": {
+            "type": ["string", "null"],
+            "maxLength": 1000
+          }
+        },
+        "additionalProperties": false
+      },
+      "AccountingReopen": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": ["reason"],
+        "additionalProperties": false
+      },
+      "TrialBalance": {
+        "type": "object",
+        "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
+          "asOf": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"]
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "accountId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["asset", "liability", "equity", "income", "expense"]
+                },
+                "debit": {
+                  "type": "number"
+                },
+                "credit": {
+                  "type": "number"
+                }
+              },
+              "required": ["accountId", "number", "name", "type", "debit", "credit"]
+            }
+          },
+          "totals": {
+            "type": "object",
+            "properties": {
+              "debit": {
+                "type": "number"
+              },
+              "credit": {
+                "type": "number"
+              }
+            },
+            "required": ["debit", "credit"]
+          }
+        },
+        "required": ["notPosted", "asOf", "basis", "accounts", "totals"]
+      },
+      "BalanceSheet": {
+        "type": "object",
+        "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
+          "asOf": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"]
+          },
+          "assets": {
+            "type": "object",
+            "properties": {
+              "accounts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "accountId": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "amount": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["accountId", "number", "name", "amount"]
+                }
+              },
+              "total": {
+                "type": "number"
+              }
+            },
+            "required": ["accounts", "total"]
+          },
+          "liabilities": {
+            "type": "object",
+            "properties": {
+              "accounts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "accountId": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "amount": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["accountId", "number", "name", "amount"]
+                }
+              },
+              "total": {
+                "type": "number"
+              }
+            },
+            "required": ["accounts", "total"]
+          },
+          "equity": {
+            "type": "object",
+            "properties": {
+              "accounts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "accountId": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "amount": {
+                      "type": "number"
+                    }
+                  },
+                  "required": ["accountId", "number", "name", "amount"]
+                }
+              },
+              "currentEarnings": {
+                "type": "number",
+                "description": "This fiscal year's profit so far"
+              },
+              "total": {
+                "type": "number"
+              }
+            },
+            "required": ["accounts", "currentEarnings", "total"]
+          },
+          "liabilitiesAndEquity": {
+            "type": "number"
+          }
+        },
+        "required": ["notPosted", "asOf", "basis", "assets", "liabilities", "equity", "liabilitiesAndEquity"]
+      },
+      "ProfitAndLoss": {
+        "type": "object",
+        "properties": {
+          "notPosted": {
+            "type": "integer",
+            "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"]
+          },
+          "groupBy": {
+            "type": "string",
+            "enum": ["none", "month", "customer", "truck", "driver"]
+          },
+          "income": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "accountId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "by": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": ["string", "null"]
+                      },
+                      "amount": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["key", "amount"]
+                  }
+                }
+              },
+              "required": ["accountId", "number", "name", "amount"]
+            }
+          },
+          "expenses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "accountId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "number"
+                },
+                "by": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": ["string", "null"]
+                      },
+                      "amount": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["key", "amount"]
+                  }
+                }
+              },
+              "required": ["accountId", "number", "name", "amount"]
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": ["string", "null"],
+                  "description": "The month, or the record's id; null: not told apart"
+                },
+                "name": {
+                  "type": ["string", "null"]
+                },
+                "income": {
+                  "type": "number"
+                },
+                "expenses": {
+                  "type": "number"
+                },
+                "net": {
+                  "type": "number"
+                },
+                "miles": {
+                  "type": ["number", "null"],
+                  "description": "Loaded and empty miles of trips that ended then"
+                },
+                "incomePerMile": {
+                  "type": ["number", "null"]
+                },
+                "expensesPerMile": {
+                  "type": ["number", "null"]
+                },
+                "netPerMile": {
+                  "type": ["number", "null"]
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "income",
+                "expenses",
+                "net",
+                "miles",
+                "incomePerMile",
+                "expensesPerMile",
+                "netPerMile"
+              ]
+            }
+          },
+          "total": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": ["string", "null"],
+                "description": "The month, or the record's id; null: not told apart"
+              },
+              "name": {
+                "type": ["string", "null"]
+              },
+              "income": {
+                "type": "number"
+              },
+              "expenses": {
+                "type": "number"
+              },
+              "net": {
+                "type": "number"
+              },
+              "miles": {
+                "type": ["number", "null"],
+                "description": "Loaded and empty miles of trips that ended then"
+              },
+              "incomePerMile": {
+                "type": ["number", "null"]
+              },
+              "expensesPerMile": {
+                "type": ["number", "null"]
+              },
+              "netPerMile": {
+                "type": ["number", "null"]
+              }
+            },
+            "required": [
+              "key",
+              "name",
+              "income",
+              "expenses",
+              "net",
+              "miles",
+              "incomePerMile",
+              "expensesPerMile",
+              "netPerMile"
+            ]
+          }
+        },
+        "required": ["notPosted", "from", "to", "basis", "groupBy", "income", "expenses", "groups", "total"]
+      },
+      "LedgerExport": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "through": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"]
+          },
+          "entryCount": {
+            "type": "integer"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["id", "number", "through", "basis", "entryCount", "createdBy", "createdAt"]
+      },
+      "LedgerExportCreate": {
+        "type": "object",
+        "properties": {
+          "through": {
+            "type": "string",
+            "format": "date"
+          },
+          "basis": {
+            "type": "string",
+            "enum": ["accrual", "cash"]
+          }
+        },
+        "required": ["through"],
+        "additionalProperties": false
+      },
       "Trip": {
         "type": "object",
         "properties": {
@@ -71821,6 +73054,4705 @@
           }
         ],
         "x-required-scopes": ["olliefms:scale-tickets:write", "olliefms:scale-tickets:write:self"]
+      }
+    },
+    "/v1/accounting/books": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.getBooks",
+        "summary": "The books' settings, how far they are closed and what is waiting to post",
+        "responses": {
+          "200": {
+            "description": "The books",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingBooks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      },
+      "post": {
+        "tags": ["accounting"],
+        "operationId": "accounting.openBooks",
+        "summary": "Open the books",
+        "description": "Makes a chart of accounts for trucking and its posting rules, then posts every invoice, payment, expense, driver statement, advance, escrow and factoring entry there is, and each one from now on. Done once; the first posting goes on in the background. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountingBooksOpen"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Open",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingBooks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are open already (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      },
+      "patch": {
+        "tags": ["accounting"],
+        "operationId": "accounting.updateBooks",
+        "summary": "Change the books' settings",
+        "description": "startsOn moves only while no month is closed; everything is posted again for it. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountingBooksPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingBooks"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or startsOn can't move (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      }
+    },
+    "/v1/accounting/accounts": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.listAccounts",
+        "summary": "The chart of accounts, by number",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["false", "true", "any"],
+              "default": "false",
+              "description": "false (the default): active only; true: archived only; any: both"
+            },
+            "required": false,
+            "description": "false (the default): active only; true: archived only; any: both",
+            "name": "archived",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Accounts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LedgerAccount"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      },
+      "post": {
+        "tags": ["accounting"],
+        "operationId": "accounting.createAccount",
+        "summary": "Add an account",
+        "description": "Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LedgerAccountCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or another account has the number (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      }
+    },
+    "/v1/accounting/accounts/{id}": {
+      "patch": {
+        "tags": ["accounting"],
+        "operationId": "accounting.updateAccount",
+        "summary": "Rename, renumber or archive an account",
+        "description": "The type changes only while nothing uses the account. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LedgerAccountPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerAccount"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or the number is taken, or a posting rule or the server uses the account (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      }
+    },
+    "/v1/accounting/accounts/{id}/ledger": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.accountLedger",
+        "summary": "One account's lines with a running balance",
+        "description": "Oldest first. Income and expenses start again each fiscal year.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Left out: the fiscal year's first day"
+            },
+            "required": false,
+            "description": "Left out: the fiscal year's first day",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Left out: today"
+            },
+            "required": false,
+            "description": "Left out: today",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["accrual", "cash"],
+              "description": "Left out: the books' own"
+            },
+            "required": false,
+            "description": "Left out: the books' own",
+            "name": "basis",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account's lines",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLedger"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation), or the cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such account (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/rules": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.listRules",
+        "summary": "Which account each kind of movement posts to",
+        "responses": {
+          "200": {
+            "description": "Rules",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PostingRule"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/rules/{key}": {
+      "put": {
+        "tags": ["accounting"],
+        "operationId": "accounting.setRule",
+        "summary": "Post a kind of movement to another account",
+        "description": "From a day on. What is posted already on or after that day moves with it; closed months keep what they had. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ar",
+                "unbilled",
+                "driver_clearing",
+                "driver_advances",
+                "customer_credit",
+                "driver_payable",
+                "accrued_pay",
+                "escrow",
+                "factor",
+                "bank",
+                "company_paid",
+                "driver_loans",
+                "opening_equity",
+                "retained_earnings",
+                "revenue.linehaul",
+                "revenue.fuel_surcharge",
+                "revenue.detention",
+                "revenue.layover",
+                "revenue.lumper",
+                "revenue.stop_off",
+                "revenue.tonu",
+                "revenue.accessorial",
+                "revenue.other",
+                "short_pay",
+                "discount",
+                "write_off",
+                "bad_debt",
+                "expense.fuel",
+                "expense.toll",
+                "expense.scale",
+                "expense.lumper",
+                "expense.parking",
+                "expense.repair",
+                "expense.parts",
+                "expense.supplies",
+                "expense.permit",
+                "expense.insurance",
+                "expense.wash",
+                "expense.fuel_tax",
+                "expense.other",
+                "driver_pay.company",
+                "driver_pay.owner_operator",
+                "driver_pay.lease_purchase",
+                "driver_deduction.insurance",
+                "driver_deduction.eld",
+                "driver_deduction.truck_lease",
+                "driver_deduction.trailer_rent",
+                "driver_deduction.plates_permits",
+                "driver_deduction.chargeback",
+                "driver_deduction.other",
+                "factoring_fee",
+                "escrow_interest"
+              ]
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostingRuleSet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Every rule as it is now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PostingRule"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or the rule is fixed, the day is closed, or the account is of the wrong type or follows records (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An account or record that does not exist or is archived (link-unavailable), or the Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      }
+    },
+    "/v1/accounting/entries": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.listEntries",
+        "summary": "The journal, newest first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "required": false,
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "required": false,
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["posted", "manual", "reversal"]
+            },
+            "required": false,
+            "name": "kind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "invoice",
+                "payment",
+                "invoice_adjustment",
+                "expense",
+                "settlement",
+                "pay_adjustment",
+                "escrow_entry",
+                "factor_entry",
+                "accounting_close"
+              ]
+            },
+            "required": false,
+            "name": "sourceKind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "sourceId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i"
+            },
+            "required": false,
+            "name": "accountId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Text in the memo"
+            },
+            "required": false,
+            "description": "Text in the memo",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"],
+              "description": "true: entries dated after the day they are about, whose month was closed"
+            },
+            "required": false,
+            "description": "true: entries dated after the day they are about, whose month was closed",
+            "name": "late",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LedgerEntry"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A filter is invalid (validation), or the cursor (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      },
+      "post": {
+        "tags": ["accounting"],
+        "operationId": "accounting.createEntry",
+        "summary": "Write a journal entry",
+        "description": "For what no record says: loans, depreciation, owner's draws, opening balances (dated the day before the books start). An account that follows records takes none. Never changed after: reverse it instead. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LedgerEntryCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or the day is closed or before the books, or an account follows records (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An account or record that does not exist or is archived (link-unavailable), or the Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      }
+    },
+    "/v1/accounting/entries/{id}": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.getEntry",
+        "summary": "One entry",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerEntry"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/entries/{id}/reverse": {
+      "post": {
+        "tags": ["accounting"],
+        "operationId": "accounting.reverseEntry",
+        "summary": "Reverse an entry written by hand",
+        "description": "An entry posted from a record follows the record: change that. Accepts Idempotency-Key.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LedgerEntryReverse"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The reversal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such entry (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or it is reversed already, is not a manual entry, or the day is closed (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      }
+    },
+    "/v1/accounting/close": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.closeChecklist",
+        "summary": "What to look at before closing a month",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Left out: the next month to close"
+            },
+            "required": false,
+            "description": "Left out: the next month to close",
+            "name": "through",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The checklist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingCloseChecklist"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      },
+      "post": {
+        "tags": ["accounting"],
+        "operationId": "accounting.close",
+        "summary": "Close the books through the end of a month",
+        "description": "Accrues revenue delivered and not billed and driver pay earned and not on a statement, taken back out the next day. After it nothing is dated in the month: a later change to one of its records is dated the first open day, with the day it belongs to. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountingCloseCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingClose"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or the month can't be closed (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      }
+    },
+    "/v1/accounting/reopen": {
+      "post": {
+        "tags": ["accounting"],
+        "operationId": "accounting.reopen",
+        "summary": "Reopen the last month closed",
+        "description": "Takes its accruals back out, and moves changes that had to wait back to their own days. To reach an earlier month, reopen again. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountingReopen"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reopened",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingClose"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or no month is closed (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      }
+    },
+    "/v1/accounting/closes": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.listCloses",
+        "summary": "Each close and reopening, latest first",
+        "responses": {
+          "200": {
+            "description": "Closes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AccountingClose"
+                      }
+                    }
+                  },
+                  "required": ["items"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/reports/trial-balance": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.trialBalance",
+        "summary": "Every account's balance at the end of a day",
+        "description": "Income and expenses since the fiscal year began; earlier profit is in retained earnings.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Left out: today"
+            },
+            "required": false,
+            "description": "Left out: today",
+            "name": "asOf",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["accrual", "cash"],
+              "description": "Left out: the books' own"
+            },
+            "required": false,
+            "description": "Left out: the books' own",
+            "name": "basis",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialBalance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/reports/balance-sheet": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.balanceSheet",
+        "summary": "What the fleet owns and owes on a day",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Left out: today"
+            },
+            "required": false,
+            "description": "Left out: today",
+            "name": "asOf",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["accrual", "cash"],
+              "description": "Left out: the books' own"
+            },
+            "required": false,
+            "description": "Left out: the books' own",
+            "name": "basis",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceSheet"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/reports/profit-and-loss": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.profitAndLoss",
+        "summary": "Income and expenses over a period, by month, customer, truck or driver",
+        "description": "By truck or driver, a load's revenue goes to the trips that carried it, by loaded miles, and to a team in halves. Per-mile figures use the loaded and empty miles of trips that ended in the period.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Left out: the fiscal year's first day"
+            },
+            "required": false,
+            "description": "Left out: the fiscal year's first day",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Left out: today"
+            },
+            "required": false,
+            "description": "Left out: today",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["accrual", "cash"],
+              "description": "Left out: the books' own"
+            },
+            "required": false,
+            "description": "Left out: the books' own",
+            "name": "basis",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["none", "month", "customer", "truck", "driver"],
+              "default": "none"
+            },
+            "required": false,
+            "name": "groupBy",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfitAndLoss"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/checks": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.checks",
+        "summary": "Whether the books agree with the records behind them",
+        "description": "Receivables, customer credit, driver advances, expenses to settle, driver pay, escrow and factoring, each worked out again from its own records on the accrual basis.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Left out: today"
+            },
+            "required": false,
+            "description": "Left out: today",
+            "name": "asOf",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "notPosted": {
+                      "type": "integer",
+                      "description": "Changed records this answer leaves out: waiting after a large import, or not possible to post. GET /v1/accounting/books says which"
+                    },
+                    "asOf": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AccountingCheck"
+                      }
+                    }
+                  },
+                  "required": ["notPosted", "asOf", "items"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/exports": {
+      "post": {
+        "tags": ["accounting"],
+        "operationId": "accounting.createExport",
+        "summary": "Take every entry not exported yet, for books kept elsewhere",
+        "description": "An entry goes in one batch per basis, so nothing is carried over twice. Download the batch as CSV. Accepts Idempotency-Key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LedgerExportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The batch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerExport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A field is invalid (validation)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The books are not open (books-not-open), or there is nothing new to export (accounting-state)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 1 MiB",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": ["https://olliefms.org/problems/payload-too-large"]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "number",
+                      "enum": [413]
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status", "detail"]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was used for another request (idempotency-mismatch)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:write"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:write"]
+      },
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.listExports",
+        "summary": "Export batches, latest first",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Batches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LedgerExport"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["items", "nextCursor"]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The cursor is invalid (invalid-cursor)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
+      }
+    },
+    "/v1/accounting/exports/{id}/csv": {
+      "get": {
+        "tags": ["accounting"],
+        "operationId": "accounting.exportCsv",
+        "summary": "A batch as CSV, a row a line",
+        "description": "The same batch gives the same rows again; only names follow a renamed account or record.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No usable credential (unauthenticated), or a bad access token (invalid_token)",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A good credential that is refused: a missing scope (insufficient_scope), a principal that is disabled, unknown or ambiguous, or another rule of the operation",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "A Bearer challenge, sent with insufficient_scope only",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "requiredScope": {
+                      "type": "string"
+                    },
+                    "alsoAccepted": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such batch (not-found)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["type", "title", "status"]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "oidc": ["olliefms:accounting:read"]
+          }
+        ],
+        "x-required-scopes": ["olliefms:accounting:read"]
       }
     },
     "/v1/trips": {

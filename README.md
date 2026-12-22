@@ -1111,6 +1111,32 @@ before this version must be enrolled again to enter tickets, and an external
 identity provider needs the `scale-tickets:*` scopes added. The admin guide:
 [docs/operations/scale-tickets.md](docs/operations/scale-tickets.md).
 
+## Accounting
+
+The books keep themselves. Open them with the day they start
+(`POST /v1/accounting/books`) and every invoice, payment, short pay, reviewed
+expense, driver statement, advance, escrow and factoring entry posts to a
+general ledger with a chart of accounts for trucking, on the accrual and the
+cash basis at once. Change or void a record and the books follow, with the
+old entry reversed, never edited. Closing a month accrues loads delivered and
+not billed and driver pay not on a statement yet, and dates later changes in
+the next month. Reports: trial balance, balance sheet, profit and loss by
+month, customer, truck or driver with figures per mile, an account's lines,
+and a check of the books against the records behind them. For books kept
+elsewhere, export each entry once as journal CSV.
+
+Vendor bills, bank reconciliation and payroll taxes are not part of it yet.
+
+| | Owner | Fleet manager | Dispatcher | Billing | Safety | Driver |
+|---|---|---|---|---|---|---|
+| Read the books (`accounting:read`) | yes | yes | no | yes | no | no |
+| Keep the books (`accounting:write`) | yes | yes | no | yes | no | no |
+
+Migration 0068 adds nine tables and triggers on the money tables; nothing posts
+until the books are opened, and there are no settings. An external identity
+provider needs the two scopes added. The admin guide:
+[docs/operations/accounting.md](docs/operations/accounting.md).
+
 ## Modules
 
 A module is an npm package the server loads at boot to add work behind the

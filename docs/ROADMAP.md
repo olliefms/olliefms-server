@@ -5,7 +5,7 @@ catalog in `docs/adr/0001-auth.md` (section 4.2) names these items in its
 "First enforced" column; this file is the plan, the ADR is the authority on
 scopes. Update this file when an item merges or an issue is slotted.
 
-Last updated 2026-12-21.
+Last updated 2026-12-22.
 
 What is open core and what is a premium module is decided in
 `docs/adr/0002-modules-and-tenancy.md`: the open core is a complete carrier
@@ -35,13 +35,13 @@ that swap the backend behind a route, never the route.
 | Permits and insurance | Decisions PI1 to PI19 (2026-12-21). One compliance record for every paper a carrier holds and renews: permits (oversize and overweight, trip and fuel permits, weight-distance and highway-use permits, TWIC), filings (UCR, IFTA licence, IRP cab card, 2290 Schedule 1, hazmat registration) and insurance policies, held by the company, a truck, a trailer or a driver. First, the records with coverages, renewals as new records, documents, the compliance scan, dispatch refusing on a blocking paper that ran out and warning of the rest (a stop in a weight-distance state with no permit, a trip permit whose dates miss the trip). Then insurance depth: scheduled units and drivers, owner-operator cover, cargo value and hazmat on loads, customer insurance requirements checked before booking and at dispatch, certificates sent to customers and asked of the agent. Then the driver's permit book at `/v1/me`, with what is missing and one PDF. FMCSA lookups and reading details off a scan are premium modules later | #96, #97, #98 |
 | IFTA quarterly reports | Decisions IF1 to IF16 (2026-12-21). Miles per state and province from any position source (bundled public-domain boundaries, odometer totals with a GPS split, gaps counted and marked, glitches held and jumps flagged, border crossings), trip sheets with exempt miles, and positions kept for the IFTA record period (longer for a return filed late). The return: an instance-wide tax rate table loaded by CSV, fuel from the expense ledger checked against where the truck was, fleet MPG, tax and surcharge per jurisdiction, filing that freezes the figures, changed-since-filed and amendments, and a check of a carrier's fuel-tax charges (`fuel_tax` expenses) for owner-operators whose carrier files. CSV and PDF returns, the audit package (ZIP of CSV records), raw GPS per truck, and the `ifta.due` notice. Fuel card feeds, e-filing, automatic rates and Canadian base jurisdictions are later work | #99, #100, #101 |
 | Hours of service, open core part | Decisions HS1 to HS13 (2026-12-21). Hours available entered by the driver, the truck's device or the office as a log, carried forward to now, never trusted once too old or contradicted by a trip stop. A planner for US property-carrier rules: breaks, 10-hour rests, hours back at midnight or a 34-hour restart, teams, trips after the one under way, the truck's own position, a facility's usual time, the latest time to leave, and on time, late or unknown; the same for a load not booked yet; a warning at dispatch. A planning aid, never the record of duty status. Live ELD clocks, predictive alerts and routed drive times are premium modules feeding the same planner; their module contract waits for the first one | #102 |
-| Scale tickets | Decisions SC1 to SC14 (2026-12-21). Weights off a scale ticket entered by the driver, the truck's device or the office, checked at once against the federal limits (axle groups, bridge formula, gross), with what to do when over: which way to slide the tandems, how many pounds and about how many holes, or take weight off or reload. Trip, truck and trailers fill in, a reweigh names what it replaces, an empty weighing gives the cargo's weight, the fee goes on the expense ledger and the photo with the trip's papers, and the office hears of a truck over. State limits, billing by measured weight, and feeds from scale companies or onboard sensors (premium modules) come later | this PR |
+| Scale tickets | Decisions SC1 to SC14 (2026-12-21). Weights off a scale ticket entered by the driver, the truck's device or the office, checked at once against the federal limits (axle groups, bridge formula, gross), with what to do when over: which way to slide the tandems, how many pounds and about how many holes, or take weight off or reload. Trip, truck and trailers fill in, a reweigh names what it replaces, an empty weighing gives the cargo's weight, the fee goes on the expense ledger and the photo with the trip's papers, and the office hears of a truck over. State limits, billing by measured weight, and feeds from scale companies or onboard sensors (premium modules) come later | #103 |
 
 ## Next
 
 | Item | What | Issues slotted in |
 |---|---|---|
-| Built-in accounting | Picked 2026-12-21. Design first: a decisions record for a general ledger fed by what the server already records (invoices, payments, expenses, settlements, escrow, factoring), with export for fleets that keep their books elsewhere. Any change to the module interface is settled with the owner before building | |
+| Built-in accounting | Decisions AC1 to AC16, AP1 to AP4 and BK1 to BK4 (2026-12-21). First (built, migration 0068), the general ledger: every money record posts by itself on the accrual and cash bases, months close with accruals for work not billed and pay not settled, financial reports with profit per truck, driver and mile, checks against the records, and journal CSV for books kept elsewhere. Then vendors, bills, payables aging and 1099 totals; then bank accounts, statement import and reconciliation. All of it is open core. Live QuickBooks Online and Xero connections, vendor file formats and bank feeds are premium; the module contract for them waits for the first such module, settled with the owner then | |
 
 The previous version's backlog is all built: settlements #396, IFTA #397,
 tolls #398 (an expense category), permits #399, insurance #400, hours of
@@ -63,10 +63,8 @@ issues. Slotted with them, and later:
   2026-12-12; its email path uses R26's outbound email. Now the Settlements item under Next; supplemental
   invoices, partial payments, short pays and summary invoices became a
   Receivables item after it, with factoring (decision ST1, 2026-12-19).
-- **Built-in accounting (design first).** Accounts, payments, receivables and
-  payables behind a backend contract (ADR 0002 section 3), so QuickBooks
-  Online or Xero can later be a premium backend behind the same routes.
-  Approved expenses and issued invoices post to it.
+- **Built-in accounting.** The item under Next. Its backend contract for
+  premium accounting modules (ADR 0002 section 3) comes with the first of them.
 - **Hours of service, later.** Split sleeper berth planning, hours in a
   check call, and the module contract that lets an ELD feed the clocks
   (premium, with the first ELD module). The rest is built (Done, above).

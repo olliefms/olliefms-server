@@ -9,6 +9,7 @@ const ROOT = resolve(import.meta.dirname, "../..");
 const SRC = join(ROOT, "src");
 
 const SYSTEM_CALLERS = [
+  "src/accounting/job.ts", // queues the instance accounting.tick job
   "src/db/migrate.ts", // migrations and the module table check
   "src/documents/prune.ts", // queues the instance prune job
   "src/email/send.ts", // queues and runs the instance email.prune job

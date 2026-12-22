@@ -271,6 +271,11 @@ export const scaleTicketState = (detail: string) =>
 export const scaleTicketExists = (detail: string) =>
   new Problem(409, "scale-ticket-exists", "Conflict", detail);
 export const iftaState = (detail: string) => new Problem(409, "ifta-state", "Conflict", detail);
+// The books are not open yet (AC1); a closed month, a control account and the like (AC6, AC9).
+export const booksNotOpen = () =>
+  new Problem(409, "books-not-open", "Conflict", "Open the books first (POST /v1/accounting/books)");
+export const accountingState = (detail: string, extra?: Record<string, unknown>) =>
+  new Problem(409, "accounting-state", "Conflict", detail, extra);
 // With Retry-After when the wait is known (the per-network limiter's refusal).
 export const tooManyRequests = (detail?: string, retryAfterSeconds?: number) =>
   new Problem(

@@ -920,6 +920,29 @@ only when over), reweighedById?}`. 409 `scale-ticket-exists` (same number, compa
 permits). PATCH /v1/scale-tickets/{id} changes the fields named; POST /v1/scale-tickets/{id}/void `{reason}`; `:self` only
 what it entered, for 24 hours. Events `scale_ticket.created|updated|voided`, shown to `scale-tickets:read`.
 
+Accounting (decisions AC1-AC16; `accounting:read` reads all of it, `accounting:write` keeps it; Idempotency-Key on writes).
+409 `books-not-open` until POST /v1/accounting/books `{startsOn, fiscalYearStartMonth? (1), basis? accrual|cash,
+accrueRevenue? (true), accrueDriverPay? (true)}`; then every invoice, payment, adjustment, reviewed expense, approved
+driver statement, advance, escrow and factor entry posts by itself, and again when it changes (a reversal and a new entry).
+GET /v1/accounting/books `{..., closedThrough?, posting: {waiting, failed, failures}}`; PATCH changes settings (startsOn only
+while no month is closed). GET|POST /v1/accounting/accounts `{number, name, type asset|liability|equity|income|expense,
+description?}`, PATCH /{id} (archived too); an account with `controlledBy` follows records and takes no manual entry. GET
+/v1/accounting/rules and PUT /v1/accounting/rules/{key} `{accountId, from?}`: which account a kind of movement posts to
+(`revenue.<line type>`, `expense.<category>`, `driver_pay.<classification>`, ...). GET /v1/accounting/entries?from=&to=
+&kind=posted|manual|reversal&sourceKind=&sourceId=&accountId=&q=&late= and /{id}: `{number, entryOn, belongsOn, memo,
+source?, reversesId?, reversedById?, lines: [{accountId, debit, credit, basis both|accrual|cash, rule?, customerId?, ...}]}`.
+POST /v1/accounting/entries `{entryOn, memo, basis?, lines: [{accountId, debit | credit, description?, customerId?,
+driverId?, truckId?, trailerId?, tripId?, loadId?, factorId?}]}` (debits equal credits), POST /{id}/reverse `{entryOn?, memo?}`
+(manual entries only; else change the record). GET /v1/accounting/close?through= is the checklist, POST the same path
+`{through? (a month's last day), note?}` closes and accrues revenue not billed and driver pay not settled; later changes are
+dated the next open day. POST /v1/accounting/reopen `{reason}` (latest close only), GET /v1/accounting/closes. Reports:
+/v1/accounting/reports/trial-balance|balance-sheet?asOf=&basis= , /reports/profit-and-loss?from=&to=&basis=&groupBy=
+none|month|customer|truck|driver (income, expenses, net and per mile), /accounts/{id}/ledger?from=&to=&basis= (running
+balance), /checks?asOf= (control accounts against their records; difference 0 when they agree). POST /v1/accounting/exports
+`{through, basis?}` takes each entry once per basis; GET /exports and /exports/{id}/csv. 409 `accounting-state` says why not.
+Events `accounting_book.opened|updated|closed|reopened|rule_changed|exported`, `ledger_account.created|updated`,
+`ledger_entry.created|reversed` (manual ones only), shown to `accounting:read`.
+
 Permit book: GET /v1/me/permit-book (`me:read`; a seated driver or a truck device) `{truck?, trailers, drivers, items:
 [{id, kind, type, label, number?, issuer?, jurisdictions, holder, tripId?, validFrom?, expiresOn?, status, documents:
 [{id, type, pages}]}], missing: [{kind, type, label, holder}]}`: live `carryInCab` records not run out for the company,

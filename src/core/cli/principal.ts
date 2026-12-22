@@ -79,7 +79,7 @@ const showLines = (row: Row, config: Config) =>
     ...(row.email ? [["email", `${row.email}${row.emailVerified ? " (verified)" : ""}`]] : []),
     ["created", row.createdAt.toISOString()],
     ["updated", row.updatedAt.toISOString()],
-    ["last used", row.lastSeenAt?.toISOString() ?? "never recorded"],
+    ["last seen", row.lastSeenAt?.toISOString() ?? "never recorded"],
   ]);
 
 const EXTERNAL_OWNER_WARNING =

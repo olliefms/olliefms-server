@@ -165,7 +165,7 @@ async function resolveDeviceBearer(db: Db, bearer: string): Promise<Resolved> {
 // A public route is not resolved at all: whatever it carries, nothing is
 // judged or fetched. A subject with no principal is provisioned only on a
 // route that needs a caller. A public route, or a path no route declares,
-// writes nothing and calls no userinfo endpoint.
+// provisions nobody and calls no userinfo endpoint.
 const mayProvision = (method: string, path: string) => {
   const auth = routeAuthFor(method, path);
   return auth !== undefined && auth.kind !== "public";
@@ -333,7 +333,10 @@ export function resolvePrincipal(
     if (isSignedIn(principal)) {
       // Bookkeeping only: a failure to write it never refuses the request.
       await noteSeen(deps.db, { principalId: principal.principalId, lastSeenAt }).catch((err: unknown) => {
-        console.error(`last_seen_at was not recorded: ${errorCodeOrName(err)}`);
+        const code = errorCodeOrName(err);
+        // Another request wrote it first, where the database defaults to
+        // repeatable read (serialization_failure).
+        if (code !== "40001") console.error(`last_seen_at was not recorded: ${code}`);
       });
     }
     c.set("principal", principal);

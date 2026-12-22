@@ -68,13 +68,16 @@ describe("last_seen_at", () => {
     expect(row.updatedAt).toEqual(new Date("2026-01-01T00:00:00Z"));
   });
 
-  it("is written by one of two requests that read the same old time", async () => {
+  it("is written by one of the requests that read the same old time", async () => {
     const stale = ago(LAST_SEEN_EVERY_MS * 2);
     await setSeen(ownerId, stale);
-    const first = new Date();
-    await noteSeen(t.db, { principalId: ownerId, lastSeenAt: stale }, first);
-    await noteSeen(t.db, { principalId: ownerId, lastSeenAt: stale }, new Date(first.getTime() + 1_000));
-    expect((await rowOf(ownerId)).lastSeenAt).toEqual(first);
+    const times = Array.from({ length: 8 }, (_, i) => new Date(Date.now() + i * 1_000));
+    await Promise.all(times.map((at) => noteSeen(t.db, { principalId: ownerId, lastSeenAt: stale }, at)));
+    const written = (await rowOf(ownerId)).lastSeenAt;
+    expect(times).toContainEqual(written);
+    // Whoever still holds the old value changes nothing.
+    await noteSeen(t.db, { principalId: ownerId, lastSeenAt: stale }, new Date(Date.now() + 60_000));
+    expect((await rowOf(ownerId)).lastSeenAt).toEqual(written);
   });
 
   it("counts a request refused for its scope, and not a refused credential or a public route", async () => {
@@ -139,8 +142,8 @@ describe("last_seen_at", () => {
   it("is shown by the CLI", async () => {
     const at = new Date("2026-02-03T04:05:06.000Z");
     await setSeen(ownerId, at);
-    expect((await cli(t, ["user", "show", "olive"])).stdout).toMatch(/last used\s+2026-02-03T04:05:06\.000Z/);
-    expect((await cli(t, ["principal", "show", ownerId])).stdout).toMatch(/last used\s+2026-02-03T04:05:06/);
+    expect((await cli(t, ["user", "show", "olive"])).stdout).toMatch(/last seen\s+2026-02-03T04:05:06\.000Z/);
+    expect((await cli(t, ["principal", "show", ownerId])).stdout).toMatch(/last seen\s+2026-02-03T04:05:06/);
     const listed = JSON.parse((await cli(t, ["user", "list", "--json"])).stdout) as {
       users: { id: string; lastSeenAt: string | null }[];
     };

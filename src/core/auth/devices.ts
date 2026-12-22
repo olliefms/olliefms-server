@@ -263,6 +263,8 @@ export type ResolvedDevice = {
   deviceId: string;
   truckId: string;
   displayName: string;
+  // The principal's, for noteSeen.
+  lastSeenAt: Date | null;
   scopes: Scope[];
 };
 

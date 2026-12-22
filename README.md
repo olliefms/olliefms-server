@@ -1770,7 +1770,7 @@ mode a credential sent to one is not even verified.
 The server records when a principal's credential was last accepted on an API
 request: a person's or a service account's access token, or a truck device's.
 `GET /v1/principals` and, in built-in mode, `GET /v1/idp/users` return it as
-`lastSeenAt`; `olliefms user show` and `principal show` print it as "last used",
+`lastSeenAt`; `olliefms user show` and `principal show` print it as "last seen",
 and the lists carry it with `--json`. Use it to see who has not used a new
 account yet, and which accounts to disable.
 
@@ -1783,6 +1783,11 @@ account yet, and which accounts to disable.
 - `null` means not since the server began recording it. After an upgrade from a
   version that did not, every account is `null` until its next request, so wait
   before you treat `null` on an old account as unused.
+
+- A service account's `lastUsedAt` (`/v1/idp/clients`, `idp service-account list`)
+  is another thing: when it was last issued a token.
+- It stays with the principal when that is linked to another identity provider,
+  so just after a move it can still show use from before.
 
 There is nothing to configure. A change to `lastSeenAt` is not a change to the
 account: `updatedAt` stays, and no event is written.

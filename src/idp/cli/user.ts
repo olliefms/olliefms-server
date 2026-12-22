@@ -191,7 +191,7 @@ const show: Command = {
           ["sessions", String(user.sessions)],
           ["created", user.createdAt.toISOString()],
           ["updated", user.updatedAt.toISOString()],
-          ["last used", user.lastSeenAt?.toISOString() ?? "never recorded"],
+          ["last seen", user.lastSeenAt?.toISOString() ?? "never recorded"],
         ]),
       };
     };

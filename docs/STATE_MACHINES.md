@@ -1920,3 +1920,16 @@ Invariants:
 - **BK-5.** A match never follows a record's change. `booked` on its items is what the books had then; when that differs now from the first match of the item, the difference is shown (`changedBy`) and left over as outstanding.
 - **BK-6.** A line's fingerprint is the bank's id, or else its day, amount, description and reference; either way with its number among alike lines of the file. The account holds each once.
 - **BK-7.** Every write takes the ledger lock, then the bank account's row.
+
+## 51. What needs attention
+
+`GET /v1/attention` and `/v1/attention/counts` (operations: docs/operations/attention.md). Nothing is stored: an item is worked out at each call and has no states of its own. The code is `src/attention/`; who sees an item is `src/policy/attention.ts`.
+
+Invariants:
+
+- **AT-1.** An item is given only to a caller who may read what it speaks of and may call at least one of its operations on its subject; `operations` holds exactly those. The state of the record can still refuse one. The counts are the list, counted.
+- **AT-2.** A key names the problem, not the moment: it stays while urgency changes, and when due soon becomes overdue (`maintenance:<unit>:<service>`) or expiring becomes expired (`compliance:<holder or record>:<item>`). No two items share one.
+- **AT-3.** One late item a trip, for the first stop it misses. A trip is judged by the stops after the last with a recorded time.
+- **AT-4.** Order is urgency, `dueAt` (null last), key, and the cursor is a place in that order, so a page after a change skips nothing that stayed put.
+- **AT-5.** Hours plans are kept per process, by tenant and trip, and given only while the trip, its stops, truck and hours entries are the same: thirty minutes at most, renewed from ten. One is worked out once however many ask, three at a time in the process. A caller waits a second and a half at most; a trip not planned by then is left out until it is.
+- **AT-6.** Trip items carry no money. An invoice's or load's amounts need `rates:read`.

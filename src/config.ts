@@ -914,6 +914,17 @@ function hosConfig(env: NodeJS.ProcessEnv) {
   };
 }
 
+// What needs attention (src/attention/, docs/operations/attention.md): when a
+// trip has been quiet or held too long, and how early a load with no trip
+// shows. All three are tunables a tenant may override.
+function attentionConfig(env: NodeJS.ProcessEnv) {
+  return {
+    silentMinutes: wholeIn("ATTENTION_SILENT_MINUTES", env.ATTENTION_SILENT_MINUTES, 15, 1440, 240),
+    freeMinutes: wholeIn("ATTENTION_FREE_MINUTES", env.ATTENTION_FREE_MINUTES, 0, 1440, 120),
+    pickupHours: wholeIn("ATTENTION_PICKUP_HOURS", env.ATTENTION_PICKUP_HOURS, 1, 336, 48),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv) {
   const parsed = schema.safeParse(env);
   if (!parsed.success) {
@@ -975,6 +986,7 @@ export function loadConfig(env: NodeJS.ProcessEnv) {
     tracking: trackingConfig(env),
     maintenance: maintenanceConfig(env),
     hos: hosConfig(env),
+    attention: attentionConfig(env),
     modules: modulesConfig(env),
   };
 }

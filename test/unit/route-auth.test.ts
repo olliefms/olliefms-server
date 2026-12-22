@@ -26,7 +26,12 @@ const PUBLIC_OPERATIONS = [
   "POST /v1/tracking/{token}/webhooks",
 ];
 
-const AUTHENTICATED_OPERATIONS = ["GET /v1/me", "GET /v1/system/actions"];
+const AUTHENTICATED_OPERATIONS = [
+  "GET /v1/attention",
+  "GET /v1/attention/counts",
+  "GET /v1/me",
+  "GET /v1/system/actions",
+];
 
 type Published = { scopes: string[] };
 const wire = (scope: Scope) => toWire(scope, DEFAULT_SCOPE_PREFIX);

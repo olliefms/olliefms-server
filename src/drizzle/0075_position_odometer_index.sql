@@ -1,0 +1,1 @@
+CREATE INDEX "position_odometer_idx" ON "position" USING btree ("truck_id","recorded_at") WHERE "position"."odometer_miles" is not null;

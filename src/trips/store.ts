@@ -327,7 +327,8 @@ const stopColumns = {
   appointmentRequired: facility.appointmentRequired,
 };
 
-async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripStopRecord[]> {
+// The stops of these trips, by trip and position.
+export async function stopsOf(db: Pick<Tx, "select">, tripIds: string[]): Promise<TripStopRecord[]> {
   if (!tripIds.length) return [];
   const rows = await db
     .select(stopColumns)

@@ -8,7 +8,6 @@ import {
   maintenanceProgram,
   maintenanceRecord,
   maintenanceService,
-  position,
   type ServiceIntervals,
   setTenantSetting,
   terminal,
@@ -113,15 +112,18 @@ export async function currentReadings(
   }
   if (kind === "truck") {
     // The latest reading each truck's positions carry.
-    for (const id of ids) {
-      const [p] = await db
-        .select({ odometer: position.odometerMiles })
-        .from(position)
-        .where(and(eq(position.truckId, id), isNotNull(position.odometerMiles)))
-        .orderBy(desc(position.recordedAt))
-        .limit(1);
-      const cur = out.get(id);
-      if (cur && p) cur.odometer = maxOf(cur.odometer, Math.floor(Number(p.odometer)));
+    const read = await db
+      .select({
+        id: truck.id,
+        odometer: sql<string | null>`(select p.odometer_miles from position p
+          where p.truck_id = ${truck}.id and p.odometer_miles is not null
+          order by p.recorded_at desc limit 1)`,
+      })
+      .from(truck)
+      .where(inArray(truck.id, ids));
+    for (const r of read) {
+      const cur = out.get(r.id);
+      if (cur && r.odometer !== null) cur.odometer = maxOf(cur.odometer, Math.floor(Number(r.odometer)));
     }
   }
   return out;

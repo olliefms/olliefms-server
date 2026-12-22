@@ -219,7 +219,7 @@ and the `trip_paid_hours` table. Nothing to do unless you pay by percent, by
 the hour or flat: then set `payMethod` and its rates on the terminal or the
 driver.
 
-Upgrade: migration 0075 adds indexes on the times of trip and load stops, for
+Upgrade: migration 0076 adds indexes on the times of trip and load stops, for
 the lists' time window. It builds them in the migration (not concurrently), so
 trips and loads cannot be written while it runs: about a second for a few
 hundred thousand stops. It changes no row and adds no setting.

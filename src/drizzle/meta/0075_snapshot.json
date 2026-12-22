@@ -1,5 +1,5 @@
 {
-  "id": "d65e075b-6cc4-41e0-9883-4fc100b2f70f",
+  "id": "336e16ff-4bf3-48c7-99be-a28704851f19",
   "prevId": "54d80d92-be88-4e53-a9af-dd258d131b24",
   "version": "7",
   "dialect": "postgresql",
@@ -14793,37 +14793,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "load_stop_appointment_start_idx": {
-          "name": "load_stop_appointment_start_idx",
-          "columns": [
-            {
-              "expression": "appointment_start",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "load_stop_appointment_end_idx": {
-          "name": "load_stop_appointment_end_idx",
-          "columns": [
-            {
-              "expression": "appointment_end",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"load_stop\".\"appointment_end\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -18255,6 +18224,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "position_odometer_idx": {
+          "name": "position_odometer_idx",
+          "columns": [
+            {
+              "expression": "truck_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recorded_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"position\".\"odometer_miles\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -24649,86 +24640,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "trip_stop_actual_arrival_idx": {
-          "name": "trip_stop_actual_arrival_idx",
-          "columns": [
-            {
-              "expression": "actual_arrival",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"trip_stop\".\"actual_arrival\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "trip_stop_actual_departure_idx": {
-          "name": "trip_stop_actual_departure_idx",
-          "columns": [
-            {
-              "expression": "actual_departure",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"trip_stop\".\"actual_departure\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "trip_stop_eta_idx": {
-          "name": "trip_stop_eta_idx",
-          "columns": [
-            {
-              "expression": "eta",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"trip_stop\".\"eta\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "trip_stop_appointment_start_idx": {
-          "name": "trip_stop_appointment_start_idx",
-          "columns": [
-            {
-              "expression": "appointment_start",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"trip_stop\".\"appointment_start\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "trip_stop_appointment_end_idx": {
-          "name": "trip_stop_appointment_end_idx",
-          "columns": [
-            {
-              "expression": "appointment_end",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"trip_stop\".\"appointment_end\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

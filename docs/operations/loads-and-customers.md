@@ -92,7 +92,7 @@ Migration 0040 changes existing rows, in one transaction:
 Payment terms start empty (due on receipt) and credit limits unset: set them
 per customer after upgrading.
 
-Migration 0075 adds indexes on stop times for the lists' time window; see
+Migration 0076 adds indexes on stop times for the lists' time window; see
 `docs/operations/trips.md`.
 
 Migration 0038 adds trigram (GIN) indexes on `load.load_number` and

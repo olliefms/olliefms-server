@@ -1,0 +1,889 @@
+import { and, eq, inArray, isNull, or, type SQL, sql } from "drizzle-orm";
+import { type Reach, reachFilter } from "../core/auth/reach.js";
+import type { Db } from "../db/client.js";
+import {
+  checkCall,
+  customer,
+  driver,
+  driverHours,
+  factoringSchedule,
+  factoringScheduleInvoice,
+  invoice,
+  invoiceCollectionNote,
+  invoiceLoad,
+  load,
+  loadRateItem,
+  loadStop,
+  maintenanceDefect,
+  paymentApplication,
+  position,
+  SERVICE_STOP_KINDS,
+  trailer,
+  trip,
+  tripStop,
+  truck,
+} from "../db/schema/index.js";
+import { documentsOfLoads, lacking } from "../documents/evidence.js";
+import { fleetZone } from "../fleet/common.js";
+import { DRIVER_KIND } from "../fleet/kinds.js";
+import { midnights } from "../hos/rules.js";
+import { unfiledReturns } from "../ifta/due.js";
+import { formatInZone } from "../loads/time.js";
+import { dueItems } from "../maintenance/due.js";
+import { type ComplianceItem, complianceItems } from "../notifications/jobs.js";
+import { type Tunables, tenantTunables } from "../tenancy/settings.js";
+import { deliveredAtOf } from "../trips/coverage.js";
+import { runningLateMinutes } from "../trips/notices.js";
+import { closedAtEta } from "../trips/site.js";
+import { stopsOf, type TripStopRecord } from "../trips/store.js";
+import { type HoursTrip, hoursShortfalls } from "./hours.js";
+import type { AttentionSection, Candidate, Facts, Ref, Urgency } from "./kinds.js";
+
+// What needs attention, worked out from the records now (docs/STATE_MACHINES.md
+// section 51). Each section is read in a few queries however many records
+// there are, and says everything there is: who sees which item is
+// src/policy/attention.ts's to decide.
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+type Ctx = {
+  db: Db;
+  now: Date;
+  zone: string;
+  // The fleet's date, and when it ends.
+  today: string;
+  dayEnds: number;
+  tunables: Tunables;
+  // Whether anyone who asked reads hours: planning is skipped when not.
+  planHours: boolean;
+  // Whose trips to read: no need to go through the whole fleet's for a driver.
+  trips: Reach;
+};
+
+const minutesSince = (from: Date | number, now: Date) => Math.floor((now.getTime() - Number(from)) / MINUTE);
+
+// Something to be done by a moment: now when it has come or comes within four
+// hours, today when it comes before the fleet's day is out.
+const byWhen = (at: number, ctx: Ctx): Urgency =>
+  at <= ctx.now.getTime() + 4 * HOUR ? "now" : at < ctx.dayEnds ? "today" : "soon";
+
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
+
+// The moment a day is over where the fleet is: when something due that day is late.
+function dayOver(day: string, zone: string): Date {
+  const noon = Date.parse(`${day}T12:00:00Z`);
+  const next = new Date(noon + DAY).toISOString().slice(0, 10);
+  const start = midnights(noon, 3, zone).find((at) => formatInZone(new Date(at), zone).startsWith(next));
+  return new Date(start ?? noon + DAY / 2);
+}
+
+// ---- trips ----
+
+const stopName = (s: TripStopRecord) => s.label ?? s.loadStop?.label ?? s.place.name;
+const dueOf = (s: TripStopRecord) => s.plannedEnd ?? s.plannedStart;
+
+const stopFacts = (s: TripStopRecord): Facts => {
+  const at = (d: Date | null) => (d ? formatInZone(d, s.zone) : null);
+  return {
+    stopId: s.id,
+    loadStopId: s.loadStopId,
+    stopName: stopName(s),
+    stopType: s.type,
+    appointmentStart: at(s.plannedStart),
+    appointmentEnd: at(s.plannedEnd),
+  };
+};
+
+// Where a trip has got to: the stop the truck is at, and those still to come.
+// A stop passed over with no times recorded is behind it.
+export function progress(stops: TripStopRecord[]) {
+  const live = stops.filter((s) => s.skippedAt === null);
+  const last = live.findLastIndex((s) => s.actualArrival !== null || s.actualDeparture !== null);
+  const reached = live[last];
+  return {
+    at: reached?.actualArrival && !reached.actualDeparture ? reached : null,
+    ahead: live.slice(last + 1),
+  };
+}
+
+type TripFacts = HoursTrip & {
+  tripNumber: string;
+  status: string;
+  driverId: string | null;
+  coDriverId: string | null;
+  dispatchedAt: Date | null;
+  unitNumber: string | null;
+};
+
+async function openTrips(db: Db, reach: Reach): Promise<TripFacts[]> {
+  const rows = await db
+    .select({
+      id: trip.id,
+      tripNumber: trip.tripNumber,
+      status: trip.status,
+      updatedAt: trip.updatedAt,
+      driverId: trip.driverId,
+      coDriverId: trip.coDriverId,
+      truckId: trip.truckId,
+      dispatchedAt: trip.dispatchedAt,
+      unitNumber: truck.unitNumber,
+    })
+    .from(trip)
+    .leftJoin(truck, eq(truck.id, trip.truckId))
+    .where(
+      and(
+        inArray(trip.status, ["planned", "assigned", "dispatched", "in_transit"]),
+        reachFilter<SQL | undefined>(reach, {
+          all: () => undefined,
+          nothing: () => sql`false`,
+          driver: (id) => or(eq(trip.driverId, id), eq(trip.coDriverId, id)),
+          truck: (id) => eq(trip.truckId, id),
+        }),
+      ),
+    );
+  const byTrip = new Map<string, TripStopRecord[]>();
+  for (const s of await stopsOf(
+    db,
+    rows.map((r) => r.id),
+  )) {
+    const list = byTrip.get(s.tripId);
+    if (list) list.push(s);
+    else byTrip.set(s.tripId, [s]);
+  }
+  return rows.map((r) => ({
+    ...r,
+    driverIds: [r.driverId, r.coDriverId].filter((d): d is string => d !== null),
+    stops: byTrip.get(r.id) ?? [],
+  }));
+}
+
+// When each trip under way was last heard of: a position of its truck or
+// drivers, a check call, hours a driver entered, a stop time or its dispatch.
+// `quiet`: from when silence counts, which a driver alone on a ten-hour rest
+// puts off until it is over.
+type Heard = { last: Date; quiet: Date };
+async function lastHeard(db: Db, trips: TripFacts[]): Promise<Map<string, Heard>> {
+  const out = new Map<string, Heard>();
+  if (!trips.length) return out;
+  const reports = await db
+    .select({
+      id: trip.id,
+      at: sql<string | Date | null>`greatest(
+        (select max(p.recorded_at) from ${position} p where p.truck_id = ${trip}.truck_id),
+        (select max(p.recorded_at) from ${position} p where p.driver_id = ${trip}.driver_id),
+        (select max(p.recorded_at) from ${position} p where p.driver_id = ${trip}.co_driver_id),
+        (select max(c.recorded_at) from ${checkCall} c where c.trip_id = ${trip}.id),
+        (select max(h.as_of) from ${driverHours} h where h.driver_id in (${trip}.driver_id, ${trip}.co_driver_id)))`,
+      resting: sql<string | Date | null>`(select case when h.status in ('off_duty', 'sleeper')
+          then coalesce(h.resting_since, h.as_of) + interval '10 hours' end
+        from ${driverHours} h where h.driver_id = ${trip}.driver_id and ${trip}.co_driver_id is null
+        order by h.as_of desc, h.id desc limit 1)`,
+    })
+    .from(trip)
+    .where(
+      inArray(
+        trip.id,
+        trips.map((t) => t.id),
+      ),
+    );
+  const reported = new Map(reports.map((r) => [r.id, r]));
+  for (const t of trips) {
+    const times = [
+      reported.get(t.id)?.at,
+      t.dispatchedAt,
+      ...t.stops.flatMap((s) => [s.actualArrival, s.actualDeparture]),
+    ].flatMap((at) => (at ? [new Date(at).getTime()] : []));
+    if (!times.length) continue;
+    const last = Math.max(...times);
+    const resting = reported.get(t.id)?.resting;
+    const quiet = Math.max(last, resting ? new Date(resting).getTime() : 0);
+    out.set(t.id, { last: new Date(last), quiet: new Date(quiet) });
+  }
+  return out;
+}
+
+async function tripItems(ctx: Ctx): Promise<Candidate[]> {
+  const { db, now, tunables } = ctx;
+  const trips = await openTrips(db, ctx.trips);
+  const driverIds = [...new Set(trips.flatMap((t) => t.driverIds))];
+  const names = new Map(
+    driverIds.length
+      ? (
+          await db
+            .select({ id: driver.id, name: driver.name })
+            .from(driver)
+            .where(inArray(driver.id, driverIds))
+        ).map((d) => [d.id, d.name])
+      : [],
+  );
+  const underWay = (t: TripFacts) => t.status === "dispatched" || t.status === "in_transit";
+  const threshold = tunables.attentionSilentMinutes * MINUTE;
+  const silentOnes = trips.filter((t) => {
+    const { at, ahead } = progress(t.stops);
+    const next = ahead[0];
+    if (!underWay(t) || at || !next) return false;
+    // A trip sent out ahead of time is not expected to report until it is
+    // nearly due somewhere.
+    const due = dueOf(next);
+    return t.status === "in_transit" || (due !== null && due.getTime() <= now.getTime() + threshold);
+  });
+  const heard = await lastHeard(db, silentOnes);
+  // Late, one item a trip: the first stop it misses. The later ones follow from it.
+  const lateOf = (t: TripFacts) => {
+    for (const s of progress(t.stops).ahead) {
+      const due = dueOf(s);
+      if (!due) continue;
+      const passed = minutesSince(due, now);
+      const running = runningLateMinutes(s);
+      const opens = running !== null && running > 0 ? closedAtEta(s) : null;
+      const minutes = Math.max(passed, running ?? 0);
+      if (minutes >= tunables.runningLateMinutes || opens !== null) return { s, due, passed, minutes, opens };
+    }
+    return undefined;
+  };
+  // Whoever is on a trip under way can't be sent on another yet.
+  const busy = new Map<string, string>();
+  for (const t of trips.filter(underWay)) {
+    for (const id of [...t.driverIds, t.truckId]) if (id) busy.set(id, t.id);
+  }
+  const free = (t: TripFacts) => [...t.driverIds, t.truckId].every((id) => !id || !busy.has(id));
+  const plannable = trips.filter((t) => {
+    if (lateOf(t)) return false;
+    const next = progress(t.stops).ahead[0];
+    const start = next?.plannedStart?.getTime();
+    return (
+      underWay(t) || (t.status === "assigned" && start !== undefined && start <= now.getTime() + 2 * DAY)
+    );
+  });
+  const shortfalls = ctx.planHours ? await hoursShortfalls(db, plannable, now) : new Map();
+
+  const out: Candidate[] = [];
+  for (const t of trips) {
+    const { at, ahead } = progress(t.stops);
+    const add = (
+      c: Pick<Candidate, "kind" | "key" | "urgency" | "dueAt" | "facts" | "fixes" | "officeOnly">,
+      stop: TripStopRecord,
+      reads: Candidate["reads"] = [],
+    ) => {
+      const related: Ref[] = [];
+      if (t.truckId) related.push({ type: "truck", id: t.truckId, label: t.unitNumber ?? "" });
+      for (const id of t.driverIds) related.push({ type: DRIVER_KIND, id, label: names.get(id) ?? "" });
+      if (stop.loadStop)
+        related.push({ type: "load", id: stop.loadStop.loadId, label: stop.loadStop.loadNumber });
+      out.push({
+        ...c,
+        subject: { type: "trip", id: t.id, label: t.tripNumber },
+        related,
+        owners: { driverProfileIds: t.driverIds, truckId: t.truckId },
+        reads: ["trip", "stops", ...reads],
+      });
+    };
+    const rebook = (s: TripStopRecord) => (s.loadStopId ? (["loads.updateStop"] as const) : []);
+
+    if (t.status === "planned") {
+      const first = ahead.find((s) => s.plannedStart !== null);
+      const start = first?.plannedStart?.getTime();
+      if (!first || start === undefined) continue;
+      if (start > now.getTime() + tunables.attentionPickupHours * HOUR) continue;
+      add(
+        {
+          kind: "trip_unassigned",
+          key: `trip_unassigned:${t.id}`,
+          urgency: byWhen(start, ctx),
+          dueAt: new Date(start),
+          facts: {
+            ...stopFacts(first),
+            missing: [
+              ...(t.truckId ? [] : (["truck"] as const)),
+              ...(t.driverId ? [] : ([DRIVER_KIND] as const)),
+            ],
+          },
+          fixes: ["trips.update", "trips.cancel"],
+        },
+        first,
+      );
+      continue;
+    }
+
+    const late = lateOf(t);
+    if (late) {
+      add(
+        {
+          kind: "trip_late",
+          key: `trip_late:${late.s.id}`,
+          urgency: "now",
+          dueAt: late.due,
+          facts: {
+            ...stopFacts(late.s),
+            basis: late.passed >= 0 ? "passed" : "eta",
+            minutesLate: late.minutes,
+            eta: late.s.eta ? formatInZone(late.s.eta, late.s.zone) : null,
+            opensAt: late.opens === null ? null : formatInZone(new Date(late.opens), late.s.zone),
+          },
+          fixes: [
+            ...(underWay(t)
+              ? (["checkCalls.create"] as const)
+              : free(t)
+                ? (["trips.dispatch"] as const)
+                : []),
+            "trips.updateStop",
+            ...rebook(late.s),
+            "trips.update",
+          ],
+          // Before dispatch no times are recorded: a driver has nothing to do yet.
+          ...(underWay(t) ? {} : { officeOnly: ["trips.updateStop" as const] }),
+        },
+        late.s,
+      );
+    } else {
+      // Not late by what was said, but the drivers' hours don't get there.
+      const short = shortfalls.get(t.id);
+      const s = short && ahead.find((x) => x.id === short.stopId);
+      const due = s && dueOf(s);
+      if (short && s && due) {
+        const facts: Facts = {
+          ...stopFacts(s),
+          basis: "plan",
+          minutesLate: Math.ceil(short.lateBy / MINUTE),
+        };
+        const byHours = short.rest !== null;
+        add(
+          {
+            kind: byHours ? "trip_hours_short" : "trip_late",
+            key: `${byHours ? "trip_hours_short" : "trip_late"}:${s.id}`,
+            urgency: underWay(t) || byWhen(due.getTime(), ctx) === "now" ? "now" : "today",
+            dueAt: due,
+            facts: short.rest
+              ? { ...facts, rest: short.rest, splitHelps: short.splitHelps }
+              : { ...facts, eta: null, opensAt: null },
+            fixes: ["trips.update", "hos.hours.create", ...rebook(s)],
+          },
+          s,
+          ["hours"],
+        );
+      }
+    }
+
+    if (at?.actualArrival && underWay(t) && SERVICE_STOP_KINDS.includes(at.type)) {
+      // A truck that came early waits on its own time until the appointment.
+      const from = Math.max(at.actualArrival.getTime(), at.plannedStart?.getTime() ?? 0);
+      const held = minutesSince(from, now);
+      const over = held - tunables.attentionFreeMinutes;
+      if (over >= 0) {
+        add(
+          {
+            kind: "trip_held",
+            key: `trip_held:${at.id}`,
+            urgency: "now",
+            dueAt: new Date(from + tunables.attentionFreeMinutes * MINUTE),
+            facts: { ...stopFacts(at), minutesHeld: held, minutesOver: over },
+            fixes: ["trips.updateStop", "checkCalls.create"],
+          },
+          at,
+        );
+      }
+    }
+
+    const word = heard.get(t.id);
+    const next = ahead[0];
+    if (word && next && now.getTime() - word.quiet.getTime() >= threshold) {
+      const { last, quiet } = word;
+      const due = dueOf(next)?.getTime();
+      const long = now.getTime() - quiet.getTime() >= 2 * threshold;
+      add(
+        {
+          kind: "trip_silent",
+          key: `trip_silent:${t.id}`,
+          urgency: long || (due !== undefined && byWhen(due, ctx) === "now") ? "now" : "today",
+          dueAt: new Date(quiet.getTime() + threshold),
+          facts: {
+            ...stopFacts(next),
+            lastReportAt: last.toISOString(),
+            minutesSilent: minutesSince(last, now),
+          },
+          fixes: ["checkCalls.create", "trips.updateStop"],
+        },
+        next,
+      );
+    }
+  }
+  return out;
+}
+
+// ---- loads and what is ready to bill ----
+
+type LoadFacts = {
+  id: string;
+  loadNumber: string;
+  kind: string;
+  status: string;
+  cancelReason: string | null;
+  cancelledAt: Date | null;
+  createdAt: Date;
+  customerId: string;
+  customerName: string;
+  requiredDocuments: string[];
+  podFromBol: boolean;
+};
+
+const loadCandidate = (l: LoadFacts): Pick<Candidate, "subject" | "related" | "reads"> => ({
+  subject: { type: "load", id: l.id, label: l.loadNumber },
+  related: [{ type: "customer", id: l.customerId, label: l.customerName }],
+  reads: ["load"],
+});
+
+// Those of these loads with any stop on a trip not cancelled.
+async function onLiveTrips(db: Db, loadIds: string[]): Promise<Set<string>> {
+  if (!loadIds.length) return new Set();
+  const rows = await db
+    .selectDistinct({ id: loadStop.loadId })
+    .from(loadStop)
+    .innerJoin(tripStop, eq(tripStop.loadStopId, loadStop.id))
+    .innerJoin(trip, eq(trip.id, tripStop.tripId))
+    .where(and(inArray(loadStop.loadId, loadIds), isNull(trip.cancelledAt)));
+  return new Set(rows.map((r) => r.id));
+}
+
+async function loadItems(ctx: Ctx, want: ReadonlySet<AttentionSection>): Promise<Candidate[]> {
+  const { db, now, tunables } = ctx;
+  const out: Candidate[] = [];
+  // Open loads, and those cancelled as a TONU, which are billed for the fee.
+  const loads: LoadFacts[] = await db
+    .select({
+      id: load.id,
+      loadNumber: load.loadNumber,
+      kind: load.kind,
+      status: load.status,
+      cancelReason: load.cancelReason,
+      cancelledAt: load.cancelledAt,
+      createdAt: load.createdAt,
+      customerId: customer.id,
+      customerName: customer.name,
+      requiredDocuments: customer.requiredDocuments,
+      podFromBol: customer.podFromBol,
+    })
+    .from(load)
+    .innerJoin(customer, eq(customer.id, load.customerId))
+    .where(or(eq(load.status, "open"), and(eq(load.status, "cancelled"), eq(load.cancelReason, "tonu"))));
+  const freight = loads.filter((l) => l.status === "open" && l.kind === "freight");
+  const delivered = await deliveredAtOf(
+    db,
+    freight.map((l) => l.id),
+  );
+
+  if (want.has("loads")) {
+    const undelivered = new Map(freight.filter((l) => !delivered.get(l.id)).map((l) => [l.id, l]));
+    // The first stop of each with no trip to make it: a pickup, or a later leg
+    // nobody has planned. One skipped on a trip under way was somebody's choice.
+    const carried = await onLiveTrips(db, [...undelivered.keys()]);
+    const uncovered = undelivered.size
+      ? await db
+          .select({ stop: loadStop, loadId: loadStop.loadId })
+          .from(loadStop)
+          .where(
+            and(
+              inArray(loadStop.loadId, [...undelivered.keys()]),
+              sql`${loadStop.appointmentStart} <= ${new Date(now.getTime() + tunables.attentionPickupHours * HOUR).toISOString()}::timestamptz`,
+              sql`not exists (select 1 from ${tripStop} ts join ${trip} t on t.id = ts.trip_id
+                where ts.load_stop_id = ${loadStop}.id and t.cancelled_at is null
+                  and (ts.skipped_at is null or t.status <> 'completed'))`,
+            ),
+          )
+          .orderBy(loadStop.appointmentStart, loadStop.id)
+      : [];
+    const said = new Set<string>();
+    for (const { stop: s, loadId } of uncovered) {
+      const l = undelivered.get(loadId);
+      if (!l || !s.appointmentStart || said.has(loadId)) continue;
+      said.add(loadId);
+      out.push({
+        ...loadCandidate(l),
+        kind: "load_uncovered",
+        key: `load_uncovered:${l.id}`,
+        urgency: byWhen(s.appointmentStart.getTime(), ctx),
+        dueAt: s.appointmentStart,
+        facts: {
+          loadStopId: s.id,
+          stopType: s.type,
+          appointmentStart: formatInZone(s.appointmentStart, s.timezone),
+          appointmentEnd: s.appointmentEnd ? formatInZone(s.appointmentEnd, s.timezone) : null,
+        },
+        fixes: [
+          "trips.create",
+          "trips.update",
+          "loads.updateStop",
+          // Refused while any trip carries part of it.
+          ...(carried.has(l.id) ? [] : (["loads.cancel"] as const)),
+        ],
+      });
+    }
+  }
+
+  const done = loads.filter((l) => l.status === "cancelled" || l.kind !== "freight" || delivered.get(l.id));
+  const totals = new Map(
+    done.length
+      ? (
+          await db
+            .select({
+              id: loadRateItem.loadId,
+              total: sql<string>`sum(${loadRateItem.amount})`,
+              // A TONU is billed for its fee alone (assertEarned, src/invoices/store.ts).
+              tonu: sql<boolean>`bool_or(${loadRateItem.type} = 'tonu')
+                and not bool_or(${loadRateItem.type} in ('linehaul', 'fuel_surcharge'))`,
+            })
+            .from(loadRateItem)
+            .where(
+              inArray(
+                loadRateItem.loadId,
+                done.map((l) => l.id),
+              ),
+            )
+            .groupBy(loadRateItem.loadId)
+        ).map((r) => [r.id, { total: Number(r.total), tonu: r.tonu }])
+      : [],
+  );
+  const papers = await documentsOfLoads(
+    db,
+    done
+      .filter((l) => l.kind === "freight" && l.status === "open" && l.requiredDocuments.length)
+      .map((l) => l.id),
+  );
+  for (const l of done) {
+    const revenue = totals.get(l.id);
+    const at = delivered.get(l.id) ?? l.cancelledAt ?? l.createdAt;
+    const base = { ...loadCandidate(l), urgency: "today" as const, dueAt: at };
+    const deliveredAt = delivered.get(l.id)?.toISOString();
+    const facts: Facts = deliveredAt ? { deliveredAt } : {};
+    const hauled = l.status === "open" && l.kind === "freight";
+    const missing = hauled
+      ? lacking(new Set((papers.get(l.id) ?? []).map((d) => d.type)), l.requiredDocuments, l.podFromBol)
+      : [];
+    const earns = !!revenue && revenue.total > 0 && (l.status === "open" || revenue.tonu);
+    if (missing.length) {
+      out.push({
+        ...base,
+        kind: "load_papers_missing",
+        key: `load_papers_missing:${l.id}`,
+        facts: { ...facts, missingDocuments: missing },
+        fixes: ["documents.create"],
+      });
+    }
+    // A TONU still at its booked rate has no fee to bill either.
+    if (!earns) {
+      out.push({
+        ...base,
+        kind: "load_rate_missing",
+        key: `load_rate_missing:${l.id}`,
+        facts,
+        reads: ["load", "rates"],
+        fixes: ["loads.update"],
+      });
+    }
+    if (earns && !missing.length) {
+      out.push({
+        ...base,
+        kind: "load_ready_to_invoice",
+        key: `load_ready_to_invoice:${l.id}`,
+        facts: { ...facts, amount: revenue.total },
+        fixes: ["invoices.create"],
+      });
+    }
+  }
+  return out;
+}
+
+// ---- invoices ----
+
+// From this many days past due an invoice can't wait for the end of the day.
+const LONG_OVERDUE_DAYS = 30;
+
+async function invoiceItems(ctx: Ctx): Promise<Candidate[]> {
+  const { db, today } = ctx;
+  const note = db
+    .selectDistinctOn([invoiceCollectionNote.invoiceId], {
+      invoiceId: invoiceCollectionNote.invoiceId,
+      promisedOn: invoiceCollectionNote.promisedOn,
+      followUpOn: invoiceCollectionNote.followUpOn,
+    })
+    .from(invoiceCollectionNote)
+    .orderBy(
+      invoiceCollectionNote.invoiceId,
+      sql`${invoiceCollectionNote.createdAt} desc`,
+      sql`${invoiceCollectionNote.id} desc`,
+    )
+    .as("note");
+  const paid = db
+    .select({
+      invoiceId: paymentApplication.invoiceId,
+      amount: sql<string>`sum(${paymentApplication.amount})`.as("applied_sum"),
+      on: sql<string>`max(${paymentApplication.appliedOn})::text`.as("applied_last"),
+    })
+    .from(paymentApplication)
+    .where(isNull(paymentApplication.reversedAt))
+    .groupBy(paymentApplication.invoiceId)
+    .as("paid");
+  const rows = await db
+    .select({
+      id: invoice.id,
+      number: invoice.invoiceNumber,
+      dueOn: invoice.dueOn,
+      total: invoice.total,
+      balance: invoice.balance,
+      customerId: customer.id,
+      customerName: customer.name,
+      promisedOn: note.promisedOn,
+      followUpOn: note.followUpOn,
+      paid: paid.amount,
+      paidOn: paid.on,
+    })
+    .from(invoice)
+    .innerJoin(customer, eq(customer.id, invoice.customerId))
+    .leftJoin(note, eq(note.invoiceId, invoice.id))
+    .leftJoin(paid, eq(paid.invoiceId, invoice.id))
+    .where(
+      and(
+        isNull(invoice.voidedAt),
+        sql`${invoice.balance} > 0`,
+        sql`(${invoice.dueOn} < ${today}::date or ${paid.amount} > 0)`,
+        // One a factor has bought is the factor's to collect.
+        sql`not exists (select 1 from ${factoringScheduleInvoice} si
+          join ${factoringSchedule} fs on fs.id = si.schedule_id
+          where si.invoice_id = ${invoice}.id and si.rejected_at is null and fs.funded_on is not null
+            and fs.factor_id = ${invoice}.factor_id)`,
+      ),
+    );
+  const bills = new Map<string, Ref[]>();
+  if (rows.length) {
+    for (const r of await db
+      .select({ invoiceId: invoiceLoad.invoiceId, id: load.id, number: load.loadNumber })
+      .from(invoiceLoad)
+      .innerJoin(load, eq(load.id, invoiceLoad.loadId))
+      .where(
+        inArray(
+          invoiceLoad.invoiceId,
+          rows.map((r) => r.id),
+        ),
+      )
+      .orderBy(invoiceLoad.invoiceId, invoiceLoad.position)) {
+      bills.set(r.invoiceId, [
+        ...(bills.get(r.invoiceId) ?? []),
+        { type: "load", id: r.id, label: r.number },
+      ]);
+    }
+  }
+  const out: Candidate[] = [];
+  for (const r of rows) {
+    // Being chased already: nothing to do until the day set to look again, or
+    // the day after the one it was promised for.
+    const wait = r.followUpOn ? r.followUpOn > today : r.promisedOn !== null && r.promisedOn >= today;
+    if (wait) continue;
+    const daysOver = daysBetween(r.dueOn, today);
+    const short = Number(r.paid ?? 0) > 0;
+    const chase = r.followUpOn !== null || r.promisedOn !== null;
+    out.push({
+      kind: short ? "invoice_short_paid" : "invoice_overdue",
+      key: `${short ? "invoice_short_paid" : "invoice_overdue"}:${r.id}`,
+      urgency: chase || daysOver >= LONG_OVERDUE_DAYS ? "now" : "today",
+      dueAt: dayOver(short && r.paidOn && r.paidOn < r.dueOn ? r.paidOn : r.dueOn, ctx.zone),
+      subject: { type: "invoice", id: r.id, label: r.number },
+      related: [{ type: "customer", id: r.customerId, label: r.customerName }, ...(bills.get(r.id) ?? [])],
+      facts: {
+        dueOn: r.dueOn,
+        daysLeft: -daysOver,
+        amount: Number(r.total),
+        balance: Number(r.balance),
+        amountPaid: Number(r.paid ?? 0),
+        promisedOn: r.promisedOn,
+        followUpOn: r.followUpOn,
+      },
+      // A payment that fell short shows what was paid.
+      reads: short ? ["load", "rates"] : ["load"],
+      fixes: [
+        "payments.create",
+        ...(short ? (["invoices.adjust"] as const) : (["invoices.send"] as const)),
+        "invoices.recordPayment",
+        "invoices.addCollectionNote",
+      ],
+    });
+  }
+  return out;
+}
+
+// ---- maintenance ----
+
+async function maintenanceItems(ctx: Ctx): Promise<Candidate[]> {
+  const { db, today, zone, tunables } = ctx;
+  const out: Candidate[] = [];
+  for (const i of await dueItems(db, {}, today, tunables)) {
+    if (i.state === "ok") continue;
+    const overdue = i.state === "overdue";
+    // Due soon with the work booked is in hand.
+    if (!overdue && i.openMaintenanceId) continue;
+    out.push({
+      kind: overdue ? "maintenance_overdue" : "maintenance_due_soon",
+      key: `maintenance:${i.unitId}:${i.serviceId}`,
+      urgency: !overdue ? "soon" : i.openMaintenanceId ? "today" : "now",
+      dueAt: i.dueOn ? dayOver(i.dueOn, zone) : null,
+      subject: { type: i.unitKind, id: i.unitId, label: i.unitNumber },
+      related: [],
+      facts: {
+        serviceId: i.serviceId,
+        serviceName: i.serviceName,
+        category: i.category,
+        dueOn: i.dueOn,
+        daysLeft: i.daysLeft,
+        milesLeft: i.milesLeft,
+        engineHoursLeft: i.engineHoursLeft,
+        maintenanceId: i.openMaintenanceId,
+      },
+      reads: ["maintenance"],
+      fixes: i.openMaintenanceId ? ["maintenance.complete", "maintenance.update"] : ["maintenance.create"],
+    });
+  }
+  const defects = await db
+    .select({ row: maintenanceDefect, truckNumber: truck.unitNumber, trailerNumber: trailer.unitNumber })
+    .from(maintenanceDefect)
+    .leftJoin(truck, eq(truck.id, maintenanceDefect.truckId))
+    .leftJoin(trailer, eq(trailer.id, maintenanceDefect.trailerId))
+    .where(
+      and(
+        eq(maintenanceDefect.status, "open"),
+        // A unit out of the fleet is nobody's work (dueItems leaves them out too).
+        isNull(truck.archivedAt),
+        isNull(trailer.archivedAt),
+      ),
+    );
+  for (const { row, truckNumber, trailerNumber } of defects) {
+    const unit: Ref = row.truckId
+      ? { type: "truck", id: row.truckId, label: truckNumber ?? "" }
+      : { type: "trailer", id: row.trailerId as string, label: trailerNumber ?? "" };
+    out.push({
+      kind: "defect_open",
+      key: `defect_open:${row.id}`,
+      urgency: row.unsafe ? "now" : "today",
+      dueAt: row.reportedAt,
+      subject: { type: "maintenance_defect", id: row.id, label: unit.label },
+      related: [unit],
+      facts: { category: row.category, description: row.description, unsafe: row.unsafe },
+      reads: ["maintenance"],
+      fixes: ["maintenance.create", "maintenance.defects.close"],
+    });
+  }
+  return out;
+}
+
+// ---- compliance ----
+
+const ITEM_OF: Record<string, NonNullable<Facts["item"]>> = {
+  licenseExpiresOn: "license",
+  medicalCardExpiresOn: "medical_card",
+  inspectionDueOn: "annual_inspection",
+  registrationExpiresOn: "registration",
+  expiresOn: "record",
+};
+
+// How each kind of thing that runs out is read and renewed.
+function paperOf(i: ComplianceItem): Pick<Candidate, "subject" | "related" | "reads" | "fixes"> {
+  // The unit number, where the scan says "Truck 12".
+  const label = i.subject.replace(/^(Truck|Trailer) /, "");
+  switch (i.kind) {
+    case "truck":
+    case "trailer":
+      return {
+        subject: { type: i.kind, id: i.id, label },
+        related: [],
+        reads: ["asset"],
+        fixes: [i.kind === "truck" ? "trucks.update" : "trailers.update"],
+      };
+    case "compliance_record": {
+      const holder = i.record?.holder;
+      return {
+        subject: { type: "compliance_record", id: i.id, label: i.itemLabel },
+        related: holder ? [{ type: holder.kind, id: holder.id, label: holder.label }] : [],
+        reads: ["compliance"],
+        fixes: ["compliance.records.renew", "compliance.records.update"],
+      };
+    }
+    default:
+      return {
+        subject: { type: DRIVER_KIND, id: i.id, label: i.subject },
+        related: [],
+        reads: [DRIVER_KIND],
+        fixes: ["drivers.update"],
+      };
+  }
+}
+
+async function complianceSection(ctx: Ctx): Promise<Candidate[]> {
+  const { db, today, zone } = ctx;
+  const out: Candidate[] = [];
+  const notice = Math.max(0, ...ctx.tunables.complianceNoticeDays);
+  for (const i of await complianceItems(db)) {
+    if (!i.expiresOn) continue;
+    const daysLeft = daysBetween(today, i.expiresOn);
+    if (daysLeft > notice) continue;
+    const item = ITEM_OF[i.field] ?? "record";
+    out.push({
+      ...paperOf(i),
+      kind: daysLeft < 0 ? "compliance_expired" : "compliance_expiring",
+      key: `compliance:${i.id}:${item}`,
+      urgency: daysLeft <= 0 ? "now" : daysLeft <= 7 ? "today" : "soon",
+      dueAt: dayOver(i.expiresOn, zone),
+      facts: {
+        item,
+        dueOn: i.expiresOn,
+        daysLeft,
+        ...(i.record
+          ? { recordKind: i.record.kind, recordType: i.record.type, recordName: i.record.name }
+          : {}),
+      },
+    });
+  }
+  for (const r of await unfiledReturns(db, today)) {
+    out.push({
+      kind: "ifta_return_due",
+      key: `ifta_return_due:${r.quarter}`,
+      urgency: r.daysLeft < 0 ? "now" : r.daysLeft <= 3 ? "today" : "soon",
+      dueAt: dayOver(r.dueOn, zone),
+      subject: { type: "ifta_return", id: r.quarter, label: r.quarter },
+      related: [],
+      facts: { quarter: r.quarter, dueOn: r.dueOn, daysLeft: r.daysLeft },
+      reads: ["ifta"],
+      fixes: ["ifta.returns.file"],
+    });
+  }
+  return out;
+}
+
+// Everything that needs attention in the sections asked for, in no order.
+export async function needsAttention(
+  db: Db,
+  sections: readonly AttentionSection[],
+  options: { now?: Date; planHours?: boolean; trips?: Reach } = {},
+): Promise<Candidate[]> {
+  const want = new Set(sections);
+  if (!want.size) return [];
+  const now = options.now ?? new Date();
+  const zone = await fleetZone(db);
+  const today = formatInZone(now, zone).slice(0, 10);
+  const ctx: Ctx = {
+    db,
+    now,
+    zone,
+    today,
+    dayEnds: dayOver(today, zone).getTime(),
+    tunables: await tenantTunables(db),
+    planHours: options.planHours ?? true,
+    trips: options.trips ?? { kind: "all" },
+  };
+  const out: Candidate[] = [];
+  if (want.has("trips")) out.push(...(await tripItems(ctx)));
+  if (want.has("loads") || want.has("billing")) out.push(...(await loadItems(ctx, want)));
+  if (want.has("billing")) out.push(...(await invoiceItems(ctx)));
+  if (want.has("maintenance")) out.push(...(await maintenanceItems(ctx)));
+  if (want.has("compliance")) out.push(...(await complianceSection(ctx)));
+  return out;
+}

@@ -1,5 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, eq, gt, isNull, max, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, lte, max, type SQL, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import {
   isSignedIn,
@@ -13,7 +13,8 @@ import type { AppDeps } from "../core/http/deps.js";
 import { notification, notificationSetting } from "../db/schema/index.js";
 import { type StreamSource, serveStream } from "../events/sse.js";
 import { refuseIdempotencyKey } from "../http/idempotency.js";
-import { decodeEventCursor, listParamsSchema, page } from "../http/pagination.js";
+import { decodeOrderedNumberCursor, orderedCursor, orderParam } from "../http/listFilters.js";
+import { listParamsSchema, page } from "../http/pagination.js";
 import { notFound, Problem } from "../http/problems.js";
 import { classifyRoute } from "../policy/credentials.js";
 import {
@@ -44,6 +45,12 @@ const Notification = z
     entityKind: z.string().nullable(),
     entityId: z.string().nullable(),
     payload: z.record(z.string(), z.unknown()),
+    title: z
+      .string()
+      .openapi({ description: "What it says, in the words its push message has (US English)" }),
+    body: z.string().openapi({ description: "A line more; may be empty" }),
+    path: z.string().openapi({ description: "The app route to open" }),
+    urgency: z.enum(["high", "normal"]),
     createdAt: z.string().datetime(),
     readAt: z.string().datetime().nullable(),
     causeEventId: z
@@ -55,6 +62,7 @@ const Notification = z
   .openapi("Notification");
 
 const ListQuery = listParamsSchema.extend({
+  order: orderParam,
   unread: z.enum(["true", "false"]).optional().openapi({ description: "true: only those not yet read" }),
 });
 
@@ -87,7 +95,7 @@ const listRoute = classifyRoute(
     path: "/v1/notifications",
     tags: ["notifications"],
     operationId: "notifications.list",
-    summary: "List the caller's own notifications, oldest first",
+    summary: "List the caller's own notifications, oldest or newest first",
     middleware: [requireScope(SCOPE.notificationsRead)],
     request: { query: ListQuery },
     responses: {
@@ -124,6 +132,38 @@ const markReadRoute = classifyRoute(
       },
       400: problemResponse("An Idempotency-Key (validation)"),
       404: problemResponse("No such notification of the caller's (not-found)"),
+    },
+  }),
+  write,
+);
+
+const MarkAllBody = z
+  .object({
+    upTo: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).openapi({
+      description: "The id of the newest notification the person was shown. Any later one stays unread",
+    }),
+  })
+  .strict();
+
+const markAllReadRoute = classifyRoute(
+  createRoute({
+    method: "post",
+    path: "/v1/notifications/read",
+    tags: ["notifications"],
+    operationId: "notifications.markAllRead",
+    summary: "Mark the caller's own notifications read, up to one",
+    description:
+      "Sets readAt on every unread notification of the caller's whose id is upTo or lower, whatever page it " +
+      "is on. One that arrives meanwhile has a higher id and stays unread. A retry is safe as it is and " +
+      `marks nothing more. ${NO_IDEMPOTENCY}`,
+    middleware: [requireScope(SCOPE.notificationsWrite), refuseIdempotencyKey(NO_IDEMPOTENCY)],
+    request: { body: { content: { "application/json": { schema: MarkAllBody } }, required: true } },
+    responses: {
+      200: {
+        description: "How many were unread and are now read",
+        content: { "application/json": { schema: z.object({ marked: z.number().int() }) } },
+      },
+      400: problemResponse("A bad upTo, or an Idempotency-Key (validation)"),
     },
   }),
   write,
@@ -270,17 +310,18 @@ export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: Ap
   app.openapi(listRoute, async (c) => {
     const p = caller(c);
     await refreshAudience(deps.db, p);
-    const { limit, cursor, unread } = c.req.valid("query");
+    const { limit, cursor, unread, order } = c.req.valid("query");
     const conds: SQL[] = [notificationReach(p)];
-    if (cursor) conds.push(gt(notification.id, decodeEventCursor(cursor).id));
+    const newest = order === "newest";
+    if (cursor) conds.push((newest ? lt : gt)(notification.id, decodeOrderedNumberCursor(cursor, order)));
     if (unread === "true") conds.push(isNull(notification.readAt));
     const rows = await deps.db
       .select()
       .from(notification)
       .where(and(...conds))
-      .orderBy(notification.id)
+      .orderBy(newest ? desc(notification.id) : notification.id)
       .limit(limit + 1);
-    const { items, nextCursor } = page(rows, limit, (row) => ({ id: row.id }));
+    const { items, nextCursor } = page(rows, limit, (row) => orderedCursor(row.id, order));
     return c.json({ items: items.map(view), nextCursor }, 200);
   });
 
@@ -305,6 +346,17 @@ export function mountNotificationRoutes(app: OpenAPIHono<PrincipalEnv>, deps: Ap
       )[0];
     if (!row) throw noSuchNotification();
     return c.json(view(row), 200);
+  });
+
+  app.openapi(markAllReadRoute, async (c) => {
+    const p = caller(c);
+    await refreshAudience(deps.db, p);
+    const { upTo } = c.req.valid("json");
+    const { rowCount } = await deps.db
+      .update(notification)
+      .set({ readAt: sql`now()` })
+      .where(and(notificationReach(p), isNull(notification.readAt), lte(notification.id, upTo)));
+    return c.json({ marked: rowCount ?? 0 }, 200);
   });
 
   app.openapi(streamRoute, async (c) => {

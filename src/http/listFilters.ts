@@ -72,13 +72,27 @@ export const orderParam = z.enum(LIST_ORDERS).default("oldest").openapi({
 
 // The cursor of a list in either order. It names its order when that is not
 // the default, so one from a newest-first page can't be read the other way.
-const cursorSchema = z.object({ id: z.string().regex(UUID_RE), order: z.enum(["newest"]).optional() });
+const orderOf = z.enum(["newest"]).optional();
+const cursorSchema = z.object({ id: z.string().regex(UUID_RE), order: orderOf });
+// For a list by a bigserial id.
+const numberCursorSchema = z.object({
+  id: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  order: orderOf,
+});
 
-export const orderedCursor = (id: string, order: ListOrder): Record<string, unknown> =>
+export const orderedCursor = (id: string | number, order: ListOrder): Record<string, unknown> =>
   order === "newest" ? { id, order } : { id };
 
-export function decodeOrderedCursor(s: string, order: ListOrder): string {
-  const parsed = cursorSchema.safeParse(decodeCursor(s));
+export const decodeOrderedCursor = (s: string, order: ListOrder): string => inOrder(cursorSchema, s, order);
+export const decodeOrderedNumberCursor = (s: string, order: ListOrder): number =>
+  inOrder(numberCursorSchema, s, order);
+
+function inOrder<Id>(
+  schema: z.ZodType<{ id: Id; order?: "newest" | undefined }>,
+  s: string,
+  order: ListOrder,
+): Id {
+  const parsed = schema.safeParse(decodeCursor(s));
   if (!parsed.success) {
     throw new Problem(400, "invalid-cursor", "Invalid Cursor", "The cursor could not be decoded");
   }

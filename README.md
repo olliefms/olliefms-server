@@ -158,7 +158,8 @@ Without `--password-file`, a command that needs a password prompts on a
 terminal and is a usage error otherwise. With `AUTH_LOCAL_SIGNIN=false` the
 password is stored, with a warning that it cannot be used to sign in.
 
-"Sign out everywhere" deletes the user's sessions. Passkeys are left alone,
+"Sign out everywhere" deletes the user's sessions and their Web Push
+subscriptions, so a lost phone stops showing notifications. Passkeys are left alone,
 and so are the truck devices the user enrolled: a device belongs to its truck
 (see [Truck devices](#truck-devices)). A request already in progress can still finish after the command and leave a
 new credential behind; see [Account compromise](#account-compromise).
@@ -503,7 +504,8 @@ Each person may set an optional time zone, distance unit and language
 (`PATCH /v1/me`); apps use the device's own otherwise, and the server uses
 the person's zone, then their home terminal's, then the company's for what it
 writes them. With the built-in sign-in, `POST /v1/me/sign-out-everywhere`
-signs a person out of OllieFMS on every device; with an external identity
+signs a person out of OllieFMS on every device and stops push messages to
+them; with an external identity
 provider that route does not exist. Migration 0053 adds this; no setting.
 Since migration 0054 a trailer's unit number is unique per owner, so a
 Landstar trailer may share a number with one of your own; no setting.

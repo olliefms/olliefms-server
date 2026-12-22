@@ -39,6 +39,8 @@ export type TokenPrincipal = {
   displayName: string;
   scopes: Scope[];
   driverProfileId?: string;
+  // The token's iat; an external issuer may leave it out.
+  issuedAt?: Date;
   expiresAt: Date;
 };
 // An olldv_ bearer from a device unlock. principalId is the device's principal,
@@ -217,6 +219,7 @@ async function resolveIssuerToken(
       displayName: row.displayName,
       scopes: token.scopes,
       ...(driverProfileId ? { driverProfileId } : {}),
+      ...(token.issuedAt ? { issuedAt: token.issuedAt } : {}),
       expiresAt: token.expiresAt,
     },
     caller: { username: row.username, expiresAt: token.expiresAt },
@@ -269,6 +272,7 @@ async function resolveBuiltinToken(
       displayName: row.displayName,
       scopes: scopesHere(token.scopes, inDefaultTenant()),
       ...(driverProfileId ? { driverProfileId } : {}),
+      ...(token.issuedAt ? { issuedAt: token.issuedAt } : {}),
       expiresAt: token.expiresAt,
     },
     caller: { username: row.username, expiresAt: token.expiresAt },

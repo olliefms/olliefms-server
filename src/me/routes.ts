@@ -320,8 +320,8 @@ const signOutRoute = route(
     operationId: "me.signOutEverywhere",
     summary: "Sign out of OllieFMS on every device",
     description:
-      "Built-in sign-in only. Ends every session, refresh token and one-time link of yours, as `olliefms user " +
-      "sessions revoke` does. Access tokens already issued last until they expire (15 minutes by default). Truck " +
+      "Built-in sign-in only. Ends every session, refresh token and one-time link of yours, and removes your " +
+      "push subscriptions, as `olliefms user sessions revoke` does. Access tokens already issued last until they expire (15 minutes by default). Truck " +
       "devices are not affected. With an external identity provider this route does not exist: sign out there.",
     responses: {
       200: {

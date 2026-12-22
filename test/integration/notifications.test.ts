@@ -393,6 +393,10 @@ describe("own notifications only", () => {
       entityKind: "testcause",
       entityId: expect.stringMatching(/^c-\d+$/),
       payload: { note: "from the test producer" },
+      title: "test.caused",
+      body: "",
+      path: "/",
+      urgency: "normal",
       createdAt: expect.any(String),
       readAt: null,
       causeEventId: null,
@@ -420,6 +424,67 @@ describe("own notifications only", () => {
     expect((await markRead(pager.headers, made[1] as number)).status).toBe(200);
     const unread = await json<List>(await list(pager.headers, "?unread=true"));
     expect(unread.items.map((n) => n.id)).toEqual([made[0], made[2]]);
+  });
+
+  it("pages newest first, and refuses a cursor from the other order", async () => {
+    const pager = await person("nt.newest", "dispatcher");
+    const made: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const row = await produce(pager.principalId);
+      if (row) made.push(row.id);
+      await produce(driver.principalId);
+    }
+    const want = [...made].reverse();
+    const got: number[] = [];
+    let cursor: string | null = null;
+    do {
+      const q: string = cursor ? `&cursor=${cursor}` : "";
+      const res: List = await json<List>(await list(pager.headers, `?order=newest&limit=2${q}`));
+      got.push(...res.items.map((n) => n.id));
+      cursor = res.nextCursor;
+      if (cursor) expect((await list(pager.headers, `?cursor=${cursor}`)).status).toBe(400);
+    } while (cursor);
+    expect(got).toEqual(want);
+    const oldest = await json<List>(await list(pager.headers, "?limit=2&order=oldest"));
+    expect(oldest.items.map((n) => n.id)).toEqual(made.slice(0, 2));
+    expect((await list(pager.headers, `?order=newest&cursor=${oldest.nextCursor}`)).status).toBe(400);
+    expect((await list(pager.headers, "?order=desc")).status).toBe(400);
+  });
+
+  it("marks all read up to an id: only the caller's own, and none that came later", async () => {
+    const all = await person("nt.markall", "dispatcher");
+    const mineIds: number[] = [];
+    for (let i = 0; i < 4; i++) mineIds.push((await produce(all.principalId))?.id as number);
+    const other = (await produce(driver.principalId))?.id as number;
+    const later = (await produce(all.principalId))?.id as number;
+    const markAll = (body: unknown, headers: Record<string, string> = {}) =>
+      t.app.request("/v1/notifications/read", {
+        method: "POST",
+        headers: { ...all.headers, "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+    expect((await markAll({ upTo: other }, { "idempotency-key": "k-all" })).status).toBe(400);
+    for (const bad of [
+      {},
+      { upTo: 0 },
+      { upTo: 1.5 },
+      { upTo: "9" },
+      { upTo: 2 ** 60 },
+      { upTo: 1, all: true },
+    ])
+      expect((await markAll(bad)).status, JSON.stringify(bad)).toBe(400);
+    const one = await json<View>(await markRead(all.headers, mineIds[0] as number));
+    // An id that is someone else's marks up to it and touches nothing of theirs.
+    const res = await markAll({ upTo: other });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ marked: 3 });
+    expect(await (await markAll({ upTo: other })).json()).toEqual({ marked: 0 });
+    const unread = await json<List>(await list(all.headers, "?unread=true"));
+    expect(unread.items.map((n) => n.id)).toEqual([later]);
+    const listed = await json<List>(await list(all.headers));
+    expect(listed.items[0]?.readAt).toBe(one.readAt);
+    const [theirsNow] = await t.db.select().from(notification).where(eq(notification.id, other));
+    expect(theirsNow?.readAt).toBeNull();
   });
 
   it("marks the caller's own read, once, and answers 404 for another's or none", async () => {

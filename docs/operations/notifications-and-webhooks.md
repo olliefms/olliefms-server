@@ -38,11 +38,15 @@ behind it are R25's N1 to N12 (`docs/ROADMAP.md`).
   A person reads theirs at `/v1/notifications` and its stream, and chooses
   per type, at `/v1/me/notification-settings`, whether it shows in-app, by
   push and by webhook. With in-app off it still arrives, already read.
+  Each one carries the words its push message has (`title`, `body`, `path`,
+  `urgency`), a module's types included.
 - **Web Push**: browser and phone notifications through the browser's own
   push service (Google, Mozilla, Apple, Microsoft). A client gets the
   server's public key at `GET /v1/push/key` and registers the browser's
   subscription at `POST /v1/push/subscriptions` (at most 10 a person; the
   oldest goes). Messages carry the title, a short body and a path in the app.
+  A message still queued is not sent once the person has read the
+  notification in the app or turned push off for its type.
 - **Webhooks**: a person registers an HTTPS URL (`/v1/webhooks`) and gets
   their own notifications posted to it as JSON, signed with
   [Standard Webhooks](https://www.standardwebhooks.com) headers
@@ -67,6 +71,27 @@ webhook, their retries and their resends included (the delivery log shows them
 provider a role change shows from their next sign-in. A disabled principal
 gets nothing, and so does anyone without `notifications:read` (truck
 devices).
+
+### A lost phone
+
+Push reaches a browser without a sign-in, so signing a person out everywhere
+also removes their push subscriptions: `olliefms user sessions revoke <user>`,
+disabling or re-enabling the account, a new password, a passkey reset, or the
+person themselves at `POST /v1/me/sign-out-everywhere`. An access token the
+phone still holds lasts until it expires (15 minutes by default) but cannot
+register a subscription again: `principal.signed_out_at` (migration 0081)
+records when the sign-out was. With an external identity provider, sign the
+person out there, then disable and enable their principal here
+(`olliefms principal disable <id>`, `enable <id>`), which removes the
+subscriptions. Each browser asks for push again at the next sign-in.
+Webhooks belong to the person, not a device, and are left alone.
+
+What one person has registered:
+
+```sql
+select id, user_agent, created_at, last_success_at
+from push_subscription where principal_id = '<principal id>';
+```
 
 ## Settings
 

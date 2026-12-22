@@ -68,7 +68,7 @@ profile, expiry and `preferences` (`timeZone`, `distanceUnit` mi|km, `language`,
 (the drivers seated in its truck now). PATCH /v1/me (`me:write`, not a device) sets the preferences, null clears one,
 and `displayName` with the built-in sign-in only (409 `managed-by-issuer` otherwise). The API itself always answers in
 UTC and miles. POST /v1/me/sign-out-everywhere (built-in sign-in only; absent with an external issuer) ends the
-caller's sessions and refresh tokens. Use it to decide what to show. It is a convenience for clients and never a check: the server
+caller's sessions, refresh tokens and push subscriptions. Use it to decide what to show. It is a convenience for clients and never a check: the server
 enforces every request.
 
 ## Signing in
@@ -174,8 +174,12 @@ GET /v1/me/notification-settings (`notifications:read`) lists, for every type th
 `webhook` (each on unless turned off); PUT with `{items: [{type, inApp?, push?, webhook?}]}`
 (`notifications:write`) changes them. With `inApp` off a notification still arrives, already read.
 
-GET /v1/notifications (`notifications:read`) lists them oldest first, in cursor pages; `unread=true` keeps those
-not yet read. POST /v1/notifications/{id}/read (`notifications:write`) sets `readAt` once and answers with the
+GET /v1/notifications (`notifications:read`) lists them in cursor pages, oldest first or `order=newest`;
+`unread=true` keeps those not yet read. Each carries its words, the same a push message has: `title`, `body` (may be
+empty), `path` (the app route to open) and `urgency` high|normal; a module's types are worded the same way, so show
+these rather than wording `type` and `payload` yourself. POST /v1/notifications/read (`notifications:write`)
+`{upTo: <id>}` marks every unread one of the caller's with that id or a lower one read and answers `{marked}`; send
+the newest id you showed, so one that arrives meanwhile stays unread. POST /v1/notifications/{id}/read (`notifications:write`) sets `readAt` once and answers with the
 notification; repeating it changes nothing. Another principal's notification, or none, is 404.
 
 GET /v1/notifications/stream (`notifications:read`) is a server-sent stream of the caller's own notifications,
@@ -189,7 +193,10 @@ was missed. A truck device holds no `notifications:*` scope, so these routes ans
 GET /v1/push/key (`notifications:read`) answers the server's VAPID `publicKey` (404 `push-off` while the server has
 no VAPID_SUBJECT). POST /v1/push/subscriptions (`notifications:write`) registers a browser's PushSubscription
 (`{endpoint, keys: {p256dh, auth}}`; the endpoint must be https on a known push service, else 400); the same endpoint
-again replaces its keys; at most 10 a caller, the oldest dropped. GET lists the caller's, DELETE
+again replaces its keys; at most 10 a caller, the oldest dropped. Signing out everywhere (by the person or an
+administrator) removes them all, and an access token from before it is answered 401 `invalid_token` here; when signing
+out of one browser, DELETE its subscription first. A push is not sent once its notification was read, or its type's
+push turned off. GET lists the caller's, DELETE
 /v1/push/subscriptions/{id} removes one. Messages are JSON `{id, type, title, body, path, entityKind, entityId,
 urgency}`; `path` is the app route to open.
 

@@ -7,6 +7,8 @@ import {
   user as userTable,
 } from "../../db/schema/auth.js";
 import { oauthAccessToken, oauthConsent, oauthRefreshToken } from "../../db/schema/idp.js";
+import { BUILTIN_ISSUER } from "./directory.js";
+import { endPushSubscriptions } from "./pushAccess.js";
 
 // What the core itself does to a built-in account's rows, in either mode. A
 // principal of the builtin issuer can outlive built-in mode (it is orphaned once
@@ -49,7 +51,8 @@ export type BuiltinRevoked = { sessions: number; refreshTokens: number; consents
 // password sign-ins made known to the sign-in limiter, its one-time links
 // (password reset, passkey enrolment), and every refresh token
 // the built-in authorization server issued them (with the access-token rows
-// that point at them), and with consents, every consent they gave a client.
+// that point at them), its Web Push subscriptions, and with consents, every
+// consent they gave a client.
 // An access token already issued is a JWT: the principal's status stops it,
 // or it expires. Passkeys stay.
 //
@@ -79,6 +82,7 @@ export async function revokeUserCredentials(
     .delete(oauthRefreshToken)
     .where(eq(oauthRefreshToken.userId, userId))
     .returning({ id: oauthRefreshToken.id });
+  await endPushSubscriptions(tx, { issuer: BUILTIN_ISSUER, subject: userId });
   const consents = options.consents
     ? await tx.delete(oauthConsent).where(eq(oauthConsent.userId, userId)).returning({ id: oauthConsent.id })
     : null;

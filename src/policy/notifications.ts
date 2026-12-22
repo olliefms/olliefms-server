@@ -2,6 +2,7 @@ import { eq, type SQL } from "drizzle-orm";
 import type { SignedIn } from "../core/auth/principal.js";
 import { notification } from "../db/schema/index.js";
 import type { NotificationRow } from "../notifications/create.js";
+import { wordingOf } from "../notifications/wording.js";
 import { fields, internal, present } from "./present.js";
 
 // Who sees a notification, and what of it is shown. A notification is always
@@ -16,6 +17,10 @@ export type NotificationView = {
   entityKind: string | null;
   entityId: string | null;
   payload: Record<string, unknown>;
+  title: string;
+  body: string;
+  path: string;
+  urgency: "high" | "normal";
   createdAt: string;
   readAt: string | null;
   causeEventId: number | null;
@@ -27,6 +32,10 @@ const SHOWN = fields<NotificationView>()(
   "entityKind",
   "entityId",
   "payload",
+  "title",
+  "body",
+  "path",
+  "urgency",
   "createdAt",
   "readAt",
   "causeEventId",
@@ -46,6 +55,7 @@ export function presentNotification(row: NotificationRow) {
     entityKind: row.entityKind,
     entityId: row.entityId,
     payload: row.payload,
+    ...wordingOf(row),
     createdAt: row.createdAt.toISOString(),
     readAt: row.readAt?.toISOString() ?? null,
     causeEventId: row.causeEventId,
